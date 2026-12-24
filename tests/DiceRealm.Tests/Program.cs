@@ -602,6 +602,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("standard combat weapons: Archery and Dueling", StandardRangedTests.ArcheryAndDueling),
     ("standard combat features: walking a whole route", StandardFeatureTests.WalkingTheWholeRoute),
     ("standard combat features: walking through others", StandardFeatureTests.WalkingThroughOthers),
+    ("standard combat: the fallen rise and the helpless pass", StandardFeatureTests.TheFallenRiseAndTheHelplessPass),
     ("standard combat: the winners get up", StandardFeatureTests.WinnersGetUp),
     ("standard combat features: Rage, Reckless Attack and Frenzy", StandardFeatureTests.RageAndRecklessAttack),
     ("standard combat features: Sneak Attack and rogue bonus actions", StandardFeatureTests.SneakAttackAndRogueBonusActions),

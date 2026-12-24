@@ -4,7 +4,7 @@ import {installDom} from './dom-shim.mjs';
 installDom();
 const {h}=await import('../src/dom.js');
 const {createReveal}=await import('../src/story-reveal.js');
-const {createStoryFeed}=await import('../src/story.js');
+const {createFightTab,createStoryFeed}=await import('../src/story.js');
 
 // A manual clock: each scheduled step runs only when the test says so, and reports its delay.
 function clock(){
@@ -40,6 +40,26 @@ test('a label stays as it is; only the text after it is revealed',()=>{
   assert.equal(node.querySelector('.secret-tag').textContent,'仅你可见');
   assert.equal(node.querySelector('.secret-tag').querySelector('.reveal-rest'),null);
   assert.equal(node.querySelectorAll('.reveal-rest')[0].textContent,'匙。');
+});
+
+test('a speaker and their bubble show with their first letter, not before',()=>{
+  const time=clock(),reveal=createReveal(time);
+  const node=h('div.msg.msg-dm.msg-narrative',{},h('div.msg-c',{},h('p',{},h('span',{},'他说')),h('div.story-said',{},h('p.story-line',{},h('span.story-dialogue',{},'“走”'),h('span',{},'他又说')))));
+  const said=node.querySelector('.story-said');
+  reveal.add('a');reveal.attach('a',node);time.step();time.step();
+  assert.equal(said.classList.contains('is-ahead'),true);
+  time.step();assert.equal(said.classList.contains('is-ahead'),false);time.step();
+  assert.equal(said.classList.contains('is-ahead'),false);
+  reveal.finish();assert.equal(said.classList.contains('is-ahead'),false);
+});
+
+test('a fight that is over stays up until the story goes on, unless the reader has left it',()=>{
+  let on=null;const calls=[],feed={setFight:(id,o)=>calls.push([id,o?.since??null]),wentOn:()=>on},tab=createFightTab(()=>feed);
+  tab.follow('f');assert.equal(tab.shown,'f');
+  tab.follow(null);assert.equal(tab.shown,'f');
+  on=12;tab.follow(null);assert.equal(tab.shown,null);assert.deepEqual(calls,[['f',null],[null,12]]);
+  tab.follow('g');tab.show(null);tab.follow(null);tab.show('g');tab.follow(null);
+  assert.equal(tab.shown,'g','the reader opened it again');
 });
 
 test('a redraw continues the reveal on the new node; finish shows everything; a second message waits its turn',()=>{

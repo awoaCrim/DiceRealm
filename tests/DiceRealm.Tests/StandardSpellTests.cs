@@ -59,10 +59,10 @@ internal static class StandardSpellTests
             var odds = StandardCombatEngine.WithOdds(c, [choice]).Single();
             Check.True(odds.HitChance is > 0 and < 100 && !odds.HitWhy!.Contains("AC"), "the target's AC is not told");
             // Fire Bolt next to the guardian is a ranged attack within 5 feet of a hostile creature.
-            if (spell) Check.True(odds.HitWhy!.EndsWith(" · 劣势", StringComparison.Ordinal), odds.HitWhy);
+            if (spell) Check.True(odds is { Edge: "disadvantage", EdgeWhy: "敌人贴身，不好瞄准" }, odds.EdgeWhy ?? "");
             engine.Resolve(c, choice.Kind, choice.Target);
             var attack = c.Combat!.Log.Last(e => e.Attack is not null).Attack!;
-            Check.Equal(attack.Mode == "disadvantage", odds.HitWhy!.Contains("劣势")); Check.True(odds.HitWhy.StartsWith($"d20{attack.Modifier:+0;-0;+0}", StringComparison.Ordinal), odds.HitWhy);
+            Check.Equal(attack.Mode, odds.Edge ?? "normal"); Check.Equal(attack.Why, odds.EdgeWhy); Check.True(odds.HitWhy!.StartsWith($"d20{attack.Modifier:+0;-0;+0}", StringComparison.Ordinal), odds.HitWhy);
             double one = Math.Clamp(21 - attack.ArmorClass + attack.Modifier, 1, 19) / 20.0;
             Check.Equal((int)Math.Round(100 * (attack.Mode == "disadvantage" ? one * one : one)), odds.HitChance!.Value);
         }

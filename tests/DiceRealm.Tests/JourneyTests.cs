@@ -90,6 +90,16 @@ internal static class JourneyTests
         Check.Equal(bram.MaxHitPoints, bram.HitPoints); Check.True(bram.Dying is null && !bram.Conditions.Contains("Unconscious") && !bram.Conditions.Contains("Prone"));
         Check.True(rested.Summary.Contains("Bram约 3 小时后苏醒"));
 
+        // A short rest is its hour: who sleeps longer lies on, and waiting with no hour named is waiting for them.
+        var brief = TestContent.Campaign("beacon");
+        brief.PartyMembers.Add(new() { Id = "friend0", TokenHash = "test-only", Character = friend with { HitPoints = 0, Conditions = ["Unconscious", "Prone"], Dying = new(0, 0, true, brief.ElapsedSeconds + 3 * 3600) } });
+        Check.Equal(3.0, DiceRealm.Server.Application.HarnessPartyMember.Capture(brief).Single().WakesInHours); before = brief.ElapsedSeconds;
+        var hour = PartyRest.Rest(brief, "short", new RulesEngine(new SequenceDice(3)));
+        Check.Equal(before + 3600, brief.ElapsedSeconds); Check.True(hour.Summary.Contains("Bram还昏迷着，再过约 2 小时才会醒"));
+        Check.True(brief.PartyMembers[0].Character!.Conditions.Contains("Prone")); Check.Equal("等Bram醒来", PartyRest.Label(brief, "wait"));
+        var woken = PartyRest.Rest(brief, "wait", new RulesEngine(new SequenceDice(3)));
+        Check.Equal(before + 3 * 3600, brief.ElapsedSeconds); Check.Equal(1, brief.PartyMembers[0].Character!.HitPoints); Check.True(woken.Summary.StartsWith("Bram醒了过来"));
+
         var dying = TestContent.Campaign("beacon");
         dying.PartyMembers.Add(new() { Id = "friend0", TokenHash = "test-only", Character = friend with { HitPoints = 0, Conditions = ["Unconscious", "Prone"], Dying = new(1, 0, false) } });
         Check.True(!PartyRest.View(dying).Options.Single(o => o.Kind == "long").Available);

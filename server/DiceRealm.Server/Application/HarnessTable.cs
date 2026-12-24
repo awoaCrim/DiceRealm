@@ -378,8 +378,7 @@ public sealed partial class GameService
         if (AdventureOpenings.Needed(c)) throw HarnessJson.Conflict("opening_required");
         if (ActionUnderstanding.Current(c) is not null) throw HarnessJson.Conflict("intent_pending");
         ContextualRolls.RequireNoPending(c);
-        // Unconscious, a character does nothing of its own; its rolls (a death save) come through their own requests.
-        if (c.ActingCharacter.Conditions.Contains("Unconscious")) throw new GameException("character_unconscious", "角色昏迷不醒，暂时不能行动。", 409);
+        GameLifecycle.RequireFree(c);
         return Task.FromResult(true);
     }, ct);
 }

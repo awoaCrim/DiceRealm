@@ -84,6 +84,8 @@ test('a quotation is spoken by the name before it, after it, or the previous par
   assert.equal(speakerOf('只见林澄抬起头：“谁？”',names),'林澄');
   assert.equal(speakerOf('雨很大。',names),null);
   assert.equal(speakerOf('“谁？”',names),null);
+  assert.equal(speakerOf('“谁！”它嗓子劈了，一只手往弯刀摸去。',names,'林澄半垂的眼皮抬起来。墙根那五只里，最靠着入口的一只撑起半边身子，眯着眼往这边看。'),null);
+  assert.equal(speakerOf('它把刀一撂：“拿来。”',names,'林澄数完金币，点了点头。'),'林澄');
   // An unnamed subject keeps the line its own, whoever it stands near; a modifier ending in 的 still leads to the name.
   assert.equal(speakerOf('领头的恶霸缩在明灯身后不远处，压低声音说道：“就是这扇门后面。”',names),null);
   assert.equal(speakerOf('站在门边的林澄开口道：“进来。”',names),'林澄');

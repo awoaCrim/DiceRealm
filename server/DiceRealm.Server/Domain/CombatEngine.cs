@@ -6,7 +6,7 @@ public sealed class CombatEngine(IDice dice)
 {
     public static readonly string[] Kinds = ["combat.start", "combat.move", "combat.attack", "combat.dodge",
         "combat.dash", "combat.disengage", "combat.cast", "combat.action_surge", "combat.haste", "combat.second_wind", "combat.end_turn", "combat.retreat", "rest.short", "rest.recover",
-        "combat.react", "combat.death_save", "combat.stabilize", "combat.search", "combat.stand", "combat.pick_up", "combat.concentration_save", "combat.concentration_end", "combat.quick_dash", "combat.area_save", "combat.missile_allocate", "combat.missile_cast", "combat.switch", "combat.cover", .. StandardCombatEngine.FeatureKinds];
+        "combat.react", "combat.death_save", "combat.stabilize", "combat.search", "combat.pick_up", "combat.concentration_save", "combat.concentration_end", "combat.quick_dash", "combat.area_save", "combat.missile_allocate", "combat.missile_cast", "combat.switch", "combat.cover", .. StandardCombatEngine.FeatureKinds];
     public Resolution Yield(Campaign c, string unitId, string reason) => new StandardCombatEngine(dice).Yield(c, unitId, reason);
     public Resolution Condition(Campaign c, CombatConditionRequest request) => new StandardCombatEngine(dice).Condition(c, request);
     public Resolution Truce(Campaign c, string reason) => new StandardCombatEngine(dice).Truce(c, reason);

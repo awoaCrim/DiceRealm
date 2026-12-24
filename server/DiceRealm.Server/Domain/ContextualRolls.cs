@@ -19,7 +19,9 @@ public sealed record PendingRollView(string Id, string Label, string Description
 public sealed record RollPreview(string Ability, string Skill, string TestKind, int Modifier, string Mode, bool HasDc, int Dc, bool Opposed,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int[]? DifficultyClasses = null,
     // The modifier's terms, adding up to Modifier, when the rules name them (an attack's are not itemised).
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] RollPart[]? Parts = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] RollPart[]? Parts = null,
+    // What gives the roll its Advantage or Disadvantage, as players read it.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Why = null);
 // One term of a roll's modifier. Kind: ability, proficiency, expertise, feature, equipment, exhaustion, alert, cover.
 public sealed record RollPart(string Kind, int Value);
 
@@ -145,10 +147,12 @@ public static class ContextualRolls
         // Other operations can contain several different dice (initiative/attack/damage).
         // Their original description remains authoritative; do not guess one d20 or DC.
         return null;
-        RollPreview Sheet(string ability, string skill, bool save, string mode, int? dc, bool opposed) => new(
-            ability, skill, save ? "save" : "ability", RulesEngine.TestModifier(c.ActingCharacter, ability, skill, save),
-            RulesEngine.SheetTestMode(c.ActingCharacter, ability, skill, save, mode), !opposed && dc.HasValue, opposed ? 0 : dc ?? 0, opposed,
-            Parts: RulesEngine.TestModifierParts(c.ActingCharacter, ability, skill, save));
+        RollPreview Sheet(string ability, string skill, bool save, string mode, int? dc, bool opposed)
+        {
+            var (effective, why) = RulesEngine.SheetTestMode(c.ActingCharacter, ability, skill, save, mode);
+            return new(ability, skill, save ? "save" : "ability", RulesEngine.TestModifier(c.ActingCharacter, ability, skill, save), effective, !opposed && dc.HasValue, opposed ? 0 : dc ?? 0, opposed,
+            Parts: RulesEngine.TestModifierParts(c.ActingCharacter, ability, skill, save), Why: why);
+        }
     }
 
     // These are the existing Domain operations that roll for the acting player. Enemy turns and

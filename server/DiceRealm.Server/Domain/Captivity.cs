@@ -72,7 +72,7 @@ public static class PartyGear
         PartyEngine.SetCharacter(c, actor, ch with { Inventory = ch.Inventory.Where(i => !Goes(i)).ToArray() });
         var before = c.SeizedGear?.FirstOrDefault(s => s.ActorId == actor);
         c.SeizedGear = [.. (c.SeizedGear ?? []).Where(s => s.ActorId != actor), new(actor, [.. before?.Items ?? [], .. arms.Select(i => i with { Equipped = false })], holder)];
-        return ch.Name + "的" + Names(arms) + "被缴走了，在" + holder + "手里";
+        return ch.Name + "的" + Names(arms) + "被缴走了，去处：" + holder;
     }
 
     private static string Return(Campaign c, string actor, Func<Item, bool> named)
@@ -93,7 +93,7 @@ public static class PartyGear
 
     // What the host has to know while anything is gone.
     public static string Told(Campaign c) => c.SeizedGear is not { Count: > 0 } seized ? "" :
-        "被缴走的兵器：" + string.Join("；", seized.Select(s => PartyEngine.CharacterFor(c, s.ActorId).Name + "的" + Names(s.Items) + "，在" + s.Holder + "手里")) +
+        "被缴走的兵器：" + string.Join("；", seized.Select(s => PartyEngine.CharacterFor(c, s.ActorId).Name + "的" + Names(s.Items) + "，去处：" + s.Holder)) +
         "。他们现在手里没有这些，叙事照此写；此刻摆在哪、离多远没有别的记录，由你按场面定，不用查找。夺回或被还回来时用 party_gear taken=false，只拿回其中几件就在 items 里写名字。";
     private static GameException Invalid(string message) => new("invalid_party_gear", message + "没有改动任何物品。");
 }

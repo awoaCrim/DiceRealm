@@ -209,7 +209,8 @@ public static class ActionUnderstanding
             result.Add(option with { Id = same == 0 ? id : id + "-" + (same + 1) });
         }
         var available = Adventure.Choices(c).Where(a => (!includeLoadout || a.Kind != "equipment.equip") && (includeStandard || !StandardCombatEngine.Uses(c, a.Kind)) && (includeStandardExpansion || !StandardCombatEngine.ExpandedChoice(c, a))).ToArray();
-        if (includeStandard && available.Any(a => a.Kind == "combat.move")) available = [.. available, .. StandardCombatEngine.Approaches(c)];
+        // Also with every neighbouring space taken: the way to a foe may lead through an ally.
+        if (includeStandard) available = [.. available, .. StandardCombatEngine.Approaches(c)];
         available = StandardCombatEngine.Placed(available);
         foreach (var choice in ActionInformation.Build(c, available).Where(a => available.Any(x => x.Kind == a.Kind && x.Target == a.Target)))
         {

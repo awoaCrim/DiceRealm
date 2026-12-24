@@ -224,6 +224,19 @@ internal static class StandardCombatTests
             ParentCredentialHash = "", Profile = null!, ToolContractVersion = 0, StartedVersion = c.Version, Members = [c.ActingActorId], Handoff = new("", "", [], Unseen: true) });
         new CombatEngine(new SequenceDice(10, 10, 20, 18, 15, 3)).Resolve(c, "combat.start", "");
         log = string.Join("\n", c.Combat!.Log.Select(l => l.Text)); Check.True(log.Contains("隐匿 d20 [20,18]") && log.Contains("没有察觉来袭"), log); Check.Equal(3, E(c).InitiativeRoll);
+        // A sleeper hears worse, sleeps on into the fight until hurt or its own turn comes; a foe faced before can be crept up on too.
+        string sleeper = E(c).Name; c = Campaign(); c.AttemptedEncounters.Add(ContentRuntime.AvailableEncounter(c)!.Id);
+        (c.CombatAgentSessions ??= []).Add(new() { Id = "s", SceneId = c.SceneId, EncounterId = ContentRuntime.AvailableEncounter(c)!.Id, ParentActorId = c.ActingActorId, ParentRunId = "", ParentIntentId = "",
+            ParentCredentialHash = "", Profile = null!, ToolContractVersion = 0, StartedVersion = c.Version, Members = [c.ActingActorId], Handoff = new("", "", [], Unseen: true, Asleep: [sleeper]) });
+        new CombatEngine(new SequenceDice(10, 10, 20, 18, 15, 3)).Resolve(c, "combat.start", "");
+        log = string.Join("\n", c.Combat!.Log.Select(l => l.Text)); Check.True(log.Contains("睡梦中") && log.Contains("没有醒，遭到突袭"), log);
+        Check.True(E(c).Standard!.Conditions!.Contains("Unconscious") && E(c).Standard!.Conditions!.Contains("Prone"));
+        E(c).X = 5; // out of reach: the host may walk up to a sleeper as to any foe
+        var ways = ActionUnderstanding.Candidates(c, true, "", true, true, true, includeRecording: false, includeWeaponSelection: true, includeLoadout: true, includeWearables: true).Select(o => o.Label).ToArray();
+        Check.True(ways.Any(w => w == "移动到" + sleeper + "身旁") && ways.Any(w => w.StartsWith("移动至")), string.Join(" | ", ways));
+        new CombatEngine(new SequenceDice(10, 10, 10, 10, 10, 10)).Resolve(c, "combat.end_turn", "");
+        log = string.Join("\n", c.Combat!.Log.Select(l => l.Text)); Check.True(log.Contains("被打斗声惊醒") && !E(c).Standard!.Conditions!.Contains("Unconscious"), log);
+        Check.True(!E(c).Standard!.Conditions!.Contains("Prone") && !log.Contains("疾走"), log); // awake, it is up and has its whole Speed
         // One of the party was heard: a teammate who rolled the same check after them does not hide it.
         c = Campaign(); c.Events.Add(Rolled(1, "Stealth", 4, false)); c.Events.Add(Rolled(2, "Stealth", 27, true) with { ActorId = "friend0" });
         new CombatEngine(new SequenceDice(10, 10)).Resolve(c, "combat.start", "");
@@ -459,9 +472,10 @@ internal static class StandardCombatTests
         Check.True(Offered("我拔出武器冲过去").SequenceEqual([heal])); Check.True(Offered("换上连枷").Contains(wear));
         var wake = Campaign(hp: 1); var wakeEngine = new CombatEngine(new SequenceDice(20, 1, 15, 4, 20));
         wakeEngine.Resolve(wake, "combat.start", ""); wakeEngine.Resolve(wake, "combat.end_turn", ""); wakeEngine.Resolve(wake, "combat.death_save", "");
-        Check.Equal(1, wake.Character.Required().HitPoints); Check.Equal(30, P(wake).MovementRemaining);
-        Check.True(Has(wake, "combat.stand") && Has(wake, "combat.pick_up", "greatsword"));
-        wakeEngine.Resolve(wake, "combat.stand", ""); wakeEngine.Resolve(wake, "combat.pick_up", "greatsword");
+        Check.Equal(1, wake.Character.Required().HitPoints); Check.Equal(15, P(wake).MovementRemaining);
+        // Awake, it is up at once for half its movement.
+        Check.True(!P(wake).Standard!.Conditions.Contains("Prone") && Has(wake, "combat.pick_up", "greatsword"));
+        wakeEngine.Resolve(wake, "combat.pick_up", "greatsword");
         Check.Equal(15, P(wake).MovementRemaining); Check.True(wake.Character.Inventory.Single(i => i.Id == "greatsword").Equipped);
         // 2024: picking a weapon up is the one free change of an attack; a shield takes the action.
         Check.True(P(wake).ActionAvailable && P(wake).Standard!.WeaponSwitched); StandardCombatEngine.ValidateState(wake);

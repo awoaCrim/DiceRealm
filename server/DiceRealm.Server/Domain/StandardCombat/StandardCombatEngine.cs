@@ -148,8 +148,6 @@ public sealed partial class StandardCombatEngine(IDice dice)
             var threats = Threats(c, p);
             foreach (var (x, y) in CombatGeometry.Steps(b, p).Where(s => CombatGeometry.StepCost(b, p, s.X, s.Y) <= p.MovementRemaining))
                 result.Add(Choice("combat.move", $"{x},{y}", $"移动至 {x},{y}", $"格子 ({x},{y})", CombatGeometry.StepCost(b, p, x, y) + " 尺移动", Risks(c, p, [(x, y)], threats)));
-            if (Body(p).Conditions.Contains("Prone") && !Held(p, "Prone") && Speed(c, p) > 0 && p.MovementRemaining >= Speed(c, p) / 2)
-                result.Add(Choice("combat.stand", "", "起身", p.Name, Speed(c, p) / 2 + " 尺移动", "只结束倒地，不自动捡回武器。"));
             result.AddRange(AttackOptions(c, p).Where(o => o.Reason == "").Select(o => o.Choice));
             result.AddRange(SwitchChoices(c, p));
             result.AddRange(FeatureChoices(c, p));
@@ -341,9 +339,6 @@ public sealed partial class StandardCombatEngine(IDice dice)
                     with { HasDc = false, Dc = 0, Success = false, DifficultyClasses = EncounterConcealment.Difficulties(c) }));
                 EncounterConcealment.Search(c, RuntimeEncounters.Current(c)!.Definition.Id, b.Id + ":" + b.Standard!.TurnSerial + ":" + b.LogSequence, search.Total);
                 Add(c, kind, p.Id, "消耗1个Search动作完成搜寻；发现记录仅供本人和主持。", check: search, displayText: p.Name + "搜寻周围。"); break;
-            case "combat.stand":
-                p.MovementRemaining -= Speed(c, p) / 2; RemoveCondition(c, p, "Prone");
-                Add(c, kind, p.Id, "花费一半速度的移动额度起身；掉落物品未拾回。", displayText: p.Name + "站起身。"); break;
             case "combat.pick_up":
                 var ch = c.ActingCharacter;
                 var dropped = Body(p).DroppedItems.First(item => PickTarget(item) == target && CanPickUp(c, p, item));

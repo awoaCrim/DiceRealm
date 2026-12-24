@@ -6,7 +6,7 @@ import {termParts} from './story-terms.js';
 // A quotation is speech when it carries punctuation, runs long, or follows a colon or a verb of
 // saying, or is the whole paragraph; a short bare one inside a sentence names something
 // (停在“巴森补给”门前) and stays prose.
-const UNNAMED=/[那这一另][个名位]|(?:信使|守卫|卫兵|士兵|店主|老板|老人|老妇|老头|少年|姑娘|男人|女人|男子|女子|孩子|年轻人|陌生人)/;
+const UNNAMED=/[那这一另][个名位]|[那这][一二两三四五六七八九十几]?只|(?:信使|守卫|卫兵|士兵|店主|老板|老人|老妇|老头|少年|姑娘|男人|女人|男子|女子|孩子|年轻人|陌生人)/;
 const SPOKEN=/[，。！？、…!?,~—]/,SAID=/[：:说道问喊叫答骂吼嚷念]\s*$/;
 export function dialogueParts(text){
   text=String(text??'');
@@ -56,7 +56,7 @@ export function speakerOf(paragraph,names,previous=''){
     for(const clause of sentence.split(/[，,；;：:]/)){
       // Time clauses: …时 / …之后, and "as soon as" ones (阿瓜刚一踏入洞窟，阿瓜话音刚落，) whose sentence goes on to someone else.
       if(/(?:时|时候|之后|以后|之前|后)\s*$/.test(clause)||/(?:刚一|才一|一踏入|一走进|一进门|话音[刚未一才]?落)/.test(clause)||/^\s*(?:提到|说到|谈到|听到|听了|听完|关于|至于|对于)/.test(clause))continue;
-      if(/^\s*[他她]/.test(clause))return PRONOUN;
+      if(/^\s*[他她它]/.test(clause))return PRONOUN;
       const found=mentions(clause),who=found.find(n=>!n.object);
       if(who)return who.name;
       if(found.length)continue;

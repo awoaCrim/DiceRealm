@@ -976,7 +976,7 @@ internal static class HigherSpellTests
         var ward = Casts(c, "Dispel Evil and Good").Single();
         engine.Resolve(c, ward.Kind, ward.Target);
         engine.Resolve(c, "combat.end_turn", "");
-        Check.True(c.Combat!.Log.Any(e => e.Kind == "attack" && e.ActorId == foe.Id && e.Text.Contains("disadvantage")), string.Join("\n", c.Combat.Log.TakeLast(5).Select(e => e.Text)));
+        Check.True(c.Combat!.Log.Any(e => e.Kind == "attack" && e.ActorId == foe.Id && e.Attack is { Mode: "disadvantage", Why: "目标受防护" }), string.Join("\n", c.Combat.Log.TakeLast(5).Select(e => e.Text)));
         foe.X = p.X + 1; foe.Y = p.Y;
         var dismiss = Adventure.Choices(c).First(a => a.Label.Contains("驱逐"));
         engine.Resolve(c, dismiss.Kind, dismiss.Target);

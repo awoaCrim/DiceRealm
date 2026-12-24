@@ -37,7 +37,7 @@ public sealed partial class StandardCombatEngine
             bool reached = CanMelee(c, p, foe); (p.X, p.Y) = start;
             return reached;
         }
-        foreach (var foe in b.Units.Where(z => Opposed(z, p) && Able(z) && PresentedTarget(c, p, z) && !CanMelee(c, p, z)))
+        foreach (var foe in b.Units.Where(z => Opposed(z, p) && Standing(z) && PresentedTarget(c, p, z) && !CanMelee(c, p, z)))
         {
             if (CombatGeometry.Steps(b, p).Any(s => CombatGeometry.StepCost(b, p, s.X, s.Y) <= p.MovementRemaining && Strikes(foe, $"{s.X},{s.Y}"))) continue;
             if (far.Where(m => !result.Any(r => r.Target == m.Target) && Strikes(foe, m.Target)).OrderBy(m => m.Details!.Note != "")
@@ -87,6 +87,10 @@ public sealed partial class StandardCombatEngine
         }
         return walk[..free];
     }
+    // Where a step left it, as the table would say it: by whom it stands, or how far the nearest foe it can see is.
+    private static string Beside(Campaign c, CombatUnit u) =>
+        Board(c).Units.Where(z => Opposed(z, u) && Standing(z) && (Npc(u) || PresentedTarget(c, u, z))).MinBy(z => CombatGeometry.Distance(u, z)) is not { } near ? ""
+            : CombatGeometry.Distance(u, near) is var feet && feet <= 5 ? "，紧挨着" + near.Name : $"，离{near.Name}{feet}尺";
     private static bool Shared(CombatState b, CombatUnit u, int x, int y) => CombatGeometry.Occupants(b, u, x, y).Any();
     // A turn that ends in another creature's space leaves one Prone, unless one is Tiny or the larger.
     private static void Crowded(Campaign c, CombatUnit u)

@@ -63,32 +63,39 @@ public sealed class RulesEngine(IDice dice)
 
     // Shared read-only mode projection for consent preview and the actual sheet test.
     // extraAdvantage: one more source of Advantage the roller adds (a Luck Point), cancelled by any Disadvantage.
-    public static string SheetTestMode(Character c, string ability, string skill, bool savingThrow, string mode, bool extraAdvantage = false)
+    // Why: what gives the Advantage or Disadvantage, or both cancelling out, as players read it.
+    public static (string Mode, string? Why) SheetTestMode(Character c, string ability, string skill, bool savingThrow, string mode, bool extraAdvantage = false)
     {
-        if (savingThrow && AutomaticSaveFailure(c, ability)) return "automatic-failure";
-        bool advantage = mode == "advantage" || extraAdvantage, disadvantage = mode == "disadvantage";
-        // Danger Sense
-        advantage |= savingThrow && ability == "dexterity" && NaturalActions.ClassLevel(c, "barbarian") >= 2 && !c.Conditions.Contains("Incapacitated");
+        if (savingThrow && AutomaticSaveFailure(c, ability)) return ("automatic-failure", null);
+        List<string> favoring = [], hampering = [];
+        if (mode == "advantage") favoring.Add("处境有利"); else if (mode == "disadvantage") hampering.Add("处境不利");
+        if (extraAdvantage) favoring.Add("幸运点");
+        if (savingThrow && ability == "dexterity" && NaturalActions.ClassLevel(c, "barbarian") >= 2 && !c.Conditions.Contains("Incapacitated")) favoring.Add("危机感知");
         // A lasting spell: saves of an ability (Haste, Beacon of Hope), checks of an ability (Enhance Ability).
-        advantage |= (c.Effects ?? []).Any(e => e.Hold?.Mods is { } m && (savingThrow ? (m.Favored ?? []).Contains(ability) : m.CheckFavored == ability));
+        favoring.AddRange((c.Effects ?? []).Where(e => e.Hold?.Mods is { } m && (savingThrow ? (m.Favored ?? []).Contains(ability) : m.CheckFavored == ability)).Select(e => e.Hold!.Label));
         if (!savingThrow)
         {
-            advantage |= WearableEquipment.Advantage(c, ability, skill);
-            disadvantage |= c.Conditions.Contains("Poisoned") || skill == "Stealth" && BuildRuntime.StealthDisadvantage(c);
+            if (WearableEquipment.Advantage(c, ability, skill)) favoring.Add("装备");
+            if (c.Conditions.Contains("Poisoned")) hampering.Add(ConditionNames.Name("Poisoned"));
+            if (skill == "Stealth" && BuildRuntime.StealthDisadvantage(c)) hampering.Add("护甲笨重");
         }
-        return advantage == disadvantage ? "normal" : advantage ? "advantage" : "disadvantage";
+        return Edge([.. favoring.Distinct()], [.. hampering.Distinct()]);
     }
+    // Advantage and Disadvantage cancel out however many there are of each; the reasons stay with the roll.
+    public static (string Mode, string? Why) Edge(string[] favoring, string[] hampering) => favoring.Length > 0 && hampering.Length > 0
+        ? ("normal", $"{string.Join("、", favoring)}；{string.Join("、", hampering)}：优势劣势抵消")
+        : favoring.Length > 0 ? ("advantage", string.Join("、", favoring)) : hampering.Length > 0 ? ("disadvantage", string.Join("、", hampering)) : ("normal", null);
 
     public DiceCheck SheetTest(Character c, SheetCheckOption option, string mode, bool extraAdvantage = false)
     {
         int modifier=TestModifier(c,option.Ability,option.Skill,option.SavingThrow);
-        string effective = SheetTestMode(c, option.Ability, option.Skill, option.SavingThrow, mode, extraAdvantage);
+        var (effective, why) = SheetTestMode(c, option.Ability, option.Skill, option.SavingThrow, mode, extraAdvantage);
         if(effective == "automatic-failure")
             return new(option.Ability,"",[],0,modifier,0,0,false,"automatic-failure",HasDc:false,TestKind:"save");
         int[] rolls=effective=="normal"?[D20(c)]:[D20(c),D20(c)];
         if(rolls.Any(x=>x is <1 or >20))throw new InvalidOperationException("Invalid dice source.");
         int selected=effective=="advantage"?rolls.Max():effective=="disadvantage"?rolls.Min():rolls[0];
-        return new(option.Ability,option.Skill,rolls,selected,modifier,selected+modifier,0,false,effective,HasDc:false,TestKind:option.SavingThrow?"save":"ability");
+        return new(option.Ability,option.Skill,rolls,selected,modifier,selected+modifier,0,false,effective,HasDc:false,TestKind:option.SavingThrow?"save":"ability",Why:why);
     }
 
     public DiceCheck AbilityCheck(Character character, string ability, string skill, int dc,

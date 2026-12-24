@@ -40,7 +40,7 @@ internal static class CombatPresentationTests
         // The blow is told first, then the fall: each moment shows the board as it was then.
         var blow = dying.Combat.Log.Last(e => e.Kind == "damage"); var fall = dying.Combat.Log.Last(e => e.Kind == "unconscious");
         Check.True(blow.Sequence < fall.Sequence && blow.Presentation!.Units.Single().HitPoints == 0);
-        Check.True(fall.Presentation!.Units.Single().Conditions.Contains("Unconscious"));
+        Check.True(fall.Presentation!.Units.Single().Conditions.Contains("Unconscious")); Check.Equal(StandardCombatTests.P(dying).Name, fall.Presentation.Units.Single().Name);
         Check.Equal(0, StandardCombatTests.P(dying).Standard!.DeathFailures);
         return Task.CompletedTask;
     }

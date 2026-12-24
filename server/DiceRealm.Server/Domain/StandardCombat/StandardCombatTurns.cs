@@ -64,8 +64,10 @@ public sealed partial class StandardCombatEngine
         }
         // The party springs it after creeping up unseen (a Stealth check here that passed, not given away
         // since): every member's Stealth meets each enemy's passive Perception (XPHB p.370). A member who did
-        // not roll here rolls now, armor's Disadvantage and all. An enemy who noticed none of them is surprised.
-        if (!definition.Hidden && !again && runtime?.SurprisedActors is not { Length: > 0 } && CreptHere(c) is { } crept && units.Any(u => u.Team == "party"))
+        // not roll here rolls now, armor's Disadvantage and all. An enemy who noticed none of them is surprised. Foes faced
+        // before can be crept up on again: what gave the party away then is in the events here, or long past.
+        var asleep = new List<CombatUnit>();
+        if (!definition.Hidden && runtime?.SurprisedActors is not { Length: > 0 } && CreptHere(c) is { } crept && units.Any(u => u.Team == "party"))
         {
             int lowest = int.MaxValue;
             foreach (var u in units.Where(u => u.Team == "party"))
@@ -79,9 +81,12 @@ public sealed partial class StandardCombatEngine
             {
                 var profile = BoardCombat.EnemyProfile(c, definition, u);
                 int passive = profile.Stats?.PassivePerception ?? 10 + StandardMonsters.Skill(profile, "perception", "wisdom");
+                // A sleeper hears with Disadvantage (-5); one who hears nothing sleeps on into the fight.
+                bool sleeps = Asleep(c, u); if (sleeps) passive -= 5;
                 bool surprised = passive < lowest;
                 if (surprised) ambushed.Add(u.Id);
-                ambush.Add((u.Id, $"{u.Name} 被动察觉 {passive}：" + (surprised ? "没有察觉来袭，遭到突袭。" : "察觉到了来袭。"), null));
+                if (surprised && sleeps) asleep.Add(u);
+                ambush.Add((u.Id, $"{u.Name} {(sleeps ? "睡梦中" : "")}被动察觉 {passive}：" + (sleeps ? surprised ? "没有醒，遭到突袭。" : "被惊醒了。" : surprised ? "没有察觉来袭，遭到突袭。" : "察觉到了来袭。"), null));
             }
         }
         var groups = new Dictionary<string, int>();
@@ -130,8 +135,12 @@ public sealed partial class StandardCombatEngine
             Add(c, "initiative", u.Id, $"{u.Name}{(u.Team == "enemy" ? "（敌方）" : "")} 先攻 d20 [{detail}] {u.InitiativeModifier:+0;-0;+0} = {u.Initiative}" +
                 (check?.Mode == "disadvantage" ? "；惊讶：先攻劣势（2024，无惊讶轮）。" : "。"), check: check);
         }
+        // Unconscious until hurt, or until the din of the fight wakes them as their own turn comes.
+        foreach (var u in asleep) AddHold(c, u, new(u.Id, SleepAction, "熟睡", ["Unconscious"], "target-turn-start", 0, Wake: true));
         b.ActiveActorId = b.TurnOrder[0]; BeginTurn(c, Unit(c, b.ActiveActorId)); Continue(c);
     }
+    private const string SleepAction = "Asleep";
+    private static bool Asleep(Campaign c, CombatUnit u) => CombatAgentSessions.Current(c)?.Handoff.Asleep?.Any(name => u.Name.StartsWith(name, StringComparison.Ordinal)) == true;
     // A Perception check this member made and passed since the party came to this place: the host
     // judged the search, and what it told stays true when the ambush springs.
     private static bool SearchedHere(Campaign c, string actorId) => HereSince(c).Any(e => e.ActorId == actorId && Spotted(e));
@@ -184,7 +193,9 @@ public sealed partial class StandardCombatEngine
         Body(u).ActionSurgeUsed = false; Body(u).AttacksRemaining = 0; Body(u).DashesThisTurn = 0;
         Body(u).WeaponSwitched = false; Body(u).BeamsRemaining = 0; Body(u).BeamSource = null; Body(u).BeamStruck = null; Body(u).Leap = null;
         Add(c, "turn", u.Id, $"第{b.Round}轮 · {u.Name}的回合。", displayText: $"第{b.Round}轮，轮到{u.Name}行动。");
-        HoldsTurnStart(c, u); ZonesTurnStart(c, u);
+        HoldsTurnStart(c, u);
+        u.MovementRemaining = Speed(c, u); // what held it may have let go just now
+        ZonesTurnStart(c, u);
         if (!Npc(u) && Dying(u))
         {
             b.Standard.Wait = new("death", u.Id, u.Id, u.Name + "倒地昏迷，要进行死亡豁免。");
@@ -200,6 +211,12 @@ public sealed partial class StandardCombatEngine
                 if (healed > 0) Add(c, "heal", u.Id, $"英勇重振：浴血状态开始回合，恢复{healed}HP。", displayText: $"{u.Name}咬牙挺直了身子。");
             }
             if (Npc(u)) PlanNpc(c, u);
+            // Stunned, paralysed and the like: the turn passes by itself while a teammate can still act.
+            else if (!Able(u) && b.Units.Any(z => !Npc(z) && Able(z)))
+            {
+                Add(c, "turn_lost", u.Id, u.Name + "失能，这个回合什么也做不了。", displayText: u.Name + "动弹不得。");
+                Queue(c, new() { Kind = "advance", ActorId = u.Id });
+            }
         }
     }
     // A spell that must be kept each turn (Crown of Madness) ends when a later turn of its caster passes without it.
@@ -317,7 +334,7 @@ public sealed partial class StandardCombatEngine
             if (step.Kind == "readied")
             {
                 var target = Unit(c, step.TargetId);
-                if (!Body(target).Readied || !Reacts(target) || !Able(actor) || !Strikes(c, target, actor)) { steps.RemoveAt(0); continue; }
+                if (!Body(target).Readied || Down(target) || !Reacts(target) || !Able(actor) || !Strikes(c, target, actor)) { steps.RemoveAt(0); continue; }
                 b.Standard!.Wait = new("readied", target.Id, actor.Id, $"{actor.Name}进入了你的攻击范围。");
                 Add(c, "reaction_wait", target.Id, b.Standard.Wait.Description, target: actor.Id, displayText: actor.Name + "进入" + target.Name + "的攻击范围，等待出手。"); return;
             }
@@ -398,7 +415,7 @@ public sealed partial class StandardCombatEngine
                     // Whoever it holds in a grapple is dragged into the space it left.
                     if (!Npc(actor) && Grappling(b, actor) is { } dragged && CombatGeometry.Distance(actor, dragged) > 5) (dragged.X, dragged.Y) = (fromX, fromY);
                     EncounterConcealment.RefreshSight(c, b);
-                    Add(c, "combat.move", actor.Id, $"{actor.Name}移动至({actor.X},{actor.Y})，消耗{cost}尺。", displayText: actor.Name + "移动。");
+                    Add(c, "combat.move", actor.Id, $"{actor.Name}移动至({actor.X},{actor.Y})，消耗{cost}尺{Beside(c, actor)}。", displayText: actor.Name + "移动。");
                     Entered(c, actor, fromX, fromY); Follow(c, actor); RefreshAuras(c);
                     if (Able(actor)) foreach (var held in waiting.Where(p => Strikes(c, p, actor))) steps.Insert(0, new() { Kind = "readied", ActorId = actor.Id, TargetId = held.Id });
                 }
@@ -437,6 +454,7 @@ public sealed partial class StandardCombatEngine
             else throw new InvalidOperationException("Unknown standard combat continuation.");
             if (Finish(c)) return;
         }
+        if (b.Status == "active" && b.Standard!.Wait is null && Unit(c, b.ActiveActorId) is var acting && !Npc(acting)) Rise(c, acting);
     }
     private static (int X, int Y) Exit(CombatState b, CombatUnit u)
     {
@@ -544,6 +562,15 @@ public sealed partial class StandardCombatEngine
         Queue(c, new() { Kind = "attack", ActorId = u.Id, TargetId = victim.Id, MonsterAttack = arm.Name });
         return true;
     }
+    // Whoever can get up on their own turn does, for half their Speed: nobody fights lying down by choice.
+    private static void Rise(Campaign c, CombatUnit u)
+    {
+        if (!Able(u) || !Body(u).Conditions.Contains("Prone") || Held(u, "Prone") || Speed(c, u) == 0 || u.MovementRemaining < Speed(c, u) / 2) return;
+        u.MovementRemaining -= Speed(c, u) / 2; RemoveCondition(c, u, "Prone");
+        Add(c, "combat.stand", u.Id, u.Name + "花费一半速度的移动额度起身。", displayText: u.Name + "站起身。");
+    }
+    // A character kept on the ground (held there, or out of movement) strikes nobody until they are up: they break free, guard themselves or wait.
+    private static bool Down(CombatUnit u) => !Npc(u) && Body(u).Conditions.Contains("Prone");
     private void PlanNpc(Campaign c, CombatUnit u)
     {
         var b = Board(c); var definition = BoardCombat.EnemyProfile(c, u);
@@ -561,11 +588,7 @@ public sealed partial class StandardCombatEngine
                 Act(at.X, at.Y, b.Units.FirstOrDefault(z => Opposed(u, z) && Standing(z) && CombatGeometry.Reach(b, new() { X = at.X, Y = at.Y, Id = u.Id }, z, StandardMonsters.Reach(definition))), false);
             Queue(c, new() { Kind = "advance", ActorId = u.Id }); return;
         }
-        if (Body(u).Conditions.Contains("Prone") && !Held(u, "Prone") && Speed(c, u) > 0 && u.MovementRemaining >= Speed(c, u) / 2)
-        {
-            u.MovementRemaining -= Speed(c, u) / 2; RemoveCondition(c, u, "Prone");
-            Add(c, "combat.stand", u.Id, u.Name + "花费一半速度的移动额度起身。", displayText: u.Name + "站起身。");
-        }
+        Rise(c, u);
         void Act(int x, int y, CombatUnit? target, bool ranged)
         {
             if (definition.Tactic != "withdraw" && SaveActionPlan(c, u, x, y, target is null ? 0 : Worth(ranged)) is { } plan)

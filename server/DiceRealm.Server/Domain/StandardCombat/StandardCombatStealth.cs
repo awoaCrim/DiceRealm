@@ -48,5 +48,5 @@ public sealed partial class StandardCombatEngine
     // ── Ready ──
     // Whom a readied attack is held against: a foe not in reach or range now.
     private static bool Strikes(Campaign c, CombatUnit p, CombatUnit foe) => Weapon(c, p) is { } w && AmmunitionBlock(PartyEngine.CharacterFor(c, p.Id), w) == "" && AttackMode(c, p, foe, w) != "";
-    private static CombatUnit[] Waiting(Campaign c, CombatUnit foe) => Board(c).Units.Where(p => Body(p).Readied && Opposed(p, foe) && Reacts(p) && !Strikes(c, p, foe)).ToArray();
+    private static CombatUnit[] Waiting(Campaign c, CombatUnit foe) => Board(c).Units.Where(p => Body(p).Readied && !Down(p) && Opposed(p, foe) && Reacts(p) && !Strikes(c, p, foe)).ToArray();
 }

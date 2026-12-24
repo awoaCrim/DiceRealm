@@ -102,7 +102,7 @@ public static partial class IntentContexts
         var recent = c.Events.Where(e => e.ActorId == c.ActingActorId && e.Origin?.SceneId == scene.Id && ActivityRecords.IsRoot(e))
             .TakeLast(4).Select(e => ActivityRecords.Project(c, e))
             .Select(e => new RecentActionContext(Bounded(e.Origin?.Input == "" ? e.Origin.Label : e.Origin?.Input, 240),
-                Bounded(e.Ruling?.Story?.ResultText ?? e.InitialResult?.Summary, 360), e.Status)).ToArray();
+                Bounded(RuleNames.Text(e.Ruling?.Story?.ResultText ?? e.InitialResult?.Summary ?? ""), 360), e.Status)).ToArray();
         return new(Bounded(scene.Title, 100), Bounded(scene.Summary, 1000), actor, goals, people, places, recent);
     }
 

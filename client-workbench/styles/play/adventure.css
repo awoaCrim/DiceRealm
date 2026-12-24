@@ -363,6 +363,8 @@ body.play{overflow:hidden}
 .pl-slot-name{max-width:56px;overflow:hidden;color:var(--text-2);font-size:12px;line-height:1.2;white-space:nowrap;text-overflow:ellipsis}
 .pl-slot[aria-disabled=true] .pl-slot-name{color:var(--text-3)}
 .pl-slot-key{position:absolute;left:2px;top:0;color:var(--text);font:600 var(--fs-sm)/1.2 var(--ui);text-shadow:0 1px 2px #000,0 0 4px #000}
+.pl-slot-edge{position:absolute;left:0;right:0;bottom:0;background:rgba(8,7,6,.82);color:var(--danger);font:600 var(--fs-sm)/20px var(--ui);text-align:center}
+.pl-slot-edge[data-edge=advantage]{color:var(--ok)}
 .pl-turn-round{display:grid;place-items:center;align-content:center;min-width:40px;color:var(--text-3);font-size:var(--fs-sm);list-style:none}
 .pl-turn-round b{color:var(--title);font:600 var(--fs-2xl)/1 var(--story);font-variant-numeric:tabular-nums}
 /* 尺寸按地图缩放反算（--inv），在屏幕上始终是 2px 的虚线和 14px 的字。 */
@@ -492,6 +494,11 @@ body.play{overflow:hidden}
 /* 同名敌人的号码：棋子、先攻条、队伍窗写同一个。 */
 .pl-token-mark{position:absolute;right:4%;bottom:14%;display:grid;place-items:center;min-width:1.5em;height:1.5em;padding:0 .2em;border:1px solid var(--bronze-lit);border-radius:var(--cut-1);corner-shape:bevel;background:#100C08;color:var(--title);font:600 .72em/1 var(--ui)}
 .pl-token.is-linked i{box-shadow:0 0 0 3px var(--title),0 0 16px 4px var(--accent-glow)}
+/* 攻击它有优势／劣势：左上角绿色向上、红色向下的三角。 */
+.pl-token-edge{position:absolute;left:0;top:0;display:grid;place-items:center;width:1.5em;height:1.5em;border:1px solid var(--danger);border-radius:50%;background:#100C08;font-size:.8em}
+.pl-token-edge[data-edge=advantage]{border-color:var(--ok)}
+.pl-token-edge::after,.pl-legend i:is([data-mark=better],[data-mark=worse])::after{content:'';width:.85em;height:.7em;background:var(--danger);clip-path:polygon(0 0,100% 0,50% 100%)}
+.pl-token-edge[data-edge=advantage]::after,.pl-legend i[data-mark=better]::after{background:var(--ok);clip-path:polygon(50% 0,100% 100%,0 100%)}
 .pl-token-hp{position:absolute;left:14%;right:14%;bottom:0;height:max(6px,8%);overflow:hidden;border:1px solid var(--bronze-lit);background:#0C0907;box-shadow:0 0 0 1px rgba(8,7,6,.8)}
 .pl-token-hp s{display:block;height:100%;background:var(--hp-fill);text-decoration:none}
 .pl-token[data-team=enemy] .pl-token-hp{border-color:#7E2E24}
@@ -628,6 +635,7 @@ body.play{overflow:hidden}
 @media (prefers-reduced-motion:reduce){.pl-die,.pl-die .roll-die{animation:none!important}}
 .pl-card-dc span{color:var(--text-3);font-size:var(--fs-sm)}
 .pl-card-dc b{font-size:var(--fs-xl);font-weight:600;font-variant-numeric:tabular-nums}
+.pl-card-edge{margin:8px 0 0;font-size:var(--fs-sm)}
 .pl-card-note{padding-top:12px;color:var(--danger);font-size:var(--fs-sm)}
 /* What the roller spends on this roll: pressed chips, chosen before the dice. */
 .pl-aids{align-self:stretch;display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:16px 0 0}

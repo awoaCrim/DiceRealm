@@ -265,7 +265,8 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
     const g=goalCard;if(!g)return [];
     return [h('p.pl-hc-name',{},g.title),g.sub?h('p.pl-hc-sub',{},g.sub):null,
       g.summary?h('p.pl-hc-text',{},g.summary):null,
-      g.objectives.length?h('ul.pl-hc-goals',{},...g.objectives.map(o=>h('li'+(o.done?'.is-done':''),{},h('i',{'aria-hidden':'true'},o.done?'✓':'○'),o.text))):null];
+      g.objectives.length?h('ul.pl-hc-goals',{},...g.objectives.map(o=>h('li'+(o.done?'.is-done':''),{},h('i',{'aria-hidden':'true'},o.done?'✓':'○'),o.text))):null,
+      g.others?.length?h('ul.pl-hc-goals',{},...g.others.map(name=>h('li',{},glyph('flag'),name))):null];
   }
 
   // A resource or a spell at work: its name, what is left and when it comes back, at once; then the spell's own text.

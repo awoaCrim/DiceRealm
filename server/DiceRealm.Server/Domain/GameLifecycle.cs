@@ -23,6 +23,15 @@ public static class GameLifecycle
         PartyEngine.RequireCharacter(c);
         if (Dead(c, c.ActingActorId)) throw new GameException("character_dead", "角色已经死亡，不能继续行动。仍可阅读、取消等待或由 DM 读档、重开。", 409);
     }
+    // Unconscious, a character does nothing of its own; its rolls (a death save) come through their own requests. In a fight the
+    // same goes for one stunned, paralysed or otherwise incapacitated; outside it the story says how they come free.
+    public static void RequireFree(Campaign c)
+    {
+        var conditions = c.ActingCharacter.Conditions;
+        if (conditions.Contains("Unconscious")) throw new GameException("character_unconscious", "角色昏迷不醒，暂时不能行动。", 409);
+        if (CombatEngine.InCombat(c) && conditions.Any(x => x is "Incapacitated" or "Paralyzed" or "Stunned" or "Petrified"))
+            throw new GameException("character_incapacitated", "角色动弹不得，暂时不能行动。", 409);
+    }
     public static CampaignLifecycle View(Campaign c)
     {
         if (GameOver(c)) return new("game_over", "全体玩家已经死亡，游戏结束。请由 DM 读档或重开。", false);

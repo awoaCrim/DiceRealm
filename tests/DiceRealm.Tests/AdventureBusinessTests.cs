@@ -94,13 +94,13 @@ internal static class AdventureBusinessTests
     }
 
     // A rest one seat asks for waits for the others: each is asked on their own page, a no ends it untouched,
-    // and the last yes rests the party; the asking seat's action then goes on to tell it.
+    // and the last yes rests the party; the asking seat's action then goes on to tell it. What the same words ask next needs no second yes.
     private static async Task PartyRestWaitsForTeammates()
     {
         foreach (string how in new[] { "no", "yes", "left" })
         {
-            bool agree = how != "no";
-            var model = new Model((call, _) => call == 1 ? Tool("context_read") : call == 2 ? Tool("party_rest", new { kind = "short" }) : Text("众人歇了一会儿。"));
+            bool agree = how != "no"; int more = how == "yes" ? 1 : 0;
+            var model = new Model((call, _) => call == 1 ? Tool("context_read") : call == 2 || call == 2 + more ? Tool("party_rest", new { kind = "short" }) : Text("众人歇了一会儿。"));
             await using var h = await Host.Start(configure: Configure(model, new Loop()));
             var owner = await CreateFromContent(h, "直接回应。\n");
             var guest = await HarnessBoundaryTests.Guest(h, owner);
@@ -136,7 +136,7 @@ internal static class AdventureBusinessTests
                 new AdventureActionRequest(Id(), (await h.Get(id))!.Version, ""));
             Check.Equal(HttpStatusCode.Accepted, resumed.StatusCode);
             await Settled(h, id, started.SessionId, "done");
-            Check.Equal(3, model.Calls);
+            Check.Equal(3 + more, model.Calls); Check.Equal(agree ? clock + 3600 * (1 + more) : clock, (await h.Get(id))!.ElapsedSeconds);
         }
     }
     private sealed class GoneClock : TimeProvider

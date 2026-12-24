@@ -136,6 +136,9 @@ test('party, goal, chapter numerals and the current map follow the snapshot',()=
   assert.deepEqual(down({successes:1,failures:2,stable:false}),['死亡豁免 成功1 · 失败2','昏迷']);
   assert.deepEqual(down({successes:0,failures:0,stable:true}),['已稳定','昏迷']);
   assert.equal(goalModel(snap()),null);
+  const took=(name,updatedSequence,extra={})=>({kind:'quest',name,summary:name+'的事',status:'active',updatedSequence,...extra});
+  assert.deepEqual(goalModel(snap({world:{quests:[{status:'active',title:'送货',objectives:[]}]},worldMemory:[took('旧约',3),took('取头',9),took('暗事',12,{visibility:'host'}),took('了结',10,{status:'resolved'})]})),
+    {title:'取头',sub:'',summary:'取头的事',objectives:[],others:['旧约','送货']});
   assert.deepEqual(goalModel(snap({world:{quests:[{status:'active',title:'找到灯塔守',summary:' 守灯人失踪三天。 ',objectives:[{text:'找到守灯人',complete:true},{text:'带他回港',complete:false}]}]}})),
     {title:'找到灯塔守',sub:'目标 1/2',summary:'守灯人失踪三天。',objectives:[{text:'找到守灯人',done:true},{text:'带他回港',done:false}]});
   // A finished quest stays in view until another starts.

@@ -8,7 +8,9 @@ public sealed record AttackRoll(int[] Rolls, int Selected, int Modifier, int Tot
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] AttackExtra[]? Extras = null,
     // Bless (+d4) and Bane (−d4) dice, signed and already in Modifier, and the spells they come from.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int[]? BonusRolls = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? BonusSource = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? BonusSource = null,
+    // What gave the roll its Advantage or Disadvantage, or both to cancel out, as players read it.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Why = null);
 // Damage added to a hit by a feature or spell; AttackRoll.Damage already includes it.
 public sealed record AttackExtra(string Name, int[] Rolls, int Damage, string DamageType);
 public sealed record CombatEntry(int Sequence, int Round, string Kind, string ActorId, string Text, AttackRoll? Attack = null, SpellRoll? Spell = null,

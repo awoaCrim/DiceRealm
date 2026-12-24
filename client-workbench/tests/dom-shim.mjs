@@ -52,6 +52,7 @@ class Element {
   set textContent(v){this._text=String(v);this.children=[];}
   get options(){return this.tagName==='SELECT'?this.children.filter(c=>c.tagName==='OPTION'):undefined;}
   querySelector(sel){return this.querySelectorAll(sel)[0]||null;}
+  closest(sel){for(let node=this;node?.tagName;node=node.parentNode)if(matches(node,sel))return node;return null;}
   querySelectorAll(sel){const out=[];const walk=node=>{for(const child of node.children||[]){if(!child.tagName)continue;if(matches(child,sel))out.push(child);walk(child);}};walk(this);return out;}
 }
 function matches(el,sel){

@@ -47,6 +47,12 @@ test('recorded checks do not fabricate a DC and combat text is always inert',()=
   assert.doesNotMatch(text,/DC\s*0/);
 });
 
+test('a fight long over still names who fought it, though another has taken the board since',()=>{
+  const past=log(1,'烤火地精甲（敌方） 先攻 d20 [18] +2 = 20。','old-battle',{kind:'initiative',actorId:'gone',presentation:{combatId:'old-battle',text:'',activeActorId:'',units:[{id:'gone',name:'烤火地精甲'}]}});
+  assert.equal(render(entry({combatLog:[past]}),false).querySelector('.roll-name').textContent,'烤火地精甲');
+  assert.equal(render(entry({combatLog:[{...past,presentation:{...past.presentation,units:[{id:'gone'}]}}]}),false).querySelector('.roll-name').textContent,'敌人');
+});
+
 test('combat check labels name initiative and death saves in Chinese without duplicated suffixes',()=>{
   const initiative=render(entry({combatLog:[log(1,'先攻结果','battle-a',{check})]}));
   assert.doesNotMatch(initiative.textContent,/Initiative/);

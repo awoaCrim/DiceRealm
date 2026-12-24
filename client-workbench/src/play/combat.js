@@ -52,7 +52,7 @@ export function offeredChoices(s,keep){
   return listed.filter(a=>a?.kind&&keep(a)).map(which).map(a=>{
     const reason=a.details?.unavailableReason||'';
     const available=allowed.has(a.kind+'\n'+a.target)&&!reason;
-    return {kind:a.kind,target:a.target||'',label:actionLabel(a.label)||NAMES[a.kind]||a.kind,details:a.details||null,area:a.area||null,aim:a.aim||null,subject:a.subject||null,hitWhy:a.hitWhy||'',damage:a.damage||'',path:a.path||null,hitChance:a.hitChance??null,available,
+    return {kind:a.kind,target:a.target||'',label:actionLabel(a.label)||NAMES[a.kind]||a.kind,details:a.details||null,area:a.area||null,aim:a.aim||null,subject:a.subject||null,hitWhy:a.hitWhy||'',edge:a.edge||'',edgeWhy:a.edgeWhy||'',damage:a.damage||'',path:a.path||null,hitChance:a.hitChance??null,available,
       reason:available?'':reason||'当前不可用'};
   });
 }
@@ -192,6 +192,14 @@ function slotFace(group){
   const name=ACT_ART[group.kind];
   return name&&hasArt('action',name)?art('action',name):icon(actIcons[group.kind]||'sparkles');
 }
+// Advantage or Disadvantage on an attack before it is made: the word and what gives it ("劣势：中毒").
+export const EDGES={advantage:'优势',disadvantage:'劣势'};
+export const edgeText=o=>o?.edgeWhy?(EDGES[o.edge]?EDGES[o.edge]+'：':'')+o.edgeWhy:EDGES[o?.edge]||'';
+// The edge every one of these open attacks would be made with, '' when they differ.
+export function sharedEdge(options){
+  const open=(options||[]).filter(o=>o.available&&o.hitChance!=null),edge=open[0]?.edge||'';
+  return open.every(o=>o.edge===edge)?edge:'';
+}
 // Which part of the turn a group is paid with, read from the server's own price.
 export function economy(group){
   const cost=(group.options.find(o=>o.available)||group.options[0])?.details?.cost||'';
@@ -201,13 +209,15 @@ export function economy(group){
 // them, otherwise the choices themselves, and why it is closed.
 export function actionHint(group){
   // A spell's slot says what the spell does, once; where it lands and what pays are chosen on its card.
-  if(group.spell)return {name:group.name,rows:[],note:spellCard(group.name,group.options).summary,choices:[],more:0,hint:'',reason:group.available?'':group.reason};
   const options=group.options,first=options.find(o=>o.available)||options[0]||{};
+  // What gives the edge, when it is the same against every target.
+  const whys=[...new Set(options.filter(o=>o.available&&o.edge).map(edgeText))],edge=sharedEdge(options)&&whys.length===1?[EDGES[first.edge],first.edgeWhy]:null;
+  if(group.spell)return {name:group.name,rows:[edge].filter(Boolean),note:spellCard(group.name,group.options).summary,choices:[],more:0,hint:'',reason:group.available?'':group.reason};
   const same=key=>options.every(o=>(o.details?.[key]||'')===(first.details?.[key]||''));
   const cost=same('cost')?costText(first.details?.cost):'',note=same('note')?noteText(first.details?.note):'';
   const range=same('range')&&!/标准2024模式/.test(first.details?.range||'')?playerText(first.details?.range):'';
   const attack=group.kind==='combat.attack',entries=options.length>1&&!attack?reviewEntries(options).map(o=>o.label):[];
-  return {name:attack&&group.weapon?group.name+' · '+group.weapon:group.name,rows:[cost&&['消耗',cost],range&&['距离',range]].filter(Boolean),note,
+  return {name:attack&&group.weapon?group.name+' · '+group.weapon:group.name,rows:[cost&&['消耗',cost],range&&['距离',range],edge].filter(Boolean),note,
     choices:entries.slice(0,6),more:Math.max(0,entries.length-6),
     hint:attack&&group.available?'再点地图上的敌人（Esc 取消），也可以直接点敌人':'',reason:group.available?'':group.reason};
 }
@@ -313,7 +323,7 @@ export function createCombatBar({onGroup,onAid}){
     element.hidden=!show;
     if(!show){key='';return;}
     const next=JSON.stringify([unit&&[unit.movementRemaining,unit.speed,unit.actionAvailable,unit.bonusActionAvailable,unit.reactionAvailable],
-      view.groups.map(g=>[g.kind,g.name,g.available,g.reason,g.options.length]),busy,targeting,picking,view.mine,aids.map(a=>[a.id,armed.has(a.id)])]);
+      view.groups.map(g=>[g.kind,g.name,g.available,g.reason,g.options.length,g.options.map(o=>o.edge+o.edgeWhy).join()]),busy,targeting,picking,view.mine,aids.map(a=>[a.id,armed.has(a.id)])]);
     if(next===key)return;
     key=next;
     const end=view.groups.find(g=>g.kind==='combat.end_turn');
@@ -348,7 +358,7 @@ export function createCombatBar({onGroup,onAid}){
     const anyone=kind=>({kind,name:NAMES[kind],options:[],available:false,direct:false});
     if(steadyFor!==battle){steadyFor=battle;steady={action:[anyone('combat.shove'),anyone('combat.help')],bonus:[],other:[]};}
     const spent={action:unit&&!unit.actionAvailable?'这回合的动作已经用了':'',bonus:unit&&!unit.bonusActionAvailable?'这回合的附赠动作已经用了':'',other:''};
-    const row=id=>view.mine?keep(steady[id],slots(rows[id]),spent[id]||'现在没有能用它的目标或位置'):slots(rows[id]);
+    const row=id=>view.mine&&able?keep(steady[id],slots(rows[id]),spent[id]||'现在没有能用它的目标或位置'):slots(rows[id]);
     buttons.replaceChildren(...['action','bonus','other'].map(id=>[id,row(id)]).filter(([,list])=>list.length).map(([id,list])=>h('div.pl-hot',{'data-economy':id},
       ...list.map(group=>slot(group,{busy,targeting,picking})))));
     // The first nine slots answer to the number keys, in the order they stand.
@@ -358,11 +368,11 @@ export function createCombatBar({onGroup,onAid}){
   }
   function slot(group,{busy,targeting,picking}){
     const attack=group.kind==='combat.attack',cast=group.kind==='combat.cast';
-    const face=slotFace(group);
+    const face=slotFace(group),edge=sharedEdge(group.options);
     // aria-disabled, not disabled: a closed choice still shows the server's reason on hover.
     const node=h('button.pl-slot',{type:'button','aria-disabled':busy||!group.available?'true':null,'aria-label':group.name,
       'aria-pressed':attack?String(targeting):cast?String(!!picking&&picking.label===group.name):null,'aria-description':group.available?'':group.reason||null,
-      onclick:()=>{pop.hide();if(!busy&&group.available)onGroup(group);}},h('span.pl-slot-face',{},face),h('span.pl-slot-name',{},group.name));
+      onclick:()=>{pop.hide();if(!busy&&group.available)onGroup(group);}},h('span.pl-slot-face',{},face,edge?h('span.pl-slot-edge',{'data-edge':edge},EDGES[edge]):null),h('span.pl-slot-name',{},group.name));
     pop.hover(node,()=>hint(group),{delay:120,side:'over'});
     return node;
   }

@@ -464,6 +464,9 @@ dialog.workspace-dialog:has(.character-sheet,.world-memory){resize:both;min-widt
 .roll-math{font-variant-numeric:tabular-nums}
 .roll-label,.roll-dc,.roll-result{display:inline-flex;align-items:center;gap:8px}
 .roll-dc{gap:4px}
+/* 优势绿、劣势红：掷骰行、出手前的卡片和行动格同一套颜色。 */
+[data-edge=advantage]:is(.roll-edge,.pl-odds-edge){color:var(--ok);font-weight:600}
+[data-edge=disadvantage]:is(.roll-edge,.pl-odds-edge){color:var(--danger);font-weight:600}
 .roll-line .glyph{width:16px;height:16px}
 .roll-line :is(.roll-label,.roll-dc) .glyph{color:var(--bronze-lit)}
 .roll-damage>.glyph{width:20px;height:20px;color:var(--danger)}
@@ -480,7 +483,7 @@ dialog.workspace-dialog:has(.character-sheet,.world-memory){resize:both;min-widt
 .narrative-correction-note h4{margin:0;color:var(--accent);font-size:var(--fs-sm)}
 .narrative-correction-note p{margin:4px 0 0}
 .msg-progress{margin-top:8px;color:var(--text-3);font-size:var(--fs-sm)}
-.reveal-rest{visibility:hidden}
+.reveal-rest,.story-said.is-ahead{visibility:hidden}
 /* 剧情里一场战斗只占一行，点开在战斗页签里读。 */
 .msg-fight{display:flex;align-items:center;gap:12px;width:100%;margin:8px 0;padding:12px 24px;border:1px solid var(--bronze);border-radius:var(--cut-3);corner-shape:bevel;background:linear-gradient(90deg,transparent,rgba(226,169,75,.1) 50%,transparent),var(--well);color:var(--text);text-align:left;transition:border-color .16s var(--ease)}
 .msg-fight:hover,.msg-fight:focus-visible{border-color:var(--accent);outline:none}

@@ -14,11 +14,13 @@ export function createReveal({onPaint=()=>{},onDone=()=>{},schedule=setTimeout,c
   // ("仅你可见") is a classed span and stays as it is.
   const leaves=node=>[...(node.querySelector('.msg-c')?.querySelectorAll('span')||[])]
     .filter(el=>!el.children.length&&el.textContent&&(!el.className||el.classList.contains('story-dialogue')||el.classList.contains('story-term')))
-    .map(el=>({el,text:el.textContent}));
+    // What someone says stands in a bubble with their face: neither shows before its first letter.
+    .map((el,i,all)=>{const bubble=el.closest('.story-said');return {el,text:el.textContent,bubble:bubble&&bubble!==all[i-1]?.closest('.story-said')?bubble:null};});
   function paint(state){
     let left=state.shown,rest=null;
-    for(const {el,text} of state.leaves){
+    for(const {el,text,bubble} of state.leaves){
       const k=Math.max(0,Math.min(text.length,left));left-=text.length;
+      bubble?.classList.toggle('is-ahead',k===0);
       if(k===text.length)el.replaceChildren(text);
       else{const hidden=h('span.reveal-rest',{'aria-hidden':'true'},text.slice(k));el.replaceChildren(text.slice(0,k),hidden);rest??=hidden;}
     }

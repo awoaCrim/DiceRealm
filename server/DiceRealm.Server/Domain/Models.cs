@@ -57,7 +57,10 @@ public sealed record ActionChoice(string Kind, string Target, string Label, Acti
     // a weapon's dice and where its bonus comes from.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? HitChance = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HitWhy = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Damage = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Damage = null,
+    // "advantage" or "disadvantage", and what gives it (or both, cancelling out).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Edge = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EdgeWhy = null);
 // A square of cells around X,Y within Radius; with Cells, exactly those [x, y] cells (a cube or a cone).
 public sealed record ActionArea(int X, int Y, int Radius, string[] Targets,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[][]? Cells = null);
@@ -80,7 +83,9 @@ public sealed record DiceCheck(
     int Dc, bool Success, string Mode, string Ruleset = "dnd2024", string Source = "XPHB", int[]? BonusRolls = null, string BonusSource = "", bool HasDc = true, string TestKind = "ability",
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[]? DifficultyClasses = null,
     // The d20s as first rolled, when Heroic Inspiration rerolled one (Rolls are the ones that count).
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[]? Rerolled = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[]? Rerolled = null,
+    // What gave the roll its Advantage or Disadvantage, as players read it.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Why = null);
 public sealed record Resolution(
     string Status, string Kind, string Summary, DiceCheck? Check, string[] Changes,
     string RulingId = "", CombatEntry[]? CombatLog = null, string ContentActionId = "", string RollId = "", string IntentId = "",

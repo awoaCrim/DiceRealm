@@ -38,9 +38,7 @@ public sealed partial class GameService
             if (opening) HarnessOpenings.Require(c);
             else if (AdventureOpenings.Needed(c)) throw HarnessJson.Conflict("opening_required");
             if (ActionUnderstanding.Current(c) is not null) throw HarnessJson.Conflict("intent_pending");
-            // Unconscious, a character does nothing of its own; its rolls (a death save) come through their own requests.
-            if (!opening && c.ActingCharacter.Conditions.Contains("Unconscious"))
-                throw new GameException("character_unconscious", "角色昏迷不醒，暂时不能行动。", 409);
+            if (!opening) GameLifecycle.RequireFree(c);
             return Task.FromResult(new HarnessStartContext(workspaces.Get(c).Active, input is null ? HarnessMemories.Build(c) : HarnessLongMemory.ForRun(c, input), localRules.CaptureVersion(), c.Version, c.TimelineId));
         }, ct);
 
@@ -183,7 +181,8 @@ public sealed partial class GameService
                 var ids = candidates.Select(x => x.Id).ToArray();
                 object output;
                 if (request.Name == "actions_list")
-                    output = new { version = c.Version, candidates = context.Intent.Candidates };
+                    output = new { version = c.Version, candidates = context.Intent.Candidates,
+                        notice = "这就是全部候选，再查也一样。玩家要做的事这里没有，就用别的工具裁定，或照实写出为什么做不成；没执行的移动和攻击不写成已经发生。" };
                 else output = combatAgent && HarnessCombatContext.Current(c, CombatAgentSessions.Require(c, combatSessionId!)) is { } battlefield
                     ? new { version = c.Version, context, combat = battlefield }
                     : new { version = c.Version, context };
@@ -317,7 +316,8 @@ public sealed partial class GameService
                 ContextualRolls.RequireNoPending(c);
                 if (ActionUnderstanding.Current(c) is not null) throw HarnessJson.Conflict("intent_pending");
                 var args = HarnessJson.Read<HarnessPartyRestArgs>(request.Arguments);
-                if (ActionUnderstanding.ConsentFor(c, willing) is { } consent)
+                // One yes covers what one input asks of the party: to the woods, and to sleep there.
+                if (!Agreed(c.PendingIntents.FirstOrDefault(i => i.Id == runId)) && ActionUnderstanding.ConsentFor(c, willing) is { } consent)
                 {
                     // The others say yes or no on their own pages; the rest happens once everyone agrees.
                     PartyRest.Require(c, args.Kind, args.Until);
@@ -540,13 +540,13 @@ public sealed partial class GameService
                 {
                     var encounter = ContentRuntime.AvailableEncounter(c) ?? throw HarnessJson.Conflict("intent_option_unavailable");
                     string reason = WorldMemories.Text(selected.Label, 1000, multiline: true); // the player's words are handed over beside it
-                    (result, resolution) = DelegateCombat(c, token, executionRunId ?? "", runId, input, new(encounter.Id, reason, []), rulesCatalogVersion, authority, playerAnswers, args.Unseen == true);
+                    (result, resolution) = DelegateCombat(c, token, executionRunId ?? "", runId, input, new(encounter.Id, reason, [], Unseen: args.Unseen, Asleep: args.Asleep), rulesCatalogVersion, authority, playerAnswers);
                 }
                 else
                 {
                     var (intent, root) = HarnessRoot(c, runId, input);
-                    // The party agreed to this input's trip; its later legs (past a stop on the way) need no second yes.
-                    bool agreed = intent.Consent?.All(v => v.Answer == "yes") == true && intent.Options.FirstOrDefault()?.Action?.Kind == "travel";
+                    // The party agreed to what this input asked; the later legs of its trip (past a stop on the way) need no second yes.
+                    bool agreed = Agreed(intent);
                     intent.Options = [selected]; intent.Status = "pending";
                     intent.NpcNamingVersion = NpcNames.Version;
                     intent.UseCurrentBoardMap = true;
@@ -715,6 +715,7 @@ public sealed partial class GameService
             return result;
         }, ct, authority);
     }
+    private static bool Agreed(PendingIntent? intent) => intent?.Consent?.All(v => v.Answer == "yes") == true;
     private static (PendingIntent Intent, bool Root) HarnessRoot(Campaign c, string runId, string input)
     {
         var existing = c.PendingIntents.FirstOrDefault(i => i.Id == runId);
@@ -793,9 +794,9 @@ public sealed partial class GameService
 public sealed record EmptyHarnessArgs;
 // Agreed: teammates (by name, from the table's words) who said they come along; a party move does not ask them again.
 // Before: what the whole table reads first when the step calls for dice or starts a fight.
-// Unseen: the party strikes before anyone there has noticed it.
+// Unseen: the party strikes before anyone there has noticed it; Asleep: those of them who sleep.
 // PlaceName: what the players read as the name of the place a travel candidate leads to, when they have none for it.
-public sealed record ProposeHarnessArgs(string CandidateId, string[]? Agreed = null, string? Before = null, string? PlaceName = null, bool? Unseen = null);
+public sealed record ProposeHarnessArgs(string CandidateId, string[]? Agreed = null, string? Before = null, string? PlaceName = null, bool? Unseen = null, string[]? Asleep = null);
 public sealed record SkillHarnessArgs(string Id);
 public sealed record QuestionHarnessArgs(string Question);
 public sealed record NarrativeHarnessArgs(string Narrative,

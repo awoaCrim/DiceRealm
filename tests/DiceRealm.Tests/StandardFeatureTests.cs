@@ -206,13 +206,41 @@ internal static class StandardFeatureTests
         engine.Resolve(c, "combat.attack", "guardian"); Check.Equal(15, Attack(c).Selected);
         return Task.CompletedTask;
     }
+    public static Task TheFallenRiseAndTheHelplessPass()
+    {
+        void Lay(Campaign c, params string[] conditions) { P(c).Standard!.Conditions = conditions; c.Character = c.Character.Required() with { Conditions = conditions }; }
+        // Knocked down, a character is up again as its turn begins, for half its Speed, with nothing to press.
+        var c = Fight(Holding(Hero("fighter"), "longsword"), out var engine, out _, 2, 2, 2, 2); E(c).X = 6; E(c).Y = 2; int speed = P(c).MovementRemaining;
+        Lay(c, "Prone"); engine.Resolve(c, "combat.end_turn", "");
+        Check.Equal("player", c.Combat!.ActiveActorId); Check.True(!P(c).Standard!.Conditions.Contains("Prone") && c.Combat.Log.Any(e => e.Kind == "combat.stand" && e.ActorId == "player"));
+        Check.Equal(speed - speed / 2, P(c).MovementRemaining); StandardCombatEngine.ValidateState(c);
+        // With no movement left to get up it strikes nobody, and the attack says why.
+        c = Fight(Holding(Hero("fighter"), "longsword"), out engine, out _, 2, 2); Lay(c, "Prone"); P(c).MovementRemaining = 0;
+        Check.True(!Has(c, "attack") && !Has(c, "move") && !Has(c, "shove") && !Has(c, "dash") && Has(c, "dodge") && Has(c, "end_turn"));
+        Check.True(StandardCombatEngine.ClosedChoices(c).Single(a => a.Kind == "combat.attack").Details!.UnavailableReason.StartsWith("倒在地上", StringComparison.Ordinal));
+        // Stunned, its turn passes by itself while a teammate can act, and it cannot speak for itself in the fight.
+        c = Fight(Holding(Hero("fighter"), "longsword"), [Hero("fighter")], out engine, out _, 2, 2, 2, 2, 2, 2); E(c).X = 6; E(c).Y = 2;
+        var held = c.Combat!.Units.Single(u => u.Id == "friend0"); var mate = c.PartyMembers.Single();
+        held.Standard!.Conditions = ["Stunned"]; mate.Character = mate.Character.Required() with { Conditions = ["Stunned"] };
+        engine.Resolve(c, "combat.end_turn", "");
+        Check.True(c.Combat.ActiveActorId == "player" && c.Combat.Log.Any(e => e.Kind == "turn_lost" && e.ActorId == "friend0"), string.Join("\n", c.Combat.Log.Select(e => e.Text)));
+        GameLifecycle.RequireFree(c); Lay(c, "Stunned");
+        try { GameLifecycle.RequireFree(c); throw new Exception("the stunned acted"); } catch (GameException e) { Check.Equal("character_incapacitated", e.Code); }
+        // What an attack would be made with is told before the click, with what gives it, and stays on the roll.
+        c = Fight(Holding(Hero("fighter"), "longsword"), out engine, out _, 19, 3, 4, 4); Lay(c, "Poisoned");
+        var odds = StandardCombatEngine.WithOdds(c, [Adventure.Choices(c).First(a => a.Kind == "combat.attack")]).Single();
+        Check.Equal("disadvantage", odds.Edge); Check.Equal("中毒", odds.EdgeWhy);
+        engine.Resolve(c, odds.Kind, odds.Target); Check.Equal("disadvantage", Attack(c).Mode); Check.Equal("中毒", Attack(c).Why);
+        return Task.CompletedTask;
+    }
     public static Task WinnersGetUp()
     {
         // Knocked down in a fight and still on the ground as the last foe falls: up again, with nothing to press.
-        var c = Fight(Holding(Hero("fighter"), "longsword"), out var engine, out _, 19, 8, 8);
-        E(c).HitPoints = 1; P(c).Standard!.Conditions = ["Prone"]; c.Character = c.Character.Required() with { Conditions = ["Prone"] };
+        var c = Fight(Holding(Hero("fighter"), "longsword"), [Hero("fighter")], out var engine, out _, 19, 8, 8);
+        var friend = c.Combat!.Units.Single(u => u.Id == "friend0"); var mate = c.PartyMembers.Single();
+        E(c).HitPoints = 1; friend.Standard!.Conditions = ["Prone"]; mate.Character = mate.Character.Required() with { Conditions = ["Prone"] };
         engine.Resolve(c, "combat.attack", "guardian");
-        Check.Equal("victory", c.Combat!.Status); Check.True(!c.Character.Required().Conditions.Contains("Prone") && !P(c).Standard!.Conditions.Contains("Prone"));
+        Check.Equal("victory", c.Combat!.Status); Check.True(!mate.Character.Required().Conditions.Contains("Prone") && !friend.Standard!.Conditions.Contains("Prone"));
         Check.True(!CombatEngine.Choices(c).Any(a => a.Kind == "rest.recover")); StandardCombatEngine.ValidateState(c);
         return Task.CompletedTask;
     }

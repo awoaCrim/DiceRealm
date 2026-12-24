@@ -1,9 +1,10 @@
 namespace DiceRealm.Server.Domain;
 
-// Frozen playback facts only. They never drive combat rules or continuation steps.
+// Frozen playback facts only: the name as well, since the next fight's board no longer knows who fought this one. They never drive combat rules or continuation steps.
 public sealed record CombatEntryPresentation(string CombatId, string Text, string ActiveActorId, CombatUnitMoment[] Units);
 public sealed record CombatUnitMoment(string Id, int X, int Y, int HitPoints, int TemporaryHitPoints,
-    string[] Conditions, bool Dead, bool Stable, bool Withdrawn);
+    string[] Conditions, bool Dead, bool Stable, bool Withdrawn,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Name = null);
 
 internal static class CombatPresentation
 {
@@ -38,7 +39,7 @@ internal static class CombatPresentation
             var conditions = (u.Standard?.Conditions ?? character?.Conditions ?? []).ToArray();
             return new CombatUnitMoment(u.Id, u.X, u.Y, u.HitPoints,
                 u.Standard?.TemporaryHitPoints ?? character?.TemporaryHitPoints ?? 0,
-                conditions, u.Standard?.Dead ?? conditions.Contains("Dead"), u.Standard?.Stable ?? false, u.Withdrawn);
+                conditions, u.Standard?.Dead ?? conditions.Contains("Dead"), u.Standard?.Stable ?? false, u.Withdrawn, u.Name);
         }).ToArray();
         return new(b.Id, text, showActive ? active!.Id : "", units);
     }

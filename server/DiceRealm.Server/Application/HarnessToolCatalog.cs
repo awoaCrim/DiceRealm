@@ -82,7 +82,16 @@ internal static class HarnessToolCatalog
           },
           "unseen": {
             "type": "boolean",
-            "description": "选开战候选、而对面还没发觉队伍时填 true（从暗处放箭、趁他们背对着扑上去）：引擎替没掷过隐匿的人掷一次，和每个敌人的被动察觉比，没察觉的遭突袭。已经掷过隐匿、已经照面或说过话的不填。"
+            "description": "选开战候选、而对面还没发觉队伍时填 true（从暗处放箭、趁他们背对着扑上去）：引擎替没掷过隐匿的人掷一次，和每个敌人的被动察觉比，没察觉的遭突袭。已经照面或说过话的不填。before 写到动身摸近为止，没掷出来之前不写已经到了跟前。"
+          },
+          "asleep": {
+            "type": "array",
+            "maxItems": 8,
+            "description": "睡着的敌人，写遭遇里的名字（一群同名的写一次）：他们更难听见动静，没醒的开打时仍昏睡，挨了打或轮到自己才醒。",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
           },
           "agreed": {
             "type": "array",
@@ -672,7 +681,7 @@ internal static class HarnessToolCatalog
     },
     {
       "name": "party_rest",
-      "description": "让全队休整：short 短休 1 小时，long 长休 8 小时，wait 只等待。玩家说了休息或等到什么时候，until 就写那个时刻（24 小时制，天亮 06:00，天黑 21:00），服务器先等再睡，醒来正好是那时；没说就留空，wait 留空是等到可以长休。哪里都能休息，场景的 safeRest 表示剧本认定这里安全，不安全的地方休息有被打扰的风险，由你在叙事里体现。服务器检查战斗、有没有人在等投掷或确认、长休间隔，不能休息时返回原因。恢复由服务器结算，生命骰和长休后的选择由各人自己决定。",
+      "description": "让全队休整：short 短休 1 小时，long 长休 8 小时，wait 只等待。玩家说了休息或等到什么时候，until 就写那个时刻（24 小时制，天亮 06:00，天黑 21:00），服务器先等再睡，醒来正好是那时；没说就留空。有人稳定昏迷（party 的 wakesInHours）：short 照样只过 1 小时，没到时候他不醒；wait 留空是等到他醒；long 先等他醒再睡。没人昏迷时 wait 留空是等到可以长休。和人约了期限、歇完就赶不上的，先用 ask_player 说明再问。哪里都能休息，safeRest 不为真的地方有被打扰的风险，在叙事里体现。服务器检查战斗、有没有人在等投掷或确认、长休间隔，不能休息时返回原因。恢复由服务器结算，生命骰和长休后的选择由各人自己决定。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -840,7 +849,7 @@ internal static class HarnessToolCatalog
     },
     {
       "name": "party_gear",
-      "description": "剧情里队员的兵器和盾牌被缴走，或还回来、夺回来时用，战斗外。taken=true：从身上收走，写明 holder（在谁手里）；taken=false：把被缴走的还给他，要先有依据（打赢了、谈成了、摸到了）。省略 items 就是全部，只涉及其中几件时写名字，和叙事一致。护甲、钱和别的东西不动。被捆不等于被缴，两件事分开记；用 party_taken 押走时服务器会一并收走。",
+      "description": "剧情里队员的兵器和盾牌被缴走，或还回来、夺回来时用，战斗外。taken=true：从身上收走，写明 holder（在谁手里，或放在哪里）；taken=false：把被缴走的还给他，要先有依据（打赢了、谈成了、摸到了）。省略 items 就是全部，只涉及其中几件时写名字，和叙事一致。护甲、钱和别的东西不动。被捆不等于被缴，两件事分开记；用 party_taken 押走时服务器会一并收走。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1546,6 +1555,19 @@ internal static class HarnessToolCatalog
             "type": "string",
             "maxLength": 1200,
             "description": "先发给全桌看的叙事：敌人怎样出现、谁先动了手、为什么打起来；停在交手之前。它先出现在故事里，先攻随后才叫。"
+          },
+          "unseen": {
+            "type": "boolean",
+            "description": "对面还没发觉队伍、队伍就动手时填 true：引擎替没掷过隐匿的人掷一次，和每个敌人的被动察觉比，没察觉的遭突袭。"
+          },
+          "asleep": {
+            "type": "array",
+            "maxItems": 8,
+            "description": "睡着的敌人，写遭遇里的名字（一群同名的写一次）：他们更难听见动静，没醒的开打时仍昏睡，挨了打或轮到自己才醒。",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
           },
           "encounterId": {
             "type": "string",

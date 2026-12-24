@@ -92,12 +92,15 @@ public sealed record HarnessScenePresentation(string SceneId, string Title, stri
 public sealed record HarnessPartyMember(string ActorId, string Name, int HitPoints, int MaxHitPoints, string[] Conditions,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? Gear = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Pronouns = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Darkvision = null)
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Darkvision = null,
+    // How long someone lying stable at 0 HP still sleeps, once that is settled.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] double? WakesInHours = null)
 {
     public static HarnessPartyMember[] Capture(Campaign c) => PartyEngine.Characters(c)
         .Where(p => p.Id != c.ActingActorId && !GameLifecycle.Dead(p.Character))
         .Select(p => new HarnessPartyMember(p.Id, p.Character.Name, p.Character.HitPoints, p.Character.MaxHitPoints, p.Character.Conditions, GearOf(p.Character),
-            p.Character.Build?.Identity.Pronouns is { Length: > 0 } pronouns ? pronouns : null, SeesInDark(p.Character))).ToArray();
+            p.Character.Build?.Identity.Pronouns is { Length: > 0 } pronouns ? pronouns : null, SeesInDark(p.Character),
+            ExplorationDying.Stable(p.Character) && p.Character.Dying!.WakesAt is { } wakes ? Math.Round(Math.Max(0, wakes - c.ElapsedSeconds) / 3600.0, 1) : null)).ToArray();
     public static bool SeesInDark(Character ch) => ch.Features.Contains("Darkvision");
     // Nothing in hand and nothing worn are said outright; left out, the host fills them in.
     private static string[] GearOf(Character ch)

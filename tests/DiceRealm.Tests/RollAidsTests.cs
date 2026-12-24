@@ -63,9 +63,10 @@ internal static class RollAidsTests
     public static Task LuckGivesAdvantage()
     {
         var ch = Made("fighter");
-        Check.Equal("advantage", RulesEngine.SheetTestMode(ch, "wisdom", "Perception", false, "normal", extraAdvantage: true));
-        Check.Equal("normal", RulesEngine.SheetTestMode(ch, "wisdom", "Perception", false, "disadvantage", extraAdvantage: true));
-        Check.Equal("normal", RulesEngine.SheetTestMode(ch with { Conditions = ["Poisoned"] }, "wisdom", "Perception", false, "normal", extraAdvantage: true));
+        Check.Equal("advantage", RulesEngine.SheetTestMode(ch, "wisdom", "Perception", false, "normal", extraAdvantage: true).Mode);
+        Check.Equal("normal", RulesEngine.SheetTestMode(ch, "wisdom", "Perception", false, "disadvantage", extraAdvantage: true).Mode);
+        Check.Equal(("disadvantage", "中毒"), RulesEngine.SheetTestMode(ch with { Conditions = ["Poisoned"] }, "wisdom", "Perception", false, "normal"));
+        Check.Equal("normal", RulesEngine.SheetTestMode(ch with { Conditions = ["Poisoned"] }, "wisdom", "Perception", false, "normal", extraAdvantage: true).Mode);
         return Task.CompletedTask;
     }
 

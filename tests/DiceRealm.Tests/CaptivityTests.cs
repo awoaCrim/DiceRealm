@@ -20,7 +20,7 @@ internal static class CaptivityTests
         var c = Bound(out string host); var before = c.Character!.Inventory;
         Check.True(PartyGear.Armed(c.Character) && PlayCatalog.ActiveWeapon(c.Character) is not null);
         var taken = PartyGear.Set(c, new([host], true, "克拉格的地精"));
-        Check.True(taken.Kind == "party.gear" && taken.Summary.Contains("被缴走了，在克拉格的地精手里"));
+        Check.True(taken.Kind == "party.gear" && taken.Summary.Contains("被缴走了，去处：克拉格的地精"));
         Check.True(!PartyGear.Armed(c.Character!) && PlayCatalog.ActiveWeapon(c.Character!) is null && EquipmentLoadout.Validate(c.Character!, EquipmentLoadout.Read(c.Character!)) == "");
         // Armor, coin and the rest of the pack stay.
         Check.Equal(before.Where(i => PlayCatalog.Equipment(i.Id)?.Kind is "LA" or "MA" or "HA").Count(), c.Character!.Inventory.Count(i => PlayCatalog.Equipment(i.Id)?.Kind is "LA" or "MA" or "HA"));

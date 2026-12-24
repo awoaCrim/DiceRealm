@@ -3,7 +3,7 @@
 // time. An unconfirmed request is only ever retried as-is (docs/adventure-sessions.md).
 import {createApi,newUuid} from '../api.js';
 import {createPendingStore} from '../pending.js';
-import {createStoryFeed,fightStatus,isEventMessage} from '../story.js';
+import {createFightTab,createStoryFeed,fightStatus,isEventMessage} from '../story.js';
 import {createDialogHost} from '../workspace-dialog.js';
 import {renderWorld} from '../world.js';
 import {createCharacterWindow} from './character.js';
@@ -92,17 +92,12 @@ function play(connection,pending,first){
   }
   // The first page of the story has been read (until then the story window shows its skeleton).
   let feedLoaded=false;
-  function newFeed(){return createStoryFeed(ctx,{isDisposed:()=>!alive,onFresh:fresh,onOpenFight:id=>showFight(id),onTakeBack:takeBack,onTell:tellMate,player:true,onLoaded:()=>{if(!feedLoaded){feedLoaded=true;render();}}});}
-  // The fight on show in the story column. A fight that starts opens its tab; when it ends the story returns.
-  let fightShown=null,fightFollowed=null;
+  function newFeed(){return createStoryFeed(ctx,{isDisposed:()=>!alive,onFresh:fresh,onOpenFight:id=>showFight(id),onTakeBack:takeBack,onTell:tellMate,player:true,onLoaded:()=>{feedLoaded=true;render();}});}
+  const fightTab=createFightTab(()=>feed);
   // While the map plays a fight's new records back, the turn's choices wait for it to finish.
   // replayUnits: the battle's units as the board shows them during playback (the party window follows).
   let replaying=false,replayActive=null,replayUnits=null,replayRound=0;
-  function showFight(id){fightShown=id;feed.setFight(id);render();}
-  function followFight(shown){
-    const active=shown.combat?.status==='active'&&(shown.fights||[]).some(f=>f.id===shown.combat.id)?shown.combat.id:null;
-    if(active!==fightFollowed){fightFollowed=active;fightShown=active;feed.setFight(active);}
-  }
+  function showFight(id){fightTab.show(id);render();}
   let feed=newFeed();
   // What the player set aside for their own next roll (snapshot.rollAids), sent with the action.
   const armed=new Set();
@@ -238,20 +233,20 @@ function play(connection,pending,first){
     // A fight that has just ended is still on at the table until the map has played its last blows.
     const ending=snapshot.combat?.status!=='active'&&map.unseen(snapshot.combat);
     const shown=ending||replayUnits&&snapshot.combat?{...snapshot,combat:{...snapshot.combat,...(ending?{status:'active'}:{}),units:replayUnits||snapshot.combat.units}}:snapshot;
-    followFight(shown);
+    fightTab.follow(shown.combat?.status==='active'&&(shown.fights||[]).some(f=>f.id===shown.combat.id)?shown.combat.id:null);
     const t=turnState(),record=pendingRecord(),closed=mode==='unset'?'主持还没有选剧本。':ending?'':turn.lifecycleNotice(snapshot,!!hostControls);
     // While the entrance is being written, the first action can be written and queued behind it.
     const opening=turn.openingNeeded(snapshot),entering=opening&&(sending||openingWaits||!turn.canStartOpening(t)&&session?.opening===true&&turn.blocksInput(session.phase));
     const sendable=entering?!queued:opening?turn.canStartOpening(t):turn.canSend(t);
-    // Unconscious, the character says and does nothing; its quick actions and roll cards still work.
-    const out=(snapshot.character?.conditions||[]).includes('Unconscious');
+    // Unconscious, or held helpless in a fight, the character says and does nothing; its roll cards still work.
+    const suffers=snapshot.character?.conditions||[],out=suffers.includes('Unconscious')?'昏迷中':snapshot.combat?.status==='active'&&['Paralyzed','Stunned','Petrified','Incapacitated'].some(x=>suffers.includes(x))?'动弹不得':'';
     const sessionNote=session?.sessionId!==movedOn&&['failed','unconfirmed','stopped'].includes(session?.phase)
       ?session.notice||session.outcome||(session.phase==='failed'?'主持没能处理这次行动，原话已放回输入框，可以再发一次。':''):'';
     drawWords();
     feed.setTelling({actionId:session?.actionId&&turn.blocksInput(session.phase)?session.actionId:'',actors:othersActing});
     screen.update({
       book:bookModel(snapshot),chapter:{...chapterModel(shown),telling:!!(session?.actionId&&turn.blocksInput(session.phase))||othersActing.length>0,...(replayRound&&shown.combat?.status==='active'?{round:replayRound}:{})},party:partyModel(shown).map(m=>replaying&&shown.combat?.status==='active'?{...m,current:m.id===replayActive}:m).map(m=>spoken.has(m.id)?{...m,said:spoken.get(m.id).text}:m),goal:goalModel(snapshot),
-      fights:{current:fightShown,list:[...(snapshot.fights||[])].reverse().map(f=>({id:f.id,label:f.title+' · '+fightStatus(ending&&f.id===snapshot.combat.id?{status:'active'}:f)}))},
+      fights:{current:fightTab.shown,list:[...(snapshot.fights||[])].reverse().map(f=>({id:f.id,label:f.title+' · '+fightStatus(ending&&f.id===snapshot.combat.id?{status:'active'}:f)}))},
       thinking:sending||['working','stopping'].includes(session?.phase)||joined(),who:seatsModel(seats,{names:id=>names([id]),words,telling:hostTelling,fight:fighting()||!!closed}),writing:writing.length?(names(writing)||'队友')+'正在输入':'',loading:!feedLoaded,stage:sending?'understand':session?.stage||'',
       // Until the seat's first own action: three things it could say, when it could say them now.
       examples:!tips.seen('acted')&&!opening&&!out&&turn.canSend(t)&&!sending&&!record&&snapshot.combat?.status!=='active'&&session?.phase!=='needsAnswer'?examplesModel(snapshot):[],
@@ -260,7 +255,7 @@ function play(connection,pending,first){
       notice:shownNotice(noticeModel(t,{pending:!!record,sending,recovery:recovery(),ask:openAsk()})),busy:sending,
       composer:{closed,over:!ending&&turn.partyLost(snapshot),quick:shown.combat?.status==='active'||snapshot.pendingRoll?[]:offeredChoices(snapshot,a=>a.kind.startsWith('rest.')||QUICK.has(a.kind)),editable:(entering||!opening)&&!out,canSend:(entering||!sending&&!record)&&sendable&&!out,needsText:!opening||entering,
         word:opening&&!entering?'开场':session?.phase==='needsAnswer'?'回答':'发送',
-        placeholder:out?'昏迷中':opening&&!entering?'':turn.canConfirmRoll(session,snapshot)&&snapshot.pendingRoll.available!==false?'':session?.phase==='needsAnswer'?'回答主持'
+        placeholder:out?out:opening&&!entering?'':turn.canConfirmRoll(session,snapshot)&&snapshot.pendingRoll.available!==false?'':session?.phase==='needsAnswer'?'回答主持'
           :'写下你想做的事'}
     });
     // Combat buttons wait while anything else is open: a request, a roll or choice, or words the host has yet to settle.
@@ -345,7 +340,7 @@ function play(connection,pending,first){
     if(rewound){
       // A load or restart replaces history: rebuild the feed rather than appending to the old one.
       const old=feed.element,oldEvents=feed.events;old.dispatchEvent(new Event('dispose'));
-      feed=newFeed();old.replaceWith(feed.element);oldEvents.replaceWith(feed.events);feed.mounted();session=null;fightShown=fightFollowed=null;
+      feed=newFeed();old.replaceWith(feed.element);oldEvents.replaceWith(feed.events);feed.mounted();session=null;fightTab.reset();
       void feed.loadLatest(snapshot.version,{live:false});
     }else void feed.loadLatest(snapshot.version);
     render();
@@ -482,7 +477,8 @@ function play(connection,pending,first){
       // A death save comes as a roll with its wait; cancelling the roll must not pop the wait up again.
       seenRolls.add(roll.id);if(wait)seenWaits.add(wait.key);card.show(rollCard());
     }else if(intent&&turn.matchesConfirmation(session,snapshot,'intent',intent.id)&&!seenIntents.has(intentKey(intent))){seenIntents.add(intentKey(intent));card.show(intentCard());}
-    else if(openAsk()&&seenAsk!==openAsk().intentId){seenAsk=openAsk().intentId;card.show(askCard());}
+    // One action can ask twice, for different things: each opens by itself.
+    else if(openAsk()&&seenAsk!==openAsk().intentId+openAsk().label){seenAsk=openAsk().intentId+openAsk().label;card.show(askCard());}
     else if(wait&&!seenWaits.has(wait.key)){const next=respondCard();if(next){seenWaits.add(wait.key);card.show(next);}}
   }
 

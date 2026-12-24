@@ -231,7 +231,7 @@ public sealed partial class StandardCombatEngine
         foreach (var (z, hold) in Holds(b).Where(x => x.Hold.SourceId == u.Id && x.Hold.Ends == "source-turn-start"))
             EndHold(c, z, hold, $"{hold.Label}的效果在{u.Name}回合开始时结束。", $"{z.Name}从{hold.Label}中恢复。");
         foreach (var hold in Body(u).Holds.Where(h => h.Ends == "target-turn-start" && b.Standard!.TurnSerial > h.Since).ToArray())
-            EndHold(c, u, hold, $"{hold.Label}的效果在{u.Name}回合开始时结束。", $"{u.Name}从{hold.Label}中恢复。");
+            EndHold(c, u, hold, hold.Action == SleepAction ? $"{u.Name}被打斗声惊醒。" : $"{hold.Label}的效果在{u.Name}回合开始时结束。", hold.Action == SleepAction ? $"{u.Name}被打斗声惊醒。" : $"{u.Name}从{hold.Label}中恢复。");
         // Prismatic Spray's violet ray: the save comes at the start of its source's next turn.
         foreach (var (z, hold) in Holds(b).Where(x => x.Hold.SourceId == u.Id && x.Hold.Ends == "repeat-source-start" && b.Standard!.TurnSerial > x.Hold.Since).ToArray())
             if (!Body(z).Dead && !z.Withdrawn) RepeatSave(c, z, hold);
@@ -370,11 +370,11 @@ public sealed partial class StandardCombatEngine
                 EndHold(c, u, hold, $"战斗结束，{hold.Label}的效果随之结束。", "");
         foreach (var u in Board(c).Units) Body(u).Holds = [];
     }
-    // Damage wakes a creature an effect put to sleep.
-    private static void WakeHolds(Campaign c, CombatUnit u)
+    // Damage wakes a creature an effect put to sleep, unless it fells it there and then.
+    private static void WakeHolds(Campaign c, CombatUnit u, bool felled)
     {
         foreach (var hold in Body(u).Holds.Where(h => h.Wake).ToArray())
-            EndHold(c, u, hold, $"{u.Name}受到伤害，从{hold.Label}中醒来。", $"{u.Name}被痛醒了。");
+            EndHold(c, u, hold, felled ? $"{u.Name}没能醒来。" : $"{u.Name}受到伤害，从{hold.Label}中醒来。", felled ? $"{u.Name}没能醒来。" : $"{u.Name}被痛醒了。");
     }
 
     // ── breaking a grapple: Athletics or Acrobatics against the escape DC ──
@@ -460,7 +460,7 @@ public sealed partial class StandardCombatEngine
             var cell = new CombatUnit { X = x, Y = y };
             return fears.Any(s => CombatGeometry.Distance(cell, s) < CombatGeometry.Distance(p, s));
         }
-        return choices.Where(a => !Names(a) && !Closer(a)).ToArray();
+        return choices.Where(a => !Names(a) && !Closer(a) && (!Down(p) || a.Kind is "combat.escape" or "combat.dodge" or "combat.end_turn" or "combat.concentration_end" or "combat.second_wind" or "combat.pick_up")).ToArray();
     }
 
     // ── save actions on a monster's turn ──

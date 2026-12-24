@@ -26,7 +26,7 @@ import {createPop} from './play/pop.js';
 import {createReveal} from './story-reveal.js';
 import {storyTerms,termCard,UNNAMED} from './story-terms.js';
 import {matesOf} from './play/hands.js';
-import {natural,recordedCheckText,recordedCheckParts,recordedCheckDice,combatEntryCard,combatEntryText,combatRollFacts,battleRollLine,activityResultItems,duplicatesCombatNarrative} from './combat-log.js';
+import {natural,recordedCheckText,recordedCheckParts,recordedCheckDice,combatEntryCard,combatEntryText,combatRollFacts,battleRollLine,activityResultItems,duplicatesCombatNarrative,edgeMark} from './combat-log.js';
 import {watchStoryProgress,storyProgressMessage,createStoryProgress} from './story-progress.js';
 import {createMapPane} from './play/map.js';
 import {nameUnits} from './play/units.js';
@@ -71,7 +71,7 @@ function rollCard(check,name,time){
   const parts=recordedCheckParts(check),dice=recordedCheckDice(check);
   const outcome=parts.verdict==='成功'?'success':parts.verdict==='失败'?'failure':'neutral';
   return h('div.msg.msg-roll',{'data-outcome':outcome,...natural(check,name),'aria-label':name+' · '+rollText(check),...(dice?{title:dice}:{})},
-    h('p.roll-line.msg-c',{},dieMark(),h('span.roll-name',{},name),h('span.roll-label',{},parts.label),
+    h('p.roll-line.msg-c',{},dieMark(),h('span.roll-name',{},name),h('span.roll-label',{},parts.label),edgeMark(check),
       h('span.roll-dc',{},'DC '+parts.dc),h('span.roll-sep',{'aria-hidden':'true'},'·'),h('span.roll-math',{},parts.math),
       parts.verdict?h('span.roll-result',{},parts.verdict):null),clock(time));
 }
@@ -155,7 +155,7 @@ export function storyMessages(entry,snapshot,progress=[],openCharacter,progressM
     if(Number.isFinite(shownThrough)&&item.entry&&snapshot?.combat&&item.entry.presentation?.combatId===snapshot.combat.id&&item.entry.sequence>shownThrough)continue;
     if(item.type==='check'){messages.push(rollCard(item.check,name,time));if(standing)messages.push(h('p.msg-system.msg-result',{},playerText(standing)));continue;}
     const nameFor=id=>(snapshot.combat&&item.entry.presentation?.combatId===snapshot.combat.id?nameUnits(snapshot.combat.units).get(id)?.name:'')
-      ||memberFor(snapshot,id)?.character.name||id;
+      ||memberFor(snapshot,id)?.character.name||item.entry.presentation?.units?.find(u=>u.id===id)?.name||'敌人';
     const card=()=>combatEntryCard(item.entry,{host,includeCheck:item.includeCheck,compact:true,nameFor});
     if(!player)combatDetails.push(card());
     const kind=item.entry.kind,repeats=struck&&kind==='damage';
@@ -384,7 +384,8 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
     }
     return view;
   }
-  function draw({first=false,prepend=false,live=false}={}){
+  // `since`: only what came after that point of the story is news (a view opened on it, the rest read before).
+  function draw({first=false,prepend=false,live=false,since=null}={}){
     if(oldestAfter===null)live=false; // still reading the page's first window: old story is no news
     // The reader's place as of their last scroll: the column may have just shrunk (a bar appeared above
     // the input in the same tick) before the resize observer moved the view back down.
@@ -487,7 +488,7 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
       const key=(node.dataset.combatSequence&&ctx.snapshot.combat?'fight:'+ctx.snapshot.combat.id+':'+node.dataset.combatSequence:row.key)+':'+node.className+':'+content;
       // Words read live as they were said are no news when their record comes.
       if(!row.key.startsWith('word:')&&node.classList.contains('msg-player')&&spoken.has(content))seenMessages.add(key);
-      if(live&&!first&&!prepend&&!seenMessages.has(key)){motion(node);fresh.push(node);if(reveal&&['msg-narrative','msg-private'].some(c=>node.classList.contains(c))&&!reducedMotion())reveal.add(key);}
+      if(live&&!first&&!prepend&&!seenMessages.has(key)&&(since===null||row.order>since)){motion(node);fresh.push(node);if(reveal&&['msg-narrative','msg-private'].some(c=>node.classList.contains(c))&&!reducedMotion())reveal.add(key);}
       seenMessages.add(key);
       reveal?.attach(key,node);
     }
@@ -507,9 +508,9 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
     if(restoreFocus&&focused?.isConnected)focused.focus({preventScroll:true});
     status.textContent=activityError;
     older.hidden=oldestAfter===0||oldestAfter===null;
-    const revealing=!first&&atBottom&&!prepend?list.querySelector('.reveal-rest'):null;
-    if(revealing){revealFollow=true;list.scrollTop=top;keepInView(revealing);}
-    else if(first||atBottom&&!prepend)list.scrollTop=list.scrollHeight;
+    const revealing=!first&&(atBottom||since!==null)&&!prepend?list.querySelector('.reveal-rest'):null;
+    if(revealing){revealFollow=true;list.scrollTop=since===null?top:0;keepInView(revealing);}
+    else if(first||since!==null||atBottom&&!prepend)list.scrollTop=list.scrollHeight;
     else{
       const replacement=[...list.children].find(node=>node.dataset.message===anchorKey);
       list.scrollTop=replacement&&anchorTop!=null?top+replacement.getBoundingClientRect().top-anchorTop
@@ -594,18 +595,39 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
     tellingKey=key;telling=value;draw({live:true});
   }
   // Show one fight's events (loading them if they are older than the window), or the story without fights.
-  function setFight(id){
+  // `since`: what the story has told after that point is read out as news.
+  function setFight(id,{since=null}={}){
     if(isDisposed())return;
-    fightView=id;draw({first:true});
+    reveal?.finish();fightView=id;draw(since===null?{first:true}:{live:true,since});
     const fight=(ctx.snapshot.fights||[]).find(f=>f.id===id);
     if(fight&&oldestAfter!=null&&fight.from<oldestAfter)void guarded(async()=>{
       await loadWindow(fight.from,oldestAfter);oldestAfter=Math.min(oldestAfter,fight.from);
       if(!isDisposed()&&fightView===id)draw({first:true});
     });
   }
+  // Whether the story has gone on past a fight that is over.
+  function wentOn(id){
+    const fights=ctx.snapshot.fights||[],through=fights.find(f=>f.id===id)?.through;
+    return through==null?null:[...entries.values()].some(e=>e.sequence>through&&!fightOf(fights,e.sequence)&&(e.narrative?.trim()||e.privateParts?.length))?through:null;
+  }
   // Space on the page shows narration being revealed whole; false when there is none.
   const finishReveal=()=>reveal?.finish()||false;
-  return {element,events:eventList,loadLatest,updateProgress,mounted,setWords,takenBack,setTelling,refreshShared:draw,loadedVersion:()=>newestThrough,finishReveal,setFight,fight:()=>fightView};
+  return {element,events:eventList,loadLatest,updateProgress,mounted,setWords,takenBack,setTelling,refreshShared:draw,loadedVersion:()=>newestThrough,finishReveal,setFight,wentOn,fight:()=>fightView};
+}
+// The fight on show in the story column. A fight that starts opens its tab. When it is over its last words stay up to be
+// read, until the story goes on; then the story returns, with what is new read out.
+export function createFightTab(feed){
+  let shown=null,followed=null,leaving=null;
+  return {
+    get shown(){return shown;},
+    show(id){leaving=null;shown=id;feed().setFight(id);},
+    follow(active){
+      if(active!==followed){leaving=active||shown!==followed?null:followed;followed=active;if(active){shown=active;feed().setFight(active);}}
+      const since=leaving&&feed().wentOn(leaving);
+      if(since){leaving=shown=null;feed().setFight(null,{since});}
+    },
+    reset(){shown=followed=leaving=null;}
+  };
 }
 
 export async function renderStory(mount,ctx){
@@ -790,7 +812,7 @@ export async function renderStory(mount,ctx){
     if(isDisposed())return;
     const s=ctx.snapshot;void backdrop.show(s.sceneArt);
     screen.update({book:bookModel(s),chapter:chapterModel(s),party:partyModel(s,{exact:true}),goal:goalModel(s),
-      fights:{current:fightShown,list:newestFights().map(f=>({id:f.id,label:f.title+' · '+fightStatus(f)}))},
+      fights:{current:fightTab.shown,list:newestFights().map(f=>({id:f.id,label:f.title+' · '+fightStatus(f)}))},
       thinking:false,ask:'',status:'',notice:null,busy:false,who:whoModel(s,hostRuns),
       composer:{closed:'',quick:[],editable:false,canSend:false,needsText:false,word:'发送',placeholder:''}});
   }
@@ -832,14 +854,13 @@ export async function renderStory(mount,ctx){
       ...(over?[h('button.btn.btn-primary',{type:'button',onclick:()=>openPage('saves')},'读档 / 重开')]:[]));
   }
   updateLifecycle();
-  // The story and the fights are read apart in the story window's tabs. A fight that starts opens its tab;
-  // when it ends the story returns.
-  let fightShown=null,fightFollowed=null;
+  // The story and the fights are read apart in the story window's tabs.
+  const fightTab=createFightTab(()=>feed);
   const newestFights=()=>[...(ctx.snapshot.fights||[])].reverse();
-  function showFight(id){fightShown=id;feed.setFight(id);renderTable();}
+  function showFight(id){fightTab.show(id);renderTable();}
   function followFight(){
     const s=ctx.snapshot,active=s.combat?.status==='active'&&(s.fights||[]).some(f=>f.id===s.combat.id)?s.combat.id:null;
-    if(active!==fightFollowed){fightFollowed=active;fightShown=active;feed.setFight(active);}
+    fightTab.follow(active);
     renderTable();
   }
   followFight();

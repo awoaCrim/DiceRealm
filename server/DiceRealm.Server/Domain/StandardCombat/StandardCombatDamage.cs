@@ -25,21 +25,38 @@ public sealed partial class StandardCombatEngine
         var training = ch.BuildMechanics?.WeaponTraining ?? BuildCatalog.Get().Classes.Single(x => x.Name == ch.ClassName).Weapons;
         return BuildCatalog.Trained(training, PlayCatalog.Equipment(id)!);
     }
-    // Foresight: its own attack rolls have Advantage.
-    private static bool GrantsAdvantage(Campaign c, CombatUnit a, CombatUnit z, int distance) => Modded(a, m => m.Advantaged).Any() ||
-        Body(z).Conditions.Any(s => s is "Unconscious" or "Paralyzed" or "Stunned" or "Blinded" or "Restrained" || s == "Prone" && distance <= 5) ||
-        !Sees(c, z, a) || HasMasteryEffect(z, "vex", a.Id) || Turn(z).Reckless || Turn(a).SteadyAim ||
-        Body(z).MasteryEffects.Any(e => e.Kind == "help" && e.SourceId != a.Id && Opposed(a, z)) ||
-        Modded(z, m => m.Exposed).Any();
-    private static bool ImposesDisadvantage(Campaign c, CombatUnit a, CombatUnit z, int distance, bool shot) =>
-        HasMasteryEffect(a, "sap") || Modded(a, m => m.Hampered).Any() || !shot && Modded(a, m => (m.Hindered ?? []).Contains("strength")).Any() || Modded(z, m => m.Blurred).Any() || Modded(a, m => m.Duel || m.Goaded).Any(h => h.SourceId != z.Id) || Body(a).Holds.Any(h => h.EscapeDc > 0 && h.SourceId != z.Id) || Modded(a, m => m.Averse).Any(h => h.SourceId == z.Id) || Guarded(c, z, a) || Body(a).Conditions.Any(s => s is "Blinded" or "Poisoned" or "Prone" or "Restrained") || ConditionDisadvantage(c, a, z) || Body(z).Conditions.Contains("Prone") && distance > 5 ||
-        z.Dodging && Able(z) && Speed(c, z) > 0 && Sees(c, z, a) || shot && RangedThreatened(c, a);
+    // What gives an attack roll Advantage, each reason in the words the players read. An attack with any is made with it.
+    private static string[] Favoring(Campaign c, CombatUnit a, CombatUnit z, int distance)
+    {
+        var why = Modded(a, m => m.Advantaged).Concat(Modded(z, m => m.Exposed)).Select(h => h.Label).ToList(); // Foresight; Guiding Bolt
+        foreach (string s in Body(z).Conditions.Where(s => s is "Unconscious" or "Paralyzed" or "Stunned" or "Blinded" or "Restrained" || s == "Prone" && distance <= 5)) why.Add("目标" + Named([s]));
+        if (!Sees(c, z, a)) why.Add("目标看不见攻击者");
+        if (HasMasteryEffect(z, "vex", a.Id)) why.Add("目标露出破绽");
+        if (Turn(z).Reckless) why.Add("目标鲁莽攻击");
+        if (Turn(a).SteadyAim) why.Add("稳定瞄准");
+        if (Body(z).MasteryEffects.Any(e => e.Kind == "help" && e.SourceId != a.Id && Opposed(a, z))) why.Add("队友牵制");
+        return [.. why.Distinct()];
+    }
+    // And what gives it Disadvantage.
+    private static string[] Hampering(Campaign c, CombatUnit a, CombatUnit z, int distance, bool shot)
+    {
+        var why = Modded(a, m => m.Hampered).Concat(Modded(z, m => m.Blurred)).Concat(shot ? [] : Modded(a, m => (m.Hindered ?? []).Contains("strength")))
+            .Concat(Modded(a, m => m.Duel || m.Goaded).Where(h => h.SourceId != z.Id)).Concat(Modded(a, m => m.Averse).Where(h => h.SourceId == z.Id))
+            .Concat(Body(a).Holds.Where(h => h.EscapeDc > 0 && h.SourceId != z.Id)).Select(h => h.Label).ToList();
+        if (HasMasteryEffect(a, "sap")) why.Add("攻势受挫");
+        foreach (string s in Body(a).Conditions.Where(s => s is "Blinded" or "Poisoned" or "Prone" or "Restrained")) why.Add(Named([s]));
+        if (Fears(c, a).Any()) why.Add(Named(["Frightened"]));
+        if (Guarded(c, z, a)) why.Add("目标受防护");
+        if (Body(z).Conditions.Contains("Prone") && distance > 5) why.Add("目标倒地，离得远");
+        if (z.Dodging && Able(z) && Speed(c, z) > 0 && Sees(c, z, a)) why.Add("目标在闪避");
+        if (shot && RangedThreatened(c, a)) why.Add("敌人贴身，不好瞄准");
+        return [.. why.Distinct()];
+    }
     // The attack roll of a weapon or a spell, frozen before any Shield wait. Hide ends on making it.
-    private (AttackRoll Roll, int Ward) RollAttack(Campaign c, CombatUnit attacker, CombatUnit defender, int distance, int modifier, bool advantage, bool disadvantage, int damageModifier, int criticalFrom = 20)
+    private (AttackRoll Roll, int Ward) RollAttack(Campaign c, CombatUnit attacker, CombatUnit defender, int distance, int modifier, string[] favoring, string[] hampering, int damageModifier, int criticalFrom = 20)
     {
         ConsumeAttackMasteries(attacker, defender); Unward(c, attacker); Challenged(c, attacker, [defender]);
-        advantage |= Lucky(c, attacker);
-        string mode = advantage == disadvantage ? "normal" : advantage ? "advantage" : "disadvantage";
+        var (mode, why) = RulesEngine.Edge(Lucky(c, attacker) ? [.. favoring, "幸运点"] : favoring, hampering);
         int[] rolls = mode == "normal" ? [D20(c, attacker)] : [D20(c, attacker), D20(c, attacker)];
         int selected = mode == "advantage" ? rolls.Max() : mode == "disadvantage" ? rolls.Min() : rolls[0];
         SetTurn(attacker, t => t with { Attacked = true, SteadyAim = false });
@@ -63,7 +80,7 @@ public sealed partial class StandardCombatEngine
         }
         bool critical = hit && (selected >= criticalFrom || distance <= 5 && Body(defender).Conditions.Any(s => s is "Unconscious" or "Paralyzed"));
         return (new AttackRoll(rolls, selected, modifier, selected + modifier, armor, mode, hit, critical, [], [], [], damageModifier, 0, false,
-            BonusRolls: marks.Length == 0 ? null : marks, BonusSource: marks.Length == 0 ? null : source), ward);
+            BonusRolls: marks.Length == 0 ? null : marks, BonusSource: marks.Length == 0 ? null : source, Why: why), ward);
     }
     private void QueueHit(Campaign c, CombatUnit attacker, CombatUnit defender, StandardStrike strike, int ward)
     {
@@ -84,10 +101,10 @@ public sealed partial class StandardCombatEngine
     private void Attack(Campaign c, CombatUnit attacker, CombatUnit defender, bool opportunity, bool useMastery = false, string? monsterAttack = null, string how = "",
         SheetSpellOption? spell = null)
     {
-        var (profile, move, ch, distance, mode, shot, magicExtra, ability, modifier, damageModifier, strong, advantage, disadvantage) =
+        var (profile, move, ch, distance, mode, shot, magicExtra, ability, modifier, damageModifier, strong, favoring, hampering) =
             SetUpAttack(c, attacker, defender, monsterAttack, how, spell);
         Reveal(c, attacker);
-        var (roll, ward) = RollAttack(c, attacker, defender, distance, modifier, advantage, disadvantage, damageModifier, ch is null ? 20 : CriticalFrom(ch));
+        var (roll, ward) = RollAttack(c, attacker, defender, distance, modifier, favoring, hampering, damageModifier, ch is null ? 20 : CriticalFrom(ch));
         // Wind Wall: no hit to add a rider to (the miss itself is told as the strike resolves).
         if (shot && CombatGeometry.Deflected(Board(c), attacker, defender)) roll = roll with { Hit = false, Critical = false };
         // The roll may have spent Heroic Inspiration or a Bardic die; what is written back below starts from that.
@@ -123,7 +140,7 @@ public sealed partial class StandardCombatEngine
     // Everything an attack roll is made with, read before anything is rolled or spent. Attack rolls from it; the roll card
     // previews its modifier and Advantage/Disadvantage from the same setup.
     private sealed record AttackSetup(WeaponProfile? Profile, MonsterAttack? Move, Character? Ch, int Distance, string Mode, bool Shot,
-        StandardExtra? MagicExtra, int Ability, int Modifier, int DamageModifier, bool Strong, bool Advantage, bool Disadvantage);
+        StandardExtra? MagicExtra, int Ability, int Modifier, int DamageModifier, bool Strong, string[] Favoring, string[] Hampering);
     private static AttackSetup SetUpAttack(Campaign c, CombatUnit attacker, CombatUnit defender, string? monsterAttack, string how, SheetSpellOption? spell)
     {
         var profile = Npc(attacker) ? null : how == "unarmed" ? Unarmed(c, attacker) : how == "offhand" ? OffhandWeapon(c, attacker) : Weapon(c, attacker);
@@ -150,12 +167,13 @@ public sealed partial class StandardCombatEngine
         int added = how == "cleave" || how == "offhand" && !Feat(ch!, "two-weapon-fighting") ? Math.Min(0, ability) : ability;
         bool strong = stat == "strength", rage = strong && Raging(attacker);
         int damageModifier = move?.Damage[0].Bonus ?? added + profile!.Flat + (dueling ? 2 : 0) + (rage ? RageDamage(ch!) : 0) + magicBonus;
-        bool advantage = GrantsAdvantage(c, attacker, defender, distance) || strong && Turn(attacker).Reckless || move is not null && FeatureAdvantage(c, attacker, defender, mode == "melee");
-        bool disadvantage = ImposesDisadvantage(c, attacker, defender, distance, shot) ||
-            ch is not null && profile!.Heavy && ch.Abilities.Single(a => a.Name == (profile.Ranged ? "dexterity" : "strength")).Score < 13 ||
-            ch is not null && shot && distance > profile!.Normal ||
-            move is not null && (!Sees(c, attacker, defender) || shot && distance > move.Range);
-        return new(profile, move, ch, distance, mode, shot, magic?.Extra, ability, modifier, damageModifier, strong, advantage, disadvantage);
+        string[] favoring = [.. Favoring(c, attacker, defender, distance), .. strong && Turn(attacker).Reckless ? ["鲁莽攻击"] : Array.Empty<string>(),
+            .. move is not null && FeatureAdvantage(c, attacker, defender, mode == "melee") ? ["怪物特性"] : Array.Empty<string>()];
+        string[] hampering = [.. Hampering(c, attacker, defender, distance, shot),
+            .. ch is not null && profile!.Heavy && ch.Abilities.Single(a => a.Name == (profile.Ranged ? "dexterity" : "strength")).Score < 13 ? ["武器太重"] : Array.Empty<string>(),
+            .. shot && distance > (move?.Range ?? profile!.Normal) ? ["超出正常射程"] : Array.Empty<string>(),
+            .. move is not null && !Sees(c, attacker, defender) ? ["看不见目标"] : Array.Empty<string>()];
+        return new(profile, move, ch, distance, mode, shot, magic?.Extra, ability, modifier, damageModifier, strong, favoring, hampering);
     }
     private void ResolveStrike(Campaign c, StandardCombatStep step)
     {
@@ -217,7 +235,7 @@ public sealed partial class StandardCombatEngine
             attacker.Name + (strike.Name is not null ? "以" + strike.Name : "") + (strike.Opportunity ? "借机攻击" : "攻击") + defender.Name;
         display += hit ? critical ? "，重击命中。" : "，命中。" : graze && damage > 0 ? "，未命中，但擦中了目标。" : "，落空。";
         Add(c, strike.Opportunity ? "opportunity_attack" : "attack", attacker.Id,
-            $"{head}：d20 [{string.Join(",", attack.Rolls)}] {attack.Mode} {attack.Modifier:+0;-0;+0}" +
+            $"{head}：d20 [{string.Join(",", attack.Rolls)}] {(attack.Mode == "normal" ? "" : attack.Mode == "advantage" ? "优势" : "劣势")}{(attack.Why is { } edge ? $"（{edge}）" : "")} {attack.Modifier:+0;-0;+0}" +
             (attack.BonusRolls is { } bonus ? $"（含{attack.BonusSource} {string.Join(",", bonus.Select(d => d.ToString("+0;-0")))}）" : "") + $" = {result.Total} vs AC {armor}{(armor == armorBeforeParry ? ArmorNote(c, attacker, defender) : "")}；" +
             (hit ? $"{(critical ? "重击" : "命中")}，伤害骰[{string.Join(",", raw)}]" +
                 (savage ? $" / Savage Attacker [{string.Join(",", alternate)}]" : "") + $"，有效骰[{string.Join(",", effective)}] {attack.DamageModifier:+0;-0;+0} = {damage} {strike.DamageType}。" +
@@ -279,10 +297,12 @@ public sealed partial class StandardCombatEngine
         Body(u).ZeroHitPointUnconscious = true;
         Body(u).Conditions = Body(u).Conditions.Concat(["Unconscious", "Prone"]).Distinct().ToArray();
         u.Dodging = false; Body(u).RageTurnEnds = 0;
+        string dropped = "";
         if (!Npc(u))
         {
             var ch = PartyEngine.CharacterFor(c, u.Id);
             var held = EquipmentLoadout.Held(ch);
+            if (held.Length > 0) dropped = "，" + string.Join("、", held.Select(h => h.Item.Name)) + "掉在身边";
             Body(u).DroppedItems = Body(u).DroppedItems.Concat(held.Select(h => new StandardDroppedItem(h.Item.Id, u.X, u.Y, ch.PlayState?.Loadout is null ? null : h.Slot))).ToArray();
             var loadout = EquipmentLoadout.Read(ch);
             foreach (var hand in held) loadout = EquipmentLoadout.Set(loadout, hand.Slot, "");
@@ -291,7 +311,7 @@ public sealed partial class StandardCombatEngine
         }
         SyncCharacter(c, u);
         CharacterEngine.Sync(c);
-        if (told) Add(c, "unconscious", u.Id, u.Name + "降至0HP，昏迷并倒地，掉落已持握武器/盾；尚未掷死亡豁免。", displayText: u.Name + "倒地昏迷。");
+        if (told) Add(c, "unconscious", u.Id, u.Name + "降至0HP，昏迷并倒地" + dropped + "；尚未掷死亡豁免。", displayText: u.Name + "倒地昏迷。");
     }
     // "immune", "resistant", "vulnerable" or "": an enemy's from its stat block, a player's from build and Rage.
     private static string Defense(Campaign c, CombatUnit u, string type)
@@ -360,7 +380,7 @@ public sealed partial class StandardCombatEngine
             Add(c, "damage", u.Id, u.Name + "减免后承受0点伤害。", displayText: u.Name + "抵消了这次伤害。");
             return 0;
         }
-        WakeHolds(c, u); Interfered(c, u, from);
+        WakeHolds(c, u, amount >= u.HitPoints + Body(u).TemporaryHitPoints); Interfered(c, u, from);
         // Warding Bond: its caster takes the same amount.
         foreach (var bond in Modded(u, m => m.Bond).ToArray())
             if (Board(c).Units.FirstOrDefault(x => x.Id == bond.SourceId) is { } keeper && keeper.Id != u.Id && !Body(keeper).Dead && !keeper.Withdrawn)

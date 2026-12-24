@@ -119,7 +119,15 @@ function rows(s,{exact=false}={}){
   return members.map(m=>member(m.id,m.character,m.id===s.party.selfActorId,exact,m.revival));
 }
 // The quest under way; when none is, the last one finished stays in view with its outcome.
+// What the party is at now: the matter the story took up last, else the adventure's own quest; the others wait below it on the card.
 export function goalModel(s){
+  const taken=(s.worldMemory||[]).filter(m=>m?.kind==='quest'&&m.status==='active'&&m.name&&!m.hidden&&m.visibility!=='host').sort((a,b)=>(b.updatedSequence||0)-(a.updatedSequence||0));
+  const own=questModel(s);
+  if(!taken.length)return own;
+  const [now,...rest]=taken;
+  return {title:now.name,sub:'',summary:String(now.summary||'').trim(),objectives:[],others:[...rest.map(m=>m.name),...(own&&own.sub!=='已完成'?[own.title]:[])]};
+}
+function questModel(s){
   const quests=(s.world?.quests||[]).filter(q=>q?.title),quest=quests.find(q=>q.status==='active');
   // The hover card lists the quest's summary and objectives.
   const card=q=>({summary:String(q.summary||'').trim(),objectives:(q.objectives||[]).filter(o=>o?.text).map(o=>({text:o.text,done:!!o.complete}))});

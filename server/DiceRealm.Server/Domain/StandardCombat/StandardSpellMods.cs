@@ -7,7 +7,7 @@ public sealed partial class StandardCombatEngine
 {
     private static IEnumerable<StandardHold> Modded(CombatUnit u, Func<RuleMods, bool> which) => (u.Standard?.Holds ?? []).Where(h => h.Mods is { } m && which(m));
     private static bool NoReactions(CombatUnit u) => Modded(u, m => m.NoReactions || m.Confused).Any();
-    private static bool NoOpportunity(CombatUnit u) => NoReactions(u) || Modded(u, m => m.NoOpportunity).Any();
+    private static bool NoOpportunity(CombatUnit u) => NoReactions(u) || Down(u) || Modded(u, m => m.NoOpportunity).Any();
     // Mage Armor cast in the fight sets the base its holder's AC is figured from.
     private static int Armor(Campaign c, CombatUnit a, CombatUnit z)
     {

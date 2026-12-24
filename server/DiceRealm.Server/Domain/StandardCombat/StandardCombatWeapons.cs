@@ -105,26 +105,26 @@ public sealed partial class StandardCombatEngine
     // The chance to hit the page shows on pointing at a target, from the same setup and AC the roll will use:
     // d20 + modifier against AC, a natural 20 always hits and a natural 1 always misses.
     public static ActionChoice[] WithOdds(Campaign c, ActionChoice[] choices) => !IsStandard(c) || c.Combat is not { Status: "active" } b || b.Units.All(u => u.Id != c.ActingActorId) ? choices
-        : choices.Select(a => HitChance(c, Unit(c, c.ActingActorId), a) is { } odds ? a with { HitChance = odds.Percent, HitWhy = odds.Why, Damage = odds.Damage } : a).ToArray();
-    private static (int Percent, string Why, string? Damage)? HitChance(Campaign c, CombatUnit p, ActionChoice a)
+        : choices.Select(a => HitChance(c, Unit(c, c.ActingActorId), a) is { } odds ? a with { HitChance = odds.Percent, HitWhy = odds.Why, Damage = odds.Damage, Edge = odds.Mode == "normal" ? null : odds.Mode, EdgeWhy = odds.EdgeWhy } : a).ToArray();
+    private static (int Percent, string Why, string? Damage, string Mode, string? EdgeWhy)? HitChance(Campaign c, CombatUnit p, ActionChoice a)
     {
         if (a.Details?.UnavailableReason is { Length: > 0 }) return null;
         CombatUnit? Foe(string id) => Board(c).Units.FirstOrDefault(u => u.Id == id && u.Id != p.Id);
-        (int, string, string?)? Weapon(string id, string how, SheetSpellOption? spell = null)
+        (int, string, string?, string, string?)? Weapon(string id, string how, SheetSpellOption? spell = null)
         {
             if (Foe(id) is not { } z) return null;
             var s = SetUpAttack(c, p, z, null, how, spell); var w = s.Profile!;
-            var (percent, why, _) = Chance(z, s.Modifier, s.Advantage, s.Disadvantage);
+            var (percent, why, _, mode, edge) = Chance(z, s.Modifier, s.Favoring, s.Hampering);
             int from = how is "cleave" or "offhand" ? Math.Min(s.Ability, s.DamageModifier) : s.Ability, rest = s.DamageModifier - from;
             return (percent, why, $"{(w.Dice > 0 ? $"{w.Dice}d{w.Die}" : "")}{(s.DamageModifier != 0 || w.Dice == 0 ? s.DamageModifier.ToString(w.Dice > 0 ? "+0;-0" : "0") : "")} {w.DamageType}伤害" +
-                (rest != 0 ? $"（属性{from:+0;-0;0}，其他{rest:+0;-0}）" : ""));
+                (rest != 0 ? $"（属性{from:+0;-0;0}，其他{rest:+0;-0}）" : ""), mode, edge);
         }
-        (int Percent, string Why, string? Damage) Chance(CombatUnit z, int modifier, bool advantage, bool disadvantage)
+        (int Percent, string Why, string? Damage, string Mode, string? EdgeWhy) Chance(CombatUnit z, int modifier, string[] favoring, string[] hampering)
         {
+            var (mode, edge) = RulesEngine.Edge(favoring, hampering);
             double one = Math.Clamp(21 - (Armor(c, p, z) - modifier), 1, 19) / 20.0;
             string cover = CombatGeometry.Cover(Board(c), p, z) switch { 2 => " · 目标半掩护", 5 => " · 目标四分之三掩护", _ => "" };
-            return ((int)Math.Round(100 * (advantage == disadvantage ? one : advantage ? 1 - (1 - one) * (1 - one) : one * one)),
-                $"d20{modifier:+0;-0;+0}{cover}{(advantage == disadvantage ? "" : advantage ? " · 优势" : " · 劣势")}", null);
+            return ((int)Math.Round(100 * (mode == "normal" ? one : mode == "advantage" ? 1 - (1 - one) * (1 - one) : one * one)), $"d20{modifier:+0;-0;+0}{cover}", null, mode, edge);
         }
         switch (a.Kind)
         {
@@ -137,7 +137,7 @@ public sealed partial class StandardCombatEngine
                 if (CastOptions(c, p).FirstOrDefault(o => o.Key == a.Target) is not { Sustain: false } cast || Card(cast.Source.SpellId) is not { } card) return null;
                 if (card.Weapon is { Strike: true }) return Weapon(cast.TargetId, "", cast.Source);
                 return card.Attack != "" && card.Darts == 0 && Foe(cast.TargetId) is { } foe && SpellAttackOdds(c, p, foe, PartyEngine.CharacterFor(c, p.Id), cast.Source, card) is var odds
-                    ? Chance(foe, odds.Modifier, odds.Advantage, odds.Disadvantage) : null;
+                    ? Chance(foe, odds.Modifier, odds.Favoring, odds.Hampering) : null;
             default: return null;
         }
     }
@@ -175,7 +175,8 @@ public sealed partial class StandardCombatEngine
             var idle = Choice("combat.attack", "", w.Name, "", cost, "");
             result.Add((idle with { Details = idle.Details! with { UnavailableReason = none } }, none));
         }
-        return result.Select(r => (r.Item1 with { Subject = w.Id }, r.Item2)).ToArray();
+        const string grounded = "倒在地上起不来，先挣脱或等下个回合";
+        return result.Select(r => Down(p) ? (r.Item1 with { Subject = w.Id, Details = r.Item1.Details! with { UnavailableReason = grounded } }, grounded) : (r.Item1 with { Subject = w.Id }, r.Item2)).ToArray();
     }
     // Swift Quiver: attacks of its casting left this turn, with one of its weapons in hand.
     private static bool Volleying(Campaign c, CombatUnit p, WeaponProfile w) => Turn(p).Volley > 0 &&

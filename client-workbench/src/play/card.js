@@ -4,7 +4,7 @@
 // Closing is never cancelling: the notice bar or the action bar reopens it. Every decision goes back to main.js.
 import {h,signed} from '../dom.js';
 import {d20} from '../d20.js';
-import {recordedCheckParts} from '../combat-log.js';
+import {recordedCheckParts,edgeMark} from '../combat-log.js';
 import {cardLines} from './combat.js';
 import {actionLabel,abilityName,shownLabel} from '../rule-labels.js';
 import {detailLines,rollWhy} from './wording.js';
@@ -61,6 +61,7 @@ export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onA
       parts&&parts.dc!=='—'?h('p.pl-card-dc',{},h('span',{},'难度'),h('b',{},parts.dc),
         preview.hasDc&&!preview.difficultyClasses?.length&&preview.modifier?h('em',{},needed(preview.dc,preview.modifier)):null):null,
       preview?formula({parts:preview.parts,ability:preview.ability,modifier:preview.modifier,mode:preview.mode}):null,
+      preview?.why?h('p.pl-card-edge',{},edgeMark(preview)):null,
       toggles.length?h('div.pl-aids',{},...toggles):null,
       note?h('p.pl-card-note',{},note):null,
       h('div.pl-card-actions',{},

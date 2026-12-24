@@ -3,7 +3,7 @@ using DiceRealm.Server.Infrastructure;
 
 namespace DiceRealm.Server.Application;
 
-public sealed record CombatDelegateArgs(string EncounterId, string Reason, NarrativeContinuityEntry[] Continuity, string? Before = null);
+public sealed record CombatDelegateArgs(string EncounterId, string Reason, NarrativeContinuityEntry[] Continuity, string? Before = null, bool? Unseen = null, string[]? Asleep = null);
 // Coordinator-only grants bound to saved associations. A null return identifies ONLY
 // the delegated first input, never arbitrary actor impersonation or a public credential.
 public sealed class CombatRunAuthority
@@ -28,7 +28,7 @@ public sealed partial class GameService
         AccessHarness(id, token, false, c => Task.FromResult(sessionId is null ? CombatAgentSessions.Current(c) : CombatAgentSessions.Require(c, sessionId)), ct, authority);
 
     private (HarnessToolOutcome Outcome, Resolution Resolution) DelegateCombat(Campaign c, string token, string parentRunId,
-        string intentId, string input, CombatDelegateArgs args, string? rulesCatalogVersion, CombatRunAuthority? authority, string[]? playerAnswers, bool unseen = false)
+        string intentId, string input, CombatDelegateArgs args, string? rulesCatalogVersion, CombatRunAuthority? authority, string[]? playerAnswers)
     {
         if (!Guid.TryParseExact(parentRunId, "D", out _) || CombatAgentSessions.Current(c) is not null)
             throw new GameException("combat_session_unavailable", "已有战斗主持或委派归属，不能另起一场。", 409);
@@ -42,6 +42,8 @@ public sealed partial class GameService
         string reason = WorldMemories.Text(args.Reason, 1000, multiline: true);
         NarrativeContinuities.Validate(args.Continuity);
         if (args.Continuity is null) throw new GameException("harness_invalid_payload", "需要明确的交接条目；无条目请传空数组。");
+        if (args.Asleep?.FirstOrDefault(name => !encounter.Enemies.Any(e => name.Length > 0 && (e.Name.StartsWith(name, StringComparison.Ordinal) || name.StartsWith(e.Name, StringComparison.Ordinal)))) is { } stranger)
+            throw new GameException("harness_invalid_payload", $"asleep 里的「{stranger}」不在这场遭遇里。在场的是：{string.Join("、", encounter.Enemies.Select(e => e.Name).Distinct())}。");
         string credentialHash = authority is null ? JsonFiles.Hash(token) : CombatAgentSessions.Require(c, authority.SessionId).ParentCredentialHash;
         if (authority is not null && (authority.ReturnId is null || authority.RunId != parentRunId))
             throw HarnessJson.Conflict("combat_session_owned");
@@ -67,7 +69,7 @@ public sealed partial class GameService
             ParentCredentialHash = credentialHash, Profile = profile, ToolContractVersion = HarnessTools.CurrentVersion,
             RulesCatalogVersion = rulesCatalogVersion, StartedVersion = c.Version,
             PriorBattleId = existingBattle ? null : c.Combat?.Id, BattleId = existingBattle ? c.Combat!.Id : null,
-            Handoff = new(input, reason, args.Continuity, Math.Max(0, intent.RootSequence - 1), CombatHandoffProgress(c, intent), unseen),
+            Handoff = new(input, reason, args.Continuity, Math.Max(0, intent.RootSequence - 1), CombatHandoffProgress(c, intent), args.Unseen == true || args.Asleep is { Length: > 0 }, args.Asleep is { Length: > 0 } ? args.Asleep : null),
             Members = PartyEngine.Characters(c).Select(m => m.Id).ToArray(),
             Inputs = [new(c.ActingActorId, firstId, Guid.NewGuid().ToString(), HarnessJson.Fingerprint(HarnessJson.Element(firstRequest)), said, c.Version)]
         };
@@ -195,10 +197,12 @@ public sealed partial class GameService
             Add(part.SourceId, part.Version, part.Part.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 part.Kind, part.Text, part.Audience == "public" ? "public" : c.ActingActorId);
         }
+        // Words of a run that failed went back to their speaker; whatever they said next stands in their place.
+        var spoken = session.Inputs.LastOrDefault(i => i.ActorId == c.ActingActorId && i.Command is null);
         foreach (var input in session.Inputs.Where(i => i.ActorId == c.ActingActorId))
         {
             var run = historyRuns.Read(c.Id, c.ActingActorId, input.RunId);
-            if (input.Command is null && run?.Status is not ("completed" or "cancelled"))
+            if (input == spoken && run?.Status is not ("completed" or "cancelled"))
                 Add("run:" + input.RunId, input.AcceptedVersion, "unfinished_input", "unfinished_input", input.Input, c.ActingActorId);
             if (run?.Wait is { Kind: "player" } && run.Steps.LastOrDefault(s => s.Status == "done" && s.ToolRequest?.Name == "ask_player") is { } question)
                 Add("run:" + input.RunId + ":step:" + question.Id, question.Outcome!.Version,

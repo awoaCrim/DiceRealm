@@ -52,7 +52,7 @@ internal static class HarnessHistoryTests
         Check.True(told.All(s => s.Audience == "public"));
         // Of a fight the reader gets the blows and where a walk led, not each square and turn mark.
         HarnessHistoryFragment Fought(string text) => paid[0] with { Text = text };
-        Check.Equal("甲移动至(3,2)。\n甲攻击乙：未命中。", HarnessProviderContext.Lean([Fought("第1轮 · 甲的回合。\n甲移动至(2,2)，消耗5尺。\n甲移动至(3,2)，消耗5尺。\n甲攻击乙：未命中。\n结束当前回合。")]).Single().Text);
+        Check.Equal("甲移动至(3,2)，走了10尺，紧挨着乙。\n甲攻击乙：未命中。", HarnessProviderContext.Lean([Fought("第1轮 · 甲的回合。\n甲移动至(2,2)，消耗5尺，离乙10尺。\n甲移动至(3,2)，消耗5尺，紧挨着乙。\n甲攻击乙：未命中。\n结束当前回合。")]).Single().Text);
         Check.Equal(1, HarnessProviderContext.Lean([Fought("结束当前回合。\n第1轮 · 乙的回合。"), paid[1]]).Length);
         // The host reads of an answer until a passage tells what came of it.
         string[] Kinds(HarnessHistoryFragment[] from) => HarnessProviderContext.History(HarnessHistoryContexts.Build(c.Version, owner, new("", "exploration", from, []), "继续", []))["audiences"]!.AsArray()

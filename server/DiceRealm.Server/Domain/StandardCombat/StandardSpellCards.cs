@@ -574,11 +574,11 @@ public sealed partial class StandardCombatEngine
         return parts.Count == 0 ? "" : string.Join("；", parts) + "。";
     }
     // A spell attack's modifier and Advantage/Disadvantage: the cast rolls with them and its roll card previews them.
-    private static (int Modifier, bool Advantage, bool Disadvantage) SpellAttackOdds(Campaign c, CombatUnit p, CombatUnit z, Character ch, SheetSpellOption s, SpellCard card)
+    private static (int Modifier, string[] Favoring, string[] Hampering) SpellAttackOdds(Campaign c, CombatUnit p, CombatUnit z, Character ch, SheetSpellOption s, SpellCard card)
     {
         int distance = CombatGeometry.Distance(p, z);
-        return (s.AttackBonus - ch.D20Penalty, GrantsAdvantage(c, p, z, distance) || s.Source == "class:sorcerer" && InnateSorcery(c, ch),
-            ImposesDisadvantage(c, p, z, distance, card.Attack == "ranged"));
+        return (s.AttackBonus - ch.D20Penalty, s.Source == "class:sorcerer" && InnateSorcery(c, ch) ? [.. Favoring(c, p, z, distance), "天生术法"] : Favoring(c, p, z, distance),
+            Hampering(c, p, z, distance, card.Attack == "ranged"));
     }
     private static ActionChoice CardChoice(Campaign c, CastChoice o, SpellCard card)
     {
@@ -836,7 +836,7 @@ public sealed partial class StandardCombatEngine
             bool agonizing = Invocation(ch, "agonizing-blast", card.Id);
             var (count, die, bonus, type) = CardDamage(card, ch, o.SlotLevel, o.Type, z);
             var odds = SpellAttackOdds(c, p, z, ch, s, card);
-            var (roll, ward) = RollAttack(c, p, z, distance, odds.Modifier, odds.Advantage, odds.Disadvantage, bonus + (agonizing ? CharacterEngine.Ability(ch, "charisma") : 0));
+            var (roll, ward) = RollAttack(c, p, z, distance, odds.Modifier, odds.Favoring, odds.Hampering, bonus + (agonizing ? CharacterEngine.Ability(ch, "charisma") : 0));
             QueueHit(c, p, z, new(roll, count * (roll.Critical ? 2 : 1), die, type, false, false, false, 0, Name: s.Name, SpellId: card.Id,
                 Extra: roll.Hit && HoldExtras(p, z, null) is { Length: > 0 } extra ? extra : null,
                 Explode: card.Explode ? Math.Max(0, CharacterEngine.Ability(ch, s.Ability)) : 0, Slot: o.SlotLevel), ward);

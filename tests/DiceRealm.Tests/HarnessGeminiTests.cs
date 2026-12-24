@@ -622,7 +622,8 @@ internal static class HarnessGeminiTests
             Check.Equal("failed", run.Status); Check.Equal(2, model.Calls);
             Check.Equal(owner.Snapshot.Version + 1, run.Version);
             var view = await h.Http.GetFromJsonAsync<AdventureSessionView>($"/api/v1/campaigns/{id}/adventure/sessions/{run.Id}");
-            Check.Equal("failed", view!.Phase); Check.True(view.Notice.Contains("保存着") && view.Notice.Contains("主持暂时无法回应"));
+            // What was told stands, so the words are not handed back to be sent, and done, a second time.
+            Check.Equal("unconfirmed", view!.Phase); Check.True(view.Notice.Contains("保存着") && view.Notice.Contains("主持暂时无法回应"));
             Check.True(!view.Notice.Contains("继续描述行动"));
             var progress = await h.App.Services.GetRequiredService<HarnessRunService>().HostProgress(id, owner.AccessToken, default);
             Check.Equal(view.Notice, progress.Runs.Single(r => r.Id == run.Id).Notice);

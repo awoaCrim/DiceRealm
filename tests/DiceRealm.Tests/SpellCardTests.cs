@@ -290,7 +290,8 @@ internal static class SpellCardTests
         var cell = zone.Cells.Where(xy => !(xy[0] == foe.X && xy[1] == foe.Y)).OrderBy(xy => Math.Max(Math.Abs(xy[0] - p.X), Math.Abs(xy[1] - p.Y))).First();
         engine.Resolve(c, "combat.move", cell[0] + "," + cell[1]);
         Check.True(c.Combat.Log.Any(x => x.Text.Contains("进入油腻术") && x.Check is { Success: false }), string.Join("\n", c.Combat.Log.TakeLast(4).Select(x => x.Text)));
-        Check.True(p.Standard!.Conditions.Contains("Prone"));
+        // It falls, and gets up at once with the movement it has left.
+        Check.True(!p.Standard!.Conditions.Contains("Prone") && c.Combat.Log.Any(x => x.Kind == "combat.stand" && x.ActorId == p.Id));
         // The guardian stands, strikes from the grease and ends its turn there: it falls again.
         engine.Resolve(c, "combat.end_turn", "");
         Check.True(c.Combat.Log.Any(x => x.Text.Contains("回合结束时位于油腻术")), string.Join("\n", c.Combat.Log.TakeLast(6).Select(x => x.Text)));

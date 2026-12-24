@@ -174,7 +174,7 @@ public static class HarnessProviderContext
             if (record.Kind is "turn" or "combat.end_turn" or "initiative" or "stealth" || record.Kind.StartsWith("mastery", StringComparison.Ordinal)) continue;
             if (record.Kind is "damage" or "death" && deeds.Count > 0) deeds[^1] = deeds[^1] with { Text = deeds[^1].Text + record.Text };
             else if (record.Kind == "combat.move" && deeds.Count > 0 && deeds[^1].Kind == record.Kind && deeds[^1].Actor == record.ActorId)
-                deeds[^1] = (record.ActorId, record.Kind, record.Text);
+                deeds[^1] = (record.ActorId, record.Kind, deeds[^1].Text + "\n" + record.Text);
             else deeds.Add((record.ActorId, record.Kind, record.Text));
         }
         return deeds.Select((d, i) => (i + 1) + ". " + RuleNames.Text(Walked(d.Text))).ToArray();
@@ -255,18 +255,20 @@ public static class HarnessProviderContext
     // What the engine settled, in the names the players read; what people said and wrote stays as it is.
     private static string Plain(HarnessHistoryFragment f) => f.Kind == "settled_result" ? RuleNames.Text(Walked(SettledOnce(f.Text))) : SettledOnce(f.Text);
 
-    // A walk is where it led, not each square of it, and whose turn it became is said by who acts.
+    // A walk is where it led and how far that was, not each square of it, and whose turn it became is said by who acts.
     private static string Walked(string text)
     {
         if (!text.Contains("移动至(", StringComparison.Ordinal) && !text.Contains("回合。", StringComparison.Ordinal)) return text;
-        var lines = new List<string>(); string walker = "";
+        var lines = new List<string>(); string walker = ""; int feet = 0;
         foreach (string line in text.Split('\n'))
         {
             if (line == "结束当前回合。" || line.StartsWith('第') && line.EndsWith("的回合。", StringComparison.Ordinal)) continue;
             int at = line.IndexOf("移动至(", StringComparison.Ordinal), cost = at < 0 ? -1 : line.IndexOf(")，消耗", at, StringComparison.Ordinal);
             if (cost < 0) { walker = ""; lines.Add(line); continue; }
-            if (walker == line[..at]) lines.RemoveAt(lines.Count - 1);
-            walker = line[..at]; lines.Add(line[..(cost + 1)] + "。");
+            if (walker == line[..at]) lines.RemoveAt(lines.Count - 1); else feet = 0;
+            string rest = line[(cost + ")，消耗".Length)..]; int unit = rest.IndexOf('尺');
+            if (unit > 0 && int.TryParse(rest[..unit], out int step)) feet += step;
+            walker = line[..at]; lines.Add(line[..(cost + 1)] + $"，走了{feet}尺" + rest[(unit + 1)..]);
         }
         return string.Join("\n", lines);
     }

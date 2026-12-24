@@ -38,7 +38,9 @@ public sealed class CombatAgentSession
 public sealed record CombatAgentHandoff(string OriginalInput, string Reason, NarrativeContinuityEntry[] Continuity,
     int SourceAfter = 0, CombatAgentProgress[]? Progress = null,
     // Nobody over there had noticed the party when it struck: the engine asks everyone's Stealth of it.
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unseen = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unseen = false,
+    // Who over there slept as the party crept up, by the names the encounter gives them.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Asleep = null);
 public sealed record CombatAgentProgress(int Sequence, string Status, string Kind, string Summary);
 public sealed record CombatAgentPerson(string Id, string Name, string Summary, string Audience = "public")
 {

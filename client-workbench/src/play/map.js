@@ -14,6 +14,7 @@ import {nameUnits} from './units.js';
 import {health,danger} from './model.js';
 import {playerText} from './wording.js';
 import {combatUnitConditions} from '../combat-reader.js';
+import {EDGES,edgeText,sharedEdge} from './combat.js';
 
 const CELL=64; // pixels per cell when the grid stands alone
 const DRAG=4;  // pointer travel before a press becomes a pan instead of a click
@@ -62,7 +63,7 @@ export function gridFrame(layout,onImage){
 // Ground a fight can use, marked on every map: the sign and what it does (the server's StandardCombatGround).
 const USABLE={fire:['fire','火：踏进或被推进去，受 1d10 火焰伤害'],topple:['barrel','杂物堆：可以推倒砸人，1d10 钝击并倒地'],gap:['pit','边缘：被推下去受 2d6 钝击伤害并倒地']};
 // What the marks on a battle map mean, for the legend: only those that are on it now are listed.
-const LEGEND=[['move','走得到'],['risk','走过去会引来借机攻击'],['melee','近战够得着'],['normal','正常射程'],['long','远射程，攻击有劣势'],['difficult','困难地形，移动耗费加倍'],['blocked','不可通行'],
+const LEGEND=[['move','走得到'],['risk','走过去会引来借机攻击'],['melee','近战够得着'],['normal','正常射程'],['long','远射程，攻击有劣势'],['worse','攻击它有劣势'],['better','攻击它有优势'],['difficult','困难地形，移动耗费加倍'],['blocked','不可通行'],
   ...Object.entries(USABLE).map(([kind,[,text]])=>[kind,text]),['retreat','走到这圈边缘可撤退']];
 const LEGEND_KEY='dicerealm.map.legend';
 export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,onSay=null,onMapless,inset=()=>0,members=()=>[],people=()=>[],onPlaying=()=>{},onFaces=()=>{},onPing=null,onArea=()=>{},onNatural=()=>{},hold=()=>false,placesSlot=slot,zoomSlot=slot,table:tableTop=null}){
@@ -70,11 +71,11 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   const faces=createFaces(read,()=>{redraw();onFaces();});
   // Called again once the art index arrives (the workbench reads it after building the pane).
   function redraw(){drawn='';partyKey='';table();drawGrid();drawParty();}
-  function tokenBody(unit,mark=''){
+  function tokenBody(unit,mark='',edge=''){
     const face=faces.face(unit,members()),share=barShare(unit),bar=share==null?null:h('s');
     if(bar){bar.style.width=Math.round(share*100)+'%';if(unit.team!=='enemy')bar.dataset.level=danger(share);}
     return [h('i',{'data-face':face?.kind||null},face?face.node:(unit.name||'?').slice(0,1)),
-      face?.kind==='weapon'?h('em.pl-token-tag',{},(unit.name||'?').slice(0,1)):null,mark?h('b.pl-token-mark',{'aria-hidden':'true'},mark):null,bar?h('b.pl-token-hp',{},bar):null];
+      face?.kind==='weapon'?h('em.pl-token-tag',{},(unit.name||'?').slice(0,1)):null,mark?h('b.pl-token-mark',{'aria-hidden':'true'},mark):null,edge?h('b.pl-token-edge',{'data-edge':edge,'aria-hidden':'true'}):null,bar?h('b.pl-token-hp',{},bar):null];
   }
   const image=h('img.pl-map-img',{alt:'',draggable:'false',hidden:true});
   const table=()=>{if(tableTop&&hasArt('interface','table'))tableTop.style.backgroundImage='url("/art/interface/table.png")';};table();
@@ -255,7 +256,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     const ways=options.filter((o,i)=>options.findIndex(x=>x.label.split(' / ')[0]===o.label.split(' / ')[0])===i);
     const standing=unit.standard?.dead?['死亡']:[health(unit.hitPoints,unit.maxHitPoints),...combatUnitConditions(unit)];
     return [h('p.pl-pin-title',{},name),h('p.pl-pin-state',{},standing.join(' · ')),
-      ways.length?h('ul.pl-pin-more.pl-odds',{},...ways.map(o=>h('li',{},h('span',{},playerText(o.label.split(' / ')[0]),h('small',{},[o.hitWhy,damageOf(o)].filter(Boolean).join(' · '))),o.hitChance==null?null:h('b',{},o.hitChance+'%')))):null,
+      ways.length?h('ul.pl-pin-more.pl-odds',{},...ways.map(o=>h('li',{},h('span',{},playerText(o.label.split(' / ')[0]),h('small',{},[o.hitWhy,damageOf(o)].filter(Boolean).join(' · ')),edgeText(o)?h('small.pl-odds-edge',{'data-edge':o.edge||null},edgeText(o)):null),o.hitChance==null?null:h('b',{},o.hitChance+'%')))):null,
       why?h('p.pl-pin-state',{},why):null];
   }
   function placeEdges(){
@@ -301,7 +302,8 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       (combat.units||[]).map(u=>[u.id,u.x,u.y,u.team,u.name,u.withdrawn,u.standard?.dead,u.standard?.zeroHitPointUnconscious,u.hitPoints,u.maxHitPoints,u.weapon,u.strike]),
       [...view.moves.values()].map(m=>[m.target,m.available,m.details?.cost,m.details?.note]),
       targeting&&[targeting.hint,[...targeting.targets].map(([id,list])=>[id,list.map(o=>o.available)])],
-      [...view.attacks].map(([id,list])=>[id,list.map(o=>[o.available,o.reason])]),
+      (view.groups||[]).flatMap(g=>g.options).filter(o=>o.aim).map(o=>[o.target,o.edge,o.hitChance]),
+      [...view.attacks].map(([id,list])=>[id,list.map(o=>[o.available,o.reason,o.edge,o.edgeWhy,o.hitChance])]),
       view.self,busy,going,picking?.options.map(o=>[o.target,o.available,o.area])]);
     if(key===drawn)return;
     drawn=key;
@@ -381,14 +383,17 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       const strike=!targeting&&!picking&&view.mine&&unit.team==='enemy'&&!unit.standard?.dead?view.attacks.get(unit.id)||[]:[];
       const struck=strike.some(o=>o.available)&&!busy;
       const {name,mark}=named.get(unit.id);
+      const spells=view.mine&&unit.team==='enemy'&&!unit.standard?.dead?(view.groups||[]).flatMap(g=>g.options).filter(o=>o.aim===unit.id&&o.available&&o.hitChance!=null):[];
+      // Attacking it now would be with Advantage or Disadvantage: an arrow on its token says so before the click.
+      const edge=unit.team==='enemy'?sharedEdge(aim?options:struck?strike:spells):'';
+      if(edge)marks.add(edge==='advantage'?'better':'worse');
       const token=at(h('button.pl-token',{type:'button','data-unit':unit.id,'data-team':unit.team,
         'data-self':String(unit.id===view.self),'data-current':String(unit.id===combat.activeActorId),'data-dead':String(!!unit.standard?.dead),'data-yielded':String(!!unit.standard?.yielded),
         'data-down':String(!!unit.standard?.zeroHitPointUnconscious&&!unit.standard?.dead),
         'data-aim':aim?(open?'open':'closed'):null,'data-strike':struck?'open':null,'aria-disabled':aim&&open&&!busy||struck?null:'true',
-        'aria-label':name+(aim?(open?'，可'+targeting.verb:'，'+why):struck?'，可攻击':''),
-        onclick:()=>{if(aim&&open&&!busy)onTarget(unit.id,options);else if(struck)onTarget(unit.id,strike);}},...tokenBody(unit,mark)),unit.x,unit.y);
+        'aria-label':name+(aim?(open?'，可'+targeting.verb:'，'+why):struck?'，可攻击':'')+(edge?'，'+EDGES[edge]:''),
+        onclick:()=>{if(aim&&open&&!busy)onTarget(unit.id,options);else if(struck)onTarget(unit.id,strike);}},...tokenBody(unit,mark,edge)),unit.x,unit.y);
       token.style.fontSize=Math.round(f.cell*.36)+'px';
-      const spells=view.mine&&unit.team==='enemy'&&!unit.standard?.dead?(view.groups||[]).flatMap(g=>g.options).filter(o=>o.aim===unit.id&&o.available&&o.hitChance!=null):[];
       const ways=[...(aim&&open?options:strike).filter(o=>o.available),...(aim?[]:spells)],shut=aim&&!open?why:!ways.length&&strike.length?strike[0].reason:'';
       pop.hover(token,()=>targetLines(unit,ways,shut,name),{delay:80,side:'over'});
       nodes.push(token);tokens.set(unit.id,token);
