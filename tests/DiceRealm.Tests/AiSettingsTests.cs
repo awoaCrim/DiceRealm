@@ -94,10 +94,11 @@ internal static class AiSettingsTests
             var store = host.App.Services.GetRequiredService<AiConfigurationStore>(); var budget = host.App.Services.GetRequiredService<ProviderBudget>();
             int Shown(string key) => store.Read().Runtime!.Single(r => r.Key == key).Value;
             Check.Equal(7, Shown("ProviderLimits:TextDaily")); Check.Equal(180, Shown("HarnessAi:AttemptTimeoutSeconds")); Check.Equal(7, budget.Read("text", "", true).GlobalDailyLimit);
-            store.Save(Edit(0) with { Runtime = new() { ["ProviderLimits:TextDaily"] = 3, ["HarnessAi:AttemptTimeoutSeconds"] = 90, ["HarnessAi:IncludeThoughts"] = 0 } });
+            store.Save(Edit(0) with { Runtime = new() { ["ProviderLimits:TextDaily"] = 3, ["HarnessAi:AttemptTimeoutSeconds"] = 90, ["HarnessAi:IncludeThoughts"] = 0, ["HarnessAi:StoryTemperature"] = 95 } });
             Check.Equal(3, budget.Read("text", "", true).GlobalDailyLimit);
             var running = host.App.Configuration;
             Check.Equal(TimeSpan.FromSeconds(90), RuntimeSettings.Seconds(running, "HarnessAi:AttemptTimeoutSeconds")); Check.Equal(0, RuntimeSettings.Read(running, "HarnessAi:IncludeThoughts"));
+            Check.Equal("0.95", running["HarnessAi:StoryTemperature"]); Check.Equal(0.95, RuntimeSettings.Temperature(running, true)); Check.Equal(1d, RuntimeSettings.Temperature(running, false));
             Check.Throws<GameException>(() => store.Save(Edit(1) with { Runtime = new() { ["HarnessAi:AttemptTimeoutSeconds"] = 601 } }));
             Check.Throws<GameException>(() => store.Save(Edit(1) with { Runtime = new() { ["Harness:AgentHostPath"] = 1 } }));
             // A save that says nothing of them leaves them.
@@ -294,7 +295,8 @@ internal static class AiSettingsTests
         Check.Equal("harbor", proposal.StartSceneId);
         Check.Equal(3, wire.Bodies.Count);
         // The probe asks as the game asks: the helper's own thinking level goes with every call.
-        Check.True(wire.Bodies.All(b => b.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString() == "high"));
+        Check.True(wire.Bodies.All(b => b.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString() == "high" &&
+            b.GetProperty("generationConfig").GetProperty("temperature").GetDouble() == 1));
         Check.True(!wire.Bodies[0].GetProperty("generationConfig").TryGetProperty("responseMimeType", out _));
         Check.Equal(TestContent.Prompts.Narration, wire.Bodies[1].GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString());
         Check.Equal(exactPrompt, wire.Bodies[2].GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString());

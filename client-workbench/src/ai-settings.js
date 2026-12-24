@@ -10,7 +10,8 @@ const RUNTIME=[
   ['主持',[['Harness:TimeoutSeconds','一次主持最长','秒'],['HarnessAi:AttemptTimeoutSeconds','单次请求最长','秒'],
     ['HarnessAi:FirstAnswerSeconds','等待开始回答最长','秒'],['HarnessAi:SilenceSeconds','回答中途停顿最长','秒'],['HarnessAi:RetryCount','失败后重试','次'],
     ['HarnessAi:RetryInitialDelayMilliseconds','首次重试前等待','毫秒'],['Harness:MaxModelCalls','一次主持最多调用模型','次'],
-    ['Harness:MaxToolCalls','一次主持最多使用工具','次'],['HarnessAi:IncludeThoughts','返回思考内容（仅 Gemini）']]],
+    ['Harness:MaxToolCalls','一次主持最多使用工具','次'],['HarnessAi:StoryTemperature','写剧情的温度（仅 Gemini）'],
+    ['HarnessAi:Temperature','其余请求的温度（仅 Gemini）'],['HarnessAi:IncludeThoughts','返回思考内容（仅 Gemini）']]],
   ['辅助与图片',[['TextAi:TimeoutSeconds','理解与叙事最长','秒'],['TextAi:RetellingTimeoutSeconds','私信转述最长','秒'],
     ['PreparationAi:TimeoutSeconds','剧本整理最长','秒'],['ImageAi:TimeoutSeconds','单张图片最长','秒']]],
   ['调用上限',[['ProviderLimits:TextDaily','文字 · 每天','次'],['ProviderLimits:ImageDaily','图片 · 每天','次'],
@@ -36,7 +37,7 @@ export function createOperatorApi({fetchImpl=fetch,accessToken=''}={}){
     }else{
       const image=value?.image;
       if(!Number.isSafeInteger(value?.version)||![value.thinkingLevel,value.combatThinkingLevel,value.helperThinkingLevel].every(v=>THINKING.some(([level])=>level===v))||!value.main||!value.helper||[value.main,value.helper].some(p=>typeof p.hasApiKey!=='boolean'||typeof p.model!=='string'||typeof p.baseUrl!=='string'||Object.hasOwn(p,'apiKey'))
-        ||!Array.isArray(value.runtime)||value.runtime.some(r=>typeof r?.key!=='string'||![r.value,r.minimum,r.maximum].every(Number.isSafeInteger)||typeof r.flag!=='boolean')
+        ||!Array.isArray(value.runtime)||value.runtime.some(r=>typeof r?.key!=='string'||![r.value,r.minimum,r.maximum,r.scale].every(Number.isSafeInteger)||r.scale<1||typeof r.flag!=='boolean')
         ||!image||(typeof image.endpoint!=='string'||typeof image.editsEndpoint!=='string'||typeof image.model!=='string'
           ||typeof image.hasApiKey!=='boolean'||typeof image.allowReferenceUpload!=='boolean'||typeof image.sendResponseFormat!=='boolean'||Object.hasOwn(image,'apiKey')))
         throw Object.assign(Error('AI 配置响应不完整或包含不应返回的密钥。'),{unconfirmed:true});
@@ -118,7 +119,7 @@ export function renderAiSettings(mount,ctx){
       h('label.check',{},allowReferenceUpload,'允许上传选中的参考图'),h('label.check',{},sendResponseFormat,'发送 response_format=b64_json')));
     const runtime=new Map();
     for(const saved of state.runtime)runtime.set(saved.key,{...saved,input:saved.flag?h('input',{type:'checkbox',checked:saved.value===1})
-      :h('input',{type:'number',step:'1',min:String(Math.max(0,saved.minimum)),max:String(saved.maximum),value:saved.value<0?'':String(saved.value),placeholder:saved.minimum<0?'不限':''})});
+      :h('input',{type:'number',step:String(1/saved.scale),min:String(Math.max(0,saved.minimum)/saved.scale),max:String(saved.maximum/saved.scale),value:saved.value<0?'':String(saved.value/saved.scale),placeholder:saved.minimum<0?'不限':''})});
     for(const {input} of runtime.values())for(const event of ['input','change'])input.addEventListener(event,update);
     form.append(h('section.ai-provider',{'data-ai-role':'runtime'},h('h4',{},'运行参数'),...RUNTIME.map(([title,rows])=>
       h('section.ai-runtime',{},h('h5',{},title),h('div.ai-field-row',{},...rows.filter(([key])=>runtime.has(key)).map(([key,name,unit])=>{
@@ -126,9 +127,9 @@ export function renderAiSettings(mount,ctx){
         return flag?h('label.check',{},input,name):label(name,h('div.ai-unit',{},input,unit));
       }))))));
     // null when a number is missing or out of its range.
-    const runtimeValue=({input,flag,minimum,maximum})=>{
+    const runtimeValue=({input,flag,minimum,maximum,scale})=>{
       if(flag)return input.checked?1:0;
-      const text=String(input.value).trim(),number=text===''&&minimum<0?-1:text===''?NaN:Number(text);
+      const text=String(input.value).trim(),parts=text===''&&minimum<0?-1:text===''?NaN:Number(text)*scale,number=Math.abs(parts-Math.round(parts))<1e-6?Math.round(parts):NaN;
       return Number.isInteger(number)&&number>=minimum&&number<=maximum&&!(input.validity?.badInput)?number:null;
     };
     // Switching the directory retains the same controls and the single save payload.
@@ -199,7 +200,7 @@ export function renderAiSettings(mount,ctx){
     async function saveSettings(){
       if(busy||pending||disposed||!verified)return;
       const wrong=[...runtime.values()].find(r=>runtimeValue(r)===null);
-      if(wrong){selectProvider('runtime');wrong.input.focus();message.textContent=`「${wrong.input.getAttribute('aria-label')}」只能填 ${Math.max(0,wrong.minimum)}–${wrong.maximum} 的整数。`;return;}
+      if(wrong){selectProvider('runtime');wrong.input.focus();message.textContent=`「${wrong.input.getAttribute('aria-label')}」只能填 ${Math.max(0,wrong.minimum)/wrong.scale}–${wrong.maximum/wrong.scale} 的${wrong.scale===1?'整数':'数，最多两位小数'}。`;return;}
       const payload={requestId:newUuid(),expectedVersion:state.version,main:value('main'),helper:value('helper'),image:value('image'),thinkingLevel:thinking.value,combatThinkingLevel:combatThinking.value,helperThinkingLevel:helperThinking.value,
         runtime:Object.fromEntries([...runtime].map(([key,r])=>[key,runtimeValue(r)]))};
       pending={kind:'save',body:JSON.stringify(payload)};await sendOriginal();

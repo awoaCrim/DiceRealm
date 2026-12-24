@@ -141,7 +141,7 @@ public sealed class AiConfigurationStore
     internal AiConfiguration Capture() { lock (gate) return current; }
     public AiSettingsView Read() { lock (gate) return View(current); }
     private AiSettingsView View(AiConfiguration value) => new(value.Version, value.Main.View(), value.Helper.View(), value.Image.View(), value.ThinkingLevel, value.CombatThinkingLevel, value.HelperThinkingLevel,
-        RuntimeSettings.All.Select(s => new RuntimeSettingView(s.Key, value.Runtime?.TryGetValue(s.Key, out int saved) == true ? saved : given[s.Key], s.Minimum, s.Maximum, s.Flag)).ToArray());
+        RuntimeSettings.All.Select(s => new RuntimeSettingView(s.Key, value.Runtime?.TryGetValue(s.Key, out int saved) == true ? saved : given[s.Key], s.Minimum, s.Maximum, s.Flag, s.Scale)).ToArray());
     internal static readonly string[] ThinkingLevels = ["off", "minimal", "low", "medium", "high"];
     internal AiImageProfile CaptureImage() { lock (gate) return current.Image; }
     internal static IConfiguration ImageConfiguration(AiImageProfile profile) => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

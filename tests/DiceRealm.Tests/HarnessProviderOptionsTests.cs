@@ -206,23 +206,29 @@ internal static class HarnessProviderOptionsTests
         await new GeminiHarnessModel(http, config, budget).Complete(Request(), Id(), default);
         using var doc = JsonDocument.Parse(wire.Bodies.Single()); var thinking = doc.RootElement.GetProperty("generationConfig").GetProperty("thinkingConfig");
         Check.Equal("low", thinking.GetProperty("thinkingLevel").GetString()); Check.True(!thinking.GetProperty("includeThoughts").GetBoolean());
+        // Telling the story is looser than the rest: a fight, or an errand that says how much thought it is worth.
+        double Temperature(string body) { using var sent = JsonDocument.Parse(body); return sent.RootElement.GetProperty("generationConfig").GetProperty("temperature").GetDouble(); }
+        Check.Equal(1.09, Temperature(wire.Bodies[^1]));
         // A combat-session frame uses the fight's own level.
         config["HarnessAi:CombatThinkingLevel"] = "medium";
         await new GeminiHarnessModel(http, config, budget).Complete(Request() with { Combat = true }, Id(), default);
         using (var fight = JsonDocument.Parse(wire.Bodies[^1])) Check.Equal("medium", fight.RootElement.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString());
+        Check.Equal(1d, Temperature(wire.Bodies[^1]));
+        await new GeminiHarnessModel(http, config, budget).Complete(Request() with { Thinking = "low" }, Id(), default); Check.Equal(1d, Temperature(wire.Bodies[^1]));
+        config["HarnessAi:StoryTemperature"] = "0.9";
         config["HarnessAi:ThinkingLevel"] = "off";
         await new GeminiHarnessModel(http, config, budget).Complete(Request(), Id(), default);
-        using var off = JsonDocument.Parse(wire.Bodies[^1]); Check.Equal(0, off.RootElement.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("thinkingBudget").GetInt32());
+        Check.Equal(0.9, Temperature(wire.Bodies[^1])); using var off = JsonDocument.Parse(wire.Bodies[^1]); Check.Equal(0, off.RootElement.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("thinkingBudget").GetInt32());
         config["HarnessAi:Endpoint"] = "openai-chat";
         using var openWire = new Wire((_, _, _) => Task.FromResult(OpenAi())); using var openHttp = new HttpClient(openWire);
         await new OpenAiHarnessModel(openHttp, config, budget).Complete(Request(), Id(), default);
-        using var open = JsonDocument.Parse(openWire.Bodies.Single()); Check.True(!open.RootElement.TryGetProperty("reasoning_effort", out _));
-        foreach (var (key, value) in new[] { ("ThinkingLevel", "invalid"), ("CombatThinkingLevel", "invalid"), ("IncludeThoughts", "yes"), ("RetryCount", "-1"), ("RetryCount", "11"), ("RetryInitialDelayMilliseconds", "0"), ("RetryInitialDelayMilliseconds", "60001"), ("AttemptTimeoutSeconds", "0"), ("AttemptTimeoutSeconds", "601") })
+        using var open = JsonDocument.Parse(openWire.Bodies.Single()); Check.True(!open.RootElement.TryGetProperty("reasoning_effort", out _) && !open.RootElement.TryGetProperty("temperature", out _));
+        foreach (var (key, value) in new[] { ("ThinkingLevel", "invalid"), ("CombatThinkingLevel", "invalid"), ("IncludeThoughts", "yes"), ("RetryCount", "-1"), ("RetryCount", "11"), ("RetryInitialDelayMilliseconds", "0"), ("RetryInitialDelayMilliseconds", "60001"), ("AttemptTimeoutSeconds", "0"), ("AttemptTimeoutSeconds", "601"), ("StoryTemperature", "2.01"), ("Temperature", "1.005") })
         {
             var invalid = Config(); invalid["HarnessAi:" + key] = value;
             Check.Throws<InvalidOperationException>(() => new GeminiHarnessModel(http, invalid, budget));
         }
-        Check.Equal(3, wire.Calls); Check.Equal(1, openWire.Calls);
+        Check.Equal(4, wire.Calls); Check.Equal(1, openWire.Calls);
     }
     public static async Task DefaultThreeIncreasingRetriesAndDurableBudget()
     {

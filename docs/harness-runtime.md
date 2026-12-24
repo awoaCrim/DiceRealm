@@ -284,6 +284,7 @@ dotnet run --project tests/DiceRealm.Tests -c Release --artifacts-path artifacts
 | `HarnessAi:Endpoint` | 显式协议类型 `gemini`（原生 generateContent）、`openai-responses`（`/responses`，始终流式）或 `openai-chat`；不根据模型名推断，不跟随重定向 |
 | `HarnessAi:Model`、`HarnessAi:ApiKey` | 均须显式配置，不复用/回退到 `TextAi`；key只在服务端 header，禁止空白/非 ASCII/超长值 |
 | `HarnessAi:ThinkingLevel` / `HarnessAi:CombatThinkingLevel` | 探索与战斗各自的思考等级，默认都是 `low`；`off/minimal/low/medium/high`，协议映射与模型兼容见下文。战斗子会话的请求用战斗等级，其余用探索等级。轻量辅助模型（历史摘要、私信转述、备团）用自己的 `TextAi:ThinkingLevel`。「测试连通」按该模型所选的等级发请求。只是首次启动的初始值：管理员在工作台「AI 设置」的主模型里保存过之后，以保存的等级为准 |
+| `HarnessAi:StoryTemperature` / `HarnessAi:Temperature` | 写剧情（探索里的主持）与其余请求（战斗、历史摘要、辅助模型、读地图）的温度，默认 `1.09` / `1`，范围0..2，最多两位小数；只随 Gemini 原生协议的 `generationConfig.temperature` 发送，OpenAI 两种协议不带。管理员在「AI 设置 · 运行参数」里改，保存即生效 |
 | `HarnessAi:IncludeThoughts` | 默认 `true`；Gemini请求返回thought分段，仅留私有续接，不作为玩家叙事 |
 | `HarnessAi:RetryCount` | 默认3次额外重试，即最多4次HTTP尝试；0关闭，范围0..10 |
 | `HarnessAi:RetryInitialDelayMilliseconds` | 默认1000，范围1..60000；指数递增并封顶60秒，默认1/2/4秒 |

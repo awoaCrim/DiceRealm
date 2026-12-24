@@ -13,7 +13,7 @@
 - `TextProviderProtocol`复用`HarnessProviderSettings`的地址/认证规则，统一辅助文本、内容准备与连通探测的请求格式和正文提取，不拥有重试或业务状态。Gemini结构化辅助请求用`systemInstruction`保留作者system各段原文、`responseMimeType=application/json`要求JSON；过滤thought分段，不将思考当正文，按Gemini usageMetadata记Token。实际准备仍按完整wire正文检查字节上限并严格解析proposal；切换Provider不改变已捕获的请求配置。
 - 页面打开自动GET，直接编辑/保存，保存和连通测试各自点击即执行，不加解锁或二次确认。保存不外发；测试只测试已保存的配置，一次真实请求，未知结果不自动重发。`confirmProviderUse:true`由明确测试按钮携带，不要求额外弹窗。
 - 用户 2026-12-24 要求任何配置都能在网页上改：管理员账户会话在哪里登录都够用，与其他后台接口一样，不看来源地址、Host、Origin，也没有专用请求头。会话只走 `Authorization` 头、不用 cookie，跨站页面无从冒用；不开放跨源CORS。
-- 运行参数（超时、重试、步数、调用上限）的名字、默认值和范围只写在 `Infrastructure/RuntimeSettings.cs`，与模型同一次保存、同一版本号和回执（`AiSettingsEdit.Runtime`，缺的保持原值）。保存后经 `RuntimeOverlay` 盖在环境变量之上立即生效，用到时才读取，不在构造时存一份；只存与环境变量或默认值不同的，改回去就等于删掉。监听地址、目录和可执行文件路径属于部署，不进网页。
+- 运行参数（超时、重试、步数、调用上限）的名字、默认值和范围只写在 `Infrastructure/RuntimeSettings.cs`，与模型同一次保存、同一版本号和回执（`AiSettingsEdit.Runtime`，缺的保持原值）。保存后经 `RuntimeOverlay` 盖在环境变量之上立即生效，用到时才读取，不在构造时存一份；只存与环境变量或默认值不同的，改回去就等于删掉。小数（温度）按 `Scale` 份的整数保存和传输（109 即 1.09），环境变量里写小数本身。监听地址、目录和可执行文件路径属于部署，不进网页。
 - 不生成或读取旧operator access-token文件。已有旧文件留在原处但不作为鉴权依据。
 - 密钥仅服务端持久化，不回显。新请求冻结配置；已在途请求保持原快照；替换模型不强行续接不兼容旧运行。keep/replace/clear明确，GET不返回secret。冲突/未知保留原requestId与原正文；页内密钥不写浏览器持久存储。
 - `ProviderBudget`默认全部-1不限额，`ProviderUsage.Unlimited=true`且`RemainingToday=-1`；0和正数只兼容显式旧配置。不限额仍持久记录尝试与供应商实际Token，不重置账本。新版统一Test入口显式传三项文字-1，避免继承旧日常的小额度。图片限额始终沿明确参数（默认-1），显式0仍有效。

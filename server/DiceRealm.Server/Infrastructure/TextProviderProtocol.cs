@@ -18,7 +18,8 @@ internal sealed class TextProviderProtocol
             ["HarnessAi:BaseUrl"] = HarnessProviderSettings.Named(endpoint) ? configuration["TextAi:BaseUrl"] : "",
             ["HarnessAi:Model"] = configuration["TextAi:Model"],
             ["HarnessAi:ApiKey"] = configuration["TextAi:ApiKey"],
-            ["HarnessAi:ThinkingLevel"] = configuration["TextAi:ThinkingLevel"]
+            ["HarnessAi:ThinkingLevel"] = configuration["TextAi:ThinkingLevel"],
+            ["HarnessAi:Temperature"] = configuration["HarnessAi:Temperature"]
         }).Build());
         thinking = settings.ThinkingLevel(false);
     }
@@ -41,7 +42,8 @@ internal sealed class TextProviderProtocol
                 gemini["systemInstruction"] = new { parts = systemPrompts.Select(text => new { text }).ToArray() };
             var generation = new Dictionary<string, object>
             {
-                ["thinkingConfig"] = thinking == "off" ? new { thinkingBudget = 0 } : new { thinkingLevel = thinking }
+                ["thinkingConfig"] = thinking == "off" ? new { thinkingBudget = 0 } : new { thinkingLevel = thinking },
+                ["temperature"] = settings.Temperature(false)
             };
             if (jsonOutput) generation["responseMimeType"] = "application/json";
             gemini["generationConfig"] = generation;

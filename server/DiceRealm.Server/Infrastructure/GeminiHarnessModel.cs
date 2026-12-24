@@ -172,7 +172,8 @@ public sealed class GeminiHarnessModel(HttpClient http, IConfiguration configura
             else throw Output();
         }
         if (assistant != request.ProviderHistory.Length || outstanding.Count != 0) throw Output();
-        var generation = new Dictionary<string, object> { ["candidateCount"] = 1, ["thinkingConfig"] = ThinkingConfig(request.Thinking ?? settings.ThinkingLevel(request.Combat)) };
+        var generation = new Dictionary<string, object> { ["candidateCount"] = 1, ["thinkingConfig"] = ThinkingConfig(request.Thinking ?? settings.ThinkingLevel(request.Combat)),
+            ["temperature"] = settings.Temperature(!request.Combat && request.Thinking is null) };
         if (request.MaxTokens > 0) generation["maxOutputTokens"] = request.MaxTokens;
         return HarnessJson.Element(new
         {
