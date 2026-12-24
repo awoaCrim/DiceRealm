@@ -7,7 +7,8 @@ namespace DiceRealm.Server.Application;
 // 内容版本（草稿 / 已发布 / 已启用）属于内容准备本身，保留。
 public sealed record AdventureActionRequest(string RequestId, int ExpectedVersion, string Text);
 
-public sealed record AdventureConfirmation(string Kind, string WaitId, string Prompt);
+public sealed record AdventureConfirmation(string Kind, string WaitId, string Prompt,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Over = false);
 
 public sealed record AdventureSessionView(string SessionId, string Phase, string Question, AdventureConfirmation? Confirmation,
     string Outcome, string Notice, string ActionText, bool Replayed, string ActionId = "",
@@ -207,7 +208,7 @@ public static class AdventureSessions
 
     // 业务视图只保留用户回答/确认所需的内容；等待投掷或来源确认的机械细节仍以本人当前快照为准。
     public static AdventureSessionView View(HarnessRunView run) => new(run.Id, Phase(run), run.Wait?.Question ?? "",
-        run.Wait is null || run.Wait.Kind == "player" ? null : new AdventureConfirmation(run.Wait.Kind, run.Wait.Id, run.Wait.Question),
+        run.Wait is null || run.Wait.Kind == "player" ? null : new AdventureConfirmation(run.Wait.Kind, run.Wait.Id, run.Wait.Question, run.Wait.Over),
         run.Text, Notice(run), run.FirstCombatInput ? "" : run.Input, run.Replayed, run.IntentId, run.BattleSessionId, run.Role, run.ParentRunId, run.Opening, Stage(run), run.Telling);
 
     // The tools that settle rules: a check, a proposed action, starting or running the fight.

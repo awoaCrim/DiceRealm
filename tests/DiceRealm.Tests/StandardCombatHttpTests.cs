@@ -68,7 +68,9 @@ internal static class StandardCombatHttpTests
         finally { await h.DisposeAsync(); }
     }
 
-    public static async Task AutomaticDeathSaveBelongsToTheFallenSeat()
+    // Theirs to roll while they are at the table; for a seat that has left there is nothing to choose, and it is rolled at once.
+    public static async Task AutomaticDeathSaveBelongsToTheFallenSeat() { await FallenSeat(away: false); await FallenSeat(away: true); }
+    private static async Task FallenSeat(bool away)
     {
         var dice = new SequenceDice(20, 19, 1, 20);
         await using var h = await Host.Start(dice: dice);
@@ -89,6 +91,14 @@ internal static class StandardCombatHttpTests
             return Task.FromResult(0);
         });
         Auth(h, owner.AccessToken); s = (await h.Get(s.Id))!;
+        if (away)
+        {
+            var before = SeatPresence.Clock; var clock = new WorkbenchCombatTests.Clock(); clock.Now += SeatPresence.Window + TimeSpan.FromSeconds(1); SeatPresence.Clock = clock;
+            try { s = (await h.Act(s, "combat.end_turn")).Snapshot; } finally { SeatPresence.Clock = before; }
+            Check.Equal(4, dice.Count); Check.True(s.Combat!.Standard!.Wait is null);
+            Check.Equal(1, s.Combat.Units.Single(u => u.Id == guestId).HitPoints);
+            return;
+        }
         s = (await h.Act(s, "combat.end_turn")).Snapshot;
         Check.Equal(guestId, s.Combat!.Standard!.Wait!.ActorId); Check.True(s.PendingRoll is null); Check.Equal(3, dice.Count);
         Auth(h, guest.AccessToken); var fallen = (await h.Get(s.Id))!;

@@ -46,8 +46,9 @@ public sealed partial class GameService
         if (inventory is not null) PartyEngine.SetCharacter(c, c.ActingActorId, c.ActingCharacter with { Inventory = inventory });
         var changes = before is null ? [] : ActivityRecords.Changes(before, c);
         WorldMemories.Apply(c, plan);
-        var result = new Resolution("narrated", "adventure.narrate", "已回应你的行动" + (plan.Length > 0 ? "，并同步 " + plan.Length + " 条公开冒险信息" : "") +
-            HarnessHistorySources.NarrationOnlyNote, null, plan.Select(m => "memory:" + m.Id).ToArray(), IntentId: intent.Id);
+        var told = plan.Where(m => !WorldMemories.IsUnseen(m)).ToArray();
+        var result = new Resolution("narrated", "adventure.narrate", "已回应你的行动" + (told.Length > 0 ? "，并同步 " + told.Length + " 条公开冒险信息" : "") +
+            HarnessHistorySources.NarrationOnlyNote, null, told.Select(m => "memory:" + m.Id).ToArray(), IntentId: intent.Id);
         var origin = IntentOrigin(c, intent) with { Changes = changes };
         if (changes.Length > 0)
         {

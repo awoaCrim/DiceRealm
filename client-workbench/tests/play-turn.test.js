@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import * as turn from '../src/play/turn.js';
-import {health,numeral,noticeModel,partyModel,goalModel,examplesModel,whoModel} from '../src/play/model.js';
+import {health,numeral,noticeModel,partyModel,goalsModel,examplesModel,whoModel} from '../src/play/model.js';
 import {placeRows} from '../src/play/places.js';
 import {currentSceneMap} from '../src/play/map.js';
 import {prepare,requestPath,createApi} from '../src/api.js';
@@ -51,6 +51,7 @@ test('the page continues on its own only after an exact saved result, once per r
   assert.equal(turn.canAutoContinue(session,snap({pendingRoll:{id:'r1'}})),false,'still waiting');
   assert.equal(turn.canContinue(session,snap()),true,'a vanished wait may be resumed by hand');
   assert.equal(turn.canAutoContinue(session,snap()),false,'but a vanished wait is not proof of a result');
+  assert.equal(turn.canAutoContinue(view({phase:'needsConfirmation',confirmation:{kind:'roll',waitId:'r1',prompt:'',over:true}}),snap()),true,'unless the server says the roll is off');
   const rolled=snap({events:[{sequence:9,resolution:{rollId:'r1',check:{total:14}}}]});
   assert.equal(turn.canAutoContinue(session,rolled),true);
   // The story waits for the teammates at the table to roll the same check; one who is away is not waited for.
@@ -135,16 +136,16 @@ test('party, goal, chapter numerals and the current map follow the snapshot',()=
   const down=dying=>partyModel(snap({party:{selfActorId:'me',members:[{id:'me',character:{name:'米洛',hitPoints:0,maxHitPoints:12,conditions:['Unconscious'],dying}}]}}))[0].tags;
   assert.deepEqual(down({successes:1,failures:2,stable:false}),['死亡豁免 成功1 · 失败2','昏迷']);
   assert.deepEqual(down({successes:0,failures:0,stable:true}),['已稳定','昏迷']);
-  assert.equal(goalModel(snap()),null);
+  assert.deepEqual(goalsModel(snap()),[]);
   const took=(name,updatedSequence,extra={})=>({kind:'quest',name,summary:name+'的事',status:'active',updatedSequence,...extra});
-  assert.deepEqual(goalModel(snap({world:{quests:[{status:'active',title:'送货',objectives:[]}]},worldMemory:[took('旧约',3),took('取头',9),took('暗事',12,{visibility:'host'}),took('了结',10,{status:'resolved'})]})),
-    {title:'取头',sub:'',summary:'取头的事',objectives:[],others:['旧约','送货']});
-  assert.deepEqual(goalModel(snap({world:{quests:[{status:'active',title:'找到灯塔守',summary:' 守灯人失踪三天。 ',objectives:[{text:'找到守灯人',complete:true},{text:'带他回港',complete:false}]}]}})),
-    {title:'找到灯塔守',sub:'目标 1/2',summary:'守灯人失踪三天。',objectives:[{text:'找到守灯人',done:true},{text:'带他回港',done:false}]});
+  assert.deepEqual(goalsModel(snap({world:{quests:[{status:'active',title:'送货',objectives:[]}]},worldMemory:[took('旧约',3),took('取头',9),took('暗事',12,{visibility:'host'}),took('了结',10,{status:'resolved'})]})),
+    [{title:'取头',sub:'',summary:'取头的事',objectives:[]},{title:'旧约',sub:'',summary:'旧约的事',objectives:[]},{title:'送货',sub:'',summary:'',objectives:[]}]);
+  assert.deepEqual(goalsModel(snap({world:{quests:[{status:'active',title:'找到灯塔守',summary:' 守灯人失踪三天。 ',objectives:[{text:'找到守灯人',complete:true},{text:'带他回港',complete:false}]}]}})),
+    [{title:'找到灯塔守',sub:'目标 1/2',summary:'守灯人失踪三天。',objectives:[{text:'找到守灯人',done:true},{text:'带他回港',done:false}]}]);
   // A finished quest stays in view until another starts.
   const done=(t,status='completed')=>({status,title:t,objectives:[{text:t,complete:true}]});
-  assert.deepEqual(goalModel(snap({world:{quests:[done('寻人'),done('送信'),done('未接','available')]}})),{title:'送信',sub:'已完成',summary:'',objectives:[{text:'送信',done:true}]});
-  assert.equal(goalModel(snap({world:{quests:[done('寻人'),{status:'active',title:'下一程',objectives:[]}]}})).title,'下一程');
+  assert.deepEqual(goalsModel(snap({world:{quests:[done('寻人'),done('送信'),done('未接','available')]}})),[{title:'送信',sub:'已完成',summary:'',objectives:[{text:'送信',done:true}]}]);
+  assert.equal(goalsModel(snap({world:{quests:[done('寻人'),{status:'active',title:'下一程',objectives:[]}]}})).map(g=>g.title).join(),'下一程');
   const m=(id,over={})=>({id,published:true,edition:'player',status:'ready',currentScene:true,...over});
   assert.equal(currentSceneMap({maps:[m('gm',{edition:'gm'}),m('old',{currentScene:false}),m('a'),m('b')]}).id,'a');
   assert.equal(currentSceneMap({selectedMapId:'b',maps:[m('a'),m('b')]}).id,'b');

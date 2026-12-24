@@ -16,6 +16,9 @@ public sealed record PartyHelp(string Helper, string Target);
 
 public static class PartyHand
 {
+    // Who stands ready to help whom: whoever has fallen helps nobody until they are up again.
+    public static PartyHelp[] Helping(Campaign c) => [.. (c.Helps ?? []).Where(h => PartyEngine.Characters(c).Any(p => p.Id == h.Helper) &&
+        PartyEngine.CharacterFor(c, h.Helper) is { HitPoints: > 0 } who && !who.Conditions.Contains("Unconscious"))];
     public const string Kind = "party.hand";
     // Its record is told apart from everybody's actions: it never holds up, voids or replaces one.
     public static bool Is(GameEvent e) => e.Kind == Kind;

@@ -3,7 +3,8 @@ using DiceRealm.Server.Infrastructure;
 
 namespace DiceRealm.Server.Application;
 
-public sealed record CombatDelegateArgs(string EncounterId, string Reason, NarrativeContinuityEntry[] Continuity, string? Before = null, bool? Unseen = null, string[]? Asleep = null);
+public sealed record CombatDelegateArgs(string EncounterId, string Reason, NarrativeContinuityEntry[] Continuity, string? Before = null, bool? Unseen = null, string[]? Asleep = null,
+    string[]? Surprised = null, CombatAffliction[]? Afflicted = null);
 // Coordinator-only grants bound to saved associations. A null return identifies ONLY
 // the delegated first input, never arbitrary actor impersonation or a public credential.
 public sealed class CombatRunAuthority
@@ -42,8 +43,10 @@ public sealed partial class GameService
         string reason = WorldMemories.Text(args.Reason, 1000, multiline: true);
         NarrativeContinuities.Validate(args.Continuity);
         if (args.Continuity is null) throw new GameException("harness_invalid_payload", "需要明确的交接条目；无条目请传空数组。");
-        if (args.Asleep?.FirstOrDefault(name => !encounter.Enemies.Any(e => name.Length > 0 && (e.Name.StartsWith(name, StringComparison.Ordinal) || name.StartsWith(e.Name, StringComparison.Ordinal)))) is { } stranger)
-            throw new GameException("harness_invalid_payload", $"asleep 里的「{stranger}」不在这场遭遇里。在场的是：{string.Join("、", encounter.Enemies.Select(e => e.Name).Distinct())}。");
+        if (new[] { ("asleep", args.Asleep), ("surprised", args.Surprised), ("afflicted", args.Afflicted?.Select(a => a.Name).ToArray()) }
+                .SelectMany(list => (list.Item2 ?? []).Select(name => (Field: list.Item1, Name: name)))
+                .FirstOrDefault(n => !encounter.Enemies.Any(e => n.Name.Length > 0 && (e.Name.StartsWith(n.Name, StringComparison.Ordinal) || n.Name.StartsWith(e.Name, StringComparison.Ordinal)))) is { Name: not null } stranger)
+            throw new GameException("harness_invalid_payload", $"{stranger.Field} 里的「{stranger.Name}」不在这场遭遇里。在场的是：{string.Join("、", encounter.Enemies.Select(e => e.Name).Distinct())}。");
         string credentialHash = authority is null ? JsonFiles.Hash(token) : CombatAgentSessions.Require(c, authority.SessionId).ParentCredentialHash;
         if (authority is not null && (authority.ReturnId is null || authority.RunId != parentRunId))
             throw HarnessJson.Conflict("combat_session_owned");
@@ -69,7 +72,10 @@ public sealed partial class GameService
             ParentCredentialHash = credentialHash, Profile = profile, ToolContractVersion = HarnessTools.CurrentVersion,
             RulesCatalogVersion = rulesCatalogVersion, StartedVersion = c.Version,
             PriorBattleId = existingBattle ? null : c.Combat?.Id, BattleId = existingBattle ? c.Combat!.Id : null,
-            Handoff = new(input, reason, args.Continuity, Math.Max(0, intent.RootSequence - 1), CombatHandoffProgress(c, intent), args.Unseen == true || args.Asleep is { Length: > 0 }, args.Asleep is { Length: > 0 } ? args.Asleep : null),
+            Handoff = new(input, reason, args.Continuity, Math.Max(0, intent.RootSequence - 1), CombatHandoffProgress(c, intent), args.Unseen == true || args.Asleep is { Length: > 0 }, args.Asleep is { Length: > 0 } ? args.Asleep : null,
+                args.Surprised is { Length: > 0 } ? args.Surprised : null,
+                args.Afflicted is { Length: > 0 } ? [.. args.Afflicted.Select(a => CombatAffliction.Kinds.Contains(a.Condition) ? a with { Cause = WorldMemories.Text(a.Cause, 40) }
+                    : throw new GameException("harness_invalid_payload", $"afflicted 的 condition 只能是：{string.Join("、", CombatAffliction.Kinds)}。"))] : null),
             Members = PartyEngine.Characters(c).Select(m => m.Id).ToArray(),
             Inputs = [new(c.ActingActorId, firstId, Guid.NewGuid().ToString(), HarnessJson.Fingerprint(HarnessJson.Element(firstRequest)), said, c.Version)]
         };

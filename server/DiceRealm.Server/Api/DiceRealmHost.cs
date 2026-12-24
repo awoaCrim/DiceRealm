@@ -77,7 +77,7 @@ public static class DiceRealmHost
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .AddHttpMessageHandler(() => new OpenAiResponsesHandler())
             .AddHttpMessageHandler(services => new ModelRequestLogHandler(services.GetRequiredService<ModelRequestLog>(), "OpenAiHarnessModel", services.GetService<ILogger<ModelRequestLogHandler>>()))
-            .AddHttpMessageHandler(services => new FirstAnswerHandler(new HarnessProviderSettings(services.GetRequiredService<IConfiguration>()).FirstAnswer));
+            .AddHttpMessageHandler(FirstAnswerHandler.For);
         builder.Services.AddHttpClient<GeminiHarnessModel>(client => client.Timeout = Timeout.InfiniteTimeSpan)
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .AddHttpMessageHandler(() => new OpenAiResponsesHandler())
@@ -86,7 +86,7 @@ public static class DiceRealmHost
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .AddHttpMessageHandler(() => new OpenAiResponsesHandler())
             .AddHttpMessageHandler(services => new ModelRequestLogHandler(services.GetRequiredService<ModelRequestLog>(), nameof(ConfiguredHarnessHistorian), services.GetService<ILogger<ModelRequestLogHandler>>()))
-            .AddHttpMessageHandler(services => new FirstAnswerHandler(new HarnessProviderSettings(services.GetRequiredService<IConfiguration>()).FirstAnswer));
+            .AddHttpMessageHandler(FirstAnswerHandler.For);
         builder.Services.AddSingleton<IHarnessHistorian, ConfiguredHarnessHistorian>();
         builder.Services.AddSingleton<HarnessHistoryManager>();
         builder.Services.AddHostedService(services => services.GetRequiredService<HarnessHistoryManager>());

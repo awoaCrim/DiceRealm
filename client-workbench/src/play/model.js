@@ -118,22 +118,17 @@ function rows(s,{exact=false}={}){
   if(!members.length)return s.character?[member('self',s.character,true)]:[];
   return members.map(m=>member(m.id,m.character,m.id===s.party.selfActorId,exact,m.revival));
 }
-// The quest under way; when none is, the last one finished stays in view with its outcome.
-// What the party is at now: the matter the story took up last, else the adventure's own quest; the others wait below it on the card.
-export function goalModel(s){
-  const taken=(s.worldMemory||[]).filter(m=>m?.kind==='quest'&&m.status==='active'&&m.name&&!m.hidden&&m.visibility!=='host').sort((a,b)=>(b.updatedSequence||0)-(a.updatedSequence||0));
-  const own=questModel(s);
-  if(!taken.length)return own;
-  const [now,...rest]=taken;
-  return {title:now.name,sub:'',summary:String(now.summary||'').trim(),objectives:[],others:[...rest.map(m=>m.name),...(own&&own.sub!=='已完成'?[own.title]:[])]};
-}
-function questModel(s){
-  const quests=(s.world?.quests||[]).filter(q=>q?.title),quest=quests.find(q=>q.status==='active');
-  // The hover card lists the quest's summary and objectives.
-  const card=q=>({summary:String(q.summary||'').trim(),objectives:(q.objectives||[]).filter(o=>o?.text).map(o=>({text:o.text,done:!!o.complete}))});
-  if(!quest){const done=quests.filter(q=>q.status==='completed').at(-1);return done?{title:done.title,sub:'已完成',...card(done)}:null;}
-  const objectives=quest.objectives||[];
-  return {title:quest.title,sub:objectives.length?'目标 '+objectives.filter(o=>o.complete).length+'/'+objectives.length:'',...card(quest)};
+// What the party has in hand, each with its hover card: the matters the story took up, the latest first, then the
+// adventure's own quests under way. When there is none, the last quest finished stays in view with its outcome.
+export function goalsModel(s){
+  const card=q=>({title:q.title,summary:String(q.summary||'').trim(),objectives:(q.objectives||[]).filter(o=>o?.text).map(o=>({text:o.text,done:!!o.complete}))});
+  const taken=(s.worldMemory||[]).filter(m=>m?.kind==='quest'&&m.status==='active'&&m.name&&!m.hidden&&m.visibility!=='host').sort((a,b)=>(b.updatedSequence||0)-(a.updatedSequence||0))
+    .map(m=>({...card({title:m.name,summary:m.summary}),sub:''}));
+  const quests=(s.world?.quests||[]).filter(q=>q?.title);
+  const under=quests.filter(q=>q.status==='active').map(q=>({...card(q),sub:q.objectives?.length?'目标 '+q.objectives.filter(o=>o.complete).length+'/'+q.objectives.length:''}));
+  if(taken.length||under.length)return [...taken,...under];
+  const done=quests.filter(q=>q.status==='completed').at(-1);
+  return done?[{...card(done),sub:'已完成'}]:[];
 }
 
 // The host's line of who the table waits on: whose action the host is answering, who owes a roll, an

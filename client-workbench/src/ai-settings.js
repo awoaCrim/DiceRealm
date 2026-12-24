@@ -8,7 +8,7 @@ const THINKING=[['high','高'],['medium','中'],['low','低'],['minimal','最低
 // What the running service waits for, repeats and allows; the server gives value and range. An empty limit is no limit.
 const RUNTIME=[
   ['主持',[['Harness:TimeoutSeconds','一次主持最长','秒'],['HarnessAi:AttemptTimeoutSeconds','单次请求最长','秒'],
-    ['HarnessAi:FirstAnswerSeconds','等待开始回答最长','秒'],['HarnessAi:RetryCount','失败后重试','次'],
+    ['HarnessAi:FirstAnswerSeconds','等待开始回答最长','秒'],['HarnessAi:SilenceSeconds','回答中途停顿最长','秒'],['HarnessAi:RetryCount','失败后重试','次'],
     ['HarnessAi:RetryInitialDelayMilliseconds','首次重试前等待','毫秒'],['Harness:MaxModelCalls','一次主持最多调用模型','次'],
     ['Harness:MaxToolCalls','一次主持最多使用工具','次'],['HarnessAi:IncludeThoughts','返回思考内容（仅 Gemini）']]],
   ['辅助与图片',[['TextAi:TimeoutSeconds','理解与叙事最长','秒'],['TextAi:RetellingTimeoutSeconds','私信转述最长','秒'],

@@ -249,7 +249,8 @@ export function validAdventureSession(value){
   // 只允许合法确认形状，业务界面据此提供单独放弃，不自动同意。
   if(value.phase!=='needsConfirmation'&&!residualConfirmationPhases.has(value.phase))return false;
   return confirmationKinds.has(confirmation.kind)
-    &&typeof confirmation.waitId==='string'&&!!confirmation.waitId&&typeof confirmation.prompt==='string';
+    &&typeof confirmation.waitId==='string'&&!!confirmation.waitId&&typeof confirmation.prompt==='string'
+    &&(confirmation.over==null||typeof confirmation.over==='boolean');
 }
 // Progress step shapes stay strict: a malformed success body is never adopted as confirmation.
 export const harnessRunStatuses=new Set(['running','delegated','waiting','completed','interrupted','failed','unknown','cancelling','cancelled']);

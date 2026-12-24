@@ -64,9 +64,9 @@ export function payText(resource){
 const NO_PRICE=/请求阶段|不消耗已记录/;
 export function detailLines(label,details,category='action'){
   if(category!=='action')return [costText(details?.cost)].filter(text=>text&&!NO_PRICE.test(text)&&!String(label).includes(text));
-  const range=details?.range===STANDARD_RANGE?'':playerText(details?.range);
+  const range=[STANDARD_RANGE,'当前场景'].includes(details?.range)?'':playerText(details?.range);
   return [playerText(details?.targetLabel),costText(details?.cost),range,noteText(details?.note)]
-    .map(text=>String(text??'').trim()).filter(text=>text&&!String(label).includes(text));
+    .map(text=>String(text??'').trim()).filter(text=>text&&text!=='无'&&!String(label).includes(text));
 }
 
 // A roll card's description ends with the choice it carries out ("目标：X。消耗：Y。"); the sentence

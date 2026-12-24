@@ -36,7 +36,9 @@ public sealed record SceneCheckSpecification(string SceneId, string Ability, str
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? CircumstancesHash = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int[]? DifficultyClasses = null,
     // v60: what a failure does to the character, settled with the roll (ExplorationHarm).
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] SceneHarm? Harm = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] SceneHarm? Harm = null,
+    // Why the host leaned the roll this way, in the few words the players read beside the die.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Because = null);
 
 public sealed class PendingRoll
 {
@@ -122,7 +124,7 @@ public static class ContextualRolls
     private static RollPreview? Preview(Campaign c, PendingRoll roll)
     {
         if (roll.SceneCheck is { } scene)
-            return Sheet(scene.Ability, scene.Skill, scene.CheckType == "save", scene.Mode, scene.Dc, scene.EncounterId is not null) with { DifficultyClasses = scene.DifficultyClasses };
+            return Sheet(scene.Ability, scene.Skill, scene.CheckType == "save", scene.Mode, scene.Dc, scene.EncounterId is not null, scene.Because) with { DifficultyClasses = scene.DifficultyClasses };
         if (roll.Ruling is { Outcome: "check" } ruling)
             return Sheet(ruling.Ability, ruling.Skill, ruling.CheckType == "save", ruling.Mode, ruling.Dc, false);
         // Surprise is only known once the encounter starts, so the mode stays normal here. Every seat asked rolls the same way,
@@ -147,9 +149,9 @@ public static class ContextualRolls
         // Other operations can contain several different dice (initiative/attack/damage).
         // Their original description remains authoritative; do not guess one d20 or DC.
         return null;
-        RollPreview Sheet(string ability, string skill, bool save, string mode, int? dc, bool opposed)
+        RollPreview Sheet(string ability, string skill, bool save, string mode, int? dc, bool opposed, string? because = null)
         {
-            var (effective, why) = RulesEngine.SheetTestMode(c.ActingCharacter, ability, skill, save, mode);
+            var (effective, why) = RulesEngine.SheetTestMode(c.ActingCharacter, ability, skill, save, mode, because: because);
             return new(ability, skill, save ? "save" : "ability", RulesEngine.TestModifier(c.ActingCharacter, ability, skill, save), effective, !opposed && dc.HasValue, opposed ? 0 : dc ?? 0, opposed,
             Parts: RulesEngine.TestModifierParts(c.ActingCharacter, ability, skill, save), Why: why);
         }

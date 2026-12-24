@@ -183,10 +183,23 @@ body.play{overflow:hidden}
 .pl-tags{display:flex;flex-wrap:wrap;gap:4px;padding-top:4px}
 .pl-tag{display:inline-flex;align-items:center;gap:4px;padding:0 8px;border-radius:var(--cut-1);corner-shape:bevel;background:var(--surface-3);color:var(--text-2);font-size:var(--fs-sm);line-height:24px;white-space:nowrap}
 
-.pl-goal{display:flex;align-items:center;gap:12px;width:calc(100% + 16px);margin:0 -8px;padding:8px;border:0;border-radius:var(--cut-2);corner-shape:bevel;background:none;color:inherit;text-align:left;transition:background .16s var(--ease)}
-.pl-goal:hover,.pl-goal:focus-visible{background:var(--surface)}
-.pl-goal>.glyph{width:18px;height:18px;color:var(--bronze-lit)}
-.pl-goal-title{font-family:var(--story);font-size:var(--fs-md)}
+.pl-win[data-win=goal] .pl-win-body{padding:8px}
+.pl-goals{display:grid;gap:4px}
+.pl-goal{display:flex;align-items:flex-start;gap:12px;width:100%;padding:8px;border:0;border-radius:var(--cut-2);corner-shape:bevel;background:none;color:inherit;text-align:left;transition:background .16s var(--ease)}
+.pl-goal:hover,.pl-goal:focus-visible{background:var(--accent-soft)}
+.pl-goal>.glyph{flex:none;width:32px;height:32px;margin-top:8px;color:var(--accent);filter:drop-shadow(0 0 8px var(--accent-glow))}
+.pl-goal-text{flex:1;min-width:0;display:grid;gap:4px}
+.pl-goal-label{color:var(--accent);font-size:var(--fs-sm);line-height:16px;letter-spacing:.12em}
+.pl-goal-title{color:var(--title);font-family:var(--story);font-size:var(--fs-xl);font-weight:700;line-height:32px;overflow-wrap:anywhere}
+.pl-goal-title.is-long{font-size:var(--fs-lg);line-height:28px}
+.pl-goal-step{display:-webkit-box;overflow:hidden;color:var(--text);font-size:var(--fs-md);line-height:24px;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.pl-goal.is-done :is(.pl-goal-title,.pl-goal-step){color:var(--text-3)}
+.pl-goal.is-new{animation:pl-goal-new 1.2s var(--ease) 2}
+@keyframes pl-goal-new{40%{background:var(--accent-select);box-shadow:inset 0 0 0 1px var(--accent)}}
+.pl-goal-rest{display:flex;flex-wrap:wrap;gap:0 8px;padding-left:44px}
+.pl-goal-other{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:0 8px;border:0;border-radius:var(--cut-1);corner-shape:bevel;background:none;color:var(--text-2);font-family:var(--story);font-size:var(--fs-sm)}
+.pl-goal-other:hover,.pl-goal-other:focus-visible{background:var(--surface);color:var(--text)}
+.pl-goal-other>.glyph{width:16px;height:16px;color:var(--bronze-lit)}
 
 /* 悬停卡：贴在条目旁边。 */
 .pl-hc-name{font-family:var(--story);font-size:var(--fs-lg);font-weight:600;letter-spacing:.04em;color:var(--title)}
@@ -640,6 +653,8 @@ body.play{overflow:hidden}
 /* What the roller spends on this roll: pressed chips, chosen before the dice. */
 .pl-aids{align-self:stretch;display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:16px 0 0}
 .pl-aid{min-height:36px;padding:0 16px;border:1px solid var(--bronze);border-radius:var(--cut-2);corner-shape:bevel;background:none;color:var(--text-2);font-size:var(--fs-sm);transition:border-color .16s var(--ease),color .16s var(--ease)}
+.pl-aid:not(:disabled)::before{content:"";display:inline-block;width:12px;height:12px;margin-right:8px;border:1px solid currentColor;border-radius:2px;vertical-align:-2px}
+.pl-aid[aria-pressed="true"]::before{background:linear-gradient(currentColor,currentColor) center/8px 8px no-repeat}
 .pl-aid:hover:not(:disabled){border-color:var(--accent);color:var(--text)}
 .pl-aid:disabled{opacity:.55}
 .pl-aid[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
@@ -835,9 +850,9 @@ body:has(dialog[open]) .pl-tip{visibility:hidden}
 .pl-arrive.is-on{animation:pl-arrive 2.8s var(--ease) forwards}
 @keyframes pl-arrive{0%{opacity:0;transform:translate(-50%,-40%)}18%{opacity:1;transform:translate(-50%,-50%)}78%{opacity:1}100%{opacity:0}}
 /* 过场时次要界面退后。 */
-.pl-stage :is(.pl-hud,.pl-win[data-win=party],.pl-win[data-win=events]){transition:opacity .6s var(--ease)}
+.pl-stage :is(.pl-hud,.pl-win:is([data-win=goal],[data-win=party],[data-win=events])){transition:opacity .6s var(--ease)}
 .pl-stage .pl-hud{transition:opacity .6s var(--ease),gap .32s var(--ease),padding .32s var(--ease)}
-.pl-stage.is-setpiece :is(.pl-hud,.pl-win[data-win=party],.pl-win[data-win=events]){opacity:.12}
+.pl-stage.is-setpiece :is(.pl-hud,.pl-win:is([data-win=goal],[data-win=party],[data-win=events])){opacity:.12}
 @media (prefers-reduced-motion:reduce){.pl-weather,.pl-arrive.is-on{animation:none}.pl-arrive.is-on{opacity:1}}
 
 /* 不能漏看的事：地图上方几块牌子，几秒后自己收起，点开看详情。 */

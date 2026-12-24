@@ -64,11 +64,11 @@ public sealed class RulesEngine(IDice dice)
     // Shared read-only mode projection for consent preview and the actual sheet test.
     // extraAdvantage: one more source of Advantage the roller adds (a Luck Point), cancelled by any Disadvantage.
     // Why: what gives the Advantage or Disadvantage, or both cancelling out, as players read it.
-    public static (string Mode, string? Why) SheetTestMode(Character c, string ability, string skill, bool savingThrow, string mode, bool extraAdvantage = false)
+    public static (string Mode, string? Why) SheetTestMode(Character c, string ability, string skill, bool savingThrow, string mode, bool extraAdvantage = false, string? because = null)
     {
         if (savingThrow && AutomaticSaveFailure(c, ability)) return ("automatic-failure", null);
         List<string> favoring = [], hampering = [];
-        if (mode == "advantage") favoring.Add("处境有利"); else if (mode == "disadvantage") hampering.Add("处境不利");
+        if (mode == "advantage") favoring.Add(because ?? "处境有利"); else if (mode == "disadvantage") hampering.Add(because ?? "处境不利");
         if (extraAdvantage) favoring.Add("幸运点");
         if (savingThrow && ability == "dexterity" && NaturalActions.ClassLevel(c, "barbarian") >= 2 && !c.Conditions.Contains("Incapacitated")) favoring.Add("危机感知");
         // A lasting spell: saves of an ability (Haste, Beacon of Hope), checks of an ability (Enhance Ability).
@@ -86,10 +86,10 @@ public sealed class RulesEngine(IDice dice)
         ? ("normal", $"{string.Join("、", favoring)}；{string.Join("、", hampering)}：优势劣势抵消")
         : favoring.Length > 0 ? ("advantage", string.Join("、", favoring)) : hampering.Length > 0 ? ("disadvantage", string.Join("、", hampering)) : ("normal", null);
 
-    public DiceCheck SheetTest(Character c, SheetCheckOption option, string mode, bool extraAdvantage = false)
+    public DiceCheck SheetTest(Character c, SheetCheckOption option, string mode, bool extraAdvantage = false, string? because = null)
     {
         int modifier=TestModifier(c,option.Ability,option.Skill,option.SavingThrow);
-        var (effective, why) = SheetTestMode(c, option.Ability, option.Skill, option.SavingThrow, mode, extraAdvantage);
+        var (effective, why) = SheetTestMode(c, option.Ability, option.Skill, option.SavingThrow, mode, extraAdvantage, because);
         if(effective == "automatic-failure")
             return new(option.Ability,"",[],0,modifier,0,0,false,"automatic-failure",HasDc:false,TestKind:"save");
         int[] rolls=effective=="normal"?[D20(c)]:[D20(c),D20(c)];

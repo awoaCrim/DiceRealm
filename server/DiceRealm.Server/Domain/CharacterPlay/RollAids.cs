@@ -40,8 +40,7 @@ public static class RollAids
     public static RollAid[] ForRoll(Campaign c, PendingRoll roll) => Test(c, roll) is not { } test ? [] : [.. Helpers(c, roll, test.Test), .. Offered(c, c.ActingCharacter, test.Test, test.HasDc)];
     // Help with an ability check (PHB Help): someone proficient in the skill tested, on their feet, gives it Advantage.
     private static IEnumerable<RollAid> Helpers(Campaign c, PendingRoll roll, string test) => test != "ability" || roll.SceneCheck is not { Skill: { Length: > 0 } skill } || CombatEngine.InCombat(c) ? []
-        : (c.Helps ?? []).Where(h => h.Target == roll.ActorId && PartyEngine.Characters(c).Any(p => p.Id == h.Helper) && PartyEngine.CharacterFor(c, h.Helper) is { HitPoints: > 0 } who &&
-                !who.Conditions.Contains("Unconscious"))
+        : PartyHand.Helping(c).Where(h => h.Target == roll.ActorId)
             .Select(h => (h.Helper, Who: PartyEngine.CharacterFor(c, h.Helper))).Select(h => (h.Helper, h.Who.Name, Able: h.Who.Skills.Contains(skill, StringComparer.OrdinalIgnoreCase)))
             .OrderByDescending(h => h.Able).Take(1).Select(h => new RollAid(Help + h.Helper, h.Name + (h.Able ? "协助 · 优势" : "协助 · 不熟练这项技能"), false) { Off = !h.Able });
     // Whether what was chosen for the roll gives it Advantage.

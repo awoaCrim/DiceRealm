@@ -237,6 +237,15 @@ internal static class StandardCombatTests
         new CombatEngine(new SequenceDice(10, 10, 10, 10, 10, 10)).Resolve(c, "combat.end_turn", "");
         log = string.Join("\n", c.Combat!.Log.Select(l => l.Text)); Check.True(log.Contains("被打斗声惊醒") && !E(c).Standard!.Conditions!.Contains("Unconscious"), log);
         Check.True(!E(c).Standard!.Conditions!.Contains("Prone") && !log.Contains("疾走"), log); // awake, it is up and has its whole Speed
+        // Taken unawares outright, as the adventure says: Surprised without anybody's Stealth, and drunk for the whole fight.
+        c = Campaign(); (c.CombatAgentSessions ??= []).Add(new() { Id = "s", SceneId = c.SceneId, EncounterId = ContentRuntime.AvailableEncounter(c)!.Id, ParentActorId = c.ActingActorId, ParentRunId = "", ParentIntentId = "",
+            ParentCredentialHash = "", Profile = null!, ToolContractVersion = 0, StartedVersion = c.Version, Members = [c.ActingActorId],
+            Handoff = new("", "", [], Unseen: true, Surprised: [sleeper], Afflicted: [new(sleeper, "Poisoned", "喝得烂醉")]) });
+        new CombatEngine(new SequenceDice(10, 10, 15, 3)).Resolve(c, "combat.start", "");
+        log = string.Join("\n", c.Combat!.Log.Select(l => l.Text)); Check.True(log.Contains("毫无防备，遭到突袭") && log.Contains("喝得烂醉") && !log.Contains("隐匿"), log);
+        Check.Equal(3, E(c).InitiativeRoll); Check.True(E(c).Standard!.Conditions!.SequenceEqual(["Poisoned"]));
+        new CombatEngine(new SequenceDice(10, 10, 10, 10, 10, 10)).Resolve(c, "combat.end_turn", "");
+        Check.True(E(c).Standard!.Conditions!.Contains("Poisoned"));
         // One of the party was heard: a teammate who rolled the same check after them does not hide it.
         c = Campaign(); c.Events.Add(Rolled(1, "Stealth", 4, false)); c.Events.Add(Rolled(2, "Stealth", 27, true) with { ActorId = "friend0" });
         new CombatEngine(new SequenceDice(10, 10)).Resolve(c, "combat.start", "");
@@ -244,7 +253,7 @@ internal static class StandardCombatTests
         return Task.CompletedTask;
     }
     // A member away from the table on their turn does not hold the fight: a teammate here has the engine act for
-    // them, the safe way (Dodge, then the end of the turn). Back at the table, the choice is gone.
+    // them: a plain attack with the weapon in hand, or Dodge when hurt past half. Back at the table, the choice is gone.
     public static Task AbsentMemberIsCoveredByATeammate()
     {
         var c = Campaign();
@@ -266,8 +275,12 @@ internal static class StandardCombatTests
             engine.Resolve(c, "combat.cover", "friend0");
             Check.Equal("cancelled", c.PendingRolls.Single(r => r.Id == "left").Status);
             var bram = c.Combat!.Units.Single(u => u.Id == "friend0");
-            Check.True(bram.Dodging && c.Combat.ActiveActorId != "friend0");
-            Check.True(c.Combat.Log.Any(l => l.Text.Contains("不在桌前")));
+            Check.True(!bram.Dodging && c.Combat.ActiveActorId != "friend0");
+            Check.True(c.Combat.Log.Any(l => l.Text.Contains("不在桌前")) && c.Combat.Log.Any(l => l.ActorId == "friend0" && l.Attack is not null));
+            while (c.Combat.ActiveActorId == "player") engine.Resolve(c, "combat.end_turn", "");
+            Check.Equal("friend0", c.Combat.ActiveActorId); bram.HitPoints = bram.MaxHitPoints / 2; int struck = c.Combat.Log.Count(l => l.ActorId == "friend0" && l.Attack is not null);
+            engine.Resolve(c, "combat.cover", "friend0");
+            Check.True(bram.Dodging && c.Combat.Log.Count(l => l.ActorId == "friend0" && l.Attack is not null) == struck);
         }
         finally { SeatPresence.Clock = TimeProvider.System; }
         return Task.CompletedTask;
@@ -422,7 +435,7 @@ internal static class StandardCombatTests
         Check.True(c.Character.Conditions.Contains("Unconscious") && c.Character.Conditions.Contains("Prone"));
         Check.True(!c.Character.Inventory.Single(i => i.Id == "greatsword").Equipped);
         Check.Equal("active", c.Combat.Status); StandardCombatEngine.ValidateState(c);
-        engine.Resolve(c, "combat.death_save", ""); Check.Equal(2, P(c).Standard!.DeathFailures);
+        engine.Resolve(c, "combat.death_save", ""); Check.Equal(2, P(c).Standard!.DeathFailures); Check.Equal(2, c.Character.Dying!.Failures);
         Check.Equal("death", c.Combat.Standard!.Wait!.Kind); Check.Equal(3, c.Combat.Round); Check.Equal(7, dice.Count);
         Check.Equal(2, c.Combat.Log.Count(e => e.Attack is not null)); // the blow that felled them and the finishing swing
         engine.Resolve(c, "combat.death_save", ""); Check.Equal("defeated", c.Combat.Status);
@@ -450,6 +463,10 @@ internal static class StandardCombatTests
         Check.True(!stable.Character.Conditions.Contains("Unconscious") && !Has(stable, "rest.recover"));
         Check.True(!stable.Character.Conditions.Contains("Prone") && stable.Character.Inventory.Single(i => i.Id == "greatsword").Equipped);
         Check.True(!Has(stable, "character.recover_stable") && stable.Character.Required().Dying is null); StandardCombatEngine.ValidateState(stable);
+        // Foes who beat the party and walk off have not been overcome: nothing is won, and no experience is paid.
+        var walked = ContentRuntime.AvailableEncounter(stable)!.Id;
+        Check.Throws<GameException>(() => EncounterSettlement.Settle(stable, walked, "他们撇下队伍走了", "left"));
+        Check.True(!stable.SettledEncounters.Contains(walked));
         // The fight was lost, not settled: back on their feet, the party can have it again.
         Check.True(Has(stable, "combat.start"));
         // Whoever hosts it is not shown the lost fight's board as this one's, and always has its start to offer.

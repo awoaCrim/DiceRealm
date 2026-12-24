@@ -34,7 +34,7 @@ import {combatView} from './play/combat.js';
 import {loadArt} from './play/art.js';
 import {createScreen} from './play/screen.js';
 import {createBackdrop} from './play/backdrop.js';
-import {bookModel,chapterModel,partyModel,goalModel,whoModel} from './play/model.js';
+import {bookModel,chapterModel,partyModel,goalsModel,whoModel} from './play/model.js';
 import {renderWorld} from './world.js';
 import {renderSaves} from './game-saves.js';
 import {renderRoomSettings} from './room-settings.js';
@@ -811,7 +811,7 @@ export async function renderStory(mount,ctx){
   function renderTable(){
     if(isDisposed())return;
     const s=ctx.snapshot;void backdrop.show(s.sceneArt);
-    screen.update({book:bookModel(s),chapter:chapterModel(s),party:partyModel(s,{exact:true}),goal:goalModel(s),
+    screen.update({book:bookModel(s),chapter:chapterModel(s),party:partyModel(s,{exact:true}),goals:goalsModel(s),
       fights:{current:fightTab.shown,list:newestFights().map(f=>({id:f.id,label:f.title+' · '+fightStatus(f)}))},
       thinking:false,ask:'',status:'',notice:null,busy:false,who:whoModel(s,hostRuns),
       composer:{closed:'',quick:[],editable:false,canSend:false,needsText:false,word:'发送',placeholder:''}});

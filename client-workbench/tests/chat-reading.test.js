@@ -85,6 +85,9 @@ test('a quotation is spoken by the name before it, after it, or the previous par
   assert.equal(speakerOf('雨很大。',names),null);
   assert.equal(speakerOf('“谁？”',names),null);
   assert.equal(speakerOf('“谁！”它嗓子劈了，一只手往弯刀摸去。',names,'林澄半垂的眼皮抬起来。墙根那五只里，最靠着入口的一只撑起半边身子，眯着眼往这边看。'),null);
+  assert.equal(speakerOf('“手挺稳。”倚墙那个把锤子提起来，掂了掂。',names,'林澄喉咙里咕噜了一声，又松回木板。'),null);
+  assert.equal(speakerOf('“……肉。”它的喉咙里其实没出声，“给我的？”',names,'林澄的话音还没落，石柱后头那团灰色的影子就挪过来，离干粮还有两步就停住。'),null);
+  assert.equal(speakerOf('“……肉。”它的喉咙里其实没出声，“给我的？”',names,'林澄放下干粮。那东西的鼻翼抽了一下，肩膀绷起来。'),null);
   assert.equal(speakerOf('它把刀一撂：“拿来。”',names,'林澄数完金币，点了点头。'),'林澄');
   // An unnamed subject keeps the line its own, whoever it stands near; a modifier ending in 的 still leads to the name.
   assert.equal(speakerOf('领头的恶霸缩在明灯身后不远处，压低声音说道：“就是这扇门后面。”',names),null);
@@ -93,6 +96,10 @@ test('a quotation is spoken by the name before it, after it, or the previous par
   assert.equal(speakerOf('明灯和林澄刚一踏入洞窟，在无人开口的情况下，一阵笑声钻进了两人的脑海：“又回来了……”',names),null);
   // 她 after someone unnamed is that someone, not whoever was named before them.
   assert.equal(speakerOf('阴影里那个卓尔信使到这时才动。她往前半步，声音还是那样平：“定金也付过了。”',names,'林澄把地图卷好塞进衣襟。'),null);
+  // Someone's voice or eyes are theirs; their man or their pack is not.
+  assert.equal(speakerOf('林澄的声音没抬高，也没让：“他来过没有？”',names),'林澄');
+  assert.equal(speakerOf('“红标帮……”林澄的喉结动了一下，声音压得又低又快，“他们签了契的。”',names,'明灯把话摆开。'),'林澄');
+  assert.equal(speakerOf('林澄的手下抬起头：“谁？”',names),null);
   // Two people talking in one paragraph are heard apart.
   const two=document.createElement('div');
   two.append(...storyParagraphs('林澄说：“定金付过了。”明灯扭过头去，只盯着门口：“钱我收了，走。”',{speakers:names.map(name=>({name,face:()=>''}))}));
@@ -355,6 +362,14 @@ test('a line break is a paragraph, and the quotation opening it belongs to the n
   assert.equal([...root.querySelectorAll('p')].at(-1).textContent,'铁锋点点头。');
 });
 
+test('someone who goes on talking over several paragraphs as 他 stays the speaker',()=>{
+  const whos=text=>{const root=document.createElement('div');root.append(...storyParagraphs(text,{speakers:[{name:'修达'},{name:'哈宾'},{name:'伊阿诺'}]}));return root.querySelectorAll('.story-who').map(n=>n.textContent);};
+  assert.deepEqual(whos('修达把肩上那圈布条按了按，才开口。\n“那是我摊上的差事。”他说，“伊阿诺，联盟的人。”\n“活儿是这样：去庄园看看。”他顿了一下，“把人带回来。”\n他又按了按布条。\n过了半口气，他补上钱的事。“两百金币。”'),['修达','修达','修达']);
+  // Someone told of in between, or someone unnamed, ends it.
+  assert.deepEqual(whos('修达开口：“去庄园。”\n哈宾咳了一声。\n“我没听见。”他说。'),['修达','哈宾']);
+  assert.deepEqual(whos('修达开口：“去庄园。”\n那个女人推门进来。\n“都在这儿？”她说。'),['修达']);
+});
+
 test('a short bare quotation inside a sentence names something and stays narration',()=>{
   const text='停在镇上最大的贸易站“巴森补给”门前。';
   assert.ok(dialogueParts(text).every(p=>!p.dialogue));
@@ -367,6 +382,11 @@ test('a speaker is known by a part of their name and past a topic clause',()=>{
   assert.equal(speakerOf('提到镇上的麻烦，巴森摇了摇头，压低声音道：“除了刚铎的事，镇上最近也不太平。”',names),'艾尔玛·巴森');
   // A part two people share names no one.
   assert.equal(speakerOf('寻岩者点点头：“好。”',names),null);
+  // A title alone is the one who bears it; borne by nobody known, it is still not whoever was told of before.
+  const said=(text,names)=>{const root=document.createElement('div');root.append(...storyParagraphs(text,{speakers:names.map(name=>({name}))}));return root.querySelectorAll('.story-who').map(n=>n.textContent);};
+  const shrine='铁锋先是手指抽动，随后睁开眼，说不出整句。\n\n“欠的钱我记在账上了。”修女把账簿搁在祭台边，用布把供盘擦干净。\n\n她把那两件东西放回他们手边，又叹了一声：“那帮红斗篷，我实在压不下去。”';
+  assert.deepEqual(said(shrine,['铁锋','加莱尔修女']),['加莱尔修女','加莱尔修女']);
+  assert.deepEqual(said(shrine,['铁锋']),[]);
   assert.equal(speakerOf('年轻人站起身问道：“你见过信使吗？”',names),null);
 });
 

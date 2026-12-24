@@ -44,7 +44,8 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
         string status = run.Status;
         if (status == "running" && !active.ContainsKey(Key(run.CampaignId, run.ActorId, run.Id))) status = "interrupted";
         if (run.CancelRequested && status is "running" or "waiting") status = "cancelling";
-        string notice = run.CancelRequested || status == "cancelled"
+        // Nobody stopped an action whose roll was given up or is off: there is nothing to say about it.
+        string notice = run.CancelRequested || status == "cancelled" && run.Error != "harness_consent_cancelled"
             ? run.Wait?.Kind switch
             {
                 "roll" => "已停止此运行的后续生成，但没有撤销关联投掷。请读取当前快照，用 rolls/respond、原 rollId 和 decision=cancel 明确放弃；原本人确认仍然有效。",
@@ -92,7 +93,8 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
                 .Where(Asks).Select(r => new AdventureQuestion(actor, r.Wait!.Question))).ToArray();
             // What the host has in hand comes first; else what the seat itself is waited on for.
             var heard = active.Where(a => a.Value.Campaign == campaign && !a.Value.Command).Select(a => a.Key.Split(':')[1]).ToHashSet(StringComparer.Ordinal);
-            if (table.TryGetValue(campaign, out var spoken)) heard.UnionWith(spoken.Where(l => l.RunId is not null).Select(l => l.ActorId));
+            if (table.TryGetValue(campaign, out var spoken)) heard.UnionWith(spoken.Where(l => l.RunId is not null).Select(l => l.ActorId)
+                .Where(actor => !runs.ListActive(campaign, actor).Any(Asks))); // the host has asked them back: it is their word that is waited for
             var waits = await game.SeatWaits(campaign, token, ct);
             var seats = (auth.Party ?? []).Select(actor => waits.FirstOrDefault(w => w.ActorId == actor && w is not ({ State: "turn" } or { State: "roll", Done: true })) ??
                 (heard.Contains(actor) ? new AdventureSeat(actor, "host") : runs.ListActive(campaign, actor).Any(Asks) ? new AdventureSeat(actor, "asked") : waits.FirstOrDefault(w => w.ActorId == actor)))
@@ -319,7 +321,7 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
             var pendingTool = run.Steps.LastOrDefault(s => s.Kind is "tool" or "final" && s.Status != "done");
             var continuation = await game.HarnessContinue(campaign, token, auth.ActorId, run.IntentId, run.Version, run.Wait, request, ct,
                 pendingTool?.CommandId, pendingTool?.Fingerprint, ExecutionAuthority(run), run.CombatSessionId, run.Id,
-                more: run.Steps.LastOrDefault(s => s.Kind == "tool")?.ToolRequest is { } last && HarnessCombatCommands.More(last).More, words: run.Input);
+                more: run.Steps.LastOrDefault(s => s.Kind == "tool")?.ToolRequest is { } last && HarnessCombatCommands.More(last).More, words: string.Join("。", [run.Input, .. PlayerAnswers(run)]));
             run.Version = continuation.Version;
             if (run.Wait is not null) { run.OfferedIds = []; run.ContextReadVersion = 0; run.OfferedMemoryIds = null; }
             run.Resumes.Add(new(request.RequestId, fingerprint));
@@ -700,7 +702,7 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
                 outcome = HarnessExecutionProtocol.InventoryRejected(run.Version, error.Message);
             }
             catch (GameException error) when ((toolRequest!.Name is "token_spawn" or "token_move" or "token_update" or "token_remove") &&
-                error.Code is "invalid_board_command" or "board_source_unavailable")
+                error.Code is "invalid_board_command" or "board_source_unavailable" or "forbidden")
             {
                 // The campaign transaction has rolled back. Correctable model arguments
                 // must not discard the entire natural action; auth/version/IO errors still fail.

@@ -95,6 +95,8 @@ function continuationEvidence(session,snapshot){
 export function canAutoContinue(session,snapshot){
   if(session?.phase!=='needsConfirmation'||!canContinue(session,snapshot))return false;
   const wait=session.confirmation;
+  // The server says the roll is off (stabilised before the save was rolled): nothing is left but to close the action.
+  if(wait.over)return true;
   if(wait.kind==='ruling')return (snapshot.pendingRulings||[]).some(r=>r?.id===wait.waitId&&r.status==='resolved');
   return continuationEvidence(session,snapshot)!=null;
 }

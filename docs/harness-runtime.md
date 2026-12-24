@@ -113,7 +113,7 @@
 
 ## 投掷前明确难度（契约50）
 
-新`check_request`的普通主动能力/技能检定及豁免必须提供DC；缺失返回可修正的`invalid_ruling_check`，零骰、零状态提交。作者DC优先；未预写时由AI在投前给DC 5..30及私有reason。被动数值不涉及玩家投骰，仍可无DC。先攻/伤害等本身没有DC的骰种不伪造阈值。
+新`check_request`的普通主动能力/技能检定及豁免必须提供DC；缺失返回可修正的`invalid_ruling_check`，零骰、零状态提交。作者DC优先；未预写时由AI在投前给DC 5..30及私有reason。AI给了优势或劣势时另写公开的`because`（几个字），掷骰卡和结果都照它写明原因。被动数值不涉及玩家投骰，仍可无DC。先攻/伤害等本身没有DC的骰种不伪造阈值。
 
 隐匿对抗仍禁止模型自造DC；服务器按本人尚未发现、实际隐匿成功的目标取去重排序阈值，在SceneCheckSpecification中冻结`difficultyClasses`，待投掷preview和最终DiceCheck使用同一数组。显示如`DC 16 / 20`，没有目标姓名、位置或阈值与单位的对应关系。若所有隐匿均失败/已知，则走原零骰观察登记发现，仍等实际私人叙事交付；不能用空阈值拒绝并漏掉发现。旧0..49工具/检查单及已存检定不升级、不补DC或重掷。
 
@@ -288,7 +288,8 @@ dotnet run --project tests/DiceRealm.Tests -c Release --artifacts-path artifacts
 | `HarnessAi:RetryCount` | 默认3次额外重试，即最多4次HTTP尝试；0关闭，范围0..10 |
 | `HarnessAi:RetryInitialDelayMilliseconds` | 默认1000，范围1..60000；指数递增并封顶60秒，默认1/2/4秒 |
 | `HarnessAi:AttemptTimeoutSeconds` | 单次 HTTP 尝试时限，默认180，范围1..600；上游无响应到时即按超时重试 |
-| `HarnessAi:FirstAnswerSeconds` | 流式回答多久内必须开始，默认100，范围1..600；中转站可能让请求一直排队并只发保活注释，到时断开重发；已经开始的回答不受此限 |
+| `HarnessAi:FirstAnswerSeconds` | 流式回答多久内必须开始，默认100，范围1..600；中转站可能让请求一直排队，只回「已创建」和保活注释，到时断开重发；思考或正文来了才算开始 |
+| `HarnessAi:SilenceSeconds` | 流式回答开始后最多停顿多久，默认45，范围1..600；到时断开重发，一直有内容的回答不受此限 |
 | `Harness:MaxModelCalls` | 每 Run 模型尝试上限，包含额外重试，1..16，默认16 |
 | `Harness:MaxToolCalls` | 每 Run 工具回调上限，1..32，默认32 |
 | `Harness:TimeoutSeconds` | 累计运行时限，1..1800秒，默认750（容纳单次180秒×4次尝试及重试间隔）；等待玩家不计入已结束的执行段 |
@@ -804,7 +805,8 @@ v26只用于新Run，0..25目录、旧items查询结果及回放保持原样；f
 - `combat_condition({unitId,condition,present,cause,until?,action?,saveAbility?,saveDc?})`：只给战斗主持。候选里没有的即兴做法（撒沙迷眼、掀桌绊人、甩绳套人、挣开绳套）由主持裁定成不成，服务端负责记账：`action` 用掉当前玩家的动作，`saveAbility`+`saveDc` 由服务端替目标掷豁免，`until=turn` 到目标下回合结束，`stays` 留到主持解除。不改伤害和生命；免疫的怪物、由法术维持的状态会被拒绝并说明。只在轮到玩家决定时可用。战斗外仍用 `party_condition`。
 - 中文正文里混进小写外文单词（「岩缝 colder」）时，`world_record` 退回一次并指出是哪个词；人名（大写开头）、路径、玩家自己用过的词不算（`Domain/StrayWords.cs`）。
 - 一次回复连着办：战斗外，主持在同一条回复里发出的 `actions_propose`（不同的候选）、`story_advance`、`world_route_set`、`item_enhance` 和棋子工具按先后执行，不因前一步改了状态就退回；发奖励、付钱、缴械、捆绑、押走、化解遭遇和移动棋子说了就成，正文和检定可以跟在后面同一条回复里（其中一件被退回，后面的正文就不执行）；候选、进展、休息之后的正文，以及出图和开战，仍要等回执。候选的 id 由它代表的命令算出（`option-` 加 8 位），同一件事在每份状态里 id 不变，用过一次的不能在同一条回复里再用。`party_award`、`party_pay` 的 `itemId` 可以留空，服务器按确切名字认出有机制的物品。2026-12-23 实测同类的一步从 14 次模型请求降到 2–4 次。
-- `encounter_settle` 必须写明敌人现在怎样：`surrendered`、`agreed`、`left` 才记为化解；`hostile`（还在对峙）什么都不记。
+- 人物说话的写法在 `HarnessRuleBook.Speech`：每人一段正文里总共两三句、只讲一件事，像平常聊天那样一次说顺；不念资料全称，不剁碎句，不写「不是……也不是……」，没讲过的东西顺口说明；只凭看见、听说和猜测开口。情绪靠动作和措辞，套话和气氛收尾不写，正文停在最后一个动作或一句对白上（`Narration`）；历史摘要只记具体的人和事（`ConfiguredHarnessHistorian`）。`VoiceRule` 放在 `dmChecklist` 末尾，是模型动笔前最后读到的一句，免得它照着历史里的长段对白写。
+- `encounter_settle` 必须写明敌人现在怎样：`surrendered`、`agreed`、`left` 才记为化解；`hostile`（还在对峙）什么都不记。队伍刚被这群敌人全员打倒时不收 `left`：得胜走开不是化解，遭遇照旧留着，也没有经验。
 - 不常用的工具收在 `tools_open` 里，它排在工具列表最后；`actions_list` 又排在可取工具的最后，眼前的候选本来就在状态里。
 - 剧本行动的回执文字是预写的：和已经发生的事对不上时，主持按已发生的写。
 - 战斗打完交回剧情主持的战报带 `hostReasons`：战斗主持让人投降或停手时写的考虑和条件，只给主持；剧情照它往下演。
@@ -819,7 +821,7 @@ v26只用于新Run，0..25目录、旧items查询结果及回放保持原样；f
 - 主持先追问、玩家回答后才开打的，交给战斗主持的是最后那句回答，追问前的话放在 `handoff.originalInput`；候选行动也按回答挑选。
 - 「长休到某时」先等后睡，两次长休的间隔从真正睡下时算起，早上说「今晚睡一觉」不会被拒。
 - 短休只有一小时；想「歇到某时」是 `wait`。还没醒的队员（稳定昏迷）不会被休息叫醒，`wait` 不写到几时就是等到他们醒。休息会错过约好的期限时，主持先用 `ask_player` 问。
-- 趁人睡着动手：`actions_propose` 与 `combat_delegate` 带 `asleep`（谁睡着）和 `unseen`（队伍没被发现）。睡着的敌人昏迷，受伤或轮到自己时醒；没醒透的先攻照样劣势。
+- 趁人睡着动手：`actions_propose` 与 `combat_delegate` 带 `asleep`（谁睡着）和 `unseen`（队伍没被发现）。睡着的敌人昏迷，受伤或轮到自己时醒；没醒透的先攻照样劣势。剧本写明自动遭突袭的写 `surprised`（不比隐匿），开打前就喝醉、被捆的写 `afflicted`（状态与玩家看得见的原因，整场都在）。
 - 队友同意一次，就包括这句话里要办的全部事；换了别的事会重新弹出来问。
 - 开战前还有没把握的一步（挣断绳子、夺回兵器），先检定再选开战。
 

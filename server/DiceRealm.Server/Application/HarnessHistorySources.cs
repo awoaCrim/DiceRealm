@@ -117,6 +117,10 @@ public static class HarnessHistorySources
         var combatIntents = sessions.SelectMany(s => s.Inputs).Select(i => i.IntentId).ToHashSet(StringComparer.Ordinal);
         bool InScope(PendingIntent intent) => session is null ? !combatIntents.Contains(intent.Id) : session.Inputs.Any(i => i.IntentId == intent.Id);
         bool Include(PendingIntent intent) => Closed(intent) || closingCombat && session is not null;
+        // What an action has done or told is done, though the action itself still waits on a roll or an answer (the ransom is paid);
+        // and what the one that began a fight goes on to do once it is over belongs to the story again.
+        bool Happened(GameEvent e, PendingIntent intent) => InScope(intent) ? Include(intent) || session is null :
+            session is null && sessions.Where(s => s.Inputs.Any(i => i.IntentId == intent.Id)).All(s => s.Return is { } back && e.Sequence > back.Version);
         var fragments = new List<HarnessHistoryFragment>();
         // Where the party stood after each event: the last place it had arrived at. A step's own record may carry the place its input began in.
         var arrivals = eventList.SelectMany(e => (e.Resolution?.Changes ?? []).Where(change => change.StartsWith("scene:", StringComparison.Ordinal))
@@ -168,7 +172,7 @@ public static class HarnessHistorySources
             PendingIntent? intent = null;
             if (!string.IsNullOrEmpty(e.Resolution?.IntentId))
             {
-                if (!intents.TryGetValue(e.Resolution.IntentId, out intent) || intent.Id == currentIntentId || !Include(intent) || !InScope(intent)) continue;
+                if (!intents.TryGetValue(e.Resolution.IntentId, out intent) || intent.Id == currentIntentId || !Happened(e, intent)) continue;
             }
             if (e.Resolution is { } result && (!HarnessMemories.Settled(result) || result.Status == "awaiting_clarification")) continue;
             bool battleEvent = sessions.Any(s => e.Sequence >= s.StartedVersion && e.Sequence <= (s.Return?.Version ?? c.Version));

@@ -87,6 +87,17 @@ test('what the player spends is chosen on the roll card and sent with the roll',
   // A new roll starts with nothing chosen.
   card.show({kind:'roll',roll:{...roll,id:'r2',aids},ready:true,busy:false,note:''});
   assert.equal(card.space(),true);assert.deepEqual(sent.at(-1),[]);
+  // A teammate's help costs nothing: it is on from the start, and the die says so; what cannot help stays off.
+  const help={id:'help:mate',label:'岚音协助 · 优势',onFailure:false},preview={ability:'wisdom',modifier:1,mode:'normal',dc:13,hasDc:true};
+  card.show({kind:'roll',roll:{...roll,id:'r3',preview,aids:[help,...aids]},ready:true,busy:false,note:''});
+  assert.match(host.querySelector('.pl-formula').textContent,/优势/);
+  host.querySelector('.pl-roll-btn').dispatchEvent('click');assert.deepEqual(sent.at(-1),['help:mate']);
+  const chip=host.querySelector('.pl-aid');chip.dispatchEvent({type:'click',currentTarget:chip});
+  assert.doesNotMatch(host.querySelector('.pl-formula').textContent,/优势/);
+  card.show({kind:'roll',roll:{...roll,id:'r4',preview:{...preview,mode:'disadvantage'},aids:[help]},ready:true,busy:false,note:''});
+  assert.doesNotMatch(host.querySelector('.pl-formula').textContent,/[优劣]势/);
+  card.show({kind:'roll',roll:{...roll,id:'r5',preview,aids:[{...help,off:true}]},ready:true,busy:false,note:''});
+  assert.doesNotMatch(host.querySelector('.pl-formula').textContent,/优势/);
 });
 
 test('a choice shows the picture of the spell or weapon it uses and keeps its full wording on hover',async()=>{

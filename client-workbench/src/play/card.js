@@ -35,6 +35,11 @@ function needed(dc,modifier){
   return need<=1?'任何点数都成功':need>20?'骰到 20 也不够':'骰出 ≥ '+need+' 成功';
 }
 
+// What the roller spends that gives Advantage, on top of how the roll stands: with Disadvantage the two cancel out.
+const lifted=(mode,use)=>!use.some(id=>id==='luck'||id.startsWith('help:'))?mode:mode==='disadvantage'?'normal':'advantage';
+// A teammate standing by costs the roller nothing: their help is on unless it would change nothing or the player keeps it.
+const offered=roll=>new Set((roll.aids||[]).filter(a=>!a.off&&a.id.startsWith('help:')&&roll.preview?.mode!=='advantage').map(a=>a.id));
+
 export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onAnswer,onSelect,onAction,onShow=()=>{},onHide=()=>{}}){
   // aids: what the player chose to spend on the open roll (Luck Point, Heroic Inspiration, a Bardic die...), by roll.
   let view=null,aids={roll:'',chosen:new Set()};
@@ -46,9 +51,12 @@ export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onA
 
   function rollView({roll,ready,note,busy}){
     const preview=roll.preview,parts=preview?recordedCheckParts(preview):null;
-    if(aids.roll!==roll.id)aids={roll:roll.id,chosen:new Set()};
+    if(aids.roll!==roll.id)aids={roll:roll.id,chosen:offered(roll)};
+    const sum=()=>formula({parts:preview.parts,ability:preview.ability,modifier:preview.modifier,mode:lifted(preview.mode,[...aids.chosen])});
+    const shown=preview?sum():null;
     const toggles=(roll.aids||[]).map(aid=>h('button.pl-aid',{type:'button','aria-pressed':String(aids.chosen.has(aid.id)),disabled:busy||!!aid.off,
-      onclick:event=>{aids.chosen.has(aid.id)?aids.chosen.delete(aid.id):aids.chosen.add(aid.id);event.currentTarget.setAttribute('aria-pressed',String(aids.chosen.has(aid.id)));}},aid.label));
+      onclick:event=>{aids.chosen.has(aid.id)?aids.chosen.delete(aid.id):aids.chosen.add(aid.id);event.currentTarget.setAttribute('aria-pressed',String(aids.chosen.has(aid.id)));
+        shown?.replaceChildren(...sum().childNodes);}},aid.label));
     // A host-asked check is named by what it tests (威吓检定), not by the generic 行动检定.
     const named=!!parts&&['行动检定','行动豁免'].includes(roll.label);
     const title=named?parts.label:shownLabel(roll.label)||'投掷';
@@ -60,7 +68,7 @@ export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onA
       h('div.pl-die.is-idle',{},d20('roll-die'),roll.d20?h('span.pl-die-label',{},'d20'):null),
       parts&&parts.dc!=='—'?h('p.pl-card-dc',{},h('span',{},'难度'),h('b',{},parts.dc),
         preview.hasDc&&!preview.difficultyClasses?.length&&preview.modifier?h('em',{},needed(preview.dc,preview.modifier)):null):null,
-      preview?formula({parts:preview.parts,ability:preview.ability,modifier:preview.modifier,mode:preview.mode}):null,
+      shown,
       preview?.why?h('p.pl-card-edge',{},edgeMark(preview)):null,
       toggles.length?h('div.pl-aids',{},...toggles):null,
       note?h('p.pl-card-note',{},note):null,
@@ -81,8 +89,10 @@ export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onA
       consentLine(intent.consent,who,away),note?h('p.pl-card-note',{},note):null,
       alone?h('div.pl-options.is-one',{},h('button.pl-option',{type:'button',disabled:busy,onclick:()=>onAnswer(true)},go(1,'不等了'))):null,
       h('div.pl-card-actions',{},h('button.pl-card-link',{type:'button',disabled:busy,onclick:()=>onCancelIntent()},'放弃'))];
+    // What the player answered the host last says more than what they first set out to do.
+    const said=intent.clarifications?.at(-1)?.answer||intent.text;
     return [h('p.pl-kicker',{},'确认行动'),h('h3.pl-card-title',{},intent.question||'要这样做吗？'),
-      intent.text?h('p.pl-card-why',{},'你的行动：'+intent.text):null,
+      said?h('p.pl-card-why',{},'你的行动：'+said):null,
       h('div.pl-options'+(intent.options?.length===1?'.is-one':''),{},...(intent.options||[]).map(option=>{
         const reason=option.details?.unavailableReason||'',label=shownLabel(option.label);
         return h('button.pl-option',{type:'button',disabled:!canChoose||busy||!!reason,title:reason,onclick:()=>onChoose(option.id)},

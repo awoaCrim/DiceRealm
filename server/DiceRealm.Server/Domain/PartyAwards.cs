@@ -11,13 +11,18 @@ public sealed record PartyPaymentRequest(string ActorId, string Reason, int Gp =
 // for deeds the adventure did not write down (ExperienceAwards gives the written kind). Items go through the same catalog rules as any narrated acquisition.
 public static class PartyAwards
 {
-    public static Resolution Grant(Campaign c, PendingIntent intent, PartyAwardRequest request)
+    public static Resolution Grant(Campaign c, PendingIntent intent, PartyAwardRequest request, Func<string, string>? shown = null)
     {
         string reason = request.Reason?.Trim() ?? "";
         var items = request.Items ?? [];
         if (reason.Length is < 1 or > 300 || reason.Any(char.IsControl) || request.Experience is < 0 or > 100000 ||
             items.Length > 16 || items.Any(i => i is null) || request.Experience == 0 && items.Length == 0)
             throw Invalid("写明依据，并给出经验值或物品。");
+        // What a fallen companion carries is theirs: it changes hands (Pay), it is not found a second time.
+        foreach (var item in items)
+            if (PartyEngine.Characters(c).FirstOrDefault(p => p.Id != item.ActorId && p.Character.HitPoints <= 0 && reason.Contains(p.Character.Name, StringComparison.Ordinal) &&
+                    p.Character.Inventory.Any(i => i.Quantity > 0 && (i.Id == item.ItemId || i.Name == item.Name || item.Name is { Length: > 0 } called && called.Contains(shown?.Invoke(i.Name) ?? i.Name, StringComparison.Ordinal)))) is { Character: not null } owner)
+                throw Invalid($"「{(item.Name is { Length: > 0 } name ? name : item.ItemId)}」是{owner.Character.Name}身上的，不是新得来的：用 party_pay，actorId 写 {owner.Id}，spent 写这件（钱写 gold-piece），to 写拿走它的人。");
         var living = ExperienceAwards.Living(c);
         var lines = new List<string>(); string? earned = null;
         if (request.Experience > 0)
@@ -55,13 +60,24 @@ public static class PartyAwards
         if (reason.Length is < 1 or > 300 || reason.Any(char.IsControl) || request.Gp < 0 || request.Sp < 0 || request.Cp < 0 ||
             cost > 10_000_000 || cost == 0 && spent.Length == 0 || items.Length > 16 || items.Any(i => i is null) || spent.Length > 16 || spent.Any(i => i is null || i.Quantity is < 1 or > 9999))
             throw Unpaid("写明依据，并给出大于零的价格，或写明用掉的物品。");
-        if (!PartyEngine.Characters(c).Any(p => p.Id == request.ActorId) || GameLifecycle.Dead(c, request.ActorId))
-            throw Unpaid("只能由队伍里活着的角色付钱。");
+        if (!PartyEngine.Characters(c).Any(p => p.Id == request.ActorId)) throw Unpaid("只能由队伍里的角色付钱。");
+        // The dead buy nothing, but a companion may take what they carried, even off their back.
+        bool dead = GameLifecycle.Dead(c, request.ActorId);
+        if (dead && (cost > 0 || items.Length > 0 || spent.Any(s => s.To is not { Length: > 0 })))
+            throw Unpaid("他已经死了：只能把他身上的东西交给活着的队友，spent 每一件都写 to，钱写 gold-piece。");
         var character = PartyEngine.CharacterFor(c, request.ActorId);
         var gone = new List<string>(); var handed = new List<(string To, Item Item)>();
+        var money = new List<(string To, long Cp)>();
         foreach (var use in spent)
         {
-            character = Without(character, use, shown, out var item);
+            if (use.To is { Length: > 0 } && Purse.IsCoin(use.ItemId ?? ""))
+            {
+                long worth = use.Quantity * Purse.Worth(use.ItemId!);
+                if (use.To == request.ActorId || !PartyEngine.Characters(c).Any(p => p.Id == use.To) || GameLifecycle.Dead(c, use.To)) throw Unpaid("to 只写收下东西的活着的队友。");
+                if (Purse.Held(character) < worth) throw Unpaid($"{character.Name} 只有 {Purse.Money(Purse.Held(character))}。");
+                character = Purse.Spend(character, worth); money.Add((use.To, worth)); continue;
+            }
+            character = Without(character, use, shown, out var item, worn: dead);
             if (use.To is not { Length: > 0 }) { gone.Add(item.Name + " ×" + use.Quantity); continue; }
             if (use.To == request.ActorId || !PartyEngine.Characters(c).Any(p => p.Id == use.To) || GameLifecycle.Dead(c, use.To)) throw Unpaid("to 只写收下东西的活着的队友。");
             handed.Add((use.To, item with { Quantity = use.Quantity, Equipped = false }));
@@ -78,16 +94,15 @@ public static class PartyAwards
         catch { PartyEngine.SetCharacter(c, request.ActorId, before); throw; }
         character = character with { Inventory = stocked };
         PartyEngine.SetCharacter(c, request.ActorId, cost > 0 ? Purse.Spend(character, cost) : character);
-        foreach (var (to, item) in handed)
-        {
-            Receive(c, to, item);
-        }
+        foreach (var (to, item) in handed) Receive(c, to, item);
+        foreach (var (to, cp) in money) PartyEngine.SetCharacter(c, to, Purse.Receive(PartyEngine.CharacterFor(c, to), cp));
         string bought = items.Length == 0 ? "" : "买到 " + string.Join("、", items.Select(i =>
             (i.ItemId is { Length: > 0 } ? WearableCatalog.ById(i.ItemId)?.Name ?? PlayCatalog.ItemName(i.ItemId) : i.Name.Trim()) + " ×" + i.Quantity));
         string[] parts = [cost > 0 ? "付出 " + Purse.Money(cost) : "", bought, gone.Count > 0 ? "用掉 " + string.Join("、", gone) : "",
-            .. handed.GroupBy(h => h.To).Select(g => "把 " + string.Join("、", g.Select(h => h.Item.Name + " ×" + h.Item.Quantity)) + " 交给" + PartyEngine.CharacterFor(c, g.Key).Name)];
+            .. handed.GroupBy(h => h.To).Select(g => "把 " + string.Join("、", g.Select(h => h.Item.Name + " ×" + h.Item.Quantity)) + " 交给" + PartyEngine.CharacterFor(c, g.Key).Name),
+            .. money.Select(m => "把 " + Purse.Money(m.Cp) + " 交给" + PartyEngine.CharacterFor(c, m.To).Name)];
         return new("resolved", "party.pay", character.Name + " " + string.Join("，", parts.Where(p => p.Length > 0)) + "。", null,
-            [.. handed.Select(h => h.To).Prepend(request.ActorId).Distinct().Select(id => "inventory:" + id)]);
+            [.. handed.Select(h => h.To).Concat(money.Select(m => m.To)).Prepend(request.ActorId).Distinct().Select(id => "inventory:" + id)]);
     }
 
     internal static void Receive(Campaign c, string to, Item item)
@@ -98,7 +113,7 @@ public static class PartyAwards
     }
 
     // The pack without what was spent. A closed kit is opened for what it holds, as anyone reaching into it would.
-    internal static Character Without(Character character, PartySpentItem use, Func<string, string>? shown, out Item item, Func<string, GameException>? refused = null)
+    internal static Character Without(Character character, PartySpentItem use, Func<string, string>? shown, out Item item, Func<string, GameException>? refused = null, bool worn = false)
     {
         var Unpaid = refused ?? PartyAwards.Unpaid;
         string wanted = use.ItemId?.Trim() ?? "";
@@ -109,7 +124,7 @@ public static class PartyAwards
             character = EquipmentPacks.OpenFor(character, x => Same(BuildCatalog.ItemId(x.Id), x.Name)) ??
                 throw Unpaid(Held(character) is { } few ? $"{character.Name} 只有 {few.Quantity} 份{shown?.Invoke(few.Name) ?? few.Name}。" : $"{character.Name} 身上没有「{wanted}」，照 self 或 party 里的物品填。");
         var found = item = Held(character)!; bool last = found.Quantity == use.Quantity;
-        if (last && found.Equipped && !EquipmentLoadout.HandSlots.Any(slot => EquipmentLoadout.Id(EquipmentLoadout.Read(character), slot) == found.Id))
+        if (last && !worn && found.Equipped && !EquipmentLoadout.HandSlots.Any(slot => EquipmentLoadout.Id(EquipmentLoadout.Read(character), slot) == found.Id))
             throw Unpaid($"{shown?.Invoke(found.Name) ?? found.Name}还穿在身上，先脱下来。");
         if (last)
         {

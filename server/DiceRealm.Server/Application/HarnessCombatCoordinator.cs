@@ -21,6 +21,8 @@ public sealed partial class HarnessRunService
         {
             if (run.Status is "running" or "waiting" && ExecutionAuthority(run) is { } grant)
                 await game.AuthorizeHarness(run.CampaignId, token, ct, grant);
+            if (run is { Status: "waiting", Wait: { Kind: "roll" } wait } && await game.RollIsOff(run.CampaignId, token, wait.Id, ct))
+                return view with { Wait = wait with { Over = true } };
             if (run.DelegatedSessionId is not { } delegated || run.CombatReturnId is not null && run.Status != "unknown") return view;
             var session = await game.ReadCombatSession(run.CampaignId, token, ct, delegated);
             if (run.CombatReturnId is not null && session!.ReturnConsumed) return view;

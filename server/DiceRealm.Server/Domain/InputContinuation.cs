@@ -37,7 +37,8 @@ public static class InputContinuation
         if (ContextualRolls.Describe(c, action) is not null) return true; // Still waits for explicit dice consent.
         if (StandardCombatEngine.IsUnpaidMissilePlan(c, action)) return true; // Only edits an uncast plan; final cast still requires own roll consent.
         // In a fight what the player says is done at once; only a step that lets a foe strike is asked about first.
-        if (action.Kind is "observe" or "travel" || (action.Kind == "combat.move" ? StandardCombatEngine.SafeMove(c, action.Target) : action.Kind.StartsWith("combat.", StringComparison.Ordinal))) return true;
+        // Getting up and changing weapons cost nothing.
+        if (action.Kind is "observe" or "travel" or "rest.recover" or "equipment.equip" || (action.Kind == "combat.move" ? StandardCombatEngine.SafeMove(c, action.Target) : action.Kind.StartsWith("combat.", StringComparison.Ordinal))) return true;
         var authored = ContentRuntime.FindAction(c, action.Kind, action.Target);
         return authored is not null && !authored.Always.Concat(authored.Success.Effects).Concat(authored.Failure.Effects)
             .Any(e => e.Op == "item" && e.Amount < 0);

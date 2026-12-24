@@ -171,7 +171,8 @@ internal static class HarnessProviderOptionsTests
         await new OpenAiHarnessModel(chat, plain, budget).Complete(Request(), Id(), default);
         Check.True(chatWire.Bodies[0].Contains("\"messages\""));
     }
-    // A relay may queue a request for good behind keep-alives: it is given up and sent again, and an answer once begun may take its time.
+    // A relay may queue a request for good behind keep-alives, or acknowledge it and say no more, or fall silent halfway: each is
+    // given up and sent again, and an answer that keeps coming may take its time.
     public static async Task AnAnswerThatNeverBeginsIsAskedForAgain()
     {
         const string answer = """{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"完成"}]}],"usage":{"input_tokens":30,"output_tokens":5}}}""";
@@ -183,13 +184,19 @@ internal static class HarnessProviderOptionsTests
         }
         static async Task Say(System.IO.Pipelines.PipeWriter to, string text) => await to.WriteAsync(Encoding.UTF8.GetBytes(text));
         var config = Config("openai-responses"); using var data = new DataDirectory(config); var budget = new ProviderBudget(data, config);
-        using var wire = new Wire((call, _, _) => Task.FromResult(call == 1 ? Stream(to => Say(to, ": PING\n\n")) : Stream(async to =>
+        using var wire = new Wire((call, _, _) => Task.FromResult(call switch
         {
-            await Say(to, ": PING\n\ndata: {\"type\":\"response.created\"}\n\n"); await Task.Delay(600);
-            await Say(to, "data: " + answer + "\n\n"); await to.CompleteAsync();
-        })));
-        using var http = new HttpClient(new OpenAiResponsesHandler { InnerHandler = new FirstAnswerHandler(TimeSpan.FromMilliseconds(300)) { InnerHandler = wire } });
-        Check.Equal("完成", (await new OpenAiHarnessModel(http, config, budget).Complete(Request(), Id(), default)).Text); Check.Equal(2, wire.Calls);
+            1 => Stream(to => Say(to, ": PING\n\n")),
+            2 => Stream(to => Say(to, "data: {\"type\":\"response.created\"}\n\n")),
+            3 => Stream(async to => { await Say(to, "data: {\"type\":\"response.reasoning_summary_text.delta\"}\n\n"); for (int i = 0; i < 20; i++) { await Task.Delay(100); await Say(to, ": PING\n\n"); } }),
+            _ => Stream(async to =>
+            {
+                for (int i = 0; i < 5; i++) { await Say(to, "data: {\"type\":\"response.reasoning_summary_text.delta\"}\n\n"); await Task.Delay(120); }
+                await Say(to, "data: " + answer + "\n\n"); await to.CompleteAsync();
+            })
+        }));
+        using var http = new HttpClient(new OpenAiResponsesHandler { InnerHandler = new FirstAnswerHandler(TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(300)) { InnerHandler = wire } });
+        Check.Equal("完成", (await new OpenAiHarnessModel(http, config, budget).Complete(Request(), Id(), default)).Text); Check.Equal(4, wire.Calls);
     }
     public static async Task ConfigurationDefaultsOverridesAndValidation()
     {

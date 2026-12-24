@@ -29,6 +29,8 @@ internal static class RevivalTests
         Check.Equal($"复活{name}（50 金币）", offer.Label);
         Check.True(ActionInformation.Build(c, [offer]).Single().Details!.Cost.Contains("50 金币", StringComparison.Ordinal));
         Check.True(!InputContinuation.CanExecuteDirectly(c, new("x", offer.Label, "action", new("", "", ""), new(offer.Kind, offer.Target))));
+        // Getting up costs nothing and is simply done.
+        Check.True(InputContinuation.CanExecuteDirectly(c, new("x", "站起来", "action", new("", "", ""), new("rest.recover", ""))));
         Check.Equal("10 天内到" + c.Adventure!.Scenes.First(s => s.Id == "harbor").Title + "，50 金币", HarnessFallen.Capture(c)!.Single().Revival);
         c.ActingActorId = "guest"; Check.True(GameLifecycle.View(c).Message.Contains("还能复活你：10 天内到", StringComparison.Ordinal)); c.ActingActorId = self;
 

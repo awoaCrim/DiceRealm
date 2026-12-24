@@ -24,6 +24,7 @@ internal sealed class HarnessProviderSettings(IConfiguration configuration)
     public TimeSpan AttemptTimeout { get; } = RuntimeSettings.Seconds(configuration, "HarnessAi:AttemptTimeoutSeconds");
     // Of answers that came, the slowest began after some eighty seconds in the provider's queue.
     public TimeSpan FirstAnswer { get; } = RuntimeSettings.Seconds(configuration, "HarnessAi:FirstAnswerSeconds");
+    public TimeSpan Silence { get; } = RuntimeSettings.Seconds(configuration, "HarnessAi:SilenceSeconds");
     // A provider out of capacity (429) is waited out, some four minutes in all; one that is away (502, 503, 504, 529) for
     // about a minute: it may be back in a moment, or closed for the month.
     public int Retries(HttpStatusCode? status) => RetryCount == 0 ? 0 : Math.Max(RetryCount, status switch

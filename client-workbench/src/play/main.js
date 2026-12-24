@@ -25,7 +25,7 @@ import {roomSession,lastRoom,rememberRoom,leaveRoom} from './join.js';
 import {account as signedIn,logout,invitation} from './account.js';
 import {installSounds,storySound,beckon,play as sound} from './sfx.js';
 import {createTips} from './tips.js';
-import {bookModel,chapterModel,partyModel,goalModel,noticeModel,examplesModel,seatsModel} from './model.js';
+import {bookModel,chapterModel,partyModel,goalsModel,noticeModel,examplesModel,seatsModel} from './model.js';
 import {createAlerts,attention,news} from './alerts.js';
 import {createHands,WORDS} from './hands.js';
 import {createHostControls} from './host.js';
@@ -245,7 +245,7 @@ function play(connection,pending,first){
     drawWords();
     feed.setTelling({actionId:session?.actionId&&turn.blocksInput(session.phase)?session.actionId:'',actors:othersActing});
     screen.update({
-      book:bookModel(snapshot),chapter:{...chapterModel(shown),telling:!!(session?.actionId&&turn.blocksInput(session.phase))||othersActing.length>0,...(replayRound&&shown.combat?.status==='active'?{round:replayRound}:{})},party:partyModel(shown).map(m=>replaying&&shown.combat?.status==='active'?{...m,current:m.id===replayActive}:m).map(m=>spoken.has(m.id)?{...m,said:spoken.get(m.id).text}:m),goal:goalModel(snapshot),
+      book:bookModel(snapshot),chapter:{...chapterModel(shown),telling:!!(session?.actionId&&turn.blocksInput(session.phase))||othersActing.length>0,...(replayRound&&shown.combat?.status==='active'?{round:replayRound}:{})},party:partyModel(shown).map(m=>replaying&&shown.combat?.status==='active'?{...m,current:m.id===replayActive}:m).map(m=>spoken.has(m.id)?{...m,said:spoken.get(m.id).text}:m),goals:goalsModel(snapshot),
       fights:{current:fightTab.shown,list:[...(snapshot.fights||[])].reverse().map(f=>({id:f.id,label:f.title+' · '+fightStatus(ending&&f.id===snapshot.combat.id?{status:'active'}:f)}))},
       thinking:sending||['working','stopping'].includes(session?.phase)||joined(),who:seatsModel(seats,{names:id=>names([id]),words,telling:hostTelling,fight:fighting()||!!closed}),writing:writing.length?(names(writing)||'队友')+'正在输入':'',loading:!feedLoaded,stage:sending?'understand':session?.stage||'',
       // Until the seat's first own action: three things it could say, when it could say them now.

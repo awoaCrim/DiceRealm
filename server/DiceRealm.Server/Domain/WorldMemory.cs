@@ -10,7 +10,9 @@ public sealed record WorldMemoryEntry(string Id, string Kind, string Name, strin
     int Revision, int OriginSequence, int UpdatedSequence, string ActorId, string Source, bool Hidden = false,
     string Visibility = "public", string RevealSceneId = "");
 // A new record has no id: it may be left out.
-public sealed record WorldMemoryProposal([Optional, DefaultParameterValue("")] string Id, string Kind, string Name, string Summary, string Status, string SceneId);
+public sealed record WorldMemoryProposal([Optional, DefaultParameterValue("")] string Id, string Kind, string Name, string Summary, string Status, string SceneId,
+    // What is so but the party has not seen: only the host reads it, when the story is at that place.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Unseen = false);
 public sealed record CorrectWorldMemoryRequest(string RequestId, int ExpectedVersion, string MemoryId, int Revision,
     string Name, string Summary, string Status, bool Hidden, string Reason);
 public sealed record AdventureCorrection(int OriginSequence, string Text, string Reason, string CorrectedBy, DateTimeOffset CorrectedAt, int Sequence);
@@ -29,6 +31,10 @@ public static class WorldMemories
     // What the party is known for, the latest last: short labels people may bring up later.
     public static string[]? Deeds(Campaign c) => Read(c, kind: "deed", limit: SnapshotLimit).Entries.Where(e => IsPublic(c, e)).OrderBy(e => e.UpdatedSequence).TakeLast(8)
         .Select(e => e.Name + "：" + e.Summary).ToArray() is { Length: > 0 } deeds ? deeds : null;
+    // The AI host's own unseen truths, unlike the author's, are its to change and to reveal.
+    public static bool IsUnseen(WorldMemoryEntry entry) => entry is { Hidden: false, Visibility: "host", Source: "harness" };
+    public static WorldMemoryEntry[] Unseen(Campaign c, string sceneId) => WorldMemoryIndex.For(c).Read(new([], "", true, [], sceneId, [sceneId], 0, SnapshotLimit)).Entries
+        .Where(e => IsUnseen(e) && e.Status != "resolved").ToArray();
     public static WorldMemoryEntry? Find(Campaign c, string id) => WorldMemoryIndex.For(c).Find(id);
     public static WorldMemorySlice Read(Campaign c, string[]? words = null, string kind = "", int offset = 0, int limit = 32,
         bool host = false, bool localFirst = true, string[]? scenes = null) => WorldMemoryIndex.For(c).Read(new(words ?? [], kind,
@@ -69,19 +75,24 @@ public static class WorldMemories
         foreach (var proposed in proposals)
         {
             // The same matter told again under a new name is the record it already has, brought up to date.
-            var p = proposed is { Id: "", Kind: not null, SceneId: not null, Summary: not null } && Same(c, proposed, proposals) is { } told ? proposed with { Id = told.Id } : proposed;
+            var p = proposed is { Id: "", Unseen: false, Kind: not null, SceneId: not null, Summary: not null } && Same(c, proposed, proposals) is { } told ? proposed with { Id = told.Id } : proposed;
             if (p.Id is null || p.SceneId is null || p.Kind is not ("npc" or "quest" or "place" or "clue" or "deed"))
                 throw new GameException("invalid_world_memory", "世界信息只能记录人物、任务、地点、线索或事迹。");
             string name = Text(p.Name, 80), summary = Text(p.Summary, 800, multiline: true);
             Status(p.Status);
             // Only a quest or a clue can be under way; a person or a place is simply known.
-            string status = p is { Status: "active", Kind: "npc" or "place" or "deed" } ? "known" : p.Status;
+            string status = p is { Status: "active", Kind: "npc" or "place" or "deed" } ? "known"
+                // Something to do that is not done is open: it belongs on the players' list of goals.
+                : p is { Status: "known", Kind: "quest" } ? "active" : p.Status;
             if (p.SceneId.Length > 0 && !knownScenes.Contains(p.SceneId))
                 throw new GameException("invalid_world_memory", "只能关联已知的公开地点，未知位置必须留空。");
+            if (p.Unseen && p.SceneId.Length == 0)
+                throw new GameException("invalid_world_memory", "unseen 的事要写明在哪个地点（sceneId），队伍到了那里你才会再看到它。");
             WorldMemoryEntry? existing = null;
             if (p.Id.Length > 0)
             {
-                if (p == proposed && !offeredIds.Contains(p.Id) || (existing = Find(c, p.Id)) is null || !IsPublic(c, existing) || existing.Kind != p.Kind)
+                existing = Find(c, p.Id); bool unseen = existing is not null && IsUnseen(existing);
+                if (existing is null || !unseen && (p == proposed && !offeredIds.Contains(p.Id) || !IsPublic(c, existing) || p.Unseen) || existing.Kind != p.Kind)
                     throw new GameException("invalid_world_memory", "只能更新此次上下文中提供的同类公开信息。");
                 if (!seen.Add(p.Id)) throw new GameException("invalid_world_memory", "同一信息不能重复更新。");
             }
@@ -94,10 +105,10 @@ public static class WorldMemories
             // An automatically repeated observation is not new evidence. Validate it first,
             // then preserve its original revision, actor, source and ordering when unchanged.
             if (existing is not null && existing.Name == name && existing.Summary == summary &&
-                existing.Status == status && existing.SceneId == p.SceneId) continue;
+                existing.Status == status && existing.SceneId == p.SceneId && IsUnseen(existing) == p.Unseen) continue;
             planned.Add(new(existing?.Id ?? Guid.NewGuid().ToString(), p.Kind, name, summary, status, p.SceneId,
                 (existing?.Revision ?? 0) + 1, existing?.OriginSequence ?? originSequence, c.Version + 1, c.ActingActorId, source,
-                Visibility: existing?.Visibility ?? "public", RevealSceneId: existing?.RevealSceneId ?? ""));
+                Visibility: p.Unseen ? "host" : existing is not null && !IsUnseen(existing) ? existing.Visibility : "public", RevealSceneId: existing?.RevealSceneId ?? ""));
         }
         if (WorldMemoryIndex.For(c).Count + planned.Count(m => Find(c, m.Id) is null) > MaximumEntries)
             throw new GameException("world_memory_capacity", "公开冒险信息已达当前容量，未应用新的提议。", 409);
@@ -106,7 +117,7 @@ public static class WorldMemories
     // What a step closed: the named public records read resolved from now on, their wording kept. One rewritten in the same step has its own say.
     public static WorldMemoryEntry[] Settle(Campaign c, string[] ids, WorldMemoryEntry[] plan, string source) =>
         [.. ids.Distinct(StringComparer.Ordinal).Where(id => plan.All(m => m.Id != id)).Select(id =>
-                Find(c, id) is { } entry && IsPublic(c, entry) ? entry : throw new GameException("invalid_world_memory", "settled 只能写已提供的公开记录 id。"))
+                Find(c, id) is { } entry && (IsPublic(c, entry) || IsUnseen(entry)) ? entry : throw new GameException("invalid_world_memory", "settled 只能写已提供的公开记录 id。"))
             .Where(entry => entry.Status != "resolved")
             .Select(entry => entry with { Status = "resolved", Revision = entry.Revision + 1, UpdatedSequence = c.Version + 1, ActorId = c.ActingActorId, Source = source })];
     // Records of one kind at one place that share this much of their wording are about one thing (in play the retellings of a

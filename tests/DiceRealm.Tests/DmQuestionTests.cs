@@ -31,6 +31,8 @@ internal static class DmQuestionTests
             Check.Equal(HttpStatusCode.Accepted, response.StatusCode);
             var waiting = await Settled(h, id, sessionId, maximumPolls: 3000);
             Check.Equal("waiting", waiting.Status); Check.Equal("player", waiting.Wait!.Kind); Check.Equal(1, model.Calls);
+            // The table sees that this seat owes an answer, not that the host is still on its words.
+            Check.Equal("asked", (await h.Http.GetFromJsonAsync<AdventureBoard>($"/api/v1/campaigns/{id}/adventure"))!.Seats!.Single().State);
             var state = (await h.Get(id))!;
             Check.Equal(owner.Snapshot.Version, state.Version); Check.Equal(0, dice.Count);
             string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, dice: dice, configure: configure);
@@ -54,5 +56,35 @@ internal static class DmQuestionTests
             Check.Equal(2, model.Calls); Check.Equal(0, dice.Count);
         }
         finally { await h.DisposeAsync(); }
+    }
+
+    // What the player answers the host is their yes: the step they settled on is done, not asked about a second time.
+    public static async Task AnAnswerIsTheYes()
+    {
+        var dice = new SequenceDice();
+        var model = new Model((call, request) =>
+        {
+            if (call == 1) return Tool("ask_player", new { question = "换成哪一个戏法？" });
+            if (call == 2) return Tool("context_read");
+            if (call > 3) return Text("戏法换好了。");
+            using var json = System.Text.Json.JsonDocument.Parse(request.Messages.Last(m => m.Name == "context_read").Content);
+            return Tool("actions_propose", new { candidateId = json.RootElement.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
+                .Single(c => c.GetProperty("category").GetString() == "rest-choice" && c.GetProperty("label").GetString()!.EndsWith("→ " + RuleNames.Text("Acid Splash"), StringComparison.Ordinal)).GetProperty("id").GetString() });
+        });
+        await using var h = await Host.Start(dice: dice, configure: Configure(model, extra: b =>
+        {
+            b.Configuration["Harness:AgentHostPath"] = HarnessPiTests.Entry();
+            b.Services.AddSingleton<IHarnessRuntime, PiHarnessRuntime>();
+        }));
+        var build = AdvancementRestChoiceTests.HighElfBuild();
+        var owner = (await (await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("回答就是同意", build.Identity.Name, TestContent.Document, Preset, Build: build))).Content.ReadFromJsonAsync<CreatedCampaign>())!;
+        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
+        string id = owner.Snapshot.Id, sessionId = Id(); var rested = (await h.Rest(owner.Snapshot, "long")).Snapshot;
+        await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/adventure/actions", new AdventureActionRequest(sessionId, rested.Version, "长休后换一个戏法"));
+        Check.Equal("player", (await Settled(h, id, sessionId, maximumPolls: 3000)).Wait!.Kind);
+        await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/adventure/sessions/{sessionId}/continue", new AdventureActionRequest(Id(), (await h.Get(id))!.Version, "高等精灵的那个，换成 Acid Splash"));
+        var done = await Settled(h, id, sessionId, maximumPolls: 3000);
+        Check.Equal("completed", done.Status); Check.True((await h.Get(id))!.PendingIntent is null);
+        Check.True((await h.Get(id))!.Character.Required().BuildMechanics!.SpellGrants.Any(g => g.Source == "species:elf/lineage:high-elf" && g.Id == "acid-splash"));
     }
 }

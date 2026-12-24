@@ -39,6 +39,26 @@ internal static class GroundTests
         int hp = P(c).HitPoints; engine.Resolve(c, "combat.move", "1,3"); Check.Equal(hp - 4, P(c).HitPoints); StandardCombatEngine.ValidateState(c);
         return Task.CompletedTask;
     }
+    // Cut off from everyone, a foe with a bow shoots and one without comes as near as it can; neither stands idle.
+    public static Task CutOffFoesStillAct()
+    {
+        foreach (bool bow in new[] { true, false })
+        {
+            var c = Campaign(); c.Character = StandardFeatureTests.Holding(StandardFeatureTests.Hero("fighter"), "longsword");
+            c.Adventure = StandardAreaTests.WithEnemies(bow ? TestMonsters.Enemy("monster:xmm:goblin-warrior", "地精", 5, 2)
+                : new ContentEnemy("guardian", "标准遭遇夹具", 5, 2, 50, 12, 20, AttackBonus: 3, DamageBonus: 1, SavingThrows: StandardAreaTests.Saves()));
+            CharacterEngine.Sync(c); var engine = new CombatEngine(new SequenceDice(20, 1, 1, 1, 1)); engine.Resolve(c, "combat.start", "");
+            P(c).X = 0; P(c).Y = 2; E(c).X = 5; E(c).Y = 2;
+            (int X, int Y)[] moat = [(0, 1), (1, 1), (1, 2), (1, 3), (0, 3)];
+            c.Combat!.Cells = [.. c.Combat.Cells.Where(s => !moat.Contains((s.X, s.Y))), .. moat.Select(s => new BattleCell(s.X, s.Y, "gap"))];
+            engine.Resolve(c, "combat.end_turn", "");
+            string log = string.Join("\n", c.Combat.Log.Select(e => e.Text));
+            if (bow) Check.True(c.Combat.Log.Any(e => e.Kind == "attack" && e.ActorId == "guardian" && e.Text.Contains("射击")), log);
+            else Check.True(E(c).X == 2 && c.Combat.Log.Any(e => e.Kind == "combat.move" && e.ActorId == "guardian"), log);
+            StandardCombatEngine.ValidateState(c);
+        }
+        return Task.CompletedTask;
+    }
     public static Task Topple()
     {
         // The stack at (2,3) comes down on whoever is behind it, seen from the hero.

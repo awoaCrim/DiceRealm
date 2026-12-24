@@ -63,6 +63,18 @@ internal static class SharedBoardBoundaryTests
         detail = (await h.Http.GetFromJsonAsync<BoardTokenDetail>($"/api/v1/campaigns/{id}/board/tokens/{npcId}"))!;
         Check.True(detail.Character is not null && detail.Character.Build is null && detail.Source is null);
         Check.True(!detail.CanControl); Check.Equal(0, dice.Count);
+
+        // The dead walk nowhere, but the host may tell that a companion drags them along.
+        await store.Access(id, owner.AccessToken, true, c =>
+        {
+            c.Character = c.Character! with { HitPoints = 0, Conditions = ["Dead", "Unconscious"] };
+            Check.True(GameLifecycle.Dead(c, "player") && !GameLifecycle.GameOver(c));
+            BoardCommandResult Move(bool narrator) => SharedBoard.Execute(c, map, new(Id(), c.Version, map.Id, "move", playerId, Destination: new(.7, .7), ExpectedMapVersion: map.Version), narrator, controlPlayers: narrator);
+            Check.Throws<GameException>(() => Move(false));
+            Check.Equal("applied", Move(true).Status);
+            Check.Equal(.7, SharedBoard.PlacementOn(c.Board!.Entities.Single(e => e.Id == playerId), map.Id)!.X);
+            FixtureEvent(c); return Task.FromResult(true);
+        }, default);
     }
 
     public static async Task StateOnlyCommandsAndLegacyHistory()

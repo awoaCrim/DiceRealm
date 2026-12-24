@@ -51,10 +51,25 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   const openMember=host?.onMember||onMember;
   const title=h('h1.pl-book-title'),sub=h('p.pl-book-sub');
   const party=h('ul.pl-party',{'aria-label':'队伍'});
-  // The goal opens the journal; hovering or focusing it shows the quest's objectives (visual-v3 §3).
-  const goalTitle=h('span.pl-goal-title');
-  const goal=h('button.pl-goal',{type:'button',onclick:()=>{pop.hide();onJournal();}},glyph('flag'),goalTitle);
-  let goalCard=null;
+  // What the party is after, on a plate of its own: the goal at hand in full with its next step, and the others small
+  // below. A press on one of those puts it at hand (kept on this browser); a press on the one at hand opens the journal.
+  const GOAL_KEY='pl-goal',OTHERS=2,goals=h('div.pl-goals');let goalList=[],goalsKey='',goalNow='',picked='';
+  try{picked=localStorage.getItem(GOAL_KEY)||'';}catch{/* The first is at hand. */}
+  const openJournal=()=>{pop.hide();onJournal();};
+  const pick=g=>{picked=g.title;try{localStorage.setItem(GOAL_KEY,picked);}catch{/* For this visit only. */}pop.hide();drawGoals(goalList);};
+  function drawGoals(list){
+    goalList=list;const key=JSON.stringify([list,picked]);if(key===goalsKey)return;goalsKey=key;
+    const now=list.find(g=>g.title===picked)||list[0],rest=list.filter(g=>g!==now),done=now?.sub==='已完成';
+    if(!now)return void goals.replaceChildren();
+    const step=done?'已完成':now.objectives.find(o=>!o.done)?.text||now.summary;
+    const card=(node,g)=>{pop.hover(node,()=>goalLines(g));return node;};
+    const at=card(h('button.pl-goal'+(done?'.is-done':''),{type:'button',onclick:openJournal},glyph('flag'),
+      h('span.pl-goal-text',{},h('span.pl-goal-label',{},'当前目标'),h('strong.pl-goal-title'+(now.title.length>8?'.is-long':''),{},now.title),step?h('span.pl-goal-step',{},step):null)),now);
+    goals.replaceChildren(at,...(rest.length?[h('div.pl-goal-rest',{},...rest.slice(0,OTHERS).map(g=>card(h('button.pl-goal-other',{type:'button','aria-label':'设为当前目标：'+g.title,onclick:()=>pick(g)},glyph('flag'),h('span',{},g.title)),g)),
+      rest.length>OTHERS?h('button.pl-goal-other',{type:'button','aria-label':'还有 '+(rest.length-OTHERS)+' 个目标，打开冒险手记',onclick:openJournal},'+'+(rest.length-OTHERS)):null)]:[]));
+    // A new goal or a new step lights the plate up once.
+    const word=now.title+'|'+step;if(goalNow&&goalNow!==word)at.classList.add('is-new');goalNow=word;
+  }
   // Sound is on until the player turns it off; the choice stays on this browser.
   // A toolbar button is its picture and its name; the key shows on hover. The pictures are the local art's
   // gilded ones, or a sign where there is none; they are listed after the page starts, so `faces` draws them again.
@@ -223,7 +238,8 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   // The host sees everyone's hit points, a line more per member.
   // Sharing out money and handing things over start from the party's own window.
   const handsButton=onHands?h('button.pl-win-close.pl-win-hands',{type:'button','data-hint':'分钱、递东西','aria-label':'分钱、递东西','aria-haspopup':'menu'},glyph('gift')):null;
-  windows.add('party',{title:'队伍',head:handsButton?[handsButton]:[],body:[party,goal],fit:true});
+  windows.add('goal',{title:'当前目标',body:[goals],fit:true,bare:true,transient:true});
+  windows.add('party',{title:'队伍',head:handsButton?[handsButton]:[],body:[party],fit:true});
   // The host's window: what needs the host, the party's state, the scene's secrets and the host's commands.
   if(host)windows.add('host',{title:'主持',body:host.body,fit:true});
 
@@ -258,15 +274,12 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   if(handsButton)pop.menu(handsButton,()=>onHands(handsButton,pop));
   // Who each seat is waited on for, seat by seat, with the words the host is on in full.
   pop.hover(who,()=>waiting.flatMap(w=>w.each||[]).length?[h('dl.pl-hc-rows',{},...waiting.flatMap(w=>w.each||[]).flatMap(x=>[h('dt',{},x.name),h('dd',{},x.label,x.text?h('q',{},x.text):null)]))]:[],{delay:120,side:'under'});
-  pop.hover(goal,()=>goalLines());
   if(hostEntry)pop.menu(hostEntry,onHost);
   if(gesture)pop.menu(gesture,()=>Object.entries(WORDS).map(([id,word])=>h('button.btn.btn-sm',{type:'button',onclick:()=>onWord(id)},word)));
-  function goalLines(){
-    const g=goalCard;if(!g)return [];
+  function goalLines(g){
     return [h('p.pl-hc-name',{},g.title),g.sub?h('p.pl-hc-sub',{},g.sub):null,
       g.summary?h('p.pl-hc-text',{},g.summary):null,
-      g.objectives.length?h('ul.pl-hc-goals',{},...g.objectives.map(o=>h('li'+(o.done?'.is-done':''),{},h('i',{'aria-hidden':'true'},o.done?'✓':'○'),o.text))):null,
-      g.others?.length?h('ul.pl-hc-goals',{},...g.others.map(name=>h('li',{},glyph('flag'),name))):null];
+      g.objectives.length?h('ul.pl-hc-goals',{},...g.objectives.map(o=>h('li'+(o.done?'.is-done':''),{},h('i',{'aria-hidden':'true'},o.done?'✓':'○'),o.text))):null];
   }
 
   // A resource or a spell at work: its name, what is left and when it comes back, at once; then the spell's own text.
@@ -392,11 +405,8 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
     if(fight!==fighting){fighting=fight;element.classList.toggle('is-fighting',fight);windows.fight(fight);windows.toggle('map',fight||element.classList.contains('is-map-open'));}
     if(fight){drawTurns(m.party,m.chapter.round);placeBar();}
     drawParty(m.party);
-    // In a fight the window is the turn order; the quest waits until it ends.
-    goal.hidden=!m.goal||fight;
-    goalTitle.textContent=m.goal?.title||'';
-    goal.setAttribute('aria-label','目标：'+(m.goal?.title||'')+(m.goal?.sub?'，'+m.goal.sub:'')+'。打开冒险手记');
-    goalCard=m.goal||null;
+    // In a fight the window is the turn order; the quests wait until it ends.
+    drawGoals(m.goals);const after=!!m.goals.length&&!fight;if(after!==windows.state('goal').open)windows.toggle('goal',after);
     thinking.hidden=!m.thinking;thinkingClock(!!m.thinking);
     const at=Math.max(0,STAGES.indexOf(m.stage||'understand')),words=['理解行动',m.chapter.fight?'结算':'检定','描写'];
     stageNodes.forEach((node,i)=>{node.textContent=words[i];node.dataset.state=i<at?'done':i===at?'now':'';});

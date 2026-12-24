@@ -365,7 +365,8 @@ public sealed partial class StandardCombatEngine
     private static void EndHolds(Campaign c)
     {
         foreach (var u in Board(c).Units.Where(u => !Npc(u) && !u.Withdrawn)) ExplorationSpells.Keep(c, u.Id, Body(u).Holds);
-        foreach (var (u, hold) in Holds(Board(c)))
+        // Drink and ropes do not wear off with the fight: nothing is told of them.
+        foreach (var (u, hold) in Holds(Board(c)).Where(x => !x.Hold.Action.StartsWith(AfflictedAction, StringComparison.Ordinal)))
             if (Npc(u) || u.Withdrawn || !PartyEngine.CharacterFor(c, u.Id).Effects!.Any(e => e.Hold == hold with { Since = 0, RoundsLeft = 0, Spent = 0 }))
                 EndHold(c, u, hold, $"战斗结束，{hold.Label}的效果随之结束。", "");
         foreach (var u in Board(c).Units) Body(u).Holds = [];
@@ -413,14 +414,14 @@ public sealed partial class StandardCombatEngine
     private static MonsterFeatures? Features(Campaign c, CombatUnit u) => Npc(u) ? StandardMonsters.Features(BoardCombat.EnemyProfile(c, u)) : null;
     private static bool Bloodied(CombatUnit u) => u.HitPoints <= u.MaxHitPoints / 2;
     // Pack Tactics, Bloodied Fury, Blood Frenzy.
-    private static bool FeatureAdvantage(Campaign c, CombatUnit a, CombatUnit z, bool melee) => Features(c, a)?.Advantage.Any(x => x switch
+    private static string? FeatureAdvantage(Campaign c, CombatUnit a, CombatUnit z, bool melee) => Features(c, a)?.Advantage.Select(x => x switch
     {
-        "ally-near-target" => Board(c).Units.Any(o => o.Id != a.Id && !Opposed(o, a) && Able(o) && Math.Max(Math.Abs(o.X - z.X), Math.Abs(o.Y - z.Y)) <= 1),
-        "bloodied" => Bloodied(a),
-        "bloodied-melee" => melee && Bloodied(a),
-        "target-hurt" => z.HitPoints < z.MaxHitPoints,
-        _ => false
-    }) == true;
+        "ally-near-target" when Board(c).Units.Any(o => o.Id != a.Id && !Opposed(o, a) && Able(o) && Math.Max(Math.Abs(o.X - z.X), Math.Abs(o.Y - z.Y)) <= 1) => "同伙夹击",
+        "bloodied" when Bloodied(a) => "负伤发狠",
+        "bloodied-melee" when melee && Bloodied(a) => "负伤发狠",
+        "target-hurt" when z.HitPoints < z.MaxHitPoints => "闻到血腥",
+        _ => null
+    }).FirstOrDefault(why => why is not null);
     // Evasion: on a DEX save for half damage, none on a success and half on a failure.
     private static bool Evades(Campaign c, CombatUnit z, string ability, bool half) => half && ability == "dexterity" && Able(z) &&
         (Npc(z) ? Features(c, z)?.Evasion == true : RulesEngine.Evasion(PartyEngine.CharacterFor(c, z.Id)));

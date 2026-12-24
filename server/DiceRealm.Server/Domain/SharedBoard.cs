@@ -10,8 +10,8 @@ public static partial class SharedBoard
         return entity.Source.Kind != "npc" || ContentRuntime.World(c).Npcs.Any(n => n.Id == entity.Source.Id);
     }
     public static bool CanControl(Campaign c, BoardEntity entity, bool narrator = false, bool controlPlayers = false) =>
-        entity.ActorId.Length > 0 ? (!GameLifecycle.GameOver(c) && !GameLifecycle.Dead(c, entity.ActorId) &&
-            (entity.ActorId == c.ActingActorId && CharacterReviews.CanAct(c) ||
+        entity.ActorId.Length > 0 ? (!GameLifecycle.GameOver(c) &&
+            (entity.ActorId == c.ActingActorId && !GameLifecycle.Dead(c, entity.ActorId) && CharacterReviews.CanAct(c) ||
             narrator && controlPlayers && PartyEngine.Characters(c).Any(p => p.Id == entity.ActorId && p.Character.Id == entity.CharacterId)))
             : PartyEngine.IsHost(c) || narrator && entity.Appearance.Visibility == "player" && CanView(c, entity, true);
 
@@ -97,7 +97,7 @@ public static partial class SharedBoard
             {
                 var entity = Create(c, entities, spawn, narrator, controlPlayers: controlPlayers,
                     namingVersion: namingVersion, reservedNames: reservedNames);
-                if (!arrival && entities.Any(e => e.Id == entity.Id) && MovementRestricted(c, entity))
+                if (!arrival && entities.Any(e => e.Id == entity.Id) && Held(c, entity, narrator))
                     throw new GameException("board_move_restricted", "此实例有已知移动限制；再次摆放不能绕过原移动裁定。", 409);
                 if (changedIds.Contains(entity.Id)) throw Invalid("同一批不能重复摆放同一实例。");
                 if (!CanControl(c, entity, narrator, controlPlayers)) throw new GameException("forbidden", "不能摆放其他玩家的角色。", 403);
@@ -114,7 +114,7 @@ public static partial class SharedBoard
             RequireControl(c, entity, narrator, controlPlayers);
             var placement = PlacementOn(entity, map.Id);
             // The host's move of someone not yet on this map sets them down there.
-            if (narrator && request.Operation == "move" && placement is not { OnMap: true } && !MovementRestricted(c, entity))
+            if (narrator && request.Operation == "move" && placement is not { OnMap: true } && !Held(c, entity, narrator))
                 placement = new(map.Id, 0, 0, true, []);
             if (placement is null || placement.MapId != map.Id || !placement.OnMap)
                 throw new GameException("board_token_off_map", "此单位不在这张地图上。", 409);
@@ -125,7 +125,7 @@ public static partial class SharedBoard
                     var point = Position(map, request.Destination!, request.Snap);
                     var path = (request.Path ?? []).Select(p => Position(map, p, request.Snap)).ToArray();
                     var destination = placement with { X = point.X, Y = point.Y, Path = path };
-                    if (MovementRestricted(c, entity))
+                    if (Held(c, entity, narrator))
                     {
                         if (!CanView(c, entity, true))
                             throw new GameException("board_move_restricted", "此私有单位有已知移动限制；不能创建会公开单位信息的待裁定记录。", 409);
@@ -274,6 +274,10 @@ public static partial class SharedBoard
     private static bool MovementRestricted(Campaign c, BoardEntity entity) => MovementRestricted(Statistics(c, entity)?.Conditions);
     public static bool MovementRestricted(string[]? conditions) =>
         conditions?.Any(s => s is "Unconscious" or "Restrained" or "Grappled" or "Paralyzed" or "Petrified" or "Stunned" or "Dead") == true;
+
+    // Whoever lies senseless or dead goes nowhere on their own, but the host may tell that someone drags or carries them.
+    private static bool Held(Campaign c, BoardEntity entity, bool narrator) => MovementRestricted(c, entity) &&
+        !(narrator && Statistics(c, entity)?.Conditions?.Any(s => s is "Unconscious" or "Dead") == true);
 
     private static void RequireControl(Campaign c, BoardEntity e, bool narrator, bool controlPlayers)
     {

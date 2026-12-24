@@ -86,7 +86,7 @@ internal static class CombatNarrationHttpTests
             { Encounter = s.Encounter! with { Enemies = s.Encounter.Enemies.Select(e => e with { X = 5 }).ToArray() } }).ToArray() };
             string start = document.Scenes.Single(s => s.Id == "causeway").Encounter!.StartLabel;
             string input = singleMove ? "只往前走一格，然后停住。" : "靠近对面的敌人，进入巨剑范围后挥剑攻击，不结束回合。";
-            bool moving = false;
+            bool moving = false, ending = false, refused = false;
             int stories = 0;
             var model = new Model((_, request) =>
             {
@@ -100,7 +100,13 @@ internal static class CombatNarrationHttpTests
                 }
                 var candidates = frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray().ToArray();
                 string label = start;
-                if (moving)
+                if (ending)
+                {
+                    if (!refused) { refused = true; return Tool("world_record", new NarrativeHarnessArgs("他站住了。")); }
+                    Check.True(request.Messages.Any(m => m.Content.Contains("turn_not_ended")), "A turn the player ended is not left standing");
+                    label = "结束回合";
+                }
+                else if (moving)
                 {
                     Check.True(request.Messages.Any(m => m.Content.Contains(input, StringComparison.Ordinal)), "The original compound input stays in the same Run");
                     var self = frame.GetProperty("combat").GetProperty("units").EnumerateArray().Single(u => u.GetProperty("id").GetString() == "player");
@@ -158,6 +164,10 @@ internal static class CombatNarrationHttpTests
                 }
                 Check.Equal("player", s.Combat!.ActiveActorId); Check.Equal(1, s.Combat.Round);
                 Check.True(!s.Combat.Log.Any(e => e.Kind == "combat.end_turn"));
+                if (!singleMove) continue;
+                ending = true; run = await Settled(h, id, (await Start(h, s, "就站在这儿，结束回合。")).Id, 3000);
+                Check.True(refused && run.Status == "completed", run.Status + "/" + run.Error);
+                Check.Equal(1, (await h.Get(id))!.Combat!.Log.Count(e => e.Kind == "combat.end_turn" && e.ActorId == "player"));
             }
             finally { await h.DisposeAsync(); }
         }

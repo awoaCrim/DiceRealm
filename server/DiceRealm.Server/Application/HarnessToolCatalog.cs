@@ -93,6 +93,30 @@ internal static class HarnessToolCatalog
               "maxLength": 80
             }
           },
+          "surprised": {
+            "type": "array",
+            "maxItems": 8,
+            "description": "剧本写明自动遭到突袭、或根本不可能有防备的敌人（门被撞开时正埋头赌钱的醉汉），写遭遇里的名字（一群同名的写一次）：不比隐匿，直接遭突袭。",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "afflicted": {
+            "type": "array",
+            "maxItems": 8,
+            "description": "开打前身上已经有状态的敌人，整场都带着：剧本写他们喝得烂醉（Poisoned）、被捆着（Restrained）。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "condition", "cause"],
+              "properties": {
+                "name": { "type": "string", "maxLength": 80, "description": "遭遇里的名字，一群同名的写一次。" },
+                "condition": { "enum": ["Poisoned", "Blinded", "Deafened", "Restrained"] },
+                "cause": { "type": "string", "maxLength": 40, "description": "玩家看得见的原因，例如「喝得烂醉」。" }
+              }
+            }
+          },
           "agreed": {
             "type": "array",
             "maxItems": 8,
@@ -143,6 +167,7 @@ internal static class HarnessToolCatalog
         "properties": {
           "narrative": {
             "type": "string",
+            "description": "给全桌看的正文。人物说话要像真人开口：每人总共两三句，只讲一件事，用平常聊天的口气一次说顺，不剁碎句、不装深沉、不念资料，没讲过的东西顺口说明是什么。",
             "minLength": 0,
             "maxLength": 4096
           },
@@ -171,7 +196,8 @@ internal static class HarnessToolCatalog
                     "place",
                     "clue",
                     "deed"
-                  ]
+                  ],
+                  "description": "quest：队伍接下来能去做的事，有人开了赏格或托了事就记，不等他们答应；一件事一条，名字写成目标，不超过 10 个字（“找回刚铎”“赶走路上的强盗”“领护送酬金”），summary 第一句写眼下该去哪儿、做什么，有酬劳就写明多少；玩家的任务栏只列它；clue：只是知道了的事；deed：队伍出了名的事迹。"
                 },
                 "name": {
                   "type": "string",
@@ -179,7 +205,8 @@ internal static class HarnessToolCatalog
                 },
                 "summary": {
                   "type": "string",
-                  "maxLength": 800
+                  "maxLength": 800,
+                  "description": "玩家在手记里逐字读到（写了 unseen=true 的除外）：只写队伍亲眼见过、亲耳听过的。他们还不知道的真相一个字也不写，“某某不知道他已经死了”同样是泄底。"
                 },
                 "status": {
                   "enum": [
@@ -190,6 +217,10 @@ internal static class HarnessToolCatalog
                 },
                 "sceneId": {
                   "type": "string"
+                },
+                "unseen": {
+                  "type": "boolean",
+                  "description": "队伍还没看见、也没听说的真相填 true，写明 sceneId：只有你读得到，队伍到了那个地点会再给你看（dmOnly）。他们看见了，就用同一个 id 更新，不再写 unseen。"
                 }
               }
             }
@@ -713,7 +744,7 @@ internal static class HarnessToolCatalog
     },
     {
       "name": "encounter_settle",
-      "description": "写定的遭遇不用再打了：没开打就化解，或停手后谈拢；敌人投降、被说服、被吓退或自行离开。依据刚结算的检定和人物动机。服务器把它记为胜利（剧本的胜利效果生效），不再提供这场战斗，并发放经验；战利品另用 party_award。威吓失败、还没谈拢、只是悄悄绕过时不要用。encounterId 用 encounter_read 或候选里的遭遇 id。",
+      "description": "写定的遭遇不用再打了：没开打就化解，或停手后谈拢；敌人投降、被说服、被吓退或自行离开。依据刚结算的检定和人物动机。服务器把它记为胜利（剧本的胜利效果生效），不再提供这场战斗，并发放经验；战利品另用 party_award。威吓失败、还没谈拢、只是悄悄绕过、敌人打败队伍后走开时不要用。encounterId 用 encounter_read 或候选里的遭遇 id。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -784,7 +815,7 @@ internal static class HarnessToolCatalog
     },
     {
       "name": "party_pay",
-      "description": "队员的钱或物品离开他时用。actorId 是他；gp、sp、cp 是付出的钱（规则书价目、剧本写的价或谈定的价），自动找零，不够就什么都不扣。items 是买到的物品，itemId 可以留空、写确切名字，服务器按名字认。spent 是用掉、喂掉、丢下、卖掉或送出的物品，itemId 填他背包里的 id 或名字，没拆的套装里的东西也行；交给队友时 to 写对方 actorId。卖得的钱另用 party_award。reason 写做什么、给谁。同一笔只记一次。",
+      "description": "队员的钱或物品离开他时用。actorId 是他；gp、sp、cp 是付出的钱（规则书价目、剧本写的价或谈定的价），自动找零，不够就什么都不扣。items 是买到的物品，itemId 可以留空、写确切名字，服务器按名字认。spent 是用掉、喂掉、丢下、卖掉或送出的物品，itemId 填他背包里的 id 或名字，没拆的套装里的东西也行；交给队友时 to 写对方 actorId，给钱就写 gold-piece。从倒下或死去的队友身上取东西也这样写，actorId 是他。卖得的钱另用 party_award。reason 写做什么、给谁。同一笔只记一次。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1038,7 +1069,7 @@ internal static class HarnessToolCatalog
     },
     {
       "name": "token_move",
-      "description": "移动当前地图上的一个可见单位（坐标 0–1，可带途经点）。探索中移动队员不需要确认；战斗中只能移动当前行动者，并遵守战斗规则。",
+      "description": "移动当前地图上的一个可见单位（坐标 0–1，可带途经点）。探索中移动队员不需要确认，昏迷或死去的人被拖着、背着走也用它；战斗中只能移动当前行动者，并遵守战斗规则。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1222,6 +1253,11 @@ internal static class HarnessToolCatalog
               "disadvantage"
             ],
             "default": "normal"
+          },
+          "because": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "mode 填了优势或劣势时必写：几个字说清为什么，玩家在骰子旁边看到，例如“搀着走不稳的人”“绳子湿滑”。只写玩家知道的，不写对面的察觉和数目。"
           },
           "sourceId": {
             "type": "string",
@@ -1567,6 +1603,30 @@ internal static class HarnessToolCatalog
             "items": {
               "type": "string",
               "maxLength": 80
+            }
+          },
+          "surprised": {
+            "type": "array",
+            "maxItems": 8,
+            "description": "剧本写明自动遭到突袭、或根本不可能有防备的敌人（门被撞开时正埋头赌钱的醉汉），写遭遇里的名字（一群同名的写一次）：不比隐匿，直接遭突袭。",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "afflicted": {
+            "type": "array",
+            "maxItems": 8,
+            "description": "开打前身上已经有状态的敌人，整场都带着：剧本写他们喝得烂醉（Poisoned）、被捆着（Restrained）。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "condition", "cause"],
+              "properties": {
+                "name": { "type": "string", "maxLength": 80, "description": "遭遇里的名字，一群同名的写一次。" },
+                "condition": { "enum": ["Poisoned", "Blinded", "Deafened", "Restrained"] },
+                "cause": { "type": "string", "maxLength": 40, "description": "玩家看得见的原因，例如「喝得烂醉」。" }
+              }
             }
           },
           "encounterId": {
@@ -2054,6 +2114,7 @@ internal static class HarnessToolCatalog
         "properties": {
           "narrative": {
             "type": "string",
+            "description": "给全桌看的正文。人物说话要像真人开口：每人总共两三句，只讲一件事，用平常聊天的口气一次说顺，不剁碎句、不装深沉、不念资料，没讲过的东西顺口说明是什么。",
             "minLength": 0,
             "maxLength": 4096
           },

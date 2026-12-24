@@ -12,7 +12,9 @@ public sealed record CreateHarnessCampaignRequest(string Name, string CharacterN
     HarnessSkill[]? Skills = null, string TemplateId = CharacterEngine.Fighter, CharacterCreationChoices? Creation = null, CharacterBuild? Build = null);
 public sealed record HarnessInputRequest(string RequestId, int ExpectedVersion, string Text);
 public sealed record HarnessResumeRequest(string RequestId, int ExpectedVersion, string Text = "");
-public sealed record HarnessWait(string Kind, string Id, string Question = "");
+// Over: what was waited on is off (a companion stabilised the dying before they rolled); going on only closes the action. Seen, never saved.
+public sealed record HarnessWait(string Kind, string Id, string Question = "",
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Over = false);
 public sealed record HarnessRunView(string Id, string Status, int Version, HarnessWait? Wait, string Text, string Error,
     int ModelAttempts, int ToolSteps, bool Replayed = false, string Notice = "", string Input = "", string IntentId = "",
     HarnessRunBinding? Binding = null, HarnessProgressStep[]? Progress = null,

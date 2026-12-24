@@ -196,6 +196,21 @@ internal static class HarnessTests
             Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/{route}", legacy)).StatusCode);
         await h.DisposeAsync();
     }
+    // The need for a roll can go while it waits (a companion stabilised the dying). The seat's action then closes, and it is free again.
+    public static async Task ARollThatIsOffClosesItsAction()
+    {
+        var dice = new SequenceDice(); var model = AdventureModel(); await using var h = await Host.Start(dice: dice, broken: new BrokenText(), configure: Configure(model, new Loop()));
+        var owner = await Create(h); string id = owner.Snapshot.Id;
+        var run = await Settled(h, id, (await Post<HarnessRunView>(h, id, "harness/runs", new HarnessInputRequest(Id(), owner.Snapshot.Version, "调查现场"))).Id);
+        async Task<HarnessRunView[]> Open() => (await h.Http.GetFromJsonAsync<HarnessActiveRuns>($"/api/v1/campaigns/{id}/harness/runs/active"))!.Runs;
+        Check.True((await Open()).Single().Wait is { Kind: "roll", Over: false });
+        await h.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, true, c =>
+        { c.PendingRolls.Single(r => r.Status == "pending").Status = "cancelled"; return Task.FromResult(true); });
+        Check.True((await Open()).Single().Wait is { Kind: "roll", Over: true });
+        run = await Post<HarnessRunView>(h, id, $"harness/runs/{run.Id}/resume", new HarnessResumeRequest(Id(), (await h.Get(id))!.Version));
+        Check.Equal("cancelled", run.Status); Check.Equal("", run.Notice); Check.Equal(2, model.Calls); Check.Equal(0, dice.Count);
+        Check.Equal(0, (await Open()).Length);
+    }
     public static async Task NamedSpellIsCastAtOnce()
     {
         // Match the label from actual available actions rather than inventing a source command.

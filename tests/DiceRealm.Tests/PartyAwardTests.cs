@@ -73,8 +73,24 @@ internal static class PartyAwardTests
         Check.Throws<GameException>(() => PartyAwards.Pay(c, intent, new("stranger", "请客", 1, 0, 0, null)));
         Check.Throws<GameException>(() => PartyAwards.Pay(c, intent, new(self, "没有的东西", Spent: [new("rations", 1)])));
         Check.Throws<GameException>(() => PartyAwards.Pay(c, intent, new(self, "什么都没有")));
-        Check.Throws<GameException>(() => PartyAwards.Pay(c, intent, new(self, "送钱", Spent: [new("gold-piece", 1, "guest")])));
+        Check.Throws<GameException>(() => PartyAwards.Pay(c, intent, new(self, "丢钱", Spent: [new("gold-piece", 1)])));
         Check.Equal(before, JsonSerializer.Serialize(c, JsonFiles.Options));
+
+        // Coins change hands like anything else.
+        int gold = count("gold-piece"); PartyAwards.Pay(c, intent, new(self, "借钱", Spent: [new("gold-piece", 3, "guest")]));
+        Check.Equal(gold - 3, count("gold-piece"));
+        // A fallen companion's things are theirs: they are taken from them, worn ones too, and never found a second time.
+        var fallen = PartyEngine.CharacterFor(c, "guest"); string worn = "chain-mail";
+        PartyEngine.SetCharacter(c, "guest", fallen with { HitPoints = 0, Conditions = ["Dead"], Inventory = [.. fallen.Inventory, new(worn, "Chain Mail", 1, true)] });
+        Check.True(GameLifecycle.Dead(c, "guest"));
+        var twice = Refused(() => PartyAwards.Grant(c, intent, new("收起Lyra身上的链甲", 0, [new(self, worn, "", 1)])));
+        Check.True(twice.Contains("party_pay") && twice.Contains("guest"), twice);
+        Check.True(Refused(() => PartyAwards.Pay(c, intent, new("guest", "买酒", 1))).Contains("已经死了"));
+        int purse = PartyEngine.CharacterFor(c, "guest").Inventory.Single(i => i.Id == "gold-piece").Quantity; gold = count("gold-piece"); int mails = count(worn);
+        PartyAwards.Pay(c, intent, new("guest", "收起Lyra的遗物", Spent: [new(worn, 1, self), new("gold-piece", purse, self)]));
+        Check.Equal(mails + 1, count(worn)); Check.Equal(gold + purse, count("gold-piece"));
+        Check.True(PartyEngine.CharacterFor(c, "guest").Inventory.All(i => i.Id != worn && i.Id != "gold-piece"));
         return Task.CompletedTask;
     }
+    private static string Refused(Action act) { try { act(); } catch (GameException error) { return error.Message; } throw new Exception("not refused"); }
 }

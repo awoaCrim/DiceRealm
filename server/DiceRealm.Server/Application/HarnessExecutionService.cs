@@ -127,7 +127,8 @@ public sealed partial class GameService
             PartyEngine.Characters(c).Any(p => !GameLifecycle.Dead(c, p.Id) && PartyConditions.Bound(p.Character)) ? HarnessRuleBook.BoundRule : "",
             board.State is null ? HarnessRuleBook.NoMapRule : "",
             c.PlaceNames is not null && Revealed.PublicPlace(c, c.SceneId) == Revealed.Unfamiliar ? HarnessRuleBook.NamelessRule : "",
-            LeftBehind(c, intentId)
+            LeftBehind(c, intentId),
+            HarnessRuleBook.VoiceRule
         }.Where(part => part.Length > 0));
     }
 

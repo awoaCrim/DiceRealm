@@ -196,8 +196,8 @@ internal static class NarrativeCheckTests
         foreach (var (named, skill) in new[] { ("sleight-of-hand", "Sleight of Hand"), ("巧手", "Sleight of Hand"), ("stealth", "Stealth"), ("", ""), ("飞檐", "飞檐") }) Check.Equal(skill, RuleNames.Skill(named));
         try { await Call(Proposed(ability: "dexterity")); throw new Exception("Athletics went with dexterity"); }
         catch (GameException e) { Check.True(e.Message.Contains("Acrobatics、Sleight of Hand、Stealth"), e.Message); }
-        var waiting = await Call(Proposed(skill: "运动"), intent: intent);
-        Check.Equal("roll", waiting.Wait!.Kind); Check.Equal("Athletics", (await h.Get(id))!.PendingRoll!.Preview!.Skill); Check.Equal(0, dice.Count);
+        var waiting = await Call(new HarnessCheckV62Args("strength", "运动", "harbor", SceneBasis, "disadvantage", 15, Reason: PrivateReason, Because: "石阶湿滑"), intent: intent);
+        Check.Equal("roll", waiting.Wait!.Kind); Check.Equal("石阶湿滑", (await h.Get(id))!.PendingRoll!.Preview!.Why); Check.Equal("Athletics", (await h.Get(id))!.PendingRoll!.Preview!.Skill); Check.Equal(0, dice.Count);
         var cancelled = await Post<ActionResponse>(h, id, "rolls/respond", new RollResponseRequest(Id(), waiting.Version, waiting.Wait.Id, "cancel"));
         Check.Equal("cancelled", cancelled.Resolution.Status); Check.Equal(0, dice.Count);
         try { await Call(Proposed(dc: 10, reason: "换了更容易的理由"), intent: intent); throw new Exception("Cancelled task rerolled with new DC/reason"); }

@@ -86,8 +86,10 @@ internal static class HarnessHistoryTests
         c.AdventureCorrections.Add(new(shared.RootSequence, "更正：桥边尚未确认安全。", "HOST-REASON", owner, DateTimeOffset.UtcNow, 20));
         var sources = HarnessHistorySources.Capture(c, events, current.Id);
         string serialized = HarnessJson.Serialize(sources);
-        foreach (string omitted in new[] { "PEER-PRIVATE", "PEER-ROOT", "HOST-ONLY", "HOST-REASON", "UNFINISHED", "CURRENT-", "UNPUBLISHED" })
+        foreach (string omitted in new[] { "PEER-PRIVATE", "PEER-ROOT", "HOST-ONLY", "HOST-REASON", "UNFINISHED-INPUT", "CURRENT-", "UNPUBLISHED" })
             Check.True(!serialized.Contains(omitted), omitted);
+        // What a waiting action has already done before everyone is known to whoever hosts the next one.
+        Check.True(sources.Any(s => s.Text.Contains("UNFINISHED-RESULT") && s.Audience == "public"));
         Check.True(sources.Any(s => s.Kind == "player_input" && s.Text == shared.Text && s.Audience == "public"));
         Check.True(sources.Any(s => s.Text == publishedLater.Narrative && s.Audience == "public"));
         Check.True(sources.Any(s => s.Source.Part == "private:" + ours && s.Audience == owner));

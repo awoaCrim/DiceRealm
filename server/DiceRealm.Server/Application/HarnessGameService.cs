@@ -146,6 +146,7 @@ public sealed partial class GameService
             var said = fight?.Inputs.Single(i => i.RunId == executionRunId && i.ActorId == actor);
             bool commandNarration = said?.Command is not null, tells = said is not null && Tells(c, fight!, said);
             bool more = false;
+            string wish = string.Join("。", [input, .. playerAnswers ?? []]);
             if (combatAgent && HarnessCombatCommands.CarriesOut(request.Name)) (request, more) = HarnessCombatCommands.More(request);
             if (commandNarration && !HarnessCombatCommands.Allows(request.Name))
                 return HarnessExecutionProtocol.ArgumentsRejected(c.Version, request.Name, "harness_tool_unavailable",
@@ -373,7 +374,7 @@ public sealed partial class GameService
                 var args = HarnessJson.Read<HarnessPartyAwardArgs>(request.Arguments);
                 var (intent, root) = HarnessRoot(c, runId, input);
                 var before = ActivityRecords.Capture(c);
-                resolution = PartyAwards.Grant(c, intent, new(args.Reason, args.Experience, args.Items?.Select(i => i is null ? i! : i with { ItemId = CatalogId(i.ItemId, i.Name) }).ToArray())) with { IntentId = runId };
+                resolution = PartyAwards.Grant(c, intent, new(args.Reason, args.Experience, args.Items?.Select(i => i is null ? i! : i with { ItemId = CatalogId(i.ItemId, i.Name) }).ToArray()), RuleNames.Text) with { IntentId = runId };
                 var changes = ActivityRecords.Changes(before, c);
                 RecordIntent(c, intent, resolution, root ? "intent.request" : resolution.Kind, changes: changes);
                 ActionUnderstanding.Complete(c, resolution, intent.ResultOrigin);
@@ -388,7 +389,7 @@ public sealed partial class GameService
                 if (args.Foes is not ("surrendered" or "agreed" or "left")) throw HarnessJson.Conflict("harness_invalid_payload");
                 var before = ActivityRecords.Capture(c);
                 Resolution settled;
-                try { settled = EncounterSettlement.Settle(c, args.EncounterId, args.Reason); }
+                try { settled = EncounterSettlement.Settle(c, args.EncounterId, args.Reason, args.Foes); }
                 catch (GameException error) when (error.Code == "encounter_settle_unavailable")
                 { return HarnessExecutionProtocol.ArgumentsRejected(c.Version, request.Name, error.Code, error.Message); }
                 var (intent, root) = HarnessRoot(c, runId, input);
@@ -534,13 +535,14 @@ public sealed partial class GameService
                 }
                 bool calls = combatSessionId is null && selected.Action is { } step && (step.Kind == "combat.start" || ContentRuntime.FindAction(c, step.Kind, step.Target)?.Check is not null);
                 if (calls && Unannounced(c, runId, args.Before)) return BeforeRequired(c, request.Name);
-                if (calls) Announce(c, runId, input, args.Before);
+                // Whatever the host wrote for the table is told, called for or not.
+                if (combatSessionId is null) Announce(c, runId, input, args.Before);
                 if (selected.Action?.Kind == "combat.start") await ClearForBattle(c);
                 if (combatSessionId is null && selected.Action?.Kind == "combat.start")
                 {
                     var encounter = ContentRuntime.AvailableEncounter(c) ?? throw HarnessJson.Conflict("intent_option_unavailable");
                     string reason = WorldMemories.Text(selected.Label, 1000, multiline: true); // the player's words are handed over beside it
-                    (result, resolution) = DelegateCombat(c, token, executionRunId ?? "", runId, input, new(encounter.Id, reason, [], Unseen: args.Unseen, Asleep: args.Asleep), rulesCatalogVersion, authority, playerAnswers);
+                    (result, resolution) = DelegateCombat(c, token, executionRunId ?? "", runId, input, new(encounter.Id, reason, [], Unseen: args.Unseen, Asleep: args.Asleep, Surprised: args.Surprised, Afflicted: args.Afflicted), rulesCatalogVersion, authority, playerAnswers);
                 }
                 else
                 {
@@ -557,7 +559,9 @@ public sealed partial class GameService
                     { intent.Consent = consent; intent.Question = "等队友同意"; }
                     resolution = new("awaiting_confirmation", "intent.request", intent.Question, null, [], IntentId: intent.Id);
                     RecordIntent(c, intent, resolution, root ? "intent.request" : "intent.clarify");
-                    if ((intent.Consent is null || agreed) && InputContinuation.CanExecuteDirectly(c, selected))
+                    // The host asked and the player answered: that was the yes. Only a step in a fight that lets a foe strike is asked about again.
+                    bool answered = playerAnswers is { Length: > 0 } && !CombatEngine.InCombat(c);
+                    if ((intent.Consent is null || agreed) && (answered || InputContinuation.CanExecuteDirectly(c, selected)))
                         resolution = await ExecuteIntentOption(c, intent, selected.Id, commandId);
                     result = ToolOutcome(c, new { version = c.Version, resolution, pendingRoll = ContextualRolls.View(c), pendingIntent = ActionUnderstanding.View(c) }, WaitFor(resolution));
                 }
@@ -644,6 +648,9 @@ public sealed partial class GameService
                     beat.Records.Any(record => record.Sequence <= (toldThrough ?? record.Sequence) && record.Audience == "public" && record.Kind is not ("initiative" or "scenario" or "turn")) && narrative.Length == 0)
                     return HarnessExecutionProtocol.ArgumentsRejected(c.Version, request.Name, "combat_narration_required",
                         "已经发生的公开动作还没有写，不能用空正文结束。");
+                if (combatAgent && !tells && request.Name == "world_record" && args.Complete != false && CombatWords.TurnToEnd(c, actor, wish))
+                    return HarnessExecutionProtocol.ArgumentsRejected(c.Version, request.Name, "turn_not_ended",
+                        "玩家说了结束回合，这一回合还没有结束，正文也没有保存：用 actions_propose 选结束回合的候选，做完就结束。");
                 var (intent, root) = HarnessRoot(c, runId, input);
                 var memoryIds = (offeredMemoryIds ?? []).ToHashSet(StringComparer.Ordinal);
                 var plan = WorldMemories.Plan(c, args.Memory ?? [], memoryIds,
@@ -701,7 +708,7 @@ public sealed partial class GameService
             }
             else throw HarnessJson.Conflict("harness_tool_unavailable");
             // In a fight the words are carried out and that is all: the turn is told once, when it has passed.
-            if (combatAgent && !tells && !more && !CombatWords.TurnToEnd(c, actor, input, resolution) && HarnessCombatCommands.CarriesOut(request.Name) && resolution is { Status: "resolved" } && result.Wait is null)
+            if (combatAgent && !tells && !more && !CombatWords.TurnToEnd(c, actor, wish, resolution) && HarnessCombatCommands.CarriesOut(request.Name) && resolution is { Status: "resolved" } && result.Wait is null)
                 result = Finished(result);
             result = HarnessExecutionProtocol.Describe(result, version);
             HarnessJson.Bound(result);
@@ -715,6 +722,8 @@ public sealed partial class GameService
             return result;
         }, ct, authority);
     }
+    internal Task<bool> RollIsOff(string id, string token, string rollId, CancellationToken ct) =>
+        AccessHarness(id, token, false, c => Task.FromResult(c.PendingRolls.Any(r => r.Id == rollId && r.Status == "cancelled")), ct);
     private static bool Agreed(PendingIntent? intent) => intent?.Consent?.All(v => v.Answer == "yes") == true;
     private static (PendingIntent Intent, bool Root) HarnessRoot(Campaign c, string runId, string input)
     {
@@ -772,6 +781,8 @@ public sealed partial class GameService
                 var roll = c.PendingRolls.FirstOrDefault(r => r.Id == wait.Id && r.ActorId == actor && r.IntentId == runId)
                     ?? throw HarnessJson.Conflict("roll_unavailable");
                 if (roll.Status == "pending") throw HarnessJson.Conflict("harness_waiting_consent");
+                // Given up, or off because the need for it is gone: the action it belonged to ends here, whatever has happened since.
+                if (roll.Status == "cancelled") return Task.FromResult(new HarnessContinuation(c.Version, "", Cancelled: true));
                 result = roll.Result;
             }
             else if (wait.Kind == "intent")
@@ -794,9 +805,11 @@ public sealed partial class GameService
 public sealed record EmptyHarnessArgs;
 // Agreed: teammates (by name, from the table's words) who said they come along; a party move does not ask them again.
 // Before: what the whole table reads first when the step calls for dice or starts a fight.
-// Unseen: the party strikes before anyone there has noticed it; Asleep: those of them who sleep.
+// Unseen: the party strikes before anyone there has noticed it; Asleep: those of them who sleep;
+// Surprised: those the adventure has taken unawares outright; Afflicted: those in a condition already.
 // PlaceName: what the players read as the name of the place a travel candidate leads to, when they have none for it.
-public sealed record ProposeHarnessArgs(string CandidateId, string[]? Agreed = null, string? Before = null, string? PlaceName = null, bool? Unseen = null, string[]? Asleep = null);
+public sealed record ProposeHarnessArgs(string CandidateId, string[]? Agreed = null, string? Before = null, string? PlaceName = null, bool? Unseen = null, string[]? Asleep = null,
+    string[]? Surprised = null, CombatAffliction[]? Afflicted = null);
 public sealed record SkillHarnessArgs(string Id);
 public sealed record QuestionHarnessArgs(string Question);
 public sealed record NarrativeHarnessArgs(string Narrative,

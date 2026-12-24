@@ -5,7 +5,7 @@ namespace DiceRealm.Server.Application;
 public sealed record HarnessCheckReadArgs(string Scope = "current", int Offset = 0, int Limit = 8);
 internal sealed record HarnessSceneCheckRecord(string Id, string IntentId, string Status, SceneCheckSpecification Specification, Resolution? Result);
 
-public sealed record HarnessCheckArgs(string Ability, string Skill, string Mode, string SourceId, string Quote, int? Dc = null, bool Passive = false, string? EncounterId = null);
+public sealed record HarnessCheckArgs(string Ability, string Skill, string Mode, string SourceId, string Quote, int? Dc = null, bool Passive = false, string? EncounterId = null, string? Because = null);
 
 // v60: onFailure, what a failed roll does to the actor. The damage is a severity of the XDMG hazard table (the server picks the
 // dice by the actor's level), dice the quote itself states, or a fall's feet; never a number the model makes up.
@@ -13,9 +13,9 @@ public sealed record HarnessHarmDamage(string Source, string Type, string Dice =
 public sealed record HarnessHarm(HarnessHarmDamage? Damage = null, bool HalfOnSuccess = false, string[]? Conditions = null, int Minutes = 0, int Exhaustion = 0);
 public sealed record HarnessCheckV62Args(string Ability, string Skill, string SourceId, string Quote, string Mode = "normal",
     int? Dc = null, bool Passive = false, string? EncounterId = null, string CheckType = "ability", string Reason = "", HarnessHarm? OnFailure = null,
-    bool WholeParty = false, string[]? Teammates = null, string? Before = null)
+    bool WholeParty = false, string[]? Teammates = null, string? Before = null, string? Because = null)
 {
-    internal HarnessCheckArgs Check() => new(Ability, Skill, Mode, SourceId, Quote, Dc, Passive, EncounterId);
+    internal HarnessCheckArgs Check() => new(Ability, Skill, Mode, SourceId, Quote, Dc, Passive, EncounterId, Because);
 }
 
 public sealed partial class GameService
@@ -130,6 +130,7 @@ public sealed partial class GameService
         var (intent, root) = HarnessRoot(c, runId, input);
         var circumstances = !savingThrow && opposition is null ? HarnessSceneContexts.Build(c, context) : null;
         var specification = new SceneCheckSpecification(c.SceneId, args.Ability, args.Skill, args.Dc, args.Mode, args.SourceId, quote, args.EncounterId,
+            Because: args.Mode == "normal" || string.IsNullOrWhiteSpace(args.Because) ? null : WorldMemories.Text(args.Because, 40),
             WaitForNarrative: true, CheckType: checkType, Reason: reason, SingleAttempt: !savingThrow,
             CircumstancesHash: circumstances is not null
                 ? HarnessJson.Fingerprint(HarnessJson.Element(new { character = c.ActingCharacter, scene = Adventure.Current(c).Summary,
@@ -274,7 +275,7 @@ public sealed partial class GameService
         RulingEngine.ValidateCheck(spec.Ability, spec.Skill, spec.Dc ?? 10, spec.Mode, spec.CheckType ?? "ability");
         if (spec.SingleAttempt) RequireUnusedSceneCheck(c, spec, passive: false, roll.IntentId, roll.Id);
         string[] use = RollAids.Take(c);
-        var check = rules.SheetTest(c.ActingCharacter, new("", "", spec.Ability, spec.Skill, 0, savingThrow), spec.Mode, RollAids.Lifts(use));
+        var check = rules.SheetTest(c.ActingCharacter, new("", "", spec.Ability, spec.Skill, 0, savingThrow), spec.Mode, RollAids.Lifts(use), spec.Because);
         check = ExplorationSpells.Lend(c, c.ActingActorId, check with { HasDc = spec.Dc.HasValue, Dc = spec.Dc ?? 0,
             Success = check.Mode != "automatic-failure" && spec.Dc is { } dc && check.Total >= dc, DifficultyClasses = spec.DifficultyClasses }, rules);
         check = RollAids.Finish(c, c.ActingActorId, check, use, rules);

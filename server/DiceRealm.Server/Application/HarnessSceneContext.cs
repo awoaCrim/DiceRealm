@@ -144,8 +144,9 @@ public static class HarnessSceneContexts
         // current versions by ID is independent of the acting seat's host privilege.
         // Never fall back to the original imported summary if its current row is absent,
         // hidden, moved or no longer host-only.
-        var imported = (c.Adventure?.InitialKnowledge ?? []).Where(e => e.Visibility == "host" && e.SceneId == sceneId)
-            .Select(e => e.Id).Distinct(StringComparer.Ordinal).ToArray();
+        // What the host itself settled out of the party's sight at this place stands beside the author's.
+        var imported = (c.Adventure?.InitialKnowledge ?? []).Where(e => e.Visibility == "host" && e.SceneId == sceneId).Select(e => e.Id)
+            .Concat(WorldMemories.Unseen(c, sceneId).OrderByDescending(e => e.UpdatedSequence).Select(e => e.Id)).Distinct(StringComparer.Ordinal).Take(64).ToArray();
         var eligible = imported.Select(id => WorldMemories.Find(c, id))
             .Where(e => e is not null && !e.Hidden && e.Visibility == "host" && e.SceneId == sceneId)
             .Select(e => e!).OrderByDescending(e => e.UpdatedSequence).ThenBy(e => e.Id, StringComparer.Ordinal).ToArray();

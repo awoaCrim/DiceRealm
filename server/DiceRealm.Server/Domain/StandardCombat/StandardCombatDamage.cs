@@ -168,7 +168,7 @@ public sealed partial class StandardCombatEngine
         bool strong = stat == "strength", rage = strong && Raging(attacker);
         int damageModifier = move?.Damage[0].Bonus ?? added + profile!.Flat + (dueling ? 2 : 0) + (rage ? RageDamage(ch!) : 0) + magicBonus;
         string[] favoring = [.. Favoring(c, attacker, defender, distance), .. strong && Turn(attacker).Reckless ? ["鲁莽攻击"] : Array.Empty<string>(),
-            .. move is not null && FeatureAdvantage(c, attacker, defender, mode == "melee") ? ["怪物特性"] : Array.Empty<string>()];
+            .. move is not null && FeatureAdvantage(c, attacker, defender, mode == "melee") is { } trait ? [trait] : Array.Empty<string>()];
         string[] hampering = [.. Hampering(c, attacker, defender, distance, shot),
             .. ch is not null && profile!.Heavy && ch.Abilities.Single(a => a.Name == (profile.Ranged ? "dexterity" : "strength")).Score < 13 ? ["武器太重"] : Array.Empty<string>(),
             .. shot && distance > (move?.Range ?? profile!.Normal) ? ["超出正常射程"] : Array.Empty<string>(),
@@ -494,6 +494,8 @@ public sealed partial class StandardCombatEngine
         if (revives) Heal(c, u, 1);
         else if (dies) Die(c, u);
         else if (stable) MakeStable(c, u);
+        // The count goes with the character: a truce or an escape leaves the fight but not the dying.
+        else SyncCharacter(c, u);
         if (u.HitPoints == 0) Queue(c, new() { Kind = "advance", ActorId = u.Id });
     }
     private static void MakeStable(Campaign c, CombatUnit u)

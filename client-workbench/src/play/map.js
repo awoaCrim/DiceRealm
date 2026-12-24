@@ -117,7 +117,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   let library=null,view=null,targeting=null,picking=null,busy=false,hover=null,cell=CELL,going=null;
   // Exploration: who the engine has set down on this place's map ({mapId, tokens}): the party and whoever the story has shown.
   let pins=[],pinKey='',travel=new Map(),known=null,party=null,partyKey='';
-  let shown=null,loading=false,url='',scale=1,x=0,y=0,press=null,moved=false,pointing=0,fitted='',drawn='',framing=null;
+  let shown=null,loading=false,url='',scale=1,x=0,y=0,press=null,moved=false,pointing=0,fitted='',drawn='',framing=null,followed='';
   // Pins keep their screen size at any zoom (--inv), and the edge chips follow every pan.
   const place=()=>{zoomer.hidden=image.hidden&&grid.hidden;clamp();layer.style.transform=`translate(${x}px,${y}px) scale(${scale})`;layer.style.setProperty('--inv',String(1/scale));
     placeEdges();};
@@ -295,9 +295,16 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     const low=inset();
     if(fitted!==fitKey||framing&&mode==='fight'&&low!==framedLow){
       fitted=fitKey;framedLow=low;
-      // The whole battle grid lies in the free part of the table.
+      // The whole battle grid lies in the free part of the table; where that has no room for it, those still in the fight do.
       fit(f.left,f.top,w,hgt,'fight');
+      const free=room(low),here=(combat.units||[]).filter(u=>!u.withdrawn&&!u.standard?.dead);
+      const span=(whole,least,at)=>{if(!here.length||whole*scale<=least)return [0,whole];const all=here.map(at),low=Math.min(...all);return [low*f.cell,(Math.max(...all)-low+1)*f.cell];};
+      const [left,wide]=span(w,free.width,u=>u.x),[top,high]=span(hgt,free.height,u=>u.y);
+      fit(f.left+left,f.top+top,wide,high,'fight');
+      followed='';
     }
+    // The view goes along with the turn: whoever acts now is in sight.
+    if(followed!==combat.activeActorId){followed=combat.activeActorId;bring(followed);}
     const key=JSON.stringify([f,combat.width,combat.height,combat.cells,combat.standard?.zones,combat.activeActorId,
       (combat.units||[]).map(u=>[u.id,u.x,u.y,u.team,u.name,u.withdrawn,u.standard?.dead,u.standard?.zeroHitPointUnconscious,u.hitPoints,u.maxHitPoints,u.weapon,u.strike]),
       [...view.moves.values()].map(m=>[m.target,m.available,m.details?.cost,m.details?.note]),
@@ -667,7 +674,15 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     step=at;const next=stepScale();
     x=px-(px-x)*next/scale;y=py-(py-y)*next/scale;scale=next;framing=null;place();
   }
-  new ResizeObserver(()=>{if(framing)fit(...framing);else place();}).observe(slot);
+  new ResizeObserver(()=>{if(framing){fit(...framing);if(view?.combat)bring(view.combat.activeActorId);}else place();}).observe(slot);
+  // Moves the view just far enough for one combatant to stand clear of the free part's edges.
+  function bring(id){
+    const u=view?.combat?.units?.find(u=>u.id===id);if(!u)return;
+    const f=gridFrame(view.layout,onImage()),r=room(inset()),margin=f.cell*scale*1.5,from=[x,y];
+    const into=(at,least,size)=>{const m=Math.min(margin,size/2);return Math.max(least+m,Math.min(least+size-m,at))-at;};
+    x+=Math.round(into(x+(f.left+(u.x+.5)*f.cell)*scale,r.left,r.width));y+=Math.round(into(y+(f.top+(u.y+.5)*f.cell)*scale,r.top,r.height));place();
+    if(!still()&&(x!==from[0]||y!==from[1]))layer.animate?.([{transform:`translate(${from[0]}px,${from[1]}px) scale(${scale})`},{transform:layer.style.transform}],{duration:320,easing:'ease-out'});
+  }
   // A unit picked in the turn order or the party window: its token comes to the middle of the free part of the map and beats once.
   function centreOn(id){
     const token=tokens.get(id)||partyLayer.querySelector(`[data-actor="${CSS.escape(id)}"]`);if(!token?.isConnected)return;

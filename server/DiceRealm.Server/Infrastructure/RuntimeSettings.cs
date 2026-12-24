@@ -11,7 +11,7 @@ public static class RuntimeSettings
     public static readonly RuntimeSetting[] All =
     [
         new("Harness:TimeoutSeconds", 750, 1, 1800), new("Harness:MaxModelCalls", 16, 1, 16), new("Harness:MaxToolCalls", 32, 1, 32),
-        new("HarnessAi:AttemptTimeoutSeconds", 180, 1, 600), new("HarnessAi:FirstAnswerSeconds", 100, 1, 600),
+        new("HarnessAi:AttemptTimeoutSeconds", 180, 1, 600), new("HarnessAi:FirstAnswerSeconds", 100, 1, 600), new("HarnessAi:SilenceSeconds", 45, 1, 600),
         new("HarnessAi:RetryCount", 3, 0, 10), new("HarnessAi:RetryInitialDelayMilliseconds", 1000, 1, 60000),
         new("HarnessAi:IncludeThoughts", 1, 0, 1, true),
         new("TextAi:TimeoutSeconds", 8, 1, 45), new("TextAi:RetellingTimeoutSeconds", 180, 1, 750),

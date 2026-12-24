@@ -6,15 +6,15 @@
 import {h} from '../dom.js';
 import {icon} from '../icons.js';
 
-const M=24,G=16,TOP=104,LEAST=320,TABS=48;
+const M=24,G=16,TOP=104,LEAST=320,TABS=48,GOAL=240,LOG=128;
 const clamp=(value,least,most)=>Math.round(Math.max(least,Math.min(value,Math.max(least,most))));
 function load(key){try{return JSON.parse(globalThis.localStorage?.getItem(key)||'null');}catch{return null;}}
 function save(key,value){try{globalThis.localStorage?.setItem(key,JSON.stringify(value));}catch{/* kept for this visit only */}}
 
 // Where each open window stands. open: the ids; sizes: what the player dragged ({story,side,detail} in px);
-// party: how tall the party window is; spread: the map has the whole page but for what is read in detail.
+// party, goal: how tall the party window and the goal's plate above it are; spread: the map has the whole page but for what is read in detail.
 // front: on a page too narrow for its columns, the one of them being looked at; `tabs` then names those that share the place.
-export function tile({vw,vh,open,host=false,fighting=false,spread=false,sizes={},party=0,front=''}){
+export function tile({vw,vh,open,host=false,fighting=false,spread=false,sizes={},party=0,goal=0,front=''}){
   const has=id=>open.has(id),rects={},seams=[];
   const under=host?'host':'events',sideShown=has('detail')||!spread&&(has('party')||has(under));
   const which=has('detail')?'detail':'side';
@@ -22,7 +22,8 @@ export function tile({vw,vh,open,host=false,fighting=false,spread=false,sizes={}
   // A phone's width holds one column at a time: the story, the map, and the party's side take turns.
   if(vw<2*M+(has('detail')?420:280)+G+LEAST&&!(spread&&!has('detail'))){
     const all=[has('story')&&'story',middle&&(has('map')?'map':'events'),(has('party')||has(under))&&(has('party')?'party':under),has('detail')&&'detail'].filter(Boolean);
-    const wanted=front===under&&!all.includes(under)?'party':front,at=all.includes(wanted)?wanted:all.includes('detail')?'detail':fighting&&all.includes('map')?'map':all[0],y=TOP+(all.length>1?TABS:0),w=vw-2*M,h=vh-y-M;
+    const wanted=front===under&&!all.includes(under)?'party':front,at=all.includes(wanted)?wanted:all.includes('detail')?'detail':fighting&&all.includes('map')?'map':all[0],w=vw-2*M;let y=TOP+(all.length>1?TABS:0),h=vh-y-M;
+    if(has('goal')&&(at==='party'||at===under)){rects.goal={x:M,y,w,h:GOAL};y+=goal+G;h-=goal+G;}
     if(at==='party'){rects.party={x:M,y,w,h:has(under)?Math.round(h*.6):h};if(has(under)){const top=party?Math.min(party,rects.party.h)+G:rects.party.h+G;rects[under]={x:M,y:y+top,w,h:Math.max(0,h-top)};}}
     else if(at)rects[at]={x:M,y,w,h};
     return {rects,seams,room:w,tabs:all.length>1?all:[],at,strip:{x:M,y:TOP,w}};
@@ -51,8 +52,10 @@ export function tile({vw,vh,open,host=false,fighting=false,spread=false,sizes={}
     if(host&&has('events'))rects.events={x:from,y:TOP+(both?top+G:0),w:left,h:both?column-top-G:column};
   }
   if(!has('detail')){
-    if(has('party'))rects.party={x,y:M,w:side,h:Math.round(vh*.64)};
-    if(has(under)){const y=has('party')&&party?M+party+G:M;rects[under]={x,y,w:side,h:Math.max(160,vh-M-y)};}
+    // What the party is after stands over its side, whatever of it is open.
+    const top=side&&has('goal')?M+goal+G:M;if(top>M)rects.goal={x,y:M,w:side,h:GOAL};
+    if(has('party'))rects.party={x,y:top,w:side,h:Math.max(160,Math.min(Math.round(vh*.64),vh-M-top-(has(under)?LOG+G:0)))};
+    if(has(under)){const y=has('party')&&party?top+party+G:top;rects[under]={x,y,w:side,h:Math.max(LOG,vh-M-y)};}
   }
   return {rects,seams,room,tabs:shared,at,strip:{x:M,y:TOP,w:room}};
 }
@@ -61,7 +64,8 @@ export function tile({vw,vh,open,host=false,fighting=false,spread=false,sizes={}
 export function createWindows({onToggle=()=>{},onLayout=()=>{},host=false}={}){
   const key='pl-tiles:'+(host?'host':'seat'),saved=load(key)||{};
   const wins=new Map(),sizes={...saved.sizes},closed=new Set(saved.closed||[]);
-  let fighting=false,spread=false,party=0,observer=null,front='';
+  let fighting=false,spread=false,front='';
+  const tall={party:0,goal:0},observers=[];
   const seams=new Map(['story','side','detail'].map(id=>[id,seam(id)]));
   // Which of the windows that share one place is on top, where the page is too narrow for all.
   const turns=h('div.pl-win-tabs',{role:'tablist','aria-label':'切换窗口',hidden:true}),fresh=new Set();
@@ -69,17 +73,17 @@ export function createWindows({onToggle=()=>{},onLayout=()=>{},host=false}={}){
   const show=id=>{front=id;fresh.delete(id);layout();};
   const persist=()=>save(key,{sizes,closed:[...wins.values()].filter(w=>!w.transient&&!w.open).map(w=>w.id)});
   // id, title (text or node; label names it when it is a node), head (extra nodes beside the title), body (nodes).
-  // fit: only as tall as what it holds. transient: whether it is open is the page's to decide, not remembered.
-  function add(id,{title,label=title,head=[],body,fit=false,transient=false,onClose=()=>toggle(id,false)}){
+  // fit: only as tall as what it holds. bare: a plate with neither title nor close button. transient: whether it is open is the page's to decide, not remembered.
+  function add(id,{title,label=title,head=[],body,fit=false,bare=false,transient=false,onClose=()=>toggle(id,false)}){
     const close=h('button.pl-win-close',{type:'button','aria-label':'关闭',title:'关闭',onclick:onClose},icon('x'));
     const heading=typeof title==='string'?h('h2.pl-win-title',{},title):title;
-    const node=h('section.pl-win',{'data-win':id,'aria-label':label},h('header.pl-win-head',{},heading,...head,close),h('div.pl-win-body',{},...body));
+    const node=h('section.pl-win',{'data-win':id,'aria-label':label},bare?null:h('header.pl-win-head',{},heading,...head,close),h('div.pl-win-body',{},...body));
     node.addEventListener('wheel',e=>e.stopPropagation(),{passive:true});
-    wins.set(id,{id,label,element:node,fit,transient,open:!transient&&!closed.has(id),unread:false});
+    wins.set(id,{id,label,element:node,fit,bare,transient,open:!transient&&!closed.has(id),unread:false});
     element.append(node);
-    // The window under the party starts where the party ends, and follows it as it grows.
-    if(id==='party'&&globalThis.ResizeObserver){
-      observer=new ResizeObserver(()=>{const height=Math.round(node.getBoundingClientRect().height);if(height&&height!==party){party=height;layout();}});observer.observe(node);
+    // What stands under the goal and the party starts where they end, and follows them as they grow.
+    if(id in tall&&globalThis.ResizeObserver){
+      const observer=new ResizeObserver(()=>{const height=Math.round(node.getBoundingClientRect().height);if(height&&height!==tall[id]){tall[id]=height;layout();}});observer.observe(node);observers.push(observer);
     }
     return node;
   }
@@ -105,7 +109,7 @@ export function createWindows({onToggle=()=>{},onLayout=()=>{},host=false}={}){
   }
   function layout(){
     const open=new Set([...wins.values()].filter(w=>w.open).map(w=>w.id));
-    const {rects,seams:shown,room,tabs=[],at='',strip}=tile({vw:globalThis.innerWidth||1440,vh:globalThis.innerHeight||900,open,host,fighting,spread,sizes,party,front});
+    const {rects,seams:shown,room,tabs=[],at='',strip}=tile({vw:globalThis.innerWidth||1440,vh:globalThis.innerHeight||900,open,host,fighting,spread,sizes,...tall,front});
     turns.hidden=!tabs.length;behind=new Set([...open].filter(id=>!rects[id]));
     if(tabs.length){
       turns.replaceChildren(...tabs.map(id=>h('button.pl-win-tab',{type:'button',role:'tab','aria-selected':String(id===at),onclick:()=>show(id)},wins.get(id).label,fresh.has(id)?h('i.pl-unread',{'aria-hidden':'true'}):null)));
@@ -125,7 +129,7 @@ export function createWindows({onToggle=()=>{},onLayout=()=>{},host=false}={}){
   function toggle(id,open){
     const win=wins.get(id);if(!win)return;
     // One that waits behind another is brought up, not closed.
-    const up=behind.has(id),was=win.open;win.open=open??(up||!win.open);if(win.open){win.unread=false;if(up||!was){front=id;fresh.delete(id);}}
+    const up=behind.has(id),was=win.open;win.open=open??(up||!win.open);if(win.open){win.unread=false;if(!win.bare&&(up||!was)){front=id;fresh.delete(id);}}
     persist();onToggle(id,win.open);layout();
   }
   // Something new arrived in a closed window: its toolbar button shows a dot until it is opened.
@@ -139,5 +143,5 @@ export function createWindows({onToggle=()=>{},onLayout=()=>{},host=false}={}){
   return {element,add,layout,toggle,mark,state,moved,reset,
     fight(on){if(on!==fighting){fighting=on;front='';layout();}},
     spread(on){if(on!==spread){spread=on;layout();}},
-    dispose(){globalThis.removeEventListener?.('resize',resized);observer?.disconnect();}};
+    dispose(){globalThis.removeEventListener?.('resize',resized);for(const o of observers)o.disconnect();}};
 }

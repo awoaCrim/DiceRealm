@@ -66,8 +66,14 @@ public sealed partial class StandardCombatEngine
         // since): every member's Stealth meets each enemy's passive Perception (XPHB p.370). A member who did
         // not roll here rolls now, armor's Disadvantage and all. An enemy who noticed none of them is surprised. Foes faced
         // before can be crept up on again: what gave the party away then is in the events here, or long past.
-        var asleep = new List<CombatUnit>();
-        if (!definition.Hidden && runtime?.SurprisedActors is not { Length: > 0 } && CreptHere(c) is { } crept && units.Any(u => u.Team == "party"))
+        var asleep = new List<CombatUnit>(); var handoff = CombatAgentSessions.Current(c)?.Handoff;
+        foreach (var u in units.Where(u => u.Team == "enemy" && Told(handoff?.Surprised, u)))
+        {
+            ambushed.Add(u.Id); ambush.Add((u.Id, u.Name + " 毫无防备，遭到突袭。", null));
+            if (Asleep(c, u)) asleep.Add(u);
+        }
+        if (!definition.Hidden && runtime?.SurprisedActors is not { Length: > 0 } && CreptHere(c) is { } crept && units.Any(u => u.Team == "party") &&
+            units.Any(u => u.Team == "enemy" && !ambushed.Contains(u.Id)))
         {
             int lowest = int.MaxValue;
             foreach (var u in units.Where(u => u.Team == "party"))
@@ -77,7 +83,7 @@ public sealed partial class StandardCombatEngine
                 lowest = Math.Min(lowest, check!.Total);
                 ambush.Add((u.Id, $"{u.Name} 隐匿 {RollText(check)}" + (own ? "（先前潜行）。" : "。"), own ? null : check));
             }
-            foreach (var u in units.Where(u => u.Team == "enemy"))
+            foreach (var u in units.Where(u => u.Team == "enemy" && !ambushed.Contains(u.Id)))
             {
                 var profile = BoardCombat.EnemyProfile(c, definition, u);
                 int passive = profile.Stats?.PassivePerception ?? 10 + StandardMonsters.Skill(profile, "perception", "wisdom");
@@ -137,10 +143,18 @@ public sealed partial class StandardCombatEngine
         }
         // Unconscious until hurt, or until the din of the fight wakes them as their own turn comes.
         foreach (var u in asleep) AddHold(c, u, new(u.Id, SleepAction, "熟睡", ["Unconscious"], "target-turn-start", 0, Wake: true));
+        // Drunk or bound before the first blow, and for the whole of the fight.
+        foreach (var u in units.Where(u => u.Team == "enemy"))
+            foreach (var a in handoff?.Afflicted?.Where(a => Told([a.Name], u)) ?? [])
+            {
+                AddHold(c, u, new(u.Id, AfflictedAction + a.Condition, a.Cause, [a.Condition], "", 0));
+                Add(c, "condition", u.Id, $"{u.Name} {a.Cause}：{a.Condition}。");
+            }
         b.ActiveActorId = b.TurnOrder[0]; BeginTurn(c, Unit(c, b.ActiveActorId)); Continue(c);
     }
-    private const string SleepAction = "Asleep";
-    private static bool Asleep(Campaign c, CombatUnit u) => CombatAgentSessions.Current(c)?.Handoff.Asleep?.Any(name => u.Name.StartsWith(name, StringComparison.Ordinal)) == true;
+    private const string SleepAction = "Asleep", AfflictedAction = "Afflicted/";
+    private static bool Asleep(Campaign c, CombatUnit u) => Told(CombatAgentSessions.Current(c)?.Handoff.Asleep, u);
+    private static bool Told(string[]? names, CombatUnit u) => names?.Any(name => u.Name.StartsWith(name, StringComparison.Ordinal)) == true;
     // A Perception check this member made and passed since the party came to this place: the host
     // judged the search, and what it told stays true when the ambush springs.
     private static bool SearchedHere(Campaign c, string actorId) => HereSince(c).Any(e => e.ActorId == actorId && Spotted(e));
@@ -480,11 +494,11 @@ public sealed partial class StandardCombatEngine
         var cursor = new CombatUnit { Id = u.Id, Team = u.Team, BoardEntityId = u.BoardEntityId, X = u.X, Y = u.Y, Standard = u.Standard };
         foreach (var step in c.StandardCombatFlow!.Steps.Where(s => s.ActorId == u.Id && s.Kind is "move" or "retreat"))
         {
-            if (b.Units.Any(z => Opposed(z, u) && Able(z) && z.ReactionAvailable && !NoOpportunity(z) &&
-                Sees(c, z, cursor) && CanMelee(c, z, cursor) && Math.Max(Math.Abs(step.X - z.X), Math.Abs(step.Y - z.Y)) * 5 > ReachFeet(c, z)))
+            if (b.Units.FirstOrDefault(z => Opposed(z, u) && Able(z) && z.ReactionAvailable && !NoOpportunity(z) &&
+                Sees(c, z, cursor) && CanMelee(c, z, cursor) && Math.Max(Math.Abs(step.X - z.X), Math.Abs(step.Y - z.Y)) * 5 > ReachFeet(c, z)) is { } guard)
             {
                 u.BonusActionAvailable = false; u.Disengaging = true;
-                Add(c, "combat.nimble_escape", u.Id, u.Name + "以附赠动作撤离（Disengage）；本回合移动不触发借机攻击，不消耗动作。", displayText: u.Name + "灵巧脱身，避开借机攻击。");
+                Add(c, "combat.nimble_escape", u.Id, $"{u.Name}以附赠动作撤离（Disengage），绕开{guard.Name}的借机攻击；本回合移动不触发借机攻击，不消耗动作。", target: guard.Id, displayText: $"{u.Name}灵巧脱身，避开{guard.Name}的借机攻击。");
                 return;
             }
             cursor.X = step.X; cursor.Y = step.Y;
@@ -638,6 +652,11 @@ public sealed partial class StandardCombatEngine
             }).Where(x => CanMelee(c, u, x.Unit) || x.Path.Count > 0)
                 .OrderBy(x => DuelOrder(u, x.Unit)).ThenBy(x => x.Path.Sum(s => CombatGeometry.StepCost(b, u, s.X, s.Y))).FirstOrDefault();
             path = candidate?.Path ?? []; target = candidate?.Unit;
+            // No way to anyone (the places beside them are taken, or a gap lies between): shoot instead, or press as near as it can get.
+            if (target is null && StandardMonsters.CanShoot(definition)) { PlanRanged(c, u); return; }
+            if (target is null && b.Units.Where(Prey(b, u)).OrderBy(z => CombatGeometry.Distance(u, z)).FirstOrDefault() is { } wanted)
+                for (int feet = 10; path.Count == 0 && feet < CombatGeometry.Distance(u, wanted); feet += 5)
+                    path = CombatGeometry.Path(b, u, (x, y) => CombatGeometry.Distance(new() { X = x, Y = y }, wanted) <= feet, Through(c, u));
         }
         int total = path.Sum(s => CombatGeometry.StepCost(b, u, s.X, s.Y)) + (withdraw ? 5 : 0);
         if (total > u.MovementRemaining && !BonusDash(c, u)) { u.ActionAvailable = false; Dash(c, u); Add(c, "combat.dash", u.Id, u.Name + "使用Dash移动，放弃动作攻击。", displayText: u.Name + "疾走。"); }

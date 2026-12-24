@@ -46,6 +46,8 @@ public static class NpcNames
         return alike.Length < 2 || at < 0 ? name : alike.Length <= Stems.Length ? name + Stems[at] : name + (at + 1);
     }
     private const string Stems = "甲乙丙丁戊己庚辛壬癸";
+    // What several told apart only by their mark have in common (红标帮恶霸甲、红标帮恶霸乙).
+    public static string Kind(string name) => name.Length > 2 && Stems.Contains(name[^1]) ? name[..^1] : name.TrimEnd("0123456789 ".ToCharArray()) is { Length: > 1 } kind ? kind : name;
     public static ContentEnemy[] EncounterInstances(Campaign c, ContentEnemy[] templates, int namingVersion)
     {
         // An adventure's person in the fight goes by the name the party knows them by when it begins.

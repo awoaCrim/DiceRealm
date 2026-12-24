@@ -40,7 +40,16 @@ public sealed record CombatAgentHandoff(string OriginalInput, string Reason, Nar
     // Nobody over there had noticed the party when it struck: the engine asks everyone's Stealth of it.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unseen = false,
     // Who over there slept as the party crept up, by the names the encounter gives them.
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Asleep = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Asleep = null,
+    // Who the adventure has taken unawares outright (drunk over their dice as the door flies open): Surprised, with no contest.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Surprised = null,
+    // Who comes to the fight in a condition already: drunk (Poisoned), bound (Restrained).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatAffliction[]? Afflicted = null);
+// Name: as the encounter names them, once for a group. Cause: what the players see of it.
+public sealed record CombatAffliction(string Name, string Condition, string Cause)
+{
+    public static readonly string[] Kinds = ["Poisoned", "Blinded", "Deafened", "Restrained"];
+}
 public sealed record CombatAgentProgress(int Sequence, string Status, string Kind, string Summary);
 public sealed record CombatAgentPerson(string Id, string Name, string Summary, string Audience = "public")
 {

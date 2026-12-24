@@ -10,11 +10,11 @@ const {h}=await import('../src/dom.js');
 const apart=rects=>{const all=Object.entries(rects);for(const [i,[a,r]] of all.entries())for(const [b,q] of all.slice(i+1))
   assert.ok(r.x+r.w<=q.x||q.x+q.w<=r.x||r.y+r.h<=q.y||q.y+q.h<=r.y,a+' lies over '+b);};
 test('whatever is open, no tile lies over another and none leaves the page',()=>{
-  const ids=['story','map','events','party','host','detail'];
+  const ids=['story','map','events','party','host','detail','goal'];
   for(const [vw,vh] of [[500,860],[760,1000],[1024,700],[1280,720],[1456,816],[1920,1080]])for(const host of [false,true])for(const fighting of [false,true])for(const spread of [false,true])
-    for(let bits=0;bits<64;bits++){
+    for(let bits=0;bits<128;bits++){
       const open=new Set(ids.filter((id,i)=>bits&1<<i&&(host||id!=='host')));if(spread)open.add('map');
-      const {rects}=tile({vw,vh,open,host,fighting,spread,party:200,sizes:bits%3?{}:{story:900,side:900,detail:2000}});if(rects.party)rects.party.h=200;
+      const {rects}=tile({vw,vh,open,host,fighting,spread,party:200,goal:160,sizes:bits%3?{}:{story:900,side:900,detail:2000}});if(rects.party)rects.party.h=200;if(rects.goal)rects.goal.h=160;
       apart(rects);for(const r of Object.values(rects))assert.ok(r.x>=0&&r.y>=0&&r.x+r.w<=vw&&r.y+r.h<=vh&&r.w>=280);
     }
 });

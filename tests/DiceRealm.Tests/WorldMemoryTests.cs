@@ -94,6 +94,23 @@ internal static class WorldMemoryTests
         Check.Throws<InvalidDataException>(() => AdventureDirecting.Validate(new("clarify", [], "请说明", "伪造已完成"), context));
     }
 
+    // What happened out of the party's sight is the host's alone until the party is there and it is told.
+    public static Task UnseenTruthsWaitForTheParty()
+    {
+        var c = TestContent.Campaign("harbor", "Unseen"); var scenes = new HashSet<string> { "harbor" }; var none = new HashSet<string>();
+        WorldMemoryProposal truth = new("", "clue", "人质的下落", "日落时被推下岩架，当场摔死，尸体还在坡底。", "active", "harbor", Unseen: true);
+        Check.Throws<GameException>(() => WorldMemories.Plan(c, [truth with { SceneId = "" }], none, scenes, 1, "harness"));
+        WorldMemories.Apply(c, WorldMemories.Plan(c, [truth], none, scenes, 1, "harness")); c.Version++;
+        var kept = c.WorldMemory.Single(); Check.True(kept.Visibility == "host" && !WorldMemories.IsPublic(c, kept) && WorldMemories.Public(c).Length == 0);
+        Check.Equal(0, AdventureDirecting.Build(c, IntentContexts.Build(c, "看看", [], [])).KnownMemory.Length);
+        Check.Equal(kept.Id, HarnessSceneContexts.Build(c, DmContextTests.Context(c)).DmOnly.Single(e => e.Name == kept.Name).Id);
+        // Found, the same record becomes everyone's; nothing is left to give away.
+        WorldMemories.Apply(c, WorldMemories.Plan(c, [truth with { Id = kept.Id, Summary = "在坡底找到了他的尸体。", Status = "resolved", Unseen = false }], none, scenes, 2, "harness"));
+        Check.True(WorldMemories.IsPublic(c, c.WorldMemory.Single()) && WorldMemories.Unseen(c, "harbor").Length == 0);
+        // What everyone knows cannot be taken back into the dark.
+        Check.Throws<GameException>(() => WorldMemories.Plan(c, [truth with { Id = kept.Id }], new HashSet<string> { kept.Id }, scenes, 3, "harness"));
+        return Task.CompletedTask;
+    }
     public static async Task CorrectionsPermissionsPrivacyAndHistory()
     {
         var provider = new Director(_ => Narrate(Memory()));

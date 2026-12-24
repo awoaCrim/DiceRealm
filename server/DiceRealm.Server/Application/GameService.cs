@@ -302,7 +302,13 @@ public sealed partial class GameService(
             roll.Result = resolution; roll.ResultOrigin = origin; roll.Narrative = narrative.Text; roll.NarrativeSource = narrative.Source;
         }
         ActionUnderstanding.Complete(campaign, resolution, origin, narrative.Text, narrative.Source);
-        await PrepareAutomaticDeathSave(campaign, rollId);
+        // Nothing is chosen in a death save: for an empty seat it is rolled at once, and the fight does not wait on it.
+        if (await PrepareAutomaticDeathSave(campaign, rollId) is { } asked && asked.ActorId != campaign.ActingActorId && SeatPresence.Known(campaign.Id, asked.ActorId) == false)
+        {
+            string seat = campaign.ActingActorId;
+            try { campaign.ActingActorId = asked.ActorId; await RespondToRollCore(campaign, new(Guid.NewGuid().ToString(), campaign.Version, asked.Id, "roll")); }
+            finally { campaign.ActingActorId = seat; }
+        }
         return resolution;
     }
 
@@ -362,7 +368,7 @@ public sealed partial class GameService(
             choices, campaign.Events.TakeLast(100).Where(e => ActionUnderstanding.VisibleTo(campaign, e)).Select(e => ActionUnderstanding.ForViewer(campaign, e)).ToArray(), PartyEngine.IsHost(campaign) ? campaign.Facts.ToArray() : [],
             campaign.VisitedScenes.ToArray(), campaign.PendingRulings.Select(r => ActionUnderstanding.ForViewer(campaign, r)).ToArray(), art, map, WithFoes(campaign, CombatVisibility.Project(campaign)), campaign.ElapsedMinutes, WithPortraits(campaign, StoryEngine.Snapshot(campaign)), campaign.ElapsedSeconds, ProjectPortraits(campaign, PartyEngine.Snapshot(campaign)), campaign.Archived, ContentView(campaign), options, RollView(campaign), Revealed.Intent(campaign, ActionUnderstanding.View(campaign)), WorldMemories.View(campaign), campaign.AdventureCorrections.ToArray(), WorldMemories.Paging(campaign), campaign.SharedStories?.TakeLast(100).ToArray(), OpeningView(campaign), campaign.TimelineId, GameLifecycle.View(campaign), CombatFights.View(campaign), Revealed.Ask(campaign, ActionUnderstanding.Asked(campaign)),
             CombatEngine.InCombat(campaign) && PartyEngine.HasCharacter(campaign) && RollAids.Offered(campaign, campaign.ActingCharacter, "ability", true) is { Length: > 0 } aids ? aids : null,
-            PartyHand.For(campaign, campaign.ActingActorId) is { Length: > 0 } handed ? handed : null, campaign.Helps?.ToArray());
+            PartyHand.For(campaign, campaign.ActingActorId) is { Length: > 0 } handed ? handed : null, PartyHand.Helping(campaign) is { Length: > 0 } helping ? helping : null);
     }
 
     private static Resolution Adjudicate(Campaign campaign, string text)

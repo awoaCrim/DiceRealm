@@ -30,21 +30,21 @@ public sealed partial class StandardCombatEngine
     {
         var far = FarMoves(c);
         if (far.Length == 0) return [];
-        var b = Board(c); var p = Unit(c, c.ActingActorId); var start = (p.X, p.Y); var result = new List<ActionChoice>();
-        bool Strikes(CombatUnit foe, string cell)
-        {
-            var xy = cell.Split(',').Select(int.Parse).ToArray(); (p.X, p.Y) = (xy[0], xy[1]);
-            bool reached = CanMelee(c, p, foe); (p.X, p.Y) = start;
-            return reached;
-        }
+        var b = Board(c); var p = Unit(c, c.ActingActorId); var result = new List<ActionChoice>();
         foreach (var foe in b.Units.Where(z => Opposed(z, p) && Standing(z) && PresentedTarget(c, p, z) && !CanMelee(c, p, z)))
         {
-            if (CombatGeometry.Steps(b, p).Any(s => CombatGeometry.StepCost(b, p, s.X, s.Y) <= p.MovementRemaining && Strikes(foe, $"{s.X},{s.Y}"))) continue;
-            if (far.Where(m => !result.Any(r => r.Target == m.Target) && Strikes(foe, m.Target)).OrderBy(m => m.Details!.Note != "")
+            if (CombatGeometry.Steps(b, p).Any(s => CombatGeometry.StepCost(b, p, s.X, s.Y) <= p.MovementRemaining && Strikes(c, p, foe, $"{s.X},{s.Y}"))) continue;
+            if (far.Where(m => !result.Any(r => r.Target == m.Target) && Strikes(c, p, foe, m.Target)).OrderBy(m => m.Details!.Note != "")
                     .ThenBy(m => int.Parse(m.Details!.Cost.Split(' ')[0])).FirstOrDefault() is { } walk)
                 result.Add(walk with { Label = "移动到" + foe.Name + "身旁" });
         }
         return result.ToArray();
+    }
+    private static bool Strikes(Campaign c, CombatUnit p, CombatUnit foe, string cell)
+    {
+        var start = (p.X, p.Y); var xy = cell.Split(',').Select(int.Parse).ToArray(); (p.X, p.Y) = (xy[0], xy[1]);
+        bool reached = CanMelee(c, p, foe); (p.X, p.Y) = start;
+        return reached;
     }
     // For a model: ground a spell covers can be laid on every square in range. One placement for each group of creatures it
     // reaches is told, and one on bare ground only where it reaches nobody anywhere; the map offers the rest.

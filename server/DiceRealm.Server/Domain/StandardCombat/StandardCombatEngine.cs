@@ -59,10 +59,10 @@ public sealed partial class StandardCombatEngine(IDice dice)
     {
         var own = SeatChoices(c);
         return Absent(c) is { } away ? [.. own, Choice("combat.cover", away.Id, "代" + away.Name + "行动", away.Name, "不在桌前",
-            "先稳住：自己的回合采取闪避后结束，该投的豁免照常投，反应放弃。")] : own;
+            "用手里的武器打够得着的敌人，几步能走到就走过去；伤势过半或够不着时闪避。该投的豁免照常投，反应放弃。")] : own;
     }
     // The member the fight waits on (their turn, or a save or reaction asked of them) who is not at the table.
-    // A teammate at the table may have the engine act for them, the safe way, so the fight goes on.
+    // A teammate at the table may have the engine act for them, so the fight goes on and they still pull their weight.
     private static CombatUnit? Absent(Campaign c)
     {
         if (!IsStandard(c)) return null;
@@ -73,11 +73,11 @@ public sealed partial class StandardCombatEngine(IDice dice)
         var who = b.Units.FirstOrDefault(u => u.Id == (wait?.ActorId ?? b.ActiveActorId));
         return who is null || Npc(who) || Body(who).Dead || !c.Skipping && (who.Id == c.ActingActorId || SeatPresence.Online(c.Id, who.Id)) ? null : who;
     }
-    // What the absent member does, as their own choices would: the save asked of them, no reaction, or Dodge and the end of the turn.
+    // What the absent member does, as their own choices would: the save asked of them, no reaction, and on their turn what Stand says.
     private Resolution Cover(Campaign c, CombatUnit away)
     {
         var b = Board(c); int before = b.LogSequence; string seat = c.ActingActorId;
-        string why = away.Name + (c.Skipping ? "先稳住阵脚，主持带大家继续。" : "不在桌前，先稳住阵脚。");
+        string why = away.Name + (c.Skipping ? "这一轮由主持代为行动。" : "不在桌前，由同伴代为行动。");
         Add(c, "combat.cover", away.Id, why, displayText: why);
         // What they had asked to roll in the fight is answered here: it goes, so nothing stale waits for their return.
         foreach (var roll in c.PendingRolls.Where(r => r.ActorId == away.Id && r.Status == "pending" && r.Action?.Kind.StartsWith("combat.", StringComparison.Ordinal) == true))
@@ -85,20 +85,40 @@ public sealed partial class StandardCombatEngine(IDice dice)
         c.ActingActorId = away.Id;
         try
         {
-            var plan = b.Standard!.Wait?.Kind switch
+            // Everything asked of them until the fight waits on somebody else.
+            for (int step = 0; step < 24 && b.Status == "active" && (b.Standard!.Wait?.ActorId ?? b.ActiveActorId) == away.Id; step++)
             {
-                "death" => [("combat.death_save", "")],
-                "area-save" => [("combat.area_save", "")],
-                "concentration" => [("combat.concentration_save", "")],
-                "reaction" or "opportunity" or "strike" or "readied" => [("combat.react", "pass")],
-                null => new[] { ("combat.dodge", ""), ("combat.end_turn", "") },
-                _ => throw Unavailable()
-            };
-            foreach (var (kind, target) in plan)
-                if (SeatChoices(c).Any(a => a.Kind == kind && a.Target == target)) ResolveCore(c, kind, target, NpcNames.Version);
+                var (kind, target) = b.Standard!.Wait?.Kind switch
+                {
+                    "death" => ("combat.death_save", ""),
+                    "area-save" => ("combat.area_save", ""),
+                    "concentration" => ("combat.concentration_save", ""),
+                    "reaction" or "opportunity" or "strike" or "readied" => ("combat.react", "pass"),
+                    null => Stand(c, away),
+                    _ => throw Unavailable()
+                };
+                if (!SeatChoices(c).Concat(kind == "combat.move" ? FarMoves(c) : []).Any(a => a.Kind == kind && a.Target == target)) break;
+                ResolveCore(c, kind, target, NpcNames.Version);
+                if (kind == "combat.end_turn") break;
+            }
         }
         finally { c.ActingActorId = seat; }
         return Result(c, "combat.cover", before);
+    }
+    // An absent member fights plainly: the weapon in hand against the weakest foe it reaches, after a walk nobody can strike at when
+    // that brings one within reach. Nothing with a limited number of uses is spent for them; one hurt past half, or with nobody to reach, dodges.
+    private static (string Kind, string Target) Stand(Campaign c, CombatUnit p)
+    {
+        var choices = SeatChoices(c); var b = Board(c);
+        CombatUnit? Foe(string id) => b.Units.FirstOrDefault(z => z.Id == id && Opposed(z, p) && Standing(z));
+        if (!Bloodied(p))
+        {
+            if (choices.Where(a => a.Kind == "combat.attack" && Foe(a.Target) is not null).MinBy(a => Foe(a.Target)!.HitPoints) is { } blow) return ("combat.attack", blow.Target);
+            if (p.ActionAvailable && Weapon(c, p) is { Ranged: false } &&
+                choices.Where(a => a.Kind == "combat.move").Concat(FarMoves(c)).Where(a => a.Details!.Note == "" && b.Units.Any(z => Opposed(z, p) && Standing(z) && PresentedTarget(c, p, z) && Strikes(c, p, z, a.Target)))
+                    .MinBy(a => int.Parse(a.Details!.Cost.Split(' ')[0])) is { } walk) return ("combat.move", walk.Target);
+        }
+        return choices.Any(a => a.Kind == "combat.dodge") ? ("combat.dodge", "") : ("combat.end_turn", "");
     }
     private static ActionChoice[] SeatChoices(Campaign c)
     {
