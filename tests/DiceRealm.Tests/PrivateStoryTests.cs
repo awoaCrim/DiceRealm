@@ -51,28 +51,24 @@ internal static class PrivateStoryTests
         var h = await Host.Start(configure: HarnessTests.Configure(model));
         var owner = await HarnessTests.Create(h); var guest = await HarnessBoundaryTests.Guest(h, owner);
         string id = owner.Snapshot.Id; var game = h.App.Services.GetRequiredService<GameService>();
-        async Task<HarnessToolOutcome> Record(CreatedCampaign who, int contract, NarrativeHarnessArgs args, string tool = "world_record")
+        async Task<HarnessToolOutcome> Record(CreatedCampaign who, NarrativeHarnessArgs args, string tool = "world_record")
         {
             var auth = await game.AuthorizeHarness(id, who.AccessToken, default);
             return await game.HarnessTool(id, who.AccessToken, auth.ActorId, Id(), "私密测试", auth.Version, Id(), Id(),
-                new(tool, HarnessJson.Element(args), "call"), [], default, auth.Profile, contract, contextAlreadyRead: true);
+                new(tool, HarnessJson.Element(args), "call"), [], default, auth.Profile, contextAlreadyRead: true);
         }
         async Task Rejected(Func<Task> call) { try { await call(); throw new Exception("Expected rejection"); } catch (GameException ex) { Check.Equal("harness_invalid_payload", ex.Code); } }
-        // Catalog: v15 stays frozen without the field, v16 adds only world_record.private (max 1024).
-        string Property(int v) => HarnessTools.ForVersion(v).Single(t => t.Name == "world_record").InputSchema.GetProperty("properties").GetRawText();
-        Check.True(!Property(15).Contains("\"private\""));
-        Check.True(Property(16).Contains("\"private\":{\"type\":\"string\",\"maxLength\":1024}"));
-        Check.Equal(HarnessTools.ForVersion(15).Length, HarnessTools.ForVersion(16).Length);
-        await Rejected(() => Record(owner, 15, new("v15 不接受私密字段。", [], "不能写入")));
-        await Rejected(() => Record(owner, 16, new("过长。", [], new string('x', 1025))));
-        await Rejected(() => Record(owner, 16, new("控制字符。", [], "bell\u0007")));
-        await Rejected(() => Record(owner, 16, new("final 不接受。", [], "不能写入"), "narrative_commit"));
+        // The host writes to one person or several through privateMessages alone; a lone private text (max 1024) is still read.
+        Check.True(!HarnessTools.All.Single(t => t.Name == "world_record").InputSchema.GetProperty("properties").TryGetProperty("private", out _));
+        await Rejected(() => Record(owner, new("过长。", [], new string('x', 1025))));
+        await Rejected(() => Record(owner, new("控制字符。", [], "bell\u0007")));
+        await Rejected(() => Record(owner, new("final 不接受。", [], "不能写入"), "narrative_commit"));
         Check.Equal(0, (await Visible(h, owner.AccessToken, id)).Length);
         // Whitespace-only private text is no private text.
-        await Record(owner, 16, new("只有公开叙事。", [], "  "));
+        await Record(owner, new("只有公开叙事。", [], "  "));
         Check.Equal(0, (await Visible(h, owner.AccessToken, id)).Length);
-        await Record(owner, 16, new("主持席位的公开叙事。", [], HostSecret + "\n第二行"));
-        await Record(guest, 16, new("队友席位的公开叙事。", [], GuestSecret));
+        await Record(owner, new("主持席位的公开叙事。", [], HostSecret + "\n第二行"));
+        await Record(guest, new("队友席位的公开叙事。", [], GuestSecret));
         async Task Verify(Host host)
         {
             Check.True(!(await RawBodies(host, guest.AccessToken, id)).Contains(HostSecret));

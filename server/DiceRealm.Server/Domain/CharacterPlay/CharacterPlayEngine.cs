@@ -5,7 +5,7 @@ namespace DiceRealm.Server.Domain;
 public sealed class CharacterPlayEngine(RulesEngine rules)
 {
     public static string Block(Campaign c) => !GameLifecycle.CanAct(c) ? GameLifecycle.View(c).Message : c.Archived?"战役已归档。":!ContentRuntime.Ready(c)?"请先导入并启用内容。":
-        CombatEngine.InCombat(c)?"现有自动遭遇仍在进行，请先结束；角色记录不会绕过其回合状态。":"";
+        CombatEngine.InCombat(c)?"战斗还没打完，这里暂时不能改动角色；轮到你时用行动栏。":"";
     internal static bool Unable(Character c) => c.HitPoints<=0 || c.Exhaustion>=6 || c.Conditions.Any(x=>x is "Dead" or "Unconscious" or "Incapacitated" or "Paralyzed" or "Petrified" or "Stunned");
     public static CharacterSheetView View(Campaign c, bool includeEffects = true, string executingIntentId = "")
     {
@@ -41,8 +41,11 @@ public sealed class CharacterPlayEngine(RulesEngine rules)
             ch.Build is null ? null : AdvancementRestChoices.Choices(c, ch),
             Loadout: EquipmentLoadout.View(ch, block != "" ? block : Unable(ch) ? "当前角色无法自行换装。" : "", EquipmentLoadout.ActiveDrops(c)),
             Wearables: WearableEquipment.View(c, executingIntentId),
-            Weight: InventoryWeight.Project(ch, c.Adventure?.Items),
-            Packs: EquipmentPacks.View(c));
+            Weight: InventoryWeight.Project(ch),
+            Packs: EquipmentPacks.View(c),
+            Actions: ActionRepertoire.For(ch),
+            ChatSpells: (ch.Spellcasting?.Spells.Select(s => s.Id) ?? []).Concat(ch.BuildMechanics?.SpellGrants.Select(g => g.Id) ?? [])
+                .Distinct().Where(id => !(SpellCards.All.TryGetValue(id, out var card) && card.Complete)).ToArray());
         return !includeEffects ? view : view with { Effects = NaturalActions.Choices(c, view)
             .Select(x => new SheetEffectOption(x.Key, x.Label, x.ItemId, x.SpellSource, NaturalActions.Details(x))).ToArray() };
     }
@@ -58,7 +61,7 @@ public sealed class CharacterPlayEngine(RulesEngine rules)
             && (cls.Id!="wizard"||book.Contains(s.Id))).Select(s=>new BuildOption(s.Id,s.Name,PlayCatalog.SpellDetails(s.Id))).ToArray():[];
         string reason=Block(c);
         if(reason=="") reason=!supported?"此职业的法术替换与升级绑定；本阶段不开放升级替换。":Unable(ch)?"当前角色无法准备法术。":
-            !ch.PlayState!.PreparationOpen || (ch.PlayState.PreparedClasses ?? []).Contains("")?"完成长休后可一次性调整准备清单；其他行动会结束这个调整窗口。":"";
+            !ch.PlayState!.PreparationOpen || (ch.PlayState.PreparedClasses ?? []).Contains("")?"长休后可以更换。":"";
         return new(reason=="",reason,selected.Length,max,options,selected);
     }
     private static BuildSpellGrant[] Grants(Character ch) => (ch.BuildMechanics?.SpellGrants??[])
@@ -67,6 +70,13 @@ public sealed class CharacterPlayEngine(RulesEngine rules)
     // targets, components and actual effects rather than clearing the exploration block.
     public static SheetSpellOption[] SpellSources(Character ch) => SpellOptions(PlayResources.Ensure(ch), "");
     private static SheetSpellOption[] SpellOptions(Character ch,string block)
+    {
+        var own=OwnSpellOptions(ch,block);
+        // One spell known from several sources: what costs no slot comes first.
+        return [..own.Concat(MagicItems.SpellOptions(ch,block,own)).GroupBy(s=>s.SpellId).SelectMany(g=>g.OrderBy(s=>
+            s.Resource.StartsWith("Spell Slots",StringComparison.Ordinal)||s.Resource.StartsWith("Pact Slots",StringComparison.Ordinal)))];
+    }
+    private static SheetSpellOption[] OwnSpellOptions(Character ch,string block)
     {
         if (ch.Advancement is not null) return AdvancementSheet.Spells(ch, block);
         var result=new List<SheetSpellOption>(); var cls=BuildCatalog.Get().Classes.Single(x=>x.Name==ch.ClassName);
@@ -138,7 +148,7 @@ public sealed class CharacterPlayEngine(RulesEngine rules)
                 if(request.Value!=1)throw new GameException("invalid_character_command","检定不能指定数值加成。");
                 var option=view.Checks.SingleOrDefault(x=>x.Id==request.Key)??throw new GameException("invalid_character_command","请选择服务端提供的检定。");
                 if(ch.Exhaustion>=6||!option.SavingThrow&&Unable(ch))throw new GameException("character_unavailable","当前角色无法进行此检定。",409);
-                check=rules.SheetTest(ch,option,request.Mode);
+                check=ExplorationSpells.Lend(c,c.ActingActorId,rules.SheetTest(ch,option,request.Mode),rules); ch=PlayResources.Ensure(c.ActingCharacter);
                 summary=check.Mode=="automatic-failure"?$"{ch.Name} 的 {option.Label} 因已记录状态自动失败，未掷骰。":$"{ch.Name}：{option.Label}，d20 [{string.Join(", ",check.Rolls)}] {check.Modifier:+0;-0;+0} = {check.Total}。未指定 DC，结果由主持判定。";
                 break;
             case "loadout":

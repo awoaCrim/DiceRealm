@@ -15,12 +15,11 @@ public sealed partial class GameService
     private static ContentBinding? Binding(PromptBundle? d) => d is null ? null : new(d.Id, d.Version, d.Name, JsonFiles.Hash(JsonSerializer.Serialize(d, JsonFiles.Options)));
     private static CampaignContentView ContentView(Campaign c)
     {
-        string status = ContentRuntime.Ready(c) ? "active" : c.SceneId.Length > 0 ? "legacy_unbound" : c.Adventure is not null && (c.Prompts is not null || c.Harness is not null) ? "ready_to_activate" : "draft";
+        string status = ContentRuntime.Ready(c) ? "active" : c.Adventure is not null && (c.Prompts is not null || c.Harness is not null) ? "ready_to_activate" : "draft";
         return new(status, Binding(c.Adventure), Binding(c.Prompts), status switch
         {
             "active" => "当前战役使用已保存的剧本和提示词版本；外部文件变更不会自动影响存档。",
             "ready_to_activate" => "内容已导入。请检查后启用；启用不生成图片，地图需在图册中单独确认。",
-            "legacy_unbound" => "此旧存档没有绑定可导入剧本。历史和角色保留；请导出记录，在新建空白战役中导入你选择的内容。不会自动转换或覆盖旧进度。",
             _ => "请在工作台编辑或导入剧本与提示词包，然后启用。系统不会提供默认剧本或默认提示词。"
         }, c.OfflineTrial, c.InitialAdventureSetup);
     }
@@ -38,6 +37,7 @@ public sealed partial class GameService
         ContentValidator.Validate(c.Adventure);
         if (c.Harness is null) ValidatePrompts(c.Prompts);
         c.ContentActivated = true; c.SceneId = AdventureOpenings.SelectScene(c.Adventure); c.VisitedScenes.Add(c.SceneId);
+        if (c.Harness is not null) c.PlaceNames = [];
         if (c.Adventure.Opening is not null && c.Harness is not null) c.Opening = new() { SceneId = c.SceneId };
         // Prepared opening knowledge is imported as non-mechanical world memory, never as
         // rewards, facts, routes or combat parameters.
@@ -50,8 +50,9 @@ public sealed partial class GameService
         {
             RequireLegacySetup(c);
             if (c.ContentActivated || c.SceneId.Length > 0) throw new GameException("content_locked", "已开始的战役不能替换剧本。请新建战役并导入；当前进度不会被覆盖。", 409);
-            ContentValidator.Validate(request.Document);
-            c.Adventure = request.Document;
+            var document = localRules.WithMonsters(request.Document);
+            ContentValidator.Validate(document);
+            c.Adventure = document;
             return "剧本已校验并保存，尚未启用；未掷骰，也未调用 AI。";
         }, ct);
     public Task<ActionResponse> ImportPrompts(string id, string token, ImportPromptsRequest request, CancellationToken ct) =>

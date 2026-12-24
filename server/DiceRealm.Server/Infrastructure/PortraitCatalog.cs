@@ -52,12 +52,12 @@ public sealed class PortraitCatalog
 
     private static void Validate(SavedPortrait saved)
     {
-        if (saved.SchemaVersion != 1 || !AssetCatalog.IsHash(saved.Id) ||
+        if (saved.SchemaVersion != 1 || !JsonFiles.IsHash(saved.Id) ||
             !Guid.TryParseExact(saved.CampaignId, "D", out _) || string.IsNullOrWhiteSpace(saved.Prompt) || saved.Prompt.Length > 16000 ||
             saved.ProviderIdentity is null || saved.Status is not ("pending" or "generating" or "ready" or "failed" or "unknown" or "unavailable") ||
-            saved.Attempts < 0 || saved.Receipts is null || saved.Receipts.Any(r => !AssetCatalog.IsHash(r.Key) || !AssetCatalog.IsHash(r.Value)) ||
+            saved.Attempts < 0 || saved.Receipts is null || saved.Receipts.Any(r => !JsonFiles.IsHash(r.Key) || !JsonFiles.IsHash(r.Value)) ||
             (saved.Status == "generating") != (saved.LeaseId.Length > 0) ||
-            saved.Status == "ready" && (!AssetCatalog.IsHash(saved.ContentHash) || saved.Width is < 1 or > 4096 || saved.Height is < 1 or > 4096) ||
+            saved.Status == "ready" && (!JsonFiles.IsHash(saved.ContentHash) || saved.Width is < 1 or > 4096 || saved.Height is < 1 or > 4096) ||
             (saved.Status is "failed" or "unknown" or "unavailable") && (string.IsNullOrEmpty(saved.Error) || string.IsNullOrEmpty(saved.FailureId)))
             throw new InvalidDataException("Invalid portrait record; original file retained.");
     }
@@ -66,9 +66,10 @@ public sealed class PortraitCatalog
         Validate(saved);
         JsonFiles.Write(Path.Combine(records, saved.Id + ".json"), saved);
         portraits[saved.Id] = saved;
+        CampaignChanges.Signal(saved.CampaignId);
     }
     private string ImagePath(string hash) => Path.Combine(images, hash + ".png");
-    private bool HasImage(SavedPortrait saved) => AssetCatalog.IsHash(saved.ContentHash) && File.Exists(ImagePath(saved.ContentHash));
+    private bool HasImage(SavedPortrait saved) => JsonFiles.IsHash(saved.ContentHash) && File.Exists(ImagePath(saved.ContentHash));
     private static string ReceiptKey(string campaignId, string actorId, string requestId) => JsonFiles.Hash(campaignId + ":" + actorId + ":" + requestId);
     private static SavedPortrait Failure(SavedPortrait saved, string status, string error) => saved with
     {

@@ -1,6 +1,8 @@
 # Harness P0/P1：运行、工具与恢复
 
-这是 Harness 首阶段实现：**真实 Pi SDK 工具循环 + 标准 MCP 桥 + .NET 权威命令**。只对显式创建的新 Harness 战役启用，不迁移旧战役。后续已通过[业务冒险接口](adventure-sessions.md)接入工作台与Unity，新旧战役按服务端能力区分；这不表示已完成全部 P3–P4、部署或真实模型质量验收。
+这是 Harness 首阶段实现：**真实 Pi SDK 工具循环 + 标准 MCP 桥 + .NET 权威命令**。只对显式创建的新 Harness 战役启用，不迁移旧战役。后续已通过[业务冒险接口](adventure-sessions.md)接入工作台与玩家页，新旧战役按服务端能力区分；这不表示已完成全部 P3–P4、部署或真实模型质量验收。
+
+**2026-12-08 起只有工具契约63。** 0..62 的代码分支、工具目录和测试已删除：新运行与已存运行都必须是63（`HarnessRun.ToolContractVersion == HarnessTools.CurrentVersion`），本机旧运行已按用户决定删除。工具目录是一份数据（`HarnessToolCatalog.cs`），已存帧要校验的固定文字在 `HarnessFrameTexts.cs`。下文“契约N起”只说明现行行为的来历；其中旧契约冻结、回放或兼容的说法已经失效。战斗子会话记录里的契约号只是历史数据，不再据此拒绝存档。
 
 父子协议详见 [Agent Host wire v1](harness-agent-wire.md)。后续P2已增加 [版本化工作区与记忆](harness-workspace.md)，契约5加入[长期记忆与父进程上下文压缩](harness-long-memory.md)；浏览器 `#/adventure` 复用本页的 Run 与既有领域确认合同。
 
@@ -12,7 +14,39 @@
 - `PiHarnessRuntime`：最多4个常驻 `PiHarnessProcess` 的空闲池；Harness启用时服务启动预热1个，其他按需启动，独立战役可同时等待供应商；空闲进程优先热复用。既有最多4条运行和同战役互斥不变，每条Run的模型/工具依赖链仍顺序执行。取消排队任务不触碰worker，执行取消/EOF只终止所属worker，不重试未知调用。只继承必要系统路径/临时目录环境，不传 provider key、Bearer token、`NODE_OPTIONS` 或开发者配置环境。
 - Node 使用显式空资源发现、内存 credentials/settings/session、固定虚拟模型桥。桥通过父回调取得真实模型回复；测试提供 fake provider，**不是 fake Pi 循环**。无内置 bash/read/write/edit，无任意外部 MCP 地址导入，无脚本型 Skill 执行。
 
-预设 `systemPrompt` 原文包括前后空白逐字保留。工具合同通过工具 schema/description 提供，不追加游戏 system prompt。SDK 自动重试、压缩和 cache warming 关闭；每次模型调用必须经过父回调。MCP 可能调整 JSON 对象键的排列，因此回放指纹规范化对象键；数组顺序、字段值和文字仍必须相同。
+预设 `systemPrompt` 原文包括前后空白逐字保留。契约63起，服务端规则书 `HarnessRuleBook` 作为第二段 system 发出（`HarnessModelRequest.Rules`），不改第一段原文。SDK 自动重试、压缩和 cache warming 关闭；每次模型调用必须经过父回调。MCP 可能调整 JSON 对象键的排列，因此回放指纹规范化对象键；数组顺序、字段值和文字仍必须相同。
+
+## 规则书与提示词结构（契约63）
+
+- 规则：`HarnessRuleBook.For(combat)` 返回探索或战斗规则书（中文），每条规则只出现一次。`HarnessExecutionProtocol.Project` 把它放进 `Rules`；Gemini 适配器发成 `systemInstruction.parts[1]`，OpenAI 兼容适配器发成第二条 system 消息。
+- 工具：`HarnessRuleBook.Tools(v62)` 保留 62 的工具与 schema，只换描述（工具描述 ≤400 字，参数描述按 `tool:/path` 给中文，没列出的去掉）。描述总量从约 31k 字降到约 3.3k。
+- 帧：保存的帧与 62 相同。发给模型时 `HarnessProviderContext.Strip` 去掉 `contract`、`phase`、`availableTools`、`narrativeContract`、`dmChecklist.instructions` 及各处固定 notice/note/coordinates、`readPreload.encounter.tactics`、历史开场的 `opening.instruction`、空的 `party`；历史信封去掉 `memory.notice`。
+- 按状态注入：`workingContext.guidance` 换成 `HarnessExecutionService.Situation`（遭遇局面一句 + 有队友时 `PartyRule` + 无地图时 `NoMapRule`）；正在生成的开场 `opening.instruction` 换成 `HarnessRuleBook.Opening`。
+- 实测（2026-12-08，同一房间）：探索请求除历史信封外的文字从 88.6k 字降到 44.5k，战斗从 59.5k 降到 33.1k。
+- 历史脱水（只在发给模型的投影里，存档与回放不变）：去掉 `protectedOriginals`；去掉只推进叙事的回执（文字以 `HarnessHistorySources.NarrationOnlyNote` 结尾）；结算结果只留一份：战斗留纯文本，检定把结构化部分压成一行。相关原文（`relatedOriginalSupplements`）只取相关度最高的 3 组交流（`HarnessHistoryContexts.MaximumRelatedGroups`），最近一组、点名人物和引号原文照旧。
+- 历史引用：每条来源用 `ref` 指代，即正文 revision 的前 12 位（`HarnessHistorySources.Ref`，内容地址，同一正文同一个 ref）。发给模型的历史行只有 `ref/actorName/kind/text`，有值时加 `sceneId/round`；摘要只有 `tier/sources/text`，`sources` 是 ref 列表，正文里摘要模型写的 `(id/part)` 引用换成 ref；本人受众写作 `private`，不发 id、版本、分组和 actorId。`ctx_search` 返回同样的行，`ctx_expand` 只收 `ref`。
+- 世界记录与清单：发给模型时，`knownMemory`、`publicEvidence`、`dmOnly` 和人物来源去掉 revision/originSequence/updatedSequence/actorId/作者 source、默认的 hidden 与 revealSceneId；人物去掉 summaryLength/sourceTotal；`dmChecklist.progress` 去掉 actorId，每步去掉 intentId、与本次输入相同的 origin.input 和空值；`localRules.catalogVersion` 不发。`context_read` 的返回按同样规则投影（作者入场描述改名、世界记录去记账字段、去掉 notice），保存的工具结果不变。
+- 摘要模型（`ConfiguredHarnessHistorian`）在 v63 读到的也是这份精简来源（`HarnessProviderContext.Lean`）；帧里 `recentActions` 的纯叙事回执去掉 `result`。
+- v63 在 2026-12-08 原地修订过两次（去掉 memory_* 等；`ctx_expand` 改收 `ref`）：当时只有本地测试房间跑过 v63，已存运行的 `availableTools` 按新目录迁移，没有另开契约版本。
+- 输入检索词：先用人物、地点等已知名字，其余字词和二字词只有在某条公开记录里出现过才占用查询名额（`HarnessSceneContext.MatchedInputTerms`），不再浪费在“我搜”“搜一”上。
+- 工具：探索不再提供 `memory_search/read/semantic_search/digest`（旧行动回执已在历史里）；战斗 `world_record` 没有 `memory/items/supplies` 字段，只要求 `narrative`；没有队友时 `check_request` 没有 `teammates`；战斗的 `encounter_read` 描述不提 `readPreload`（战斗帧没有）；`context_read` 说明帧里已有的不必重读。
+- 作者入场描述：探索帧发给模型时 `context.intent.context.situation` 改名 `authoredSituation`，`scenePresentation.currentSummary` 改名 `authoredSummary`，规则书写明眼下情况以 `workingContext.publicEvidence`、棋盘、最近行动和历史为准。
+- system 分工：第一段只写人设、基调和文风（`content/prompts/dm-combat.md`、`dm-core.md`、冒险自己的 `prompt.md`），第二段规则书承担全部机制、信息权限和工具用法。内置战斗稿版本升为 2，《雨桥失信》升为 1.2.0。
+- 回归入口：`HarnessExecutionProtocolTests.CatalogIsShortAndFrozen`（描述长度、无补丁前缀/英文、三条共享规则各出现一次、死亡豁免只在战斗规则书）。
+
+## 探索检定与豁免的失败后果（契约60）
+
+契约60给 `check_request` 加可选 `onFailure`，只在探索 checklist 末尾追加 `HarnessDmChecklist.HarmRule`；其他工具与战斗 checklist 同契约59，旧 0..59 运行不变。后果在投骰前冻结进私有 `SceneCheckSpecification.Harm`，投骰后由 `ExplorationHarm.Apply` 结算，模型不报伤害数字。
+
+- 伤害来源三选一：`setback`/`deadly` 按 XDMG 危害严重度表与当前角色等级取骰（`dm_reference(hazards)` 同一表）；`quoted` 的骰式必须原样出现在引文里；`falling` 给英尺数（10..500、10 的倍数），每 10 尺 1d6、最多 20d6 钝击并倒地。
+- `halfOnSuccess` 只用于豁免；`conditions` 最多 3 个、须给 1..1440 分钟（只有 Prone 可不给）；`exhaustion` 0..2。不合规返回 `invalid_check_harm`，零投骰。
+- 结算：抗性减半、临时HP先吸收；状态以 `condition/X` 定时效果在时间到后解除；专注者按伤害做 CON 豁免（Bless 等照加）；余伤不低于生命上限当场死亡；降到 0HP 昏迷倒地并开始战斗外死亡豁免（`ExplorationDying`）。0HP 时再受伤记一次失败。
+- 战斗外死亡豁免：`Character.Dying` 记成功/失败/稳定，进战斗带进单位，出战斗带回角色。服务端为每个濒死队员建本人待投掷（AI 主持下在叙事提交后建），每次经过 6 秒；队友在两次之间可治疗、急救（DC10 感知（医药））或施 Spare the Dying。稳定后本人选「恢复意识」，1d4 小时后 1HP 醒来；战斗外醒来、休息结束或打完一场的人自己站起来（那时起身不花代价），只有坠落等摔倒后才有「站起来」；原 `combat.recover_stable` 已删除。剧情里每次死亡豁免或急救的投骰行后跟一句结果（累计、稳定、死亡、自然20苏醒），队伍栏标签同战斗显示累计或「已稳定」。
+- 契约61给 `check_request` 加 `wholeParty`（同时追加 `HarnessDmChecklist.PartyHarmRule`）：在场活着、没有别的待投掷的队友各得一份同规格的本人待投掷（能力检定时昏迷者不参与），各自承担 `onFailure`，工具结果列出他们的名字。这些投掷不属于主持这一步，属于“常驻待投掷”（`ContextualRolls.Standing`，探索死亡豁免同属此类）：战役版本变化后仍有效，投时再校验场景与角色。结果单独成一条剧情（「Bram：行动豁免」+ 投骰行 + 后果句），倒地时直接要求死亡豁免。队友未投完前不能开战（开战要求全队无待投掷）。
+- 多席位等待：一个席位在等的东西（自己的投掷、待选的行动、主持的提问、投掷后续接叙事）只在此后出现**该席位自己的事件**（自己的行动、主持对该角色的调整；无角色的主持席的任何操作也算）时过期（`ContextualRolls.ChangedFor`），其他席位的行动不会让它过期；执行时照常重新校验场景、战斗、角色状态与行动是否仍可用。全队确认先攻仍按版本判断。续接叙事时下一帧带上期间队友发生的事。
+- 契约62：探索帧加 `party`（其余活着队员的 actorId、名字、HP、状态，`HarnessPartyMember`），`check_request` 加 `teammates`（只列被波及者的 actorId，按本帧 party 限定 schema 枚举；与 `wholeParty` 二选一，同时追加 `HarnessDmChecklist.TeammatesRule`）。队友那份是随时可投的投掷，谁先投都行。点名的队友若已有待投掷或无法做该能力检定，整次请求返回可修正错误，不静默跳过；未知 id 的错误列出可选队友。
+- 昏迷（Unconscious）的角色不能发起自由行动：`ValidateHarnessStart` 返回 `character_unconscious`，玩家页输入框禁用并显示「昏迷中」；死亡豁免、恢复意识等快捷操作和投掷卡照常可用。
+- Evasion（Rogue、Monk 7 级，未失能）：敏捷豁免成功减半的伤害，成功不受伤、失败减半；探索与战斗共用 `RulesEngine.Evasion`。
 
 ## 检定速查随清单给出（契约59）
 
@@ -20,7 +54,7 @@
 
 ## 后加入的公开到场（契约58）
 
-契约58只改开场：公共开场保存后才入场的玩家，开场帧带 `opening.writeArrival=true`，`public` 可写最多两句、200 字以内的第三人称到场，只写本人加入当前场景，不重述地点、他人或已保存的开场；已有公开内容写过此人时留空。`writePublic` 仍只表示第一份公共开场，`opening.publicText` 不变，到场句作为该座位的 `story.opening` 公共事件保存。工具目录只在 `opening_commit` 描述后追加这一例外，探索与战斗checklist与契约57相同，旧0..57运行不变。来源是2026-11-22网页真实模型多人实测：第二位玩家加入后，其他人的剧情里没有任何他到场的叙述。同一契约起，当前场景的可委派遭遇若由剧本写定，探索帧的遭遇说明追加 `GameService.AuthoredEncounterRule`：敌人数值随遭遇保存，可直接委派；`encounter_plan` 的 `executableProfileId` 只限 `encounter_prepare` 新建敌人；委派前缺少的队员与敌人站位先用 `token_spawn` 从 `board.sources` 摆好。来源同一次实测：空白方格装好后，AI主持把规划工具的这条说明当成剧本河匪不能开战，转交了裁定。加上这句后，真实房间的情境说明（`workingContext.guidance`，全部为服务端文字）超过原 1000 字结构上限，帧校验失败、行动未调用模型就失败；上限改为 2000（`HarnessSceneContexts.MaximumGuidance`），对所有契约只放宽、不改帧内容。回归入口 `HarnessExecutionProtocolTests.CatalogIsShortAndFrozen`、`AdventureOpeningTests.OpeningCannotExecuteActionsOrRewritePublic`、`BlankGridTests`。
+契约58只改开场：公共开场保存后才入场的玩家，开场帧带 `opening.writeArrival=true`，`public` 可写最多两句、200 字以内的第三人称到场，只写本人加入当前场景，不重述地点、他人或已保存的开场；已有公开内容写过此人时留空。`writePublic` 仍只表示第一份公共开场，`opening.publicText` 不变，到场句作为该座位的 `story.opening` 公共事件保存。工具目录只在 `opening_commit` 描述后追加这一例外，探索与战斗checklist与契约57相同，旧0..57运行不变。来源是2026-11-22网页真实模型多人实测：第二位玩家加入后，其他人的剧情里没有任何他到场的叙述。同一契约起，当前场景的可委派遭遇若由剧本写定，探索帧的遭遇说明追加 `GameService.AuthoredEncounterRule`：敌人数值随遭遇保存，可直接委派；`encounter_plan` 的 `executableProfileId` 只限 `encounter_prepare` 新建敌人；委派前缺少的队员与敌人站位先用 `token_spawn` 从 `board.sources` 摆好。来源同一次实测：空白方格装好后，AI主持把规划工具的这条说明当成剧本河匪不能开战，转交了裁定。加上这句后，真实房间的情境说明（`workingContext.guidance`，全部为服务端文字）超过原 1000 字结构上限，帧校验失败、行动未调用模型就失败；上限改为 2000（`HarnessSceneContexts.MaximumGuidance`），对所有契约只放宽、不改帧内容。回归入口 `HarnessExecutionProtocolTests.CatalogIsShortAndFrozen`、`AdventureOpeningTests.OpeningCannotExecuteActionsOrRewritePublic`。
 
 ## 叙事不复述玩家原话（契约57）
 
@@ -33,7 +67,7 @@
 - `scenePresentation.arrival`：当前已访问场景的完整公开入场原文；`arrivalStatus=included`表示已完整提供。后续事件及当前状态优先，旧入场正文不代表新事件，也不要求重写开场。超过8 KiB（供应商JSON的UTF-8字节）时整项省略并标记 `omitted_size`，需要时仍用 `context_read {scope:"scene"}` 完整读取，不截取可能改变否定/归属的半句。
 - `readPreload`：只存在于普通探索的私有模型帧，`audience=dm_only`。`encounter`复用 `encounter_read` 的当前机械准备、名单、隐匿和发现投影，超过12 KiB整项省略并在 `omitted` 标记 `encounter:size`；`rulesScope`复用 `rules_scope` 元数据，始终读取本Run固定的 `RulesCatalogVersion`，不跟随活动库指针。两者不进入玩家DTO、公开context或世界更新引用。开场生成不提供它们，独立战斗继续沿原合同按需读。
 - 当前角色/候选、workingContext和棋盘 `board.state/maps/images` 已由旧合同提供，不再建立第二份预载。完整角色、物品目录、规则正文、历史扩展及 `checks_result scope=scene` 仍按需；当前checklist的progress不等于全部场景检定记录。
-- 整个请求触及既有传输限制时，先省略这些可选预载，再尝试既有历史brief/整理路径；`arrivalStatus=omitted_transport`、`omitted=["encounter:transport","rules_scope:transport"]`明确标记。必需正文、当前工具链及原生签名保持；仍超限则沿原错误返回。没有新增模型调用、Token估算门禁、配置开关或额度；`HarnessInputBudget`只保留旧存档兼容，实际新槽位沿契约45的usage/传输策略。
+- 整个请求触及既有传输限制时，先省略这些可选预载，再尝试既有历史brief/整理路径；`arrivalStatus=omitted_transport`、`omitted=["encounter:transport"]`明确标记。必需正文、当前工具链及原生签名保持；仍超限则沿原错误返回。没有新增模型调用、Token估算门禁、配置开关或额度；`HarnessInputBudget`只保留旧存档兼容，实际新槽位沿契约45的usage/传输策略。
 
 探索checklist及读取工具说明要求优先使用已供同版情境。确实需要多个互不依赖的只读查询时，在同一回复发出多个tool call；依赖前一步ID、骰点或写入后新状态的调用必须等结果。服务器仍按原次序执行，不在本轮实现并发工具调度，也不修改导入的system prompt。原先契约55的主持工具说明在56移入checklist，避免叠加到未绑定遭遇的workingContext.guidance后超过已有1000字限制。
 
@@ -45,7 +79,7 @@
 
 完整意图仍由原DM理解：需要接近则选择下一合法格，实际已进入范围且原输入要求攻击时才请求本人攻击投掷；“只走一格”必须在刷新后停止，不自动攻击或结束回合。这不是寻路/语义计划器，不从中文关键词认证授权，也不承诺任意真实模型都会正确执行剩余步骤；单步移动会增加一次原模型对新帧的判断。
 
-新`combat_continue`调用`ContinueNarrated(c, coalesceIdleTurns: true)`；旧调用默认false。推进原队列时，只有当前NPC的待交付记录全部为`turn`才穿过其`advance`，不单独要求一段空转叙事。回合日志、先攻顺序、状态到期与时钟照常保留。任何实际动作（包括不可见动作）、反应、死亡豁免或真实玩家回合仍沿原边界暂停；不把无动作概括成瞄准/窥视或补造心理活动。GET、重启、原回执重放均不推进。
+（2026-12-23 起没有 `combat_continue`，敌人回合不等叙事，见[战斗叙述节奏](#战斗叙述节奏与私人增量)。）
 
 回归：`MovementNarrationRefreshesOriginalInput`覆盖显式complete=true和普通final、连续三格后本人攻击投掷、单步停止、旧52、重启与重放；`IdleTurnsKeepAuditAndDeathWait`覆盖三敌原日志/时钟、实际攻击暂停及旧行为；`AutomaticDeathSaveContinuesNarratedBattle`覆盖真实Pi/MCP下三敌空转只需3次固定模型调用、下一死亡请求与自然20保留回合。测试不替代在线生成质量或实际时延验收。
 
@@ -71,7 +105,7 @@
 
 **已提交命令续接。** 正常行动/本人投掷/裁定等原端点在提交后，由`ObserveCombatCommand(campaign,token,requestId,expectedVersion,command)`接续尚未交付的战斗动作和原队列。原natural Run拥有对应intent/roll/ruling等待时仍由它恢复，不另开竞争Run。GET、列表读取和服务启动绝不创建续接或推进游戏。
 
-新关联是可空`CombatAgentInput.Command`/`HarnessRun.CombatCommand`，值为`{requestId,battleId,sequence,rootSequence}`；由原授权回执和`expectedVersion+1`精确事件建立，身份按会话/席位/原请求确定。内部`Source="combat_command"`intent关联原结果的副本（只改副本IntentId以满足步骤归属），不写新的玩家请求事件，也不改原结果/回执。`agent.command`说明这是已提交动作的叙事，候选为空，只允许只读查询、`world_record/narrative_commit`及`combat_continue`。不能选择新玩家动作、代投或代答；`world_record complete=false`拒绝，原队列未完由服务端继续，到玩家/反应/投掷/裁定边界结束。普通自然输入仍可用complete=false完成获准的剩余复合步骤，不自动结束回合。
+新关联是可空`CombatAgentInput.Command`/`HarnessRun.CombatCommand`，值为`{requestId,battleId,sequence,rootSequence}`；由原授权回执和`expectedVersion+1`精确事件建立（主持忙时可以晚些接受，从当时的版本写起），身份按会话/席位/原请求确定。内部`Source="combat_command"`intent关联原结果的副本（只改副本IntentId以满足步骤归属），不写新的玩家请求事件，也不改原结果/回执。`agent.command`说明这是已提交动作的叙事，候选为空，只允许只读查询和`world_record/narrative_commit`。不能选择新玩家动作、代投或代答；`world_record complete=false`拒绝，原队列未完由服务端继续，到玩家/反应/投掷/裁定边界结束。普通自然输入仍可用complete=false完成获准的剩余复合步骤，不自动结束回合。
 
 业务Run/progress不显示这份内部input；历史和战斗回忆不把它索引为新玩家发言。Activity沿原rootSequence追加独立continuation。原请求重放只读取已有续接，不复活完成、中断或unknown运行；既有明确恢复沿保存槽位执行，未知外发不重发。存档拒绝51之前带Command、首输入带Command、错战斗/序号/归属或重复请求关联。失败不撤销已经真实提交的原按钮命令，调度异常留安全日志。
 
@@ -85,17 +119,46 @@
 
 本地启动准备通过`IHarnessRuntime.Prepare`启动可复用Node/Pi worker并加载工具目录、缓存当前探索/战斗检查单；不创建Run/战斗，不调用供应商或预先冻结场景。失败安全日志说明，下一次执行仍走原本地启动恢复。真实交接继续读最新工作区/权限/状态。首条战斗输入的持久`CombatFirstInput`投影为`HarnessRunView.firstCombatInput`，业务session.actionText及主持progress.input为空以免重复原话；原Run.input、actionId和历史审计保持，后续同文字新请求仍显示。
 
-回归：`NarrativeCheckTests`、`MapIndependentPerceptionTests`、`HarnessPiTests`、`CombatAgentSessionTests`、Unity `ContextualRollTests/StoryChatTests`及工作台`dm-workbench.test.js`。真实Pi+固定模型验证本地调用链，不声称实际供应商生成质量。
+回归：`NarrativeCheckTests`、`MapIndependentPerceptionTests`、`HarnessPiTests`、`CombatAgentSessionTests`、工作台`dm-workbench.test.js`。真实Pi+固定模型验证本地调用链，不声称实际供应商生成质量。
 
-## 逐单位战斗叙述与私人增量（契约49）
+## 战斗叙述节奏与私人增量
 
-新标准战斗沿原持久 `StandardCombatFlow.Steps` 在下一单位的 `advance` 前暂停。当前单位的移动、攻击和即时后果组成一段；Shield、专注和死亡豁免仍在原本人等待点停止。`NarratedThrough` 是已交付的战斗日志序号，可空且缺省保持旧批量流程；域层不调用模型。先保存当前动作剧情，再推进下一单位，不能先结算整轮后补总述。
+标准战斗沿持久 `StandardCombatFlow.Steps` 连续结算，直到下一个玩家要做决定：本人回合，或 Shield/专注/区域/死亡豁免等本人等待。队员倒地或死亡也不停。`NarratedThrough` 是已交付的战斗日志序号；域层不调用模型。
 
-战斗执行帧 `agent.narration={pending,canContinue,records}` 只包含本次未交付且当前席位合法可见的日志，`records[].audience` 按首次保存的真实受众标记 public/actor。`combat_continue({})` 只推进原队列至下一行动边界或本人等待；待叙述时禁止继续、提出新动作或以提问结束运行。有实际公共行动时 `world_record` 需非空公共正文；全为私有/不可见记录时可以空公共确认，不为填满公共栏泄密。world_record与叙事指针同事务保存，仍有队列则沿原模型循环继续，不增加玩家“下一敌人”按钮。
+**每人每回合一段，边打边写（2026-12-23）。** 战斗从不等主持写作。一个回合过去后，这一回合和紧跟着的敌人行动写成一段；单独一步、「结束回合」「轮到某人」都不起写作。
 
-普通模型 final 走原 `narrative_commit`，其回执可带 `continueCombat:true`。协调器保存原回执后给同一Run追加内部续接turn，不把它当成玩家新发言；重启重放已完成的model/tool/final槽位不重复外发、掷骰或写文。最后行动和终局叙述全部保存后才归还探索。已接受战斗的角色死亡时，只允许该战斗主持处理待叙事/原队列；耗尽后拒绝死者新输入和模型续接，unknown仍不可重发。
+- 每段只覆盖它的帧里给出的记录：`agent.narration.through` 是截止序号，提交时只把 `NarratedThrough` 推到那里，之后结算的留给下一段，不重不漏。正在进行的本人回合不算（`NarratableThrough`），等人反应时这一回合也还没过去；只有回合交替的记录不单独写（`NarrationDue`）。
+- 写作是独立的一条线（`HarnessRunService.Tell`），一间房同一时刻最多一段，与行动并行；写的时候又过了几个回合，就在下一段里一起写。写失败的，等有人再说话或行动时重试。帧末尾的 `tell.deeds` 列出这一段要写的事，`tell.words` 是玩家这段时间说过的话。
+- 玩家打字的行动只负责照办：动作做成（`actions_propose`、`combat_yield`、`combat_condition`、`combat_truce`）这次运行就结束，不写叙事；一句话有几步时模型给前面的步骤填 `more=true`。说出口的动作直接执行，只有会挨借机攻击的移动先问一句。
+- 写作期间战况变了就跟到当前版本（`HarnessRunService.Follow`）；只是多存了一段叙事的，不影响正在判断的行动（`OnlyTold`）。
+- 细节没说清时按最省、最顺手的做，不停下来问；真要问的，那一回合过去后问题自动作废（`Lapse`）。
 
-每段在原intent下追加独立事件，Activity保持sequence与continuationOf，玩家原话只出现一次，冷分页/详情不覆盖前段。Unity按同版本Activity就绪后播放该段机械变化，再显示该段剧情；工作台同样先读到相应剧情才展示该版战况。初次重连读取当前状态，不回放整场历史；GET失败只重读，不重发行动。
+剧本写定的遭遇由引擎开战：探索主持对开战候选 `actions_propose` 时，服务端直接委派战斗主持（交接理由为候选名加玩家原话），不再要求探索主持选图、摆棋子或 `combat_delegate`。先攻确认时引擎布阵：当前场景有可用的已发布战术图（能得到 5 尺方格布局），队员留在原位（不在图上的放到中央空格），敌人按遭遇自带布局转向队伍一侧摆放；没有战术图、或遭遇带作者地形格时，用遭遇自带的 7×5 格位，不为开战等生图。运行时遭遇仍走原 `encounter_prepare` + `combat_delegate` 流程。战斗运行交给 Node 的工具定义与模型看到的一致（战斗变体）。战斗帧不附地图图片：位置和地形以帧里的结构化数据为准，免得把图上的美术细节写成并不存在的掩护。
+
+战斗执行帧 `agent.narration={pending,records,through}` 只包含本次未交付且当前席位合法可见的日志，`records[].audience` 按首次保存的真实受众标记 public/actor。有实际公共行动时 `world_record` 需非空公共正文；全为私有/不可见记录时可以空公共确认，不为填满公共栏泄密。world_record与叙事指针同事务保存。
+
+普通模型 final 走原 `narrative_commit`。重启重放已完成的model/tool/final槽位不重复外发、掷骰或写文。终局叙述保存后才归还探索。
+
+每段在原intent下追加独立事件，Activity保持sequence与continuationOf，玩家原话只出现一次，冷分页/详情不覆盖前段。工作台先读到相应剧情才展示该版战况。初次重连读取当前状态，不回放整场历史；GET失败只重读，不重发行动。
+
+### 同桌的话（2026-12-23）
+
+玩家说的话从发出那一刻起就在服务端的桌面上（`HarnessTable.cs`），全桌立刻看到，主持空出来时把等着的话一起接走，写成一段回应。
+
+- **状态条**：`seats` 是常驻的一行：谁在和主持说话、主持在等谁投掷什么（多人先攻逐个标已掷/未掷）、等谁回答、现在是谁的回合（`AdventureSeat(actorId,state,what,save?,done?)`，`HarnessTable.SeatWaits` 与 `HarnessRunService.ListActive` 合并）。
+- **看得到**：`GET /adventure` 的 `words` 是所有还没入册的话，`state` 为 `heard`（主持在处理）、`waiting`（等主持）、`turn`（留到说话人自己的回合）；`writing` 是正在输入的人（`POST /adventure/writing`，6 秒没有新的输入自动消失），`othersAsked` 带主持问队友的原问题，`telling` 表示主持在写刚过去的回合。每一处变化都发 `CampaignChanges.Signal`，等待中的页面立即重读。
+- **合并**：一轮由最早的一句领头，其余进 `table.words`；模型每走一步之前再收一次新说的话。有人正在输入时最多等 4 秒。一起回应的话记在 `PendingIntent.Voices`，剧情里各自成一条气泡。
+- **`world_record` 的分拣**：`left` 是要单独处理的人（战斗里就是留到他自己的回合，到点自动照办，只办一次）；`answered` 是这段话已经替谁回答了主持的提问；`agree` 替说话人答应或拒绝队友的全队提议；`talk` 是队友之间的闲聊，不写叙事。提议时已经在桌上答应的人填进 `agreed`，不再弹确认。
+- **战斗中只听当回合的人**：其他人的话留在桌上（`turn`），到自己回合才交给战斗主持；叙事写作和行动仍是两条线。
+- **探索中陪聊**：主持为一个人办事时，别人的话由旁边一轮回应（`HarnessRun.Aside`，只有查读和 `world_record`；帧里 `table.beside=true`、`table.meanwhile` 是主持正在办的话）。要动手、检定、花费、走动，或要等那边结果的，写进 `left`，那边办完接着办。两边各写各的：只多了叙事的版本变化不作废正在进行的一轮（`OnlyTold`），主轮要写的事陪聊那边刚说过时提醒一次（`told_meanwhile`）。
+- **离谱的要求先确认**：明显违背常理、会毁掉当前局面或替别人决定的话，主持先用 `ask_player` 说清后果再问一句，说定了就照办；普通行动不问。
+- **问答公开**：主持的问题和玩家的回答都进时间线（`IntentClarification`）；只有他一个人知道的事不写进问句，答案要保密就走 `privateMessages`。
+- **个人操作不经主持**：拆开套装、装备、收起、穿脱走 `POST /character/commands`，不写叙事、不打断正在进行的一轮（`StateOnlyVersions`）；别人改了版本也不作废本人的操作，只有本人自己的新操作才算过期（`Campaign.OwnOperations`）。玩家打字说的如果整句只是这类动作（「把背包里的东西拿出来」），玩家页按角色窗当前可用项直接执行（`play/self-command.js`），多一件事就交给主持。
+- 还没被接走的话可以收回（用停止接口）。桌面只在内存里，服务器重启后没接走的话要重说。
+
+- **气氛和事迹**：`world_record.mood`（可选 calm / tense / mystery / sorrow）给没有战斗的情绪突变配乐，只管当前地点；`memory` 的 `deed` 类记队伍干过、以后会被人提起的事，帧里的 `deeds` 每轮带上公开的那几条，让 NPC 自然提到。
+
+回归：`TableTests`、`CombatAgentMultiplayerTests.PlayGoesOnWhileTheHostTells`。
 
 探索行动同样按段投影（2026-11-22）：一条行动里先 `world_record` 叙述、再请求检定或再次叙述时，Activity 拆成多段，每次已接受的叙述结束一段，后段带 `continuationOf`。原因是 `PendingIntent.Narrative` 只保留最新一次叙述（`check_request` 还会把它清空），单条投影会让检定前的回答在玩家剧情里消失。只有一段的行动仍按原单条投影。分段与战斗共用 `GameService.BeatSegments`；回归 `NarrativeCheckTests.NarrationBeforeCheckStaysAsItsOwnBeat`。
 
@@ -107,7 +170,7 @@
 
 `ask_player(question)`允许DM主动询问计划、选择、态度、本人信息或承接NPC问话，不再局限于缺少机械参数；不能替玩家回答，也不把普通行动变成例行确认。沿既有 `wait.kind=player` → `needsAnswer` → 主输入回答、同一行动continue；问题本身不掷骰、不扣资源、不跳过回合。玩家的回答随这条行动公开：DM本轮下一次写入时，`HarnessRunService` 把本Run的回答按顺序记入行动的 `clarifications`（问题字段留空），网页剧情在原话下显示“回答主持”；DM的问题仍只在本人的Run里，私密行动的原话不公开时回答也不公开。`DmQuestionTests`以真实Pi/MCP验证提问、重启、主输入回答及原回执。0..47工具与checklist逐字冻结，v47基线来自独立已交付程序集。
 
-战斗代理在原模型循环内润色已结算的连续结果，保留命中/落空、实数伤害、倒地和等待；若先攻靠后或倒地导致原攻击未执行，要如实说明。不得先攻前补免费攻击、改写机械事实或逐条战报另发模型请求。双端同一Activity已有非空harness叙事时，主正文优先叙事，精确关联的机械条目收进“查看战斗记录”；无叙事仍显示短报。Unity仍按原顺序播放HP/位置，播放完成才折叠，快照中新条目不会被旧叙事吞掉。折叠只是呈现，不宣称模型已覆盖每条事实，原记录始终可查。
+战斗代理在原模型循环内润色已结算的连续结果，保留命中/落空、实数伤害、倒地和等待；若先攻靠后或倒地导致原攻击未执行，要如实说明。不得先攻前补免费攻击、改写机械事实或逐条战报另发模型请求。同一Activity已有非空harness叙事时，主正文优先叙事，精确关联的机械条目收进“查看战斗记录”；无叙事仍显示短报。折叠只是呈现，不宣称模型已覆盖每条事实，原记录始终可查。
 
 ## 单次检定与侦察后开战（契约47）
 
@@ -137,7 +200,7 @@
 
 新运行使用`parent-history-v2`：当前未完成行动的原始工具正文、call/result关联和原生Part完整保留到最终供应商请求，不再套用96KiB裁剪或旧128KiB模型正文限制。仅已闭合历史使用按受众隔离的已发布摘要；新槽位读最新状态，同槽位冻结实际输入，原回执不重执行。完整来源、分层选择、预算失败表与战斗交接见[历史上下文](harness-long-memory.md#契约45只整理已经结束的历史)。
 
-新45只使用正常生成响应的实际input usage指导后续历史整理，不额外请求元数据/countTokens，也不做本地估算；首次或缺usage不阻止生成。辅助摘要沿用已有辅助模型配置，不新增UI开关；关闭、失败或未完成时，在技术传输边界内使用原文/旧组合，超界则整理或明确失败。主模型与摘要生成均逐次授权；历史资料不取得执行权。工程验收以Gemini为准，Step通过既有OpenAI Chat的分项实测见Step检查。
+新45只使用正常生成响应的实际input usage指导后续历史整理，不额外请求元数据/countTokens，也不做本地估算；首次或缺usage不阻止生成。辅助摘要沿用已有辅助模型配置，不新增UI开关；关闭、失败或未完成时，在技术传输边界内使用原文/旧组合，超界则整理或明确失败。主模型与摘要生成均逐次授权；历史资料不取得执行权。工程验收以Gemini为准。
 
 0..44工具、已开始Run和战斗Session不升级，旧96/128KiB行为仍只用于其原回放。最新候选不会自动修复或重发正式旧Run。
 
@@ -147,7 +210,7 @@
 
 `check_request`沿用原参数，增加可选`checkType: ability|save`（默认ability）和私有`reason`（默认空，最多500字符）。save要求skill为空，复用真实豁免熟练、状态与规则修正。只作用于当前角色、战斗外，保留席位、死亡/终局、版本与待处理限制；不因为昏迷或倒地一律拒绝豁免。
 
-当前提供的非模型场景`sourceId + 连续原文quote`仍必需。引用有明确DC时须匹配；普通剧情没有预写DC时，AI在投掷前给出DC 5..30和非空reason，说明触发、条件及难度依据，无需ruling_request。reason不作为新事实来源，quote/reason不进入玩家投影。历史v34..49允许有意义的原始数值省略DC，此时hasDc=false，不能据此宣称成功或失败；v50普通主动检定不再允许此分支。真实隐匿对抗继续用原encounterId/sourceId/quote、Wisdom/Perception且无模型DC；普通剧情检定不释放隐藏单位。
+当前提供的非模型场景`sourceId + 原文quote`仍必需，中间可用「……」略去几句，每一段都要是同一出处的原话。引用有明确DC时须匹配；普通剧情没有预写DC时，AI在投掷前给出DC 5..30和非空reason，说明触发、条件及难度依据。reason不作为新事实来源，quote/reason不进入玩家投影。历史v34..49允许有意义的原始数值省略DC，此时hasDc=false，不能据此宣称成功或失败；v50普通主动检定不再允许此分支。真实隐匿对抗继续用原encounterId/sourceId/quote、Wisdom/Perception且无模型DC；普通剧情检定不释放隐藏单位。
 
 类型和依据随原`SceneCheckSpecification`持久化。主动检定沿原PendingRoll本人确认→服务端一次投掷→保存结果→叙事续接；规则自动失败则直接保存resolved结果，无等待、零骰。去重包含检定类型，改变reason/DC/模式/主动被动不允许同项重掷。此入口不自动修改生命、资源、库存或剧情fact。旧0..43目录、帧和DTO保持原合同；缺新字段的旧规格仍按ability，不升级旧行动或重新计算结果。
 
@@ -217,13 +280,14 @@ dotnet run --project tests/DiceRealm.Tests -c Release --artifacts-path artifacts
 | `Harness:AgentHostPath` / `Harness__AgentHostPath` | **绝对路径**，指向构建后的 `agent-host/dist/main.js` |
 | `Harness:NodeExecutable` | 默认 `node`；可指定受信 Node 可执行文件 |
 | `HarnessAi:BaseUrl` | 含 API 版本的前缀，如 `https://供应商/v1beta` 或 `/v1`；HTTPS 或 loopback HTTP，无 userinfo/query/fragment |
-| `HarnessAi:Endpoint` | 显式协议类型 `gemini`（原生 generateContent）或 `openai-chat`；不根据模型名推断，不跟随重定向 |
+| `HarnessAi:Endpoint` | 显式协议类型 `gemini`（原生 generateContent）、`openai-responses`（`/responses`，始终流式）或 `openai-chat`；不根据模型名推断，不跟随重定向 |
 | `HarnessAi:Model`、`HarnessAi:ApiKey` | 均须显式配置，不复用/回退到 `TextAi`；key只在服务端 header，禁止空白/非 ASCII/超长值 |
-| `HarnessAi:ThinkingLevel` | 默认 `high`；`off/minimal/low/medium/high`，协议映射与模型兼容见下文 |
+| `HarnessAi:ThinkingLevel` / `HarnessAi:CombatThinkingLevel` | 探索与战斗各自的思考等级，默认都是 `low`；`off/minimal/low/medium/high`，协议映射与模型兼容见下文。战斗子会话的请求用战斗等级，其余用探索等级。轻量辅助模型（历史摘要、私信转述、备团）用自己的 `TextAi:ThinkingLevel`。「测试连通」按该模型所选的等级发请求。只是首次启动的初始值：管理员在工作台「AI 设置」的主模型里保存过之后，以保存的等级为准 |
 | `HarnessAi:IncludeThoughts` | 默认 `true`；Gemini请求返回thought分段，仅留私有续接，不作为玩家叙事 |
 | `HarnessAi:RetryCount` | 默认3次额外重试，即最多4次HTTP尝试；0关闭，范围0..10 |
 | `HarnessAi:RetryInitialDelayMilliseconds` | 默认1000，范围1..60000；指数递增并封顶60秒，默认1/2/4秒 |
 | `HarnessAi:AttemptTimeoutSeconds` | 单次 HTTP 尝试时限，默认180，范围1..600；上游无响应到时即按超时重试 |
+| `HarnessAi:FirstAnswerSeconds` | 流式回答多久内必须开始，默认100，范围1..600；中转站可能让请求一直排队并只发保活注释，到时断开重发；已经开始的回答不受此限 |
 | `Harness:MaxModelCalls` | 每 Run 模型尝试上限，包含额外重试，1..16，默认16 |
 | `Harness:MaxToolCalls` | 每 Run 工具回调上限，1..32，默认32 |
 | `Harness:TimeoutSeconds` | 累计运行时限，1..1800秒，默认750（容纳单次180秒×4次尝试及重试间隔）；等待玩家不计入已结束的执行段 |
@@ -234,27 +298,13 @@ dotnet run --project tests/DiceRealm.Tests -c Release --artifacts-path artifacts
 
 真正使用供应商前自行配置秘密存储并明确授权外发；本文的验证命令不会做真实外发。不要将现有 `OfflineTrial` 转为在线运行，它始终拒绝 Harness 模型调用。
 
-四项必需配置和上述可选项可由本机服务管理员通过 .NET 配置文件/环境变量或独立包启动脚本提供（重启生效），也可在工作台「系统设置与 AI」页配置主/辅助模型，对应本机操作员 API `/api/v1/operator/ai-settings`（仅本机、同源，密钥不回显，不使用战役 token；规则见 [AI 设置规范](../.trellis/spec/backend/ai-settings.md)）。原来的 `HarnessAi:Endpoint` 完整 OpenAI URL 在**不提供 BaseUrl**时继续兼容；新版配置和旧 URL 混用会拒绝，不默默选择协议。原生 Gemini 追加 `/models/{model}:generateContent`，用 `x-goog-api-key`；OpenAI 追加 `/chat/completions`，用 Bearer。版本路径由使用者明确提供，程序不猜 `/v1` 或 `/v1beta`。
+四项必需配置和上述可选项可由本机服务管理员通过 .NET 配置文件/环境变量提供（重启生效），也可在工作台「系统设置与 AI」页配置主/辅助模型，对应本机操作员 API `/api/v1/operator/ai-settings`（仅本机、同源，密钥不回显，不使用战役 token；规则见 [AI 设置规范](../.trellis/spec/backend/ai-settings.md)）。原来的 `HarnessAi:Endpoint` 完整 OpenAI URL 在**不提供 BaseUrl**时继续兼容；新版配置和旧 URL 混用会拒绝，不默默选择协议。原生 Gemini 追加 `/models/{model}:generateContent`，用 `x-goog-api-key`；OpenAI 追加 `/chat/completions`，用 Bearer。版本路径由使用者明确提供，程序不猜 `/v1` 或 `/v1beta`。
 
 ## 3. 新战役与输入 API
 
 ### 新战役
 
-`POST /api/v1/harness/campaigns`，201：
-
-```text
-{
-  name, characterName,
-  adventure: 用户明确导入的 AdventureDocument,
-  preset: { id, version: 正整数, systemPrompt: 用户原文 },
-  skills?: [{ id, description, content }],
-  templateId?, creation?, build?
-}
-```
-
-冒险必须合法并立即启用；不要求伪造旧 Intent/Narration `PromptBundle`。preset/skills 成为初始绑定；后续P2可通过 [工作区](harness-workspace.md) 保存/发布并明确激活新版本，已接受Run保持冻结。preset最多32768字符；最多16个 Skill，单项正文16384字符、合计65536字符。Skill 只有显式导入的文本，没有文件路径或可执行命令。
-
-返回仍是 `{accessToken, snapshot}`，`snapshot.content.status=active`，旧 `content.prompts` 可以为 null。原 `/campaigns` 行为不变，旧战役不会自动得到 Harness profile。
+Harness 战役只由回归测试经 `GameService.CreateHarness` 直接建立，没有 HTTP 创建路由；玩家房间由管理员建立（见[房间加入](room-onboarding.md)）。冒险必须合法并立即启用；preset/skills 成为初始绑定，后续可通过 [工作区](harness-workspace.md) 保存/发布并明确激活新版本，已接受Run保持冻结。preset最多32768字符；最多16个 Skill，单项正文16384字符、合计65536字符。Skill 只有显式导入的文本，没有文件路径或可执行命令。
 
 ### 提交、查询、续接、取消
 
@@ -293,6 +343,10 @@ dotnet run --project tests/DiceRealm.Tests -c Release --artifacts-path artifacts
 
 ### 投掷与候选确认
 
+**先叙事，再掷骰或开打（2026-12-23）。** `check_request`（主动检定）、`combat_delegate`，以及选了开战或带检定的候选的 `actions_propose` 带 `before`：全桌先读到发生了什么，投掷框、先攻才出现。服务端先把它存成公开叙事，再建立投掷。这条行动刚写过叙事、后面没有新的检定时可以不带；否则缺了返回 `before_required`，补上再调一次。只有本人该知道的，填空字符串，投掷框里只写掷什么。
+
+**战斗里只有先攻和死亡豁免要玩家点投掷。** 攻击、伤害、挣脱、豁免随行动一起掷；手里有能花的加值（英雄激励、幸运点、诗人激励、战术思维）时，专注和区域豁免才停下来问一句。玩家在行动栏先点亮加值，跟着这次行动一起用（`ActionRequest.use`、`CampaignSnapshot.rollAids`）。
+
 1. v15起由父端在每次模型调用前自动提供当前 `execution_state` 及候选 enum，模型可直接 `actions_propose` 选择已提供 ID；旧0..14仍先 `context_read/actions_list`。
 2. 服务端判定是否可安全直达；需来源/成本确认时保存 PendingIntent；需骰点时只保存 PendingRoll，**确认前零骰、零相关消耗**。
 3. 玩家在原专用端点 `/intents/respond`（choose/cancel）或 `/rolls/respond`（roll/cancel）提交本人明确同意。模型没有这些确认工具。团队先攻仍需逐席位同意。
@@ -319,9 +373,7 @@ Harness 战役拒绝旧 `/actions` natural、`/actions/input`、`/actions/interp
 | `world_search` | 契约3：查找当前32条上下文之外的公共世界记忆；返回完整有界对象，并提供本次运行的更新引用，不授予行动或新场景权限 |
 | `world_record` | 叙事 + 最多6个 npc/quest/place/clue；已有对象需合法公开引用；v18可显式记录实际获得的物品（见下节），不从叙事推导坐标/路线/规则效果 |
 | `ask_player` | 提问并暂停；不是替玩家同意 |
-| `ruling_request` | 未支持规则交主持；不执行规则 |
 | `skills_list/skills_read` | 仅导入的只读文本，不扫描本机目录 |
-| `rules_scope` | 已实现执行边界；契约4另报告本运行绑定的本地中文资料可用性/覆盖，不等于已取得能力或全规则执行 |
 | `rules_search/rules_read` | 契约4：按需搜索并完整分页读取本地中文规则；固定包版本、零领域写入，不授行动或世界对象引用 |
 
 当前新运行使用工具契约43（最新增量见上文；完整主持检查及独立战斗子会话见下节），其基础由契约4构成：契约1的省略语义、契约2的历史召回、契约3的世界检索/引用和本地中文规则查读。同版本已有完整情境/候选时重复读取返回明确的 `contextUnchanged` / `candidatesUnchanged`，指向**本次运行同版本的既有内容**，不表示空列表。先读actions_list再读context_read仍会补齐公开情境，只省去已有候选。任何写入版本变化或等待后续接同时清除候选与完整情境标记；每次读取仍授权，不做跨运行缓存。
@@ -334,7 +386,7 @@ MCP 是游戏工具的进程内标准桥，不是远程 D&D 资料依赖。规�
 
 ### 共享棋盘与真实视觉帧（契约27）
 
-v27 新增 `map_state_read`、`token_read`、`token_spawn`、`token_move`、`token_update`、`token_remove`。父端在每个新模型槽位冻结同版公开底图、可见实例、操作摘要及真实 JPEG；工具写入后下一槽位重新捕获，重试沿用已冻结字节。OpenAI/Gemini 接收真实多模态内容，不以图片路径代替。模型不得通过工具改 HP 或代替玩家同意；AI 操作玩家棋子沿既有本人意图确认，玩家普通直接拖动无需 AI。旧0..26目录及回放冻结，wire1/schema1不变。完整版本、权限、图像和同图战斗边界见[共享棋盘](shared-board.md)。
+v27 新增 `token_read`、`token_spawn`、`token_move`、`token_update`、`token_remove`。父端在每个新模型槽位冻结同版公开底图、可见实例及真实 JPEG（图片只在开场和 `map_look`、换图、放置棋子、布阵之后发给模型，见[请求瘦身](#请求瘦身契约74)）；工具写入后下一槽位重新捕获，重试沿用已冻结字节。OpenAI/Gemini 接收真实多模态内容，不以图片路径代替。模型不得通过工具改 HP 或代替玩家同意；AI 操作玩家棋子沿既有本人意图确认，玩家普通直接拖动无需 AI。旧0..26目录及回放冻结，wire1/schema1不变。完整版本、权限、图像和同图战斗边界见[共享棋盘](shared-board.md)。
 
 ### 公开世界检索与更新引用（契约3）
 
@@ -370,7 +422,7 @@ sceneId只是原关联数据；检索不提供新的场景权限，更新仍受�
 
 ### 本地中文规则查读（契约4）
 
-`LocalRulesCatalog` 只读 `LocalRules:Directory` 下的 `active.json` 和 `{version}.json`。新 Run 接受前捕获并验证活动包，私有 `RulesCatalogVersion` 固定其原 bytes SHA256；已接受运行不自动切换新版译文。首次上下文不注入全库，模型按需查读；`rules_scope.localRules` 提供可用性和覆盖说明，不是书籍正文。维护/许可/真实缺项见[本地中文规则库](local-chinese-rules.md)。
+`LocalRulesCatalog` 只读 `LocalRules:Directory` 下的 `active.json` 和 `{version}.json`。新 Run 接受前捕获并验证活动包，私有 `RulesCatalogVersion` 固定其原 bytes SHA256；已接受运行不自动切换新版译文。首次上下文不注入全库，模型按需查读。维护/许可/真实缺项见[本地中文规则库](local-chinese-rules.md)。
 
 - `rules_search({query,category?:"",offset?:0,limit?:6})`：query 必填，0..120字符、无控制字符、最多8个空白词；名字/别名/canonicalName/完整正文做 AND OrdinalIgnoreCase 子串匹配。空query浏览，category为空或13类白名单；offset0..20000，limit1..8。精确名字优先，其余按ID ordinal。返回 `{version,catalogVersion,language,entries:[{id,name,category,preview}],nextOffset}`；preview最多480字符，总24KiB，缩页按实际返回数推进。
 - `rules_read({id,offset?:0,limit?:4000})`：id为稳定ASCII规则ID；offset0..262144，limit1..6000。返回 `{version,catalogVersion,language,id,name,category,text,offset,totalCharacters,nextOffset}`，总48KiB。offset与totalCharacters使用UTF16单元，不允许落在低代理字符；limit1遇emoji返回完整2单元，nextOffset持续推进。读取至末尾才结束，不把摘要冒充全文。
@@ -428,7 +480,7 @@ sceneId只是原关联数据；检索不提供新的场景权限，更新仍受�
 ```
 
 - `ready`：当前工具执行完成，未改变游戏版本且没有等待；`applied:true`表示执行过该工具，**不表示一定改了游戏状态**。只读数组结果不额外包壳。
-- `refresh_required`：版本写入已清引用，或同一批后续受保护写工具缺当前帧。后者`applied:false`、零游戏写/排图/骰点；父端下一次模型调用自动读取新帧，**不会自动重新提交被拒工具或已完成动作**。受保护工具为actions_propose/world_record/world_route_propose/map_request/ruling_request；原回执仍优先返回。
+- `refresh_required`：版本写入已清引用，或同一批后续受保护写工具缺当前帧。后者`applied:false`、零游戏写/排图/骰点；探索主持在同一条回复里自己定好的几步不受此限（见契约75「一次回复连着办」）；父端下一次模型调用自动读取新帧，**不会自动重新提交被拒工具或已完成动作**。受保护工具为actions_propose/world_record/world_route_set/story_advance/map_request；原回执仍优先返回。
 - `awaiting_player`：包含真实wait kind/id，工具Stop继续截断同批后续工具，并立即清执行引用。玩家答案不代替机械同意；原本人同意/独立继续合同不变。续接的新模型槽位自动得到新帧。
 
 游戏外部版本改变仍报stale_version，不由此协议自动重基；超时/unknown、原供应商有限重试与预算规则不变。地图独立回执的崩溃窗口也必须返回与首次一致的protocol字段，不因恢复而重新排图。
@@ -461,10 +513,10 @@ v30在每次新模型槽位的现有`execution_state`中增加`dmChecklist:{inst
 
 - **移动**：AIDM依据原话和实际图像决定是否靠近及摆位，不以固定关键词识别行动。服务端仅直接执行本轮本人一次普通探索摆位；身份、原输入、既有位置、无待处理、非战斗和移动限制仍校验。其他角色、战斗和资源操作不因此获得授权。
 - **检定**：`check_request(ability,skill,mode,sourceId,quote,dc?,passive?)`只作用于本人战斗外。来源必须是当前提供的场景或非模型证据，quote保留在私有请求中，不发给玩家。v34的数值DC必须以`DC N`明确出现于原文引用，不能拿任意场景文字自证DC16；这仅核验出处和数值，**不证明该DC适用于本次目标**，目标/技能/条件仍由AIDM据原文判断。既有作者动作完整匹配时优先使用其冻结检定，不借其他任务的DC。
-- **缺少阈值**：寻找潜伏者而资料没有对应隐匿结果/阈值时，直接以`ruling_request`说明缺口，不重复读取已经提供的场景，不把找人换成找足迹，不先让玩家掷无法判定的骰子。只有原始数值本身确有用途时才省略dc；此时`hasDc=false`，不是成功也不是失败。
+- **缺少阈值**：寻找潜伏者而资料没有对应隐匿结果时，主持按场景依据先定 DC 再请求检定，不重复读取已经提供的场景，不把找人换成找足迹。只有原始数值本身确有用途时才省略 dc；此时 `hasDc=false`，不是成功也不是失败。
 - **执行**：主动检定先保存`PendingRoll.SceneCheck`，沿原本人确认入口和权威规则结算一次；被动仅支持Wisdom/Perception，使用当前角色修正与实际优势/劣势计算，不掷骰。两者都不自动发现敌人、写剧情fact、扣资源或开战。同一行动相同来源/引文/技能任务不能换DC重掷或将取消/失败改成被动成功。旧31..33的已保存数值检定不重算。
 - **参数错误**：棋盘已知提议错误（v32）及参数/check已知校验错误（v33）仅在游戏事务退出、零保存后返回`isError=true,applied=false,next=model`；允许模型发新的修正调用。授权、过期、IO和未知结果不在此降级，也不重放整个行动。
-- **正文**：v34可用`paragraphs:[...]`且`narrative:""`，1..20段、拼接后≤4096字符。服务端以真实空行拼接，`NarrativeHarnessArgs.PublicText`同时用于提交和Run完成校验。非空正文与段落混用、空/空白/null段、超长或旧版本使用均拒绝。没有全局反转义，路径和故意引用的字面转义保持；旧已保存坏换行也不会被猜测改写。
+- **正文**：v34 曾可用 `paragraphs` 分段提交，契约75 起不再提供，只为读取旧记录保留；路径和故意引用的字面转义保持原样。
 
 验证入口：`HarnessFlowRepairTests`（真实Pi/fake、HTTP、原回执/重启、旧记录隐私、DC与段落零写边界）和`HarnessExecutionProtocolTests.CatalogIsShortAndFrozen`。真实冒险证据归当前任务research，不把工程检查当作模型质量证明。
 
@@ -484,7 +536,7 @@ v30在每次新模型槽位的现有`execution_state`中增加`dmChecklist:{inst
 
 v36探索代理通过 `combat_delegate` 在先攻之前保存战斗归属、独立提示词绑定及最小交接；父执行释放后子代理才进入原权威开战/本人先攻流程。一场战斗有稳定 CombatSessionId，每条自然输入仍是独立 Run，外部业务 `sessionId` 保持原输入 request/run ID。一次生成、一条输入、角色回合与整场战斗结束不同；战中交谈不切回探索，也不以文字宣称停战或结算伤害。
 
-子会话共用原角色、棋盘、骰子与 StandardCombat，不复制规则引擎。其独立 system 由工作区显式提供，缺省不能用探索正文兜底。同一席位后续输入恢复本子会话的原生历史；跨席位不复制私人消息、工具结果或签名。多人投掷/反应仍需各自同意。供应商身份绑定持久化，重启不能丢签名或换模型补发未知请求。
+子会话共用原角色、棋盘、骰子与 StandardCombat，不复制规则引擎。其独立 system 由工作区显式提供，缺省不能用探索正文兜底。同一席位后续输入恢复本子会话的原生历史；跨席位不复制私人消息、工具结果或签名。多人投掷/反应仍需各自同意。供应商身份只绑定单次运行自己的原生链：重启不能丢签名，也不能换模型补发未知请求；没有原生签名的历史（OpenAI协议）中途换模型照常续接，例如打完一场后接着讲的探索运行；同一场战斗的下一次输入可以用新选的模型。
 
 权威战斗结束后冻结 ReturnId、真实终态/资源/位置/日志及有来源和受众的主持连续性；先向原父 Run 幂等登记，再记消费并调度承接。原父权限用该次委派保存的可撤销身份引用重新核对，不接受结束者冒充父Actor，不保存token明文。崩溃恢复沿原回执补齐交接，模型started无可靠结果仍保持unknown，GET只读不启动生成。`combat_history_read` 按授权读取当前场或本人参与过的已结束场次，不把有界摘录当全部历史。
 
@@ -518,7 +570,7 @@ v18 仅为 `world_record` 增加可选 `items:[{itemId,name,quantity}]`，`narra
 
 非法目录、覆盖目录名称、空记录物名、重复项、数量或容量错误为 `invalid_story_items`。GameService事务异常退出、整批零写后，v18 Run才返回 `IsError:true,Stop:false,applied:false,next:model` 供模型修正；权限、版本、IO及未知错误不降级。0..17目录/回执冻结，旧契约拒绝items，已有Run不会升级或补发历史物品。
 
-验证：`HarnessInventoryTests`覆盖真实Pi拒绝→修正→数量冲突→重复提议→最终正文、SQLite零写、仅guest本人到账、活动明细、原command重放和停用模型重启零新增调用；纯叙事不发物。工作台和Unity以活动步骤验证提示去重与实际背包。错误做法是正则解析正文直接加库存或由GET修补；正确做法是结构化提议、服务器同事务结算、只读展示回执。
+验证：`HarnessInventoryTests`覆盖真实Pi拒绝→修正→数量冲突→重复提议→最终正文、SQLite零写、仅guest本人到账、活动明细、原command重放和停用模型重启零新增调用；纯叙事不发物。工作台以活动步骤验证提示去重与实际背包。错误做法是正则解析正文直接加库存或由GET修补；正确做法是结构化提议、服务器同事务结算、只读展示回执。
 
 ## 5. 持久化与故障恢复
 
@@ -551,7 +603,7 @@ v18 仅为 `world_record` 增加可选 `items:[{itemId,name,quantity}]`，`narra
 | 适配器配置缺失 | `harness_model_disabled`（正常入口会更早由启用检查拒绝） |
 | 地址/端点类型不合法、不安全、混用配置或含 userinfo/query/fragment | `harness_model_endpoint` |
 | 密钥含空白/非 ASCII、超过8192字符或无法形成合法 header | `harness_model_credentials` |
-| 消息角色/原生续接历史不符合合同，或续接换端点/模型 | `harness_model_contract` |
+| 消息角色/原生续接历史不符合合同（工具调用按 JSON 值比较，数字按数值，`0.70833333333333337` 与 `0.7083333333333334` 相同），或带原生签名的历史（Gemini）续接换端点/模型。OpenAI协议的历史是普通消息，中途换模型照常续接 | `harness_model_contract` |
 | 完整供应商请求体序列化超过128KiB | `harness_context_limit` |
 | `ProviderBudget.Reserve` 明确拒绝额度 | `harness_model_quota_exceeded` |
 
@@ -567,7 +619,7 @@ v18 仅为 `world_record` 增加可选 `items:[{itemId,name,quantity}]`，`narra
 
 Gemini把思考等级映射为 `generationConfig.thinkingConfig.thinkingLevel`，`off`映射为 `thinkingBudget=0`；包含思考由 `includeThoughts` 独立控制。等级/预算是否支持取决于配置的模型，不猜型号、不自动降级参数。新运行不写输出上限（旧运行仍为4096，含供应商思考计数）；`MAX_TOKENS` 截断不会当作成功。OpenAI-compatible使用 `reasoning_effort`，`off`省略此字段；该协议没有通用 `includeThoughts` 字段，不能伪造同名参数或承诺返回思考。返回thought不进入玩家回复/共享日志。
 
-重试由服务器供应商适配器拥有，Pi SDK重试仍关闭。默认首次失败后等待1、2、4秒再尝试，最多3次额外请求，同一模型、地址、请求正文不变；不会新建行动ID、重跑Run或重复已执行工具。仅HTTP408/429/5xx、网络/读取异常、单次尝试超时（`AttemptTimeoutSeconds`，非调用方取消），以及坏JSON/缺candidates或choices/无效结构等可重试。401/403/其他非暂态4xx、内容安全/明确拒绝、输出长度截断、响应超限、本地配置/签名历史错误不重试。`Retry-After`可增加等待；超过60秒时结束本轮而不提前重发。取消、总时限、额度或Run上限均可提前停止，不能保证任何失败都刚好重试3次。
+重试由服务器供应商适配器拥有，Pi SDK重试仍关闭。默认首次失败后等待1、2、4秒再尝试，最多3次额外请求；HTTP 429（供应商限流或额度冷却）改为最多9次、合计约4分钟，HTTP 502/503/504/529（暂时不可用）改为最多6次、合计约1分钟，等待逐次加倍、单次不超过60秒（重试次数设为0时不等），同一模型、地址、请求正文不变；不会新建行动ID、重跑Run或重复已执行工具。仅HTTP408/429/5xx、网络/读取异常、单次尝试超时（`AttemptTimeoutSeconds`，非调用方取消），以及坏JSON/缺candidates或choices/无效结构等可重试。401/403/其他非暂态4xx、内容安全/明确拒绝、输出长度截断、响应超限、本地配置/签名历史错误不重试。`Retry-After`可增加等待；超过60秒时结束本轮而不提前重发。取消、总时限、额度或Run上限均可提前停止，不能保证任何失败都刚好重试3次。
 
 每次额外尝试之前，父协调器通过进程内 `BeforeProviderRetry` 重新核对当前席位/权限、游戏版本、取消和Run上限，持久递增 `ModelAttempts`，随后 `ProviderBudget.Reserve` 再持久计一次外发额度。退避等待不持有游戏锁。发送失败仍可能计费，重试可能增加供应商费用；不能宣称恰好计费一次或把失败usage当0。已发送一次之后再发生本地额度拒绝，不能将整个槽位误标为从未发送。
 
@@ -579,7 +631,7 @@ Gemini把思考等级映射为 `generationConfig.thinkingConfig.thinkingLevel`�
 
 `GeminiHarnessModel` 使用非流式 `generateContent`：原样 `systemInstruction`，`parametersJsonSchema` 函数声明，按顺序组合 `model` 内容与同批 `functionResponse`；只接受单 candidate、`STOP` 和完整有界 JSON。`MAX_TOKENS`、安全拦截、重复字段、未知输出类型等不会伪装成完成。usage 输入采用 `promptTokenCount`（不减缓存），输出包含 `candidatesTokenCount + thoughtsTokenCount`；缺少数据按字节保守估计。原生调用没有 SDK 网络重试。
 
-Gemini 的 `thoughtSignature` 可能在函数、文本或空文本分段上。服务端保留有序原生 parts 和工具 ID 映射，以 `HarnessStep.ProviderContinuation` 与完成结果原子持久化；每份最多128KiB，记录仍限8MiB。原生缺少工具 ID 时只为内部回执生成一次 ID，不伪造并外发原生 ID。默认显式发送 `thinkingLevel=high, includeThoughts=true`（可配置）；供应商返回的 thought 分段只属于私有续接，不进入文本、Node wire、HTTP、导出或日志。
+Gemini 的 `thoughtSignature` 可能在函数、文本或空文本分段上。服务端保留有序原生 parts 和工具 ID 映射，以 `HarnessStep.ProviderContinuation` 与完成结果原子持久化；每份最多128KiB。一次行动的记录写入与读取同限16MiB；每个新的模型步骤开始时，之前各步放下当时看到的资料（`ExecutionFrame`：剧情历史、地图图片等，约0.75MB），只留回复与回执，发给模型的原始请求见下文请求日志。原生缺少工具 ID 时只为内部回执生成一次 ID，不伪造并外发原生 ID。默认显式发送 `thinkingLevel=high, includeThoughts=true`（可配置）；供应商返回的 thought 分段只属于私有续接，不进入文本、Node wire、HTTP、导出或日志。
 
 下一次外发只从**当前已授权 Run** 的已完成模型步骤获取元数据。适配器逐项核对普通 assistant 消息、工具名/参数/ID及非秘密的端点+模型身份哈希，再原样恢复签名与分段。不跨 Run 查缓存，不接受 Node 提供私有历史。`HarnessModelRequest.ProviderHistory` / `HarnessModelReply.ProviderContinuation` 为进程内 `JsonIgnore`，普通回执、wire1、schema1 和旧指纹不变；旧步骤缺省元数据为 null。缺失、错配或更换端点/模型的原生续接在外发前拒绝；不能丢掉签名降级重发。新存储需匹配版本读取，回退旧二进制不能靠删字段迁移。
 
@@ -591,7 +643,7 @@ OpenAI 最终文本的 `tool_calls:null` 与缺失/空数组等价；不放宽�
 
 接口：`GET /api/v1/accounts/model-requests?before=&limit=&failed=` 与 `GET /api/v1/accounts/model-requests/{id}` 仅管理员账户；`GET /api/v1/campaigns/{id}/model-requests[/{requestId}]` 需该战役主持权限，只返回本战役记录。列表不含正文，详情含完整 `requestBody`/`responseBody`。工作台「请求日志」把 Gemini/OpenAI 请求体分为系统提示词、对话条目、工具定义与生成参数展示。
 
-战役列表可传 `failed=true&unresolved=true` 只读未恢复提醒；不影响普通failed审计列表。仅当可重试失败（网络/408/429/5xx）之后，存在同client/campaign/非空runId/method/url/非空完整requestBody、更大attempt且已结束的2xx，并且中间没有attempt重置，才从提醒排除。不同正文、不同槽位、无运行身份、401或证据不足均保留。只在现有全局300条保留窗口内关联，不删除失败记录或费用。HTTP恢复只证明传输恢复，模型解析/工具提交仍看原执行结果；不能以同Run任意200冒充恢复。回归 `ModelRequestLogTests.RecoveredRetriesLeaveAlertsButKeepAudit` 与真实工作台轮询。
+战役列表可传 `failed=true&unresolved=true` 只读未恢复提醒；不影响普通failed审计列表。提醒说的是供应商通不通，不是那次回复有没有补回来：可重试失败（网络/408/429/5xx）之后，同战役同client有任何一次2xx，就从提醒排除；401、400等拒绝保留。只在现有全局300条保留窗口内关联，不删除失败记录或费用。模型解析/工具提交仍看原执行结果。回归 `ModelRequestLogTests.RecoveredRetriesLeaveAlertsButKeepAudit` 与真实工作台轮询。
 
 ### 当前行动角色详细事实（契约19）
 
@@ -609,7 +661,7 @@ v20在同一个 `execution_state.self` 追加只读 `loadout`：当前近/远组
 
 ### 完整穿戴与同调（契约21）
 
-v21的`execution_state.self`新增只读`wearables`与`equipmentStatus`，库存附精确`rulesId`；options/attunementOptions在self中为空，唯一执行入口仍是同帧候选。普通`wear`可直接执行且不要求安全休整地点；`attunement`须本人确认新的一小时专注短休，正常只恢复本人资源，不复用旧短休或替队友恢复。缺库存同调仍可投影和通过原候选解除。具体wire及规则边界见[客户端契约](client-contract.md#wearables-and-attunement)和[角色使用](character-play.md#完整穿戴与同调)。
+v21的`execution_state.self`新增只读`wearables`与`equipmentStatus`，库存附精确`rulesId`；options/attunementOptions在self中为空，唯一执行入口仍是同帧候选。`wear`、换手持（`loadout`）和穿脱护甲（`equip`）不花资源也不掷骰，法术、职业能力和物品（`execute`）由玩家说了要用，都直接执行，不再问一次（玩家只说了目的、几种办法代价不同时，由主持先用 `ask_player` 问清）；`attunement`须本人确认新的一小时专注短休，正常只恢复本人资源，不复用旧短休或替队友恢复。缺库存同调仍可投影和通过原候选解除。具体wire及规则边界见[客户端契约](client-contract.md#wearables-and-attunement)和[角色使用](character-play.md#完整穿戴与同调)。
 
 原`world_record.items`目录增加12件穿戴物，沿`StoryInventory`发放独立quantity1实物并写稳定规则ID，成对物品算一件。实物ID由本行动/目录/序号派生；同一行动换toolCommandId、丢失物品或服务重启后不能重复领取，改变已领总数量原子拒绝。旧0..20不仅schema不含新目录，服务端同样拒绝新目录输入；旧目录hash和v20 self由改前程序集golden验证，旧运行与回执不强升。执行帧contract仍为15。
 
@@ -693,6 +745,104 @@ v26只用于新Run，0..25目录、旧items查询结果及回放保持原样；f
 
 验证入口`HarnessItemSearchTests`和`--item-search-rules <维护目录>`覆盖无别名真实数据、规范化/错字/中文近似/正文/噪声、稳定分页、v23..25结果冻结、纯读、模型自证/隐藏/异地来源拒绝与同事务零写、真实Pi修正后领取及重启重放；v25独立包golden在`HarnessExecutionProtocolTests`冻结。
 
+### 剧本正文与剧情判定（契约68）
+
+剧情由 AI 主持照正文判断，系统只认结果。用户 2026-12-22 决定：没有人类主持来决定任何事，全部交给 AI 主持。
+
+- **正文**：剧本的 `chapters`（见[剧本包](content-import.md#剧本正文)）。接在规则书后面的只有章节总述、当前地点的全文、这一处的出口/行动/进展 id，以及相邻地点各一句梗概；本章其他地点和其他章节只列名字，并标出现有出口到不了的地点。留在同一地点时内容不变，可以被供应商缓存。执行帧字段 `Book` 可空；战斗主持只拿当前地点的正文，没有正文的剧本不带。用户消息里另给 `storyFacts`（已成立的进展）。
+- `adventure_read({id})`：读另一个地点或另一章，只读；剧本没有正文时不提供。
+- `world_route_set`：开通或封闭路线，见[世界路线](world-maintenance.md)。
+- `story_advance({reason,facts:[{key,present}],retry:[actionId]})`：记下成立或取消的进展，任务、出口、人物和经验由服务器跟着更新；`retry` 让当前地点里只能做一次、已经用掉的行动可以再试。只接受剧本里有意义的进展 id，复活欠款不在其中；战斗中不可用；没有变化或 id 不对时返回 `invalid_story_advance`，游戏不变。理由只留在运行记录里，玩家看到的那一行不写进展 id。
+- **仍归系统**：骰子、生命、战斗、钱和物品、经验数额、位置和存档。
+- 检定和遭遇可以引用正文，`sourceId` 写地点 id 或章节 id。
+
+### 请求瘦身（契约74）
+
+低推理的模型，工具和材料越多越容易选错。发给模型的只有这一步用得上的，其余按需取；存档里的执行帧保持完整，裁剪都在 `HarnessProviderContext` 和 `HarnessToolShelf`。
+
+- **工具架**：少用的工具只在 `tools_open` 的说明里各占一句，主持按名字打开后下一步才出现；局面点名的（战后的 `combat_history_read`、开场的 `token_read` 等）和本次运行用过的直接出现。没打开就调用也照常执行。
+- **地图图片**：平时只发文字局面。开场，或本次运行里调用过 `map_look`、`map_select`、`map_request`、`token_spawn`、`encounter_prepare` 之后才附图；战斗中不附。
+- **候选行动**：换装类只在玩家的话提到装备时列出；一个法术展开成一大排（神导术 × 每人 × 每项技能）时，话里提到这个法术或那项技能才列出，不再把治疗法术挤出名额；`actions_list` 给出全部，下一步都能选。
+- **开场白**：只在生成开场的那次运行里发，之后它是历史，不随当前场景重发。
+- **历史**：公共叙事已经给出时，同一次行动里记「说过什么、看到什么」的私人备忘不再重复；承诺和未决问题照发。
+- **空字段**：空值、空列表、哈希、网址、版本号不发；规则书写明「没有的字段就是没有」。
+- **读过的地点（契约77）**：`adventure_read` 读当前地点只回一句「已经在系统提示里」；读同章的别处只给那一处，不再重发整章总述。先读了某地、随后走到那里，先前那一页在后面的步骤里缩成一句。
+- **记忆（契约77）**：`knownMemory` 的全文只给当前地点的、未完成任务的、和玩家这句话对得上的三条、最近的三条，其余在 `otherRecords` 里只有 id 和名字，需要时用 `memory_read`。
+- **敌人的生命值（契约77）**：剧本正文写了数字的按正文（`hitPoints` 盖过怪物卡），再按难度和队伍人数调整；调整过时帧里写明「以名单为准」，正文的原著数字不作数。
+
+### 被束缚的队伍（契约76）
+
+- `party_condition({actorIds, condition, present, cause})`：战斗外由剧情造成或解除的状态（束缚、目盲、耳聋、中毒、恐慌、魅惑、失能、倒地）记到角色身上，一直留到主持解除；页面照常显示，再开打时按规则生效。`cause` 写玩家看得见的原因，进公开事件。法术等效果还在维持的状态不能用它解除；`Unconscious` 和 `Grappled` 由生命和擒抱结算，不在这里。
+- 有活着的队员被束缚或受擒时，全队没有旅行候选，地点列表变灰，管理端移动队伍也被拒绝。
+- `party_taken({sceneId, seconds, escorted, reason})`：每个活着的队员都被束缚或昏迷时，敌人把全队押到任何一个地点，不征求队员同意，见下。
+- `party_pay({actorId, reason, gp?, sp?, cp?, items?, spent?})`：钱和物品离开队员都走这里。`spent` 是用掉、喂掉、丢下、卖掉的物品，写了 `to` 就交给那位队友；东西在没拆的套装里时自动拆开取用。穿在身上的要先脱下。事件栏只显示这一条记录，不再逐件列出库存变化。
+- `world_record.companions`：此刻起跟着队伍走的全部人物（id 或名字），不写表示没有变化，`[]` 表示没人跟了。记在 `Campaign.Companions`，人物的所在地点随队伍走，主持资料、地图棋子和玩家页都跟着变；到了剧本给他安排的去处（如获救后的凡达林）就留在那里。主持的 `workingContext.people` 用 `withParty` 标同行，用 `nowAt` 标本来在这里、剧本已把去处改到别处的人。名字先认 id 和全名，再认只指得出一个人的部分名（同姓的母子要写全名）；离开队伍、去处在别处的人，棋子也从当前地图收走，主持资料不再列出。
+- 玩家页只知道讲过的事（`Domain/Revealed.cs`）：剧本里还没解决的敌方人物，要等玩家读得到的文字提到他、或已经交过手，才出现在快照的 `world.npcs`；战斗外的 `availableActions`/`actionOptions` 不含剧本行动和开战。剧本里要检定的行动，投骰请求只叫「行动检定」（页面按所掷的技能显示，如「察觉检定」），不报行动名：「搜索通往军械库的暗门」会先说破有暗门。没去过的房间也一样：从去过的地方走两分钟以内能到、又还没有玩家读得到的文字提过名字的，在地图、行动和同意卡上合成一条「某处旁没去过的地方」；更远的地方名字照写。有 AI 主持时，剧本行动的结果原文只给主持，玩家读到的是「检定成功。」「检定没有成功。」，经过由叙事来讲。主持的候选与人物资料不受影响。`encounter_settle` 的依据只留给主持，玩家读到的是「某某化解了。」经验一行里若有玩家没听说过的名字（「解决诺斯怪」），只留「每人获得多少」。只有一名队员私下得知的路（他独自发现的暗门），不出现在别人的地点列表里，走过一次之后才有。剧情标记（快照的 `facts`、结果的 `changes`）不发给玩家。两处同名的房间各有「旁没去过的地方」时写全名。
+- `world_record.settled`：这一步已经了结的公开记录 id，状态改为 resolved，原文不动。
+- `party_gear({actorIds, taken, holder, items?})`：缴走或归还兵器（武器和盾），`items` 只写其中几件时用。被缴的东西离开背包，记在谁手里（`Campaign.SeizedGear`），角色页照实显示；归还时回到背包，手空着的话直接拿在手里。帧里每一步都写明谁的兵器在谁手里。押走时还带着的兵器自动缴走。
+- 几人一起动手的检定（`teammates` / `wholeParty`）：队友各自掷的结果在帧的 `progress.teammateRolls` 里，掷完的由主持连同成败写进叙事，没掷的只写到出手；掷得晚的留到下一次叙事为止。
+- 检定的依据可以引用剧本正文，也可以引用这里已经讲给玩家的叙事和公开记忆；带伤害的检定仍要剧本依据。
+- 有人被束缚时帧里带 `BoundRule`：怎么拦住他、挣脱绳子 DC 15（Acrobatics）、崩断 DC 20（Athletics）、铐子再难 5；自由的队友能直接解开。两件工具平时在工具架上，这时和战后自动出现。
+- 等待中的「恢复意识」或死亡豁免投掷，在时间或队友先让角色醒来后自动作废。
+
+**押送不是开路（契约77）**
+
+- 押送走敌人的路：不要求路线已开通，也不新开路线、不经过途中地点；时间按主持写的 `seconds` 走，和换地点在同一步里保存，回执里的前后时间就是这一段。`world_route_set` 只用来连通相邻的地方，主持不拿它当一次性的通道。
+- `escorted=true` 时，这里剧本写好的遭遇跟着去（`Campaign.EncounterMoves`）：原地点不再有他们，新地点的地图上摆着他们，想打也能打；新地点自己的遭遇排在前面。
+- 死去的队友留在原处（`Campaign.RemainsAt`）：不在这里就不能在这里复活，队伍自己走回去再离开时带上。
+- 主持的正文里提到、此刻在场却没有棋子的人物和敌人，保存正文时由服务端摆到队伍面前，同一伙人一起摆；「格罗」「巴森」这样的简称也算提到，还没露面的伏兵不摆。玩家的地图上看得到他们。
+- 房间的战术图在队伍到了之后才画好的，队伍自动站到新图上他们进来的那一侧，读图时就看得到，下一次写入时保存。
+- `party_condition`、`party_gear`、`party_taken`、`party_pay`、`party_award`、`party_rest`、`spell_record`、`encounter_settle` 只认队员、地点和遭遇的 id，不必等新的执行帧，同一次回复里可以连着调用。
+- 玩家的话里点到药水、卷轴或某个法术，而队伍里没人有、没人会或已没有法术位时，`ClaimedMeans` 把这个事实写进本轮 `workingContext.guidance`：当场要用的就没有发生，打听或想买照常回应。
+
+**伪装的人（契约77）**：人物有 `knownAs` 时，帧里的 `name` 就是队伍知道的那个名字，真名只在 `secretName` 一处，遭遇名单也用化名并去掉怪物资料 id。公开正文、记忆和事件里写出了真名，保存前由服务端换回化名。
+
+### 双方停手与收尾（契约75）
+
+- `combat_truce({reason})`：只给战斗主持。对面接受队伍投降，或谈妥放人、交换、各走各路时用，战斗当场结束，状态为 `truce`，没有胜负，不发经验，遭遇仍可再开。队员正在等死亡豁免时也能停手：没投的骰子作废，倒地者在战斗外继续死亡豁免，队友可以救治。队员倒下后，主持写那一段之前按敌人的动机决定：想要活口（赎金、俘虏）或只想赶人走的停手，要赶尽杀绝的照写，战斗接着打；全队都倒下后停手，倒地者由对面止血，伤势稳定。`reason` 只作依据，不进公开战斗记录。不用它而只在正文里写「饶你一命」，敌人下一个回合仍会攻击。 全队都倒下、主持正在写这一段时，下一次死亡豁免先不能掷（投掷请求带 `held`，直接请求返回 `roll_held`），等主持停手或写完再继续；运行失败或结束即放开。
+- `combat_condition({unitId,condition,present,cause,until?,action?,saveAbility?,saveDc?})`：只给战斗主持。候选里没有的即兴做法（撒沙迷眼、掀桌绊人、甩绳套人、挣开绳套）由主持裁定成不成，服务端负责记账：`action` 用掉当前玩家的动作，`saveAbility`+`saveDc` 由服务端替目标掷豁免，`until=turn` 到目标下回合结束，`stays` 留到主持解除。不改伤害和生命；免疫的怪物、由法术维持的状态会被拒绝并说明。只在轮到玩家决定时可用。战斗外仍用 `party_condition`。
+- 中文正文里混进小写外文单词（「岩缝 colder」）时，`world_record` 退回一次并指出是哪个词；人名（大写开头）、路径、玩家自己用过的词不算（`Domain/StrayWords.cs`）。
+- 一次回复连着办：战斗外，主持在同一条回复里发出的 `actions_propose`（不同的候选）、`story_advance`、`world_route_set`、`item_enhance` 和棋子工具按先后执行，不因前一步改了状态就退回；发奖励、付钱、缴械、捆绑、押走、化解遭遇和移动棋子说了就成，正文和检定可以跟在后面同一条回复里（其中一件被退回，后面的正文就不执行）；候选、进展、休息之后的正文，以及出图和开战，仍要等回执。候选的 id 由它代表的命令算出（`option-` 加 8 位），同一件事在每份状态里 id 不变，用过一次的不能在同一条回复里再用。`party_award`、`party_pay` 的 `itemId` 可以留空，服务器按确切名字认出有机制的物品。2026-12-23 实测同类的一步从 14 次模型请求降到 2–4 次。
+- `encounter_settle` 必须写明敌人现在怎样：`surrendered`、`agreed`、`left` 才记为化解；`hostile`（还在对峙）什么都不记。
+- 不常用的工具收在 `tools_open` 里，它排在工具列表最后；`actions_list` 又排在可取工具的最后，眼前的候选本来就在状态里。
+- 剧本行动的回执文字是预写的：和已经发生的事对不上时，主持按已发生的写。
+- 战斗打完交回剧情主持的战报带 `hostReasons`：战斗主持让人投降或停手时写的考虑和条件，只给主持；剧情照它往下演。
+- 主持提出的死亡豁免先由它讲完，再排下一次；答过的问题、投完的骰子，不管期间别人或本人做了什么都能接着写，只有中间开了战才作罢。
+- 最后三次模型请求只留能收尾的工具（`world_record`、`actions_propose`、`ask_player`），帧里带 `wrapUp`，免得主持一直做准备、玩家什么都看不到。
+- `token_spawn` 每个单位只填一个 `id`（队员、已在场的棋子、敌人、人物都行）和坐标，新单位不填 id、写 `name`；是谁由服务器认，已经在场的只移动、不再造一个。id 不对时返回能摆的名单。
+- 剧本写定的遭遇不用主持布阵：`encounter_prepare` 填它的编号会被退回（`encounter_is_written`），提示改用开战候选。
+- 相邻地点的梗概列出那里的遭遇、敌人和解决后的进展，主持不会把同一批敌人另造一份。
+- `world_record` 只剩 `narrative` 一种正文写法。模型多转义一层的空行（字面的 `\n\n`）保存前还原成换行。
+- `tools_open` 点到已经在手边的工具照样成功，只有不存在的名字才退回。
+- 战斗中主持的叙事晚到，不会作废玩家已经点出的投掷。
+- 主持先追问、玩家回答后才开打的，交给战斗主持的是最后那句回答，追问前的话放在 `handoff.originalInput`；候选行动也按回答挑选。
+- 「长休到某时」先等后睡，两次长休的间隔从真正睡下时算起，早上说「今晚睡一觉」不会被拒。
+- 开战前还有没把握的一步（挣断绳子、夺回兵器），先检定再选开战。
+
+### 战斗主持接手（契约74）
+
+- `agent.handoff.progress` 写出刚结算的检定：谁、什么检定、DC、点数、成败和实际用的优势/劣势。
+- `agent.before`：之前的最后六段公开对话与叙事，发到第一轮结束。
+- `agent.foes`：先攻之前的敌方名单。棋盘在先攻掷完后由引擎按剧本布好，此前没有单位是正常的；`encounter_read.authored` 给出同一份名单。
+- `party` 与 `fallen` 同探索；死者不在可摆放的来源里。
+- 接手后第一次提交叙事时还没叫先攻，会被退回（`initiative_required`）：用开战候选或 `encounter_engage` 开打，打不起来就 `combat_return`。
+
+### 被拒的调用退回主持（契约70）
+
+- 规则或资料拒绝一次工具调用（钱不够、现在不能休息、引用对不上、候选不存在等 400/404/409），一律以 `ArgumentsRejected` 退回模型：说明原因，什么都没保存，由主持改正或照实告诉玩家。只有权限（401/403）、运行时自身的 `harness_*`、`game_over`、`character_dead`、`opening_commit_required`、`rules_catalog_unavailable` 终止这次运行。
+- 不再为每个工具逐条列可退回的错误码；新工具抛出普通 `GameException` 即可。
+- 治疗、喝药、喂药、解除状态必须执行对应候选。倒地队友身上的药水，旁边的人可以取出来喂（探索与战斗都有候选）。
+- 稳定的角色在稳定时定下 1d4 小时后的苏醒时刻（`DeathSaves.WakesAt`），之后无论赶路、等待还是休息，时间到了就醒。
+
+### 没有人类主持可等（契约69）
+
+- `ruling_request` 已删除，玩家页的「让主持决定」也已删除：AI 主持的桌上没有人会来裁定，调用它等于整桌停住。规则没写到或工具做不到的事由主持按规则精神当场判断，引到最接近的动作或检定，或写出不改数值的结果。
+- `combat_return({reason})`：只给战斗主持，且只在掷先攻之前。玩家改了主意要撤走、休息、谈判或赶路时，把场面交回探索主持；没投的先攻作废，遭遇留在原处，之后仍可开战。`reason` 写进回传的 `handedBack`，由探索主持接着办。掷过先攻后返回 `combat_under_way`，要在战斗里撤离、劝降或[停手](#双方停手与收尾契约75)。同一句话只能退回一次：剧情主持看过退回仍开战（多半是敌人先动手），再退返回 `combat_called`。
+- 先攻请求在遭遇还能开打时一直有效，队友说话或行动不会让它作废，也不能单独放弃。已经叫过先攻又选开战候选时返回 `initiative_called`，不重复请求。
+- 需要主持判断的效果（叙事类法术、没有机械支持的物品）仍会留下裁定记录，但不让运行停下等人，也不挡住这位玩家之后的检定、遭遇和战斗。
+- 主持在同一批里先挪棋子再检定或叙事时，后面的调用照常执行，不再为刷新帧多跑一轮模型。检定的技能名不分大小写。
+- 服务器更新后，进行中的房间照常打开：保存下来的帧只查结构，不再拿旧提示词和旧工具名去比对新版本；等着玩家投骰的运行也能接着走。
+
 ### 主持辅助工具（契约55）
 
 沿现有Pi/MCP工具链提供三个只读工具，不另启网页、远程MCP或运行时网络查询。旧0–54工具表不变，正在恢复的旧Run保留原合同。
@@ -700,7 +850,7 @@ v26只用于新Run，0..25目录、旧items查询结果及回放保持原样；f
 | 工具 | 输入与结果 |
 | --- | --- |
 | `dm_reference` | `topic=checks/objects/traps/hazards/cr`，返回2024的DC、物件AC/HP、陷阱设计与常见危险参考。探索及战斗主持均可用。 |
-| `encounter_plan` | `difficulty=low/moderate/high`；按实际未死亡、未撤销、已批准角色等级求和预算，怪物XP直接相加。`query/count/offset/limit`查询同类组合；`monsters:[{id,count}]`评估混合名单。仅返回本Run固定中文库内有完整资料且已核验CR/XP的怪物。`executableProfileId`区分已有战斗执行支持，其余只供规划。 |
+| `encounter_plan` | `difficulty=low/moderate/high`；按实际未死亡、未撤销、已批准角色等级求和预算，怪物XP直接相加。`query/count/offset/limit`查询同类组合；`monsters:[{id,count}]`评估混合名单。仅返回本Run固定中文库内有完整资料且已核验CR/XP的怪物。`playable=true` 的怪物带可用攻击数据，可用 `encounter_prepare` 放置（`rulesId` 填其 id），其余只供规划。 |
 | `treasure_generate` | `challengeRating`、`kind=individual/hoard`、`creatures`、`theme=random/arcana/armaments/implements/relics`。同一意图与参数稳定生成；个人财富按同类数量相乘，宝库使用2024金额/魔法物数量，稀有度按当前角色实际等级。每个结果的choices是单件允许的选项，变体与缺失本地正文显式保留；不补造、换物或重抽掩盖缺项。 |
 
 遭遇规划与战利品工具仅向探索主持提供。工具不创建遭遇、开战、修改库存/货币或消耗正式骰点流；生成结果不是现场存在或可领取的证据，仍须使用既有来源/执行与结算流程。任意自造怪物的官方2024 CR反算未支持，不伪装成旧版计算器。内部来源、版本与标识不向玩家朗读。
@@ -724,10 +874,4 @@ v26只用于新Run，0..25目录、旧items查询结果及回放保持原样；f
 - `HarnessRecallTests`：35条历史的关键词与字节分页、公开更正/原骰点、权限和零写入；真实Pi/MCP从业务入口15条行动中召回第1条，重开恢复原工具输出；0/1目录指纹不变、v1等待恢复与拒绝升级。
 - `HarnessWorldSearchTests`：世界对象公共查询/分页、原ID更新和来源、实际读取引用的授权/失效、零机械变化、纯中断与领域提交窗口；真实Pi业务检索/重开与旧v2恢复、0/1/2目录不变和损坏引用保留。
 
-fake回归仅证明工程合同；短场景通过不证明任意自由行动或长时间叙事均正确。可编辑版本化工作区与冻结记忆见后续 [P2](harness-workspace.md)；浏览器运行状态/恢复见[业务冒险与设定](adventure-sessions.md)；Unity业务接入已完成；本地中文规则查读已经接入，完整三核心中文资料和更多领域工具仍在后续工作中。另有独立本地目录包，见下节。
-
-## 7. 独立本地运行包
-
-打包脚本 在新隔离目录构建 .NET Release 与 Node，并按锁文件单独 `npm ci --omit=dev --ignore-scripts` 安装生产依赖；不覆盖开发目录、旧包或存档。入口/四字段模板/运行说明在 scripts/package。运行包要求 Windows x64、PowerShell7、.NET10 ASP.NET Core Runtime、Node>=22.19，不需 SDK/npm/源码。默认全模型关闭，只有显式配置+启用才可外发；默认工作台 `http://127.0.0.1:5190/workbench/`。
-
-`licenses/inventory.json` 与 `upstream/sources.json` 保存实际依赖、许可正文/来源和未确认项；原始许可证与嵌入字体许可均保留。`proxy-agent-negotiate` 的两个安装副本尚缺许可正文，清单明确标记需复核，本项目也未提供根许可证。因此这是本地运行交付，不宣称已完成公开再分发许可、正式发行、部署或公网加固。
+fake回归仅证明工程合同；短场景通过不证明任意自由行动或长时间叙事均正确。可编辑版本化工作区与冻结记忆见后续 [P2](harness-workspace.md)；浏览器运行状态/恢复见[业务冒险与设定](adventure-sessions.md)；本地中文规则查读已经接入，完整三核心中文资料和更多领域工具仍在后续工作中。

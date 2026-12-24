@@ -6,6 +6,9 @@ public sealed class PartyMember
 {
     public required string Id { get; init; }
     public required string TokenHash { get; init; }
+    // The player account that holds this seat; seats from before accounts have only a token.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? UserId { get; init; }
     public required Character Character { get; set; }
     public bool Revoked { get; set; }
     public CharacterReview? Review { get; set; }
@@ -13,6 +16,7 @@ public sealed class PartyMember
     public RoomJoinReceipt? RoomJoin { get; set; }
     public PendingAbilityCheck? PendingAbilityCheck { get; set; }
 }
+// Invitations were retired for account joins (2026-12-05); saved games still carry their records.
 public sealed class PartyInvite
 {
     public required string Id { get; init; }
@@ -22,13 +26,17 @@ public sealed class PartyInvite
     public string UsedByActorId { get; set; } = "";
     public string JoinFingerprint { get; set; } = "";
 }
-public sealed record PartyMemberView(string Id, string Role, bool Revoked, Character Character, CharacterReview? Review = null);
-public sealed record InviteView(string Id, DateTimeOffset ExpiresAt, bool Used, bool Revoked);
-public sealed record PartyView(string SelfActorId, bool IsHost, PartyMemberView[] Members, InviteView[] Invitations, bool CanInvite);
-public sealed record InviteRequest(string RequestId, int ExpectedVersion, string InviteToken);
-public sealed record JoinCampaignRequest(string RequestId, string InviteToken, string AccessToken, string CharacterName, string TemplateId = CharacterEngine.Fighter, CharacterCreationChoices? Creation = null, CharacterBuild? Build = null);
+// Waiting: "roll" or "choice" when this seat owes the table a roll or a choice. Online:
+// whether the seat's page is open (SeatPresence); null while that is not known.
+public sealed record PartyMemberView(string Id, string Role, bool Revoked, Character Character, CharacterReview? Review = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Waiting = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Online = null,
+    // A dead member who can still be brought back: where, by when and for how much (Revivals.Way).
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Revival = null,
+    // Has earned a level not taken yet.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool LevelUp = false);
+public sealed record PartyView(string SelfActorId, bool IsHost, PartyMemberView[] Members);
 public sealed record RevokeSeatRequest(string RequestId, int ExpectedVersion, string ActorId);
-public sealed record RevokeInviteRequest(string RequestId, int ExpectedVersion, string InviteId);
 
 public static class PartyEngine
 {
@@ -70,14 +78,22 @@ public static class PartyEngine
     // arrival line introduces them in the current scene (contract 58). Joining used to wait for an
     // authored safe-rest scene, which locked a late player out until the party walked back.
     public static bool CanAdmitCharacter(Campaign c) => !CombatEngine.InCombat(c) && Ready(c);
-    public static bool CanInvite(Campaign c) => !c.Archived && IsHost(c) && CanAdmitCharacter(c)
-        && c.PartyMembers.Count < (c.HostOnlySeat ? 4 : 3);
+    // The party can set off when no one is dying: a stable unconscious member is carried, one lying prone gets up.
+    // Whoever is bound keeps the others there: they are cut loose first.
+    public static bool CanTravel(Campaign c) => TravelBlock(c) == "";
+    public static string TravelBlock(Campaign c)
+    {
+        var living = Characters(c).Where(p => !GameLifecycle.Dead(c, p.Id)).Select(p => p.Character).ToArray();
+        if (living.Any(ch => ch.HitPoints <= 0 && ch.Dying?.Stable != true)) return "有人还在濒死，先稳定住再出发。";
+        var bound = living.Where(PartyConditions.Bound).Select(ch => ch.Name).ToArray();
+        return bound.Length > 0 ? string.Join("、", bound) + "被束缚着，先脱身再出发。" : "";
+    }
     public static bool Ready(Campaign c) => Characters(c).Where(p => !GameLifecycle.Dead(c, p.Id)).All(p => !p.Character.Conditions.Any(s => s is "Unconscious" or "Prone"));
     public static bool Allowed(Campaign c, ActionChoice a)
     {
         if (!GameLifecycle.CanAct(c) || !CharacterReviews.CanAct(c) || PartyRest.IsInitiation(a.Kind)) return false;
         // Daily world actions belong to every approved player; management still requires host.
-        return a.Kind is not ("travel" or "combat.start") || Ready(c);
+        return a.Kind == "travel" ? CanTravel(c) : a.Kind != "combat.start" || Ready(c);
     }
     public static CombatUnit? Unit(Campaign c, string? actorId = null) => c.Combat?.Units.FirstOrDefault(u => u.Id == (actorId ?? c.ActingActorId));
     public static bool NeedsRecovery(Campaign c) => Unit(c)?.RecoveryRestRequired == true || (IsHost(c) && c.Combat?.RecoveryRestRequired == true);
@@ -91,13 +107,20 @@ public static class PartyEngine
     {
         character = WearableEquipment.Project(c, character);
         bool mayReview = IsHost(c) || c.ActingActorId == actor;
-        // Existing shared sheets stay readable; personal creation prose and review correspondence
-        // are available only to their owner and the approving DM for new reviewed characters.
-        return new(actor, role, revoked, mayReview || review is null ? character : character with { Build = null },
-            mayReview ? CharacterReviews.View(review) : CharacterReviews.View(review) with { Submission = "", Reason = "" });
+        // A sheet is its owner's and the DM's; the others at the table see the person, not the sheet.
+        string? waiting = c.PendingRolls.Any(r => r.ActorId == actor && r.Status == "pending") ? "roll"
+            : c.PendingIntents.Any(i => i.ActorId == actor && i.Status == "pending") ? "choice" : null;
+        return new(actor, role, revoked, mayReview ? character : Seen(character),
+            mayReview ? CharacterReviews.View(review) : CharacterReviews.View(review) with { Submission = "", Reason = "" },
+            waiting, role == "player" && !revoked ? SeatPresence.Known(c.Id, actor) : null,
+            Revivals.Way(c, character) is { Length: > 0 } way ? way : null,
+            character.Build is not null && !GameLifecycle.Dead(character) && AdvancementOpportunities.MaximumLevel(c, actor) > character.Level);
     }
+    // What a teammate can see: who this is, how they stand, what they wear and hold or keep for everybody, and what is at work on them.
+    private static Character Seen(Character ch) => new(ch.Id, ch.Name, ch.TemplateId, ch.Species, ch.ClassName, ch.Background, ch.Level, ch.HitPoints, ch.MaxHitPoints, ch.ArmorClass,
+        ch.ProficiencyBonus, [], [], ch.Inventory.Where(i => i.Equipped || i.Shared).ToArray(), ch.Conditions, [], [], ch.Source, Effects: ch.Effects, TemporaryHitPoints: ch.TemporaryHitPoints,
+        Exhaustion: ch.Exhaustion, Concentration: ch.Concentration, Dying: ch.Dying);
     public static PartyView Snapshot(Campaign c) => new(c.ActingActorId, IsHost(c),
         (c.Character is { } host ? new[] { MemberView(c, HostId, "host", false, host, c.HostReview) } : Array.Empty<PartyMemberView>())
-            .Concat(c.PartyMembers.Select(m => MemberView(c, m.Id, "player", m.Revoked, m.Character, m.Review))).ToArray(),
-        IsHost(c) ? c.Invitations.Select(i => new InviteView(i.Id, i.ExpiresAt, i.UsedByActorId.Length > 0, i.Revoked)).ToArray() : [], CanInvite(c));
+            .Concat(c.PartyMembers.Select(m => MemberView(c, m.Id, "player", m.Revoked, m.Character, m.Review))).ToArray());
 }

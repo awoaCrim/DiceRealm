@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Net;
 using System.Net.Http.Json;
 using DiceRealm.Server.Application;
@@ -58,7 +59,7 @@ internal static class AdventureLibraryTests
                 var auth = await game.AuthorizeHarness(player.Snapshot.Id, player.AccessToken, default);
                 await game.HarnessTool(player.Snapshot.Id, player.AccessToken, auth.ActorId, Id(), HarnessOpenings.Input,
                     auth.Version, Id(), Id(), new("opening_commit", HarnessJson.Element(new OpeningNarrativeArgs("旅店老板正在接待来客。", "")), "fixture"),
-                    [], default, auth.Profile, 38, contextAlreadyRead: true, opening: true);
+                    [], default, auth.Profile, contextAlreadyRead: true, opening: true);
                 var current = (await h.Get(player.Snapshot.Id))!;
                 current = (await h.Act(current, "travel", "phandalin")).Snapshot;
                 current = (await h.Act(current, "travel", "barthen")).Snapshot;
@@ -111,16 +112,47 @@ internal static class AdventureLibraryTests
         Check.Equal(0, model.Calls);
     }
 
+    // One call from a signed-in account opens a room for play: adventure adopted, joining open, and
+    // the password it returns lets a player in. No model is called.
+    public static async Task AccountOpensRoomInOneStep()
+    {
+        var model = new Model((_, _) => throw new Exception("Opening a room must not call a model"));
+        await using var h = await Host.Start(configure: Configure(model, extra: b => b.Configuration["AdventureLibrary:Directory"] = FixtureLibrary()));
+        AccountTests.SeedAdminFixture(h);
+        Check.Equal(HttpStatusCode.Unauthorized, (await h.Http.GetAsync("/api/v1/accounts/rooms/setup")).StatusCode);
+        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", (await AccountTests.Login(h)).AccessToken);
+        var setup = (await h.Http.GetFromJsonAsync<JsonElement>("/api/v1/accounts/rooms/setup"));
+        Check.True(setup.GetProperty("adventures").GetArrayLength() > 0);
+        string libraryId = setup.GetProperty("adventures")[0].GetProperty("id").GetString()!;
+        Check.Equal(HttpStatusCode.BadRequest, (await h.Http.PostAsJsonAsync("/api/v1/accounts/rooms", new { name = "一步开房", libraryId = "missing" })).StatusCode);
+        var opened = await h.Http.PostAsJsonAsync("/api/v1/accounts/rooms", new { name = "一步开房", libraryId });
+        Check.Equal(HttpStatusCode.Created, opened.StatusCode);
+        var room = await opened.Content.ReadFromJsonAsync<JsonElement>();
+        string campaignId = room.GetProperty("campaignId").GetString()!, number = room.GetProperty("roomNumber").GetString()!, password = room.GetProperty("password").GetString()!;
+        var snapshot = await h.Http.GetFromJsonAsync<JsonElement>("/api/v1/campaigns/" + campaignId);
+        Check.Equal("active", snapshot.GetProperty("content").GetProperty("status").GetString());
+        var joined = await h.JoinRoom(h.Player("opener"), new JoinRoomRequest(number, password, Id(), FullCreationTests.Named("开房后加入")));
+        Check.Equal(HttpStatusCode.OK, joined.StatusCode);
+        Check.Equal(0, model.Calls);
+    }
+
+    // A library holding one package made from the test adventure; the program ships no adventure of its own.
+    private static string FixtureLibrary()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "dicerealm-library-" + Id(), "coast");
+        Directory.CreateDirectory(folder);
+        var adventure = TestContent.Document;
+        JsonFiles.Write(Path.Combine(folder, "adventure.json"), adventure);
+        File.WriteAllText(Path.Combine(folder, "prompt.md"), "测试剧本库的原样提示词。");
+        JsonFiles.Write(Path.Combine(folder, "package.json"), new AdventureLibraryManifest(1, "coast", adventure.Name, adventure.Version,
+            "测试剧本", "1级", "1次", "测试原创资料", "测试专用", []));
+        return Path.GetDirectoryName(folder)!;
+    }
+
     public static async Task AdoptionAuthorityAndRestart()
     {
         var model = new Model((_, _) => throw new Exception("Library adoption must not call a model"));
-        string libraryRoot = Path.Combine(Path.GetTempPath(), "dicerealm-library-" + Id());
-        Directory.CreateDirectory(libraryRoot);
-        foreach (var folder in Directory.EnumerateDirectories(Path.Combine(AppContext.BaseDirectory, "adventures")))
-        {
-            var target = Path.Combine(libraryRoot, Path.GetFileName(folder)); Directory.CreateDirectory(target);
-            foreach (string file in Directory.EnumerateFiles(folder)) File.Copy(file, Path.Combine(target, Path.GetFileName(file)));
-        }
+        string libraryRoot = FixtureLibrary();
         var configure = Configure(model, extra: b => b.Configuration["AdventureLibrary:Directory"] = libraryRoot);
         var h = await Host.Start(configure: configure);
         try
@@ -132,13 +164,12 @@ internal static class AdventureLibraryTests
             byte[] before = File.ReadAllBytes(Path.Combine(h.Root, "campaigns", id + ".sqlite"));
             var library = (await h.Http.GetFromJsonAsync<AdventureLibraryView>(path))!;
             Check.True(library.CanActivate);
-            Check.True(library.Adventures.Any(e => e.Id == "rainbridge"));
-            Check.True(library.Adventures.All(e => e.Id != "lighthouse"));
+            Check.True(library.Adventures.Any(e => e.Id == "coast"));
             Check.True(before.SequenceEqual(File.ReadAllBytes(Path.Combine(h.Root, "campaigns", id + ".sqlite"))));
             Check.True(room.Snapshot.Content!.InitialSetup && room.Snapshot.Character is null);
             foreach (var entry in library.Adventures)
                 h.App.Services.GetRequiredService<AdventureLibrary>().Load(entry.Id, entry.Hash, images: true);
-            var selected = library.Adventures.Single(e => e.Id == "rainbridge");
+            var selected = library.Adventures.Single(e => e.Id == "coast");
             var request = new ActivateLibraryRequest(Id(), room.Snapshot.Version, selected.Id, selected.Hash);
             Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync(path + "/activate", request with { Hash = new string('a', 64) })).StatusCode);
             Check.Equal(room.Snapshot.Version, (await h.Get(id))!.Version);
@@ -147,8 +178,8 @@ internal static class AdventureLibraryTests
             var results = await Task.WhenAll(replies.Select(r => r.Content.ReadFromJsonAsync<ActionResponse>()));
             Check.Equal(1, results.Count(r => r!.Replayed));
             var activated = results[0]!.Snapshot; Check.Equal(room.Snapshot.Version + 1, activated.Version);
-            Check.Equal("waystation", activated.Scene.Id); Check.True(activated.Character is null);
-            Check.Equal("rainbridge-messenger", activated.Content!.Adventure!.Id); Check.True(!activated.Content.InitialSetup);
+            Check.Equal(TestContent.FirstSceneId, activated.Scene.Id); Check.True(activated.Character is null);
+            Check.Equal(TestContent.Document.Id, activated.Content!.Adventure!.Id); Check.True(!activated.Content.InitialSetup);
             Check.True(!(await h.Http.GetFromJsonAsync<AdventureLibraryView>(path))!.CanActivate);
             Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync(path + "/activate", request with { RequestId = Id(), ExpectedVersion = activated.Version })).StatusCode);
             var guest = await HarnessBoundaryTests.Guest(h, room with { Snapshot = activated });
@@ -158,7 +189,7 @@ internal static class AdventureLibraryTests
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", room.AccessToken);
             int version = (await h.Get(id))!.Version;
             // Completed receipt is independent of installation files and the current room version.
-            Directory.Move(Path.Combine(libraryRoot, "rainbridge"), Path.Combine(libraryRoot, "rainbridge-disabled"));
+            Directory.Move(Path.Combine(libraryRoot, "coast"), Path.Combine(libraryRoot, "coast-disabled"));
             Check.True((await Post<ActionResponse>(h, id, "content/library/activate", request)).Replayed);
             string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, configure: configure);
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", room.AccessToken);
@@ -230,7 +261,7 @@ internal static class AdventureLibraryTests
         Directory.CreateDirectory(Path.Combine(libraryRoot, "broken-unrelated"));
         var binding = result.Snapshot.Content!.Adventure!;
         var basis = new MapGenerationBasis(new(binding.Id, binding.Version, binding.Hash), "beacon", result.Snapshot.Version, "公开地点", "公开空间", [], []);
-        var spec = AssetTests.Spec() with { Grid = new() { Uncalibrated = true }, GenerationBasis = basis };
+        var spec = AssetTests.Spec() with { Grid = new() { Uncalibrated = true }, Purpose = "settlement", GenerationBasis = basis };
         var originalPath = Path.Combine(h.Root, "maps", room.Snapshot.Id, publicMaps[0].Id + ".json");
         var originalBytes = File.ReadAllBytes(originalPath);
         var generated = AutomaticMapTests.CatalogCall<AutomaticMapResponse>(maps, "RequestAutomatic", room.Snapshot.Id, "beacon", result.Snapshot.Version, PartyEngine.HostId, Id(), Id(), spec, library);

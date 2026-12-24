@@ -3,7 +3,7 @@ using DiceRealm.Server.Infrastructure;
 
 namespace DiceRealm.Server.Application;
 
-public sealed record CombatDelegateArgs(string EncounterId, string Reason, NarrativeContinuityEntry[] Continuity);
+public sealed record CombatDelegateArgs(string EncounterId, string Reason, NarrativeContinuityEntry[] Continuity, string? Before = null);
 // Coordinator-only grants bound to saved associations. A null return identifies ONLY
 // the delegated first input, never arbitrary actor impersonation or a public credential.
 public sealed class CombatRunAuthority
@@ -28,14 +28,14 @@ public sealed partial class GameService
         AccessHarness(id, token, false, c => Task.FromResult(sessionId is null ? CombatAgentSessions.Current(c) : CombatAgentSessions.Require(c, sessionId)), ct, authority);
 
     private (HarnessToolOutcome Outcome, Resolution Resolution) DelegateCombat(Campaign c, string token, string parentRunId,
-        string intentId, string input, CombatDelegateArgs args, string? rulesCatalogVersion, CombatRunAuthority? authority, int contract)
+        string intentId, string input, CombatDelegateArgs args, string? rulesCatalogVersion, CombatRunAuthority? authority, string[]? playerAnswers, bool unseen = false)
     {
-        if (!Guid.TryParseExact(parentRunId, "D", out _) || CombatAgentSessions.Current(c) is not null || CombatEngine.InCombat(c) && contract < 37)
+        if (!Guid.TryParseExact(parentRunId, "D", out _) || CombatAgentSessions.Current(c) is not null)
             throw new GameException("combat_session_unavailable", "已有战斗主持或委派归属，不能另起一场。", 409);
         ContextualRolls.RequireNoPending(c);
-        if (ActionUnderstanding.Current(c) is not null || c.PendingRulings.Any(r => r.ActorId == c.ActingActorId && r.Status is "pending" or "awaiting_roll"))
+        if (ActionUnderstanding.Current(c) is not null)
             throw new GameException("combat_session_unavailable", "先完成本人当前的确认或裁定。", 409);
-        bool existingBattle = contract >= 37 && CombatEngine.InCombat(c);
+        bool existingBattle = CombatEngine.InCombat(c);
         var encounter = CombatAgentSessions.DelegatableEncounter(c, includeActive: existingBattle);
         if (encounter is null || encounter.Id != args.EncounterId)
             throw new GameException("encounter_setup_unavailable", "只能委派当前已建立的真实遭遇，不能新增或重建敌人。", 409);
@@ -46,7 +46,7 @@ public sealed partial class GameService
         if (authority is not null && (authority.ReturnId is null || authority.RunId != parentRunId))
             throw HarnessJson.Conflict("combat_session_owned");
         var activeProfile = workspaces.Get(c).Active;
-        var preset = HarnessCombatPrompts.Resolve(activeProfile.Preset, contract)
+        var preset = HarnessCombatPrompts.Resolve(activeProfile.Preset)
             ?? throw new GameException("combat_prompt_required", "尚未采用独立的战斗主持提示词。", 409);
         // Exploration skills are not silently loaded into a battle session.
         var profile = new HarnessProfile(preset, HarnessJson.ProfileHash(preset, []), []);
@@ -57,23 +57,29 @@ public sealed partial class GameService
         RecordIntent(c, intent, resolution, root ? "intent.request" : resolution.Kind);
         intent.Status = "delegated";
         string firstId = Guid.NewGuid().ToString();
-        var firstRequest = new HarnessInputRequest(firstId, c.Version, input);
+        // When the host asked first, the answer is what starts the fight; the words before it stay in the handoff.
+        string said = playerAnswers is { Length: > 0 } ? playerAnswers[^1] : input;
+        var firstRequest = new HarnessInputRequest(firstId, c.Version, said);
         var session = new CombatAgentSession
         {
             Id = Guid.NewGuid().ToString(), SceneId = c.SceneId, EncounterId = encounter.Id,
             ParentActorId = c.ActingActorId, ParentRunId = parentRunId, ParentIntentId = intentId,
-            ParentCredentialHash = credentialHash, Profile = profile, ToolContractVersion = contract,
+            ParentCredentialHash = credentialHash, Profile = profile, ToolContractVersion = HarnessTools.CurrentVersion,
             RulesCatalogVersion = rulesCatalogVersion, StartedVersion = c.Version,
             PriorBattleId = existingBattle ? null : c.Combat?.Id, BattleId = existingBattle ? c.Combat!.Id : null,
-            Handoff = new(input, reason, args.Continuity, Math.Max(0, intent.RootSequence - 1), CombatHandoffProgress(c, intent)),
+            Handoff = new(input, reason, args.Continuity, Math.Max(0, intent.RootSequence - 1), CombatHandoffProgress(c, intent), unseen),
             Members = PartyEngine.Characters(c).Select(m => m.Id).ToArray(),
-            Inputs = [new(c.ActingActorId, firstId, Guid.NewGuid().ToString(), HarnessJson.Fingerprint(HarnessJson.Element(firstRequest)), input, c.Version)]
+            Inputs = [new(c.ActingActorId, firstId, Guid.NewGuid().ToString(), HarnessJson.Fingerprint(HarnessJson.Element(firstRequest)), said, c.Version)]
         };
         (c.CombatAgentSessions ??= []).Add(session);
-        if (contract >= 49) StandardCombatEngine.EnableNarration(c);
+        StandardCombatEngine.EnableNarration(c);
         return (new(c.Version, new(HarnessJson.Serialize(new { version = c.Version, battleSessionId = session.Id, status = "delegated", initiativeRolled = existingBattle }), Stop: true),
             DelegatedSessionId: session.Id), resolution);
     }
+
+    // How the check that led here came out: the fight's host opens on it and need not look it up.
+    private static string Came(DiceCheck? check) => check is null ? "" :
+        $"（{check.Ability}{(check.Skill.Length > 0 ? "/" + check.Skill : "")} {check.Total}{(check.HasDc ? $" 对 DC {check.Dc}，{(check.Success ? "成功" : "失败")}" : "")}）";
 
     private CombatAgentProgress[] CombatHandoffProgress(Campaign c, PendingIntent intent)
     {
@@ -85,14 +91,14 @@ public sealed partial class GameService
             if (events.Length == 0) break;
             foreach (var e in events.Where(e => e.ActorId == c.ActingActorId && e.Resolution?.IntentId == intent.Id))
                 progress.Add(new(e.Sequence, e.Resolution!.Status, e.Resolution.Kind,
-                    IntentContexts.Bounded(HarnessMemories.PublicResult(c, e.Resolution).Summary, 240)));
+                    IntentContexts.Bounded(HarnessMemories.PublicResult(c, e.Resolution).Summary + Came(e.Resolution.Check), 240)));
             cursor = events[^1].Sequence;
         }
         return progress.TakeLast(8).ToArray();
     }
 
     internal Task<CombatAgentSession> AcceptCombatInput(string id, string token, string sessionId, HarnessInputRequest request,
-        string fingerprint, CancellationToken ct, bool adoptNarration) => store.Access(id, token, true, c =>
+        string fingerprint, CancellationToken ct) => store.Access(id, token, true, c =>
         {
             var session = CombatAgentSessions.Require(c, sessionId);
             if (session.Inputs.FirstOrDefault(i => i.ActorId == c.ActingActorId && i.RunId == request.RequestId) is { } prior)
@@ -101,16 +107,13 @@ public sealed partial class GameService
                 return Task.FromResult(session);
             }
             GameLifecycle.RequireAction(c);
-            HarnessContext(c, c.ActingActorId, request.ExpectedVersion);
+            HarnessContext(c, c.ActingActorId, c.Version);
             if (session.Phase != "active" || !session.Members.Contains(c.ActingActorId) || session.SceneId != c.SceneId)
                 throw HarnessJson.Conflict("combat_session_unavailable");
             if (ActionUnderstanding.Current(c) is not null) throw HarnessJson.Conflict("intent_pending");
             ContextualRolls.RequireNoPending(c);
-            // Only the immediately preceding contract adopts pacing. Older native-history
-            // contracts and all saved runs/slots keep their established behavior.
-            int? contract = adoptNarration ? HarnessTools.CurrentVersion : null;
-            session.Inputs.Add(new(c.ActingActorId, request.RequestId, Guid.NewGuid().ToString(), fingerprint, request.Text, c.Version, contract));
-            if ((contract ?? session.ToolContractVersion) >= 49) StandardCombatEngine.EnableNarration(c);
+            session.Inputs.Add(new(c.ActingActorId, request.RequestId, Guid.NewGuid().ToString(), fingerprint, request.Text, c.Version, HarnessTools.CurrentVersion));
+            StandardCombatEngine.EnableNarration(c);
             return Task.FromResult(session);
         }, ct);
 
@@ -136,20 +139,28 @@ public sealed partial class GameService
         {
             var session = CombatAgentSessions.Require(c, sessionId);
             if (session.Return is { } existing) return Task.FromResult(existing);
-            var battle = c.Combat!;
             var actor = c.ActingCharacter ?? throw HarnessJson.Conflict("combat_session_unavailable");
+            if (CombatAgentSessions.Averted(c, session))
+            {
+                var averted = new CombatAgentReturn(Guid.NewGuid().ToString(), "", "averted", c.Version, c.SceneId, c.ElapsedSeconds,
+                    new(c.ActingActorId, actor.HitPoints, actor.TemporaryHitPoints, actor.Conditions, actor.Resources, actor.Effects, actor.Concentration),
+                    [], session.Inputs.ToArray(), [], null, CombatReturnStory(c, session));
+                session.Return = averted; session.Phase = "return_pending";
+                return Task.FromResult(averted);
+            }
+            var battle = c.Combat!;
             var visible = CombatVisibility.Project(c, publicOnly: true)!;
             var units = visible.Units.Select(u => new CombatAgentUnitResult(u.Id, u.Name, u.Team, u.HitPoints,
-                u.Standard?.TemporaryHitPoints ?? u.BoardBody?.TemporaryHitPoints ?? 0,
-                u.Standard?.Conditions ?? u.BoardBody?.Conditions ?? [], u.Withdrawn, u.X, u.Y, u.BoardEntityId, u.BoardPosition,
-                session.ToolContractVersion >= 37 ? u.BoardEntityId is { } entityId &&
-                    c.Board?.Entities.FirstOrDefault(e => e.Id == entityId)?.Appearance.Visibility == "gm" ? "actor" : "public" : null)).ToArray();
+                u.Standard?.TemporaryHitPoints ?? 0,
+                u.Standard?.Conditions ?? [], u.Withdrawn, u.X, u.Y, u.BoardEntityId, u.BoardPosition,
+                u.BoardEntityId is { } entityId &&
+                    c.Board?.Entities.FirstOrDefault(e => e.Id == entityId)?.Appearance.Visibility == "gm" ? "actor" : "public")).ToArray();
             var result = new CombatAgentReturn(Guid.NewGuid().ToString(), battle.Id, battle.Status, c.Version, c.SceneId, c.ElapsedSeconds,
                 new(c.ActingActorId, actor.HitPoints, actor.TemporaryHitPoints, actor.Conditions, actor.Resources, actor.Effects, actor.Concentration),
                 battle.Log.Where(e => e.Audience is null || e.Audience.Contains(c.ActingActorId)).Select(e =>
                     new CombatAgentLog(CombatVisibility.ProjectLog(c, [e], publicOnly: true).Single(), e.Audience is null ? "public" : "actor")).ToArray(),
                 session.Inputs.ToArray(), units, visible.BoardLayout,
-                session.ToolContractVersion >= 45 ? CombatReturnStory(c, session) : null);
+                CombatReturnStory(c, session));
             session.Return = result; session.Phase = "return_pending";
             return Task.FromResult(result);
         }, ct);
@@ -165,7 +176,7 @@ public sealed partial class GameService
             events.AddRange(page); cursor = page[^1].Sequence;
         }
         var stored = events.ToArray();
-        var story = HarnessHistorySources.Capture(c, stored, sessionId: session.Id, closingCombat: true, toolContractVersion: session.ToolContractVersion)
+        var story = HarnessHistorySources.Capture(c, stored, sessionId: session.Id, closingCombat: true)
             .Where(f => HarnessHistorySources.Story(f, stored)).Select(f => new CombatAgentStory(
                 f.Source.Kind + ":" + f.Source.Id, f.Source.Sequence, f.Source.Part, f.Source.Revision,
                 f.ActorId, f.Audience, f.Kind, f.Text)).ToList();
@@ -223,6 +234,8 @@ public sealed partial class GameService
                 if (session.Inputs.Any(i => i.IntentId == result.IntentId && i.ActorId == e.ActorId)) continue;
                 if (session.BattleId is not null && result.Kind.StartsWith("combat.", StringComparison.Ordinal)) continue;
                 var roll = c.PendingRolls.FirstOrDefault(r => r.Id == result.RollId && r.ActorId == e.ActorId);
+                // Struck down before the first turn: the engine's own call for the death save takes nothing back.
+                if (roll?.Intent?.Kind == "combat.death_save") continue;
                 string intent = roll?.GroupId is { Length: > 0 } group ? c.PendingRolls.FirstOrDefault(r => r.Id == group)?.IntentId ?? "" : roll?.IntentId ?? "";
                 if (session.Inputs.Any(i => i.IntentId == intent)) continue;
                 return false;

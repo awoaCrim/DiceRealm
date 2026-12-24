@@ -26,33 +26,21 @@ internal static class HarnessReadPreloadTests
         }).ToArray()
     };
 
-    private static HarnessModelRequest Request(HarnessExecutionFrame frame, int contract) => new(Preset.SystemPrompt,
+    private static HarnessModelRequest Request(HarnessExecutionFrame frame) => new(Preset.SystemPrompt,
         [new("user", HarnessJson.Serialize(new { input = frame.Context.Intent.Text, ruleset = "dnd2024", memory = new { } }))],
-        HarnessTools.ForVersion(contract), 4096);
+        HarnessTools.All, 4096);
     private static int Bytes(HarnessModelRequest request) => HarnessContextCompactor.PreserveCurrent(request).Plan!.EffectiveBytes;
-    private static void Measure(string scenario, HarnessExecutionFrame old, HarnessExecutionFrame current)
-    {
-        if (old.WorkingContext!.Guidance.Length > HarnessSceneContexts.MaximumGuidance)
-        {
-            Console.WriteLine($"PRELOAD_SIZE {scenario} v55=invalid_guidance_{old.WorkingContext.Guidance.Length}_chars v56={Bytes(HarnessExecutionProtocol.Project(Request(current, 56), current, 56))} bytes; no valid v55 request delta");
-            return;
-        }
-        int before = Bytes(HarnessExecutionProtocol.Project(Request(old, 55), old, 55));
-        int after = Bytes(HarnessExecutionProtocol.Project(Request(current, 56), current, 56));
-        Console.WriteLine($"PRELOAD_SIZE {scenario} v55={before} v56={after} delta={after - before} bytes");
-    }
-
     private static async Task PrepareEncounter(Host h, CreatedCampaign owner, SequenceDice dice, int count = 1, bool large = false)
     {
         string id = owner.Snapshot.Id;
         var map = SharedBoardTests.Install(h, id, png: SharedBoardTests.MapPng(768, 512)) with { CurrentScene = true };
         await h.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, true, c =>
         {
-            var placements = Enumerable.Range(0, count).Select(i => new EncounterPlacement("xmm:goblin-warrior",
+            var placements = Enumerable.Range(0, count).Select(i => TestMonsters.Place("monster:xmm:goblin-warrior",
                 Secret + i, "ranged", new(.5 + i * .03, .5), "three-quarters-cover",
                 large ? new string('密', 490) : "隔离夹具：掩护后脱离视线。")).ToArray();
             var setup = RuntimeEncounters.Prepare(c, map, null, "隔离预载测试", c.SceneId,
-                large ? new string('源', 790) : "隔离来源", large ? new string('据', 490) : "隔离布置", placements, namingVersion: 56);
+                large ? new string('源', 790) : "隔离来源", large ? new string('据', 490) : "隔离布置", placements);
             RuntimeEncounters.Establish(c, map, setup, placements, new RulesEngine(dice));
             c.HarnessSceneNarration = new(c.SceneId, c.Version);
             c.Version++;
@@ -72,16 +60,14 @@ internal static class HarnessReadPreloadTests
         var game = h.App.Services.GetRequiredService<GameService>();
         var auth = await game.AuthorizeHarness(owner.Snapshot.Id, guest.AccessToken, default);
         string intentId = Id();
-        async Task<HarnessExecutionFrame> Read(int contract) => await game.ReadHarnessExecution(owner.Snapshot.Id,
-            guest.AccessToken, auth.ActorId, intentId, "看一下周围", auth.Version, default, contract, rulesCatalogVersion: pin);
-        var empty = await Read(56);
+        async Task<HarnessExecutionFrame> Read() => await game.ReadHarnessExecution(owner.Snapshot.Id,
+            guest.AccessToken, auth.ActorId, intentId, "看一下周围", auth.Version, default, rulesCatalogVersion: pin);
+        var empty = await Read();
         Check.Equal(JsonValueKind.Null, empty.ReadPreload!.Encounter!.Value.GetProperty("encounter").ValueKind);
         Check.Equal("included", empty.ScenePresentation!.ArrivalStatus);
         Check.True(!HarnessJson.Serialize(empty).Contains("NEVER_"));
-        Measure("first-entry", await Read(55), empty);
         await h.App.Services.GetRequiredService<CampaignStore>().Access(owner.Snapshot.Id, owner.AccessToken, true, c =>
         { c.HarnessSceneNarration = new(c.SceneId, c.Version); return Task.FromResult(true); }, default);
-        Measure("visited-no-encounter", await Read(55), await Read(56));
         var publicMap = SharedBoardTests.Install(h, owner.Snapshot.Id);
         await h.App.Services.GetRequiredService<CampaignStore>().Access(owner.Snapshot.Id, owner.AccessToken, true, c =>
         {
@@ -91,50 +77,45 @@ internal static class HarnessReadPreloadTests
             return Task.FromResult(true);
         }, default);
         auth = await game.AuthorizeHarness(owner.Snapshot.Id, guest.AccessToken, default);
-        Check.Equal(0, (await Read(56)).ReadPreload!.Encounter!.Value.GetProperty("roster").GetArrayLength());
+        Check.Equal(0, (await Read()).ReadPreload!.Encounter!.Value.GetProperty("roster").GetArrayLength());
         // Moving the active pointer does not change a previously bound run's availability.
         fixture.Publish(HarnessRulesTests.Package(HarnessRulesTests.Entry(text: "另一版仅测试正文")));
         await PrepareEncounter(h, owner, dice);
         auth = await game.AuthorizeHarness(owner.Snapshot.Id, guest.AccessToken, default);
         string db = Path.Combine(h.Root, "campaigns", owner.Snapshot.Id + ".sqlite"); byte[] before = File.ReadAllBytes(db);
-        var old = await Read(55); string oldBytes = HarnessJson.Serialize(old);
-        Check.Equal("", old.ScenePresentation!.Arrival); Check.True(!oldBytes.Contains("readPreload") && !oldBytes.Contains("arrivalStatus"));
-        var frame = await Read(56); HarnessExecutionProtocol.Validate(frame, auth.Version, 56);
+        var frame = await Read(); HarnessExecutionProtocol.Validate(frame, auth.Version);
         Check.Equal("dm_only", frame.ReadPreload!.Audience);
         Check.Equal(pin, frame.ReadPreload.RulesScope!.Value.GetProperty("localRules").GetProperty("catalogVersion").GetString());
         Check.True(frame.ReadPreload.Encounter!.Value.GetRawText().Contains(Secret));
         Check.True(!HarnessJson.Serialize(frame.Context).Contains(Secret) && !HarnessJson.Serialize(frame.Board).Contains(Secret));
         Check.Equal(Document().Scenes.Single(s => s.Id == "harbor").Arrival, frame.ScenePresentation!.Arrival);
-        Check.True(oldBytes == HarnessJson.Serialize(await Read(55)), "Historical frame bytes changed");
-        Check.Throws<InvalidDataException>(() => HarnessExecutionProtocol.Validate(frame with { ReadPreload = null }, auth.Version, 56));
-        Check.Throws<InvalidDataException>(() => HarnessExecutionProtocol.Validate(old with { ReadPreload = frame.ReadPreload }, auth.Version, 55));
-        Check.Throws<InvalidDataException>(() => HarnessExecutionProtocol.Validate(frame with { ReadPreload = frame.ReadPreload with { Audience = "public" } }, auth.Version, 56));
-        foreach (string name in new[] { "encounter_read", "rules_scope" })
+        Check.Throws<InvalidDataException>(() => HarnessExecutionProtocol.Validate(frame with { ReadPreload = null }, auth.Version));
+        Check.Throws<InvalidDataException>(() => HarnessExecutionProtocol.Validate(frame with { ReadPreload = frame.ReadPreload with { Audience = "public" } }, auth.Version));
+        foreach (string name in new[] { "encounter_read" })
         {
             var reply = await game.HarnessTool(owner.Snapshot.Id, guest.AccessToken, auth.ActorId, Id(), "看一下周围",
-                auth.Version, Id(), Id(), new(name, HarnessJson.Element(new { }), Id()), [], default, auth.Profile, 56, rulesCatalogVersion: pin);
+                auth.Version, Id(), Id(), new(name, HarnessJson.Element(new { }), Id()), [], default, auth.Profile, rulesCatalogVersion: pin);
             var value = JsonNode.Parse(reply.Reply.Content)!.AsObject(); value.Remove("protocol");
-            var supplied = name == "encounter_read" ? frame.ReadPreload.Encounter!.Value : frame.ReadPreload.RulesScope!.Value;
+            var supplied = frame.ReadPreload.Encounter!.Value;
             Check.True(JsonNode.DeepEquals(value, JsonNode.Parse(supplied.GetRawText())), "Preload must match existing read projection");
         }
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
         Check.True(!(await h.Http.GetStringAsync($"/api/v1/campaigns/{owner.Snapshot.Id}")).Contains(Secret));
         var publicRead = await game.HarnessTool(owner.Snapshot.Id, guest.AccessToken, auth.ActorId, Id(), "看一下周围", auth.Version,
-            Id(), Id(), new("context_read", HarnessJson.Element(new { }), Id()), [], default, auth.Profile, 56);
+            Id(), Id(), new("context_read", HarnessJson.Element(new { }), Id()), [], default, auth.Profile);
         Check.True(!publicRead.Reply.Content.Contains(Secret));
-        try { await game.ReadHarnessExecution(owner.Snapshot.Id, "bad-token", auth.ActorId, Id(), "读取", auth.Version, default, 56); throw new Exception("Unauthorized preload"); }
+        try { await game.ReadHarnessExecution(owner.Snapshot.Id, "bad-token", auth.ActorId, Id(), "读取", auth.Version, default); throw new Exception("Unauthorized preload"); }
         catch (GameException) { }
         Check.True(before.SequenceEqual(File.ReadAllBytes(db)), "Reads must not change game data");
         Check.Equal(1, dice.Count); Check.Equal(0, model.Calls);
-        Measure("visited-hidden-encounter", old, frame);
 
-        // Opening generation intentionally cannot read host encounters or rules_scope.
+        // Opening generation intentionally cannot read host encounters.
         var entry = await Create(h, Document() with { Opening = new("harbor", ["harbor"]) });
         await PrepareEncounter(h, entry, new SequenceDice(19));
         var entryAuth = await game.AuthorizeHarness(entry.Snapshot.Id, entry.AccessToken, default);
         var opening = await game.ReadHarnessExecution(entry.Snapshot.Id, entry.AccessToken, entryAuth.ActorId,
-            Id(), HarnessOpenings.Input, entryAuth.Version, default, 56, opening: true);
-        HarnessExecutionProtocol.Validate(opening, entryAuth.Version, 56);
+            Id(), HarnessOpenings.Input, entryAuth.Version, default, opening: true);
+        HarnessExecutionProtocol.Validate(opening, entryAuth.Version);
         Check.True(opening.ReadPreload is null && !HarnessJson.Serialize(opening).Contains(Secret));
     }
 
@@ -146,26 +127,25 @@ internal static class HarnessReadPreloadTests
         await PrepareEncounter(h, owner, dice, 6, large: true);
         var game = h.App.Services.GetRequiredService<GameService>();
         var auth = await game.AuthorizeHarness(owner.Snapshot.Id, owner.AccessToken, default);
-        var frame = await game.ReadHarnessExecution(owner.Snapshot.Id, owner.AccessToken, auth.ActorId, Id(), "继续观察", auth.Version, default, 56);
-        HarnessExecutionProtocol.Validate(frame, auth.Version, 56);
+        var frame = await game.ReadHarnessExecution(owner.Snapshot.Id, owner.AccessToken, auth.ActorId, Id(), "继续观察", auth.Version, default);
+        HarnessExecutionProtocol.Validate(frame, auth.Version);
         Check.Equal("omitted_size", frame.ScenePresentation!.ArrivalStatus); Check.Equal("", frame.ScenePresentation.Arrival);
         Check.True(frame.ReadPreload!.Encounter is null && frame.ReadPreload.Omitted.Contains("encounter:size"));
-        HarnessExecutionProtocol.Validate(HarnessJson.Read<HarnessExecutionFrame>(HarnessJson.Element(frame)), auth.Version, 56);
+        HarnessExecutionProtocol.Validate(HarnessJson.Read<HarnessExecutionFrame>(HarnessJson.Element(frame)), auth.Version);
         var detail = await game.HarnessTool(owner.Snapshot.Id, owner.AccessToken, auth.ActorId, Id(), "继续观察", auth.Version, Id(), Id(),
-            new("context_read", HarnessJson.Element(new { scope = "scene" }), Id()), [], default, auth.Profile, 56);
+            new("context_read", HarnessJson.Element(new { scope = "scene" }), Id()), [], default, auth.Profile);
         Check.Equal(7900, JsonDocument.Parse(detail.Reply.Content).RootElement.GetProperty("scenePresentation").GetProperty("arrival").GetString()!.Length);
-        var old = await game.ReadHarnessExecution(owner.Snapshot.Id, owner.AccessToken, auth.ActorId, Id(), "继续观察", auth.Version, default, 55);
-        Measure("oversized-preload-omitted", old, frame);
 
         // Exercise the actual new-slot transport planner: optional data yields before any
         // history summary or provider request. A large required payload still fails closed.
-        var request = Request(frame, 56);
-        int minimalBytes = Bytes(HarnessExecutionProtocol.Project(request, HarnessReadPreloads.OmitForTransport(frame), 56));
+        frame = frame with { ScenePresentation = frame.ScenePresentation with { Arrival = new string('景', 2000), ArrivalStatus = "included" } };
+        var request = Request(frame);
+        int minimalBytes = Bytes(HarnessExecutionProtocol.Project(request, HarnessReadPreloads.OmitForTransport(frame)));
         int systemBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(request.System,
             new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
         request = request with { System = new string('x', HarnessContextCompactor.MaximumPreparedBytes - minimalBytes + systemBytes - 2 - 64) };
         var run = new HarnessRun { Id = Id(), IntentId = Id(), CampaignId = owner.Snapshot.Id, Fingerprint = "test",
-            Profile = auth.Profile, Limits = new(), ActorId = auth.ActorId, ToolContractVersion = 56, Input = frame.Context.Intent.Text };
+            Profile = auth.Profile, Limits = new(), ActorId = auth.ActorId, ToolContractVersion = HarnessTools.CurrentVersion, Input = frame.Context.Intent.Text };
         var method = typeof(HarnessRunService).GetMethod("PrepareHistoryTransport", BindingFlags.NonPublic | BindingFlags.Static)!;
         var result = ((HarnessExecutionFrame Frame, HarnessPreparedContext Prepared))method.Invoke(null, [run, request, frame])!;
         Check.Equal("omitted_transport", result.Frame.ScenePresentation!.ArrivalStatus);
@@ -184,17 +164,10 @@ internal static class HarnessReadPreloadTests
         var model = new Model((call, request) =>
         {
             var frame = HarnessExecutionProtocolTests.Frame(request);
-            if (call >= 4)
-            {
-                Check.True(!frame.TryGetProperty("readPreload", out _));
-                Check.Equal(HarnessDmChecklist.InstructionsFor(55), frame.GetProperty("dmChecklist").GetProperty("instructions").GetString());
-                Check.True(call <= 5);
-                return call == 4 ? Tool("ask_player", new { question = "旧运行继续吗？" })
-                    : Tool("world_record", new NarrativeHarnessArgs("旧运行按原合同完成。", []));
-            }
             Check.True(frame.TryGetProperty("readPreload", out var reads));
-            Check.Equal(pin, reads.GetProperty("rulesScope").GetProperty("localRules").GetProperty("catalogVersion").GetString());
-            Check.True(frame.GetProperty("dmChecklist").GetProperty("instructions").GetString()!.Contains("在同一条回复中一起发出多个tool call"));
+            // The pinned catalog is the run's own business.
+            Check.True(!reads.TryGetProperty("rulesScope", out _));
+            Check.True(request.Rules.Contains("互不依赖的查询一起查"));
             Check.Equal(Preset.SystemPrompt, request.System);
             if (call == 1) return new("", [new("one", "rules_search", HarnessJson.Element(new { query = "火球" })),
                 new("two", "checks_result", HarnessJson.Element(new { scope = "scene" }))], 10, 10);
@@ -216,12 +189,12 @@ internal static class HarnessReadPreloadTests
             var run = await Settled(h, id, session.SessionId, 3000);
             Check.Equal("waiting", run.Status); Check.Equal(2, model.Calls); Check.Equal(0, dice.Count);
             var saved = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, PartyEngine.HostId, run.Id)!;
-            Check.Equal(HarnessTools.CurrentVersion, saved.ToolContractVersion);
-            string frozen = HarnessJson.Serialize(saved.Steps.First(s => s.Kind == "model").ExecutionFrame);
+            Check.Equal(HarnessTools.CurrentVersion, saved.ToolContractVersion); Check.Equal(pin, saved.RulesCatalogVersion);
+            string frozen = HarnessJson.Serialize(saved.Steps.Last(s => s.Kind == "model").ExecutionFrame);
             string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, dice: dice, configure: fixture.Configure(model, pi: true));
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
             var restored = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, PartyEngine.HostId, run.Id)!;
-            Check.Equal(frozen, HarnessJson.Serialize(restored.Steps.First(s => s.Kind == "model").ExecutionFrame));
+            Check.Equal(frozen, HarnessJson.Serialize(restored.Steps.Last(s => s.Kind == "model").ExecutionFrame));
             _ = await h.Http.GetFromJsonAsync<HarnessRunView>($"/api/v1/campaigns/{id}/harness/runs/{run.Id}");
             _ = await Post<AdventureSessionView>(h, id, "adventure/actions", request);
             Check.Equal(2, model.Calls); // GET and original input replay never issue another model request.
@@ -231,22 +204,7 @@ internal static class HarnessReadPreloadTests
             await Post<HarnessRunView>(h, id, $"harness/runs/{run.Id}/resume", resume);
             Check.Equal(3, model.Calls); Check.Equal(0, dice.Count);
             var final = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, PartyEngine.HostId, run.Id)!;
-            Check.Equal(frozen, HarnessJson.Serialize(final.Steps.First(s => s.Kind == "model").ExecutionFrame));
-            Check.True(final.Steps.Where(s => s.Kind == "model").All(s => s.ExecutionFrame?.ReadPreload is not null));
-
-            var historical = await StartHistorical(h, id, new(Id(), done.Version, "继续旧的探索"), 55);
-            historical = await Settled(h, id, historical.Id, 3000); Check.Equal("waiting", historical.Status);
-            var old = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, PartyEngine.HostId, historical.Id)!;
-            string oldFrame = HarnessJson.Serialize(old.Steps.First(s => s.Kind == "model").ExecutionFrame);
-            await h.DisposeAsync(); h = await Host.Start(root, dice: dice, configure: fixture.Configure(model, pi: true));
-            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-            Check.Equal(4, model.Calls);
-            await Post<HarnessRunView>(h, id, $"harness/runs/{historical.Id}/resume", new HarnessResumeRequest(Id(), historical.Version, "继续"));
-            historical = await Settled(h, id, historical.Id, 3000); Check.Equal("completed", historical.Status);
-            old = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, PartyEngine.HostId, historical.Id)!;
-            Check.Equal(55, old.ToolContractVersion); Check.Equal(5, model.Calls);
-            Check.Equal(oldFrame, HarnessJson.Serialize(old.Steps.First(s => s.Kind == "model").ExecutionFrame));
-            Check.True(old.Steps.Where(s => s.Kind == "model").All(s => s.ExecutionFrame?.ReadPreload is null));
+            Check.True(final.Steps.Single(s => s.ExecutionFrame is not null).ExecutionFrame!.ReadPreload is not null);
         }
         finally { await h.DisposeAsync(); }
     }

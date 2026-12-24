@@ -46,10 +46,10 @@ internal sealed class GameSaveCatalog(DataDirectory directory)
         var index = ReadSaved<GameSaveIndex>(path);
         if (index.SchemaVersion != 1 || index.Entries is null || index.Receipts is null ||
             index.Entries.Any(s => s is null || s.View is null || !Uuid(s.View.Id) || !Uuid(s.PayloadId) || s.View.Revision < 1 ||
-                string.IsNullOrWhiteSpace(s.View.Name) || s.View.Name.Length > 80 || s.View.Kind is not ("manual" or "recovery") ||
+                string.IsNullOrWhiteSpace(s.View.Name) || s.View.Name.Length > 80 || s.View.Kind is not ("manual" or "recovery" or "auto") ||
                 s.View.Version < 1 || s.View.Party is null) ||
             index.Entries.Select(s => s.View.Id).Distinct().Count() != index.Entries.Count ||
-            index.Receipts.Any(r => r is null || !Uuid(r.RequestId) || !AssetCatalog.IsHash(r.Fingerprint) || r.SaveId is not null && !Uuid(r.SaveId)) ||
+            index.Receipts.Any(r => r is null || !Uuid(r.RequestId) || !JsonFiles.IsHash(r.Fingerprint) || r.SaveId is not null && !Uuid(r.SaveId)) ||
             index.Receipts.Select(r => r.RequestId).Distinct().Count() != index.Receipts.Count) throw Corrupt();
         return index;
     }
@@ -123,8 +123,8 @@ internal sealed class GameSaveCatalog(DataDirectory directory)
         var parts = file.Split('/');
         if (parts.Any(p => p is "" or "." or ".." || p.Contains('\\') || p.Contains(':'))) return false;
         if (parts.Length == 2 && parts[0] is "maps" or "references")
-            return parts[1].EndsWith(".json", StringComparison.Ordinal) && (parts[0] == "maps" ? Uuid(parts[1][..^5]) : AssetCatalog.IsHash(parts[1][..^5]));
-        if (parts.Length is 3 or 5 && parts[0] == "harness" && AssetCatalog.IsHash(parts[1]) && parts[^1].EndsWith(".json", StringComparison.Ordinal))
+            return parts[1].EndsWith(".json", StringComparison.Ordinal) && (parts[0] == "maps" ? Uuid(parts[1][..^5]) : JsonFiles.IsHash(parts[1][..^5]));
+        if (parts.Length is 3 or 5 && parts[0] == "harness" && JsonFiles.IsHash(parts[1]) && parts[^1].EndsWith(".json", StringComparison.Ordinal))
         {
             string run = parts[^1][..^5];
             return Uuid(run) && (parts.Length == 3 || parts[2] == "closed" && parts[3] == run[..2]);
@@ -163,6 +163,7 @@ internal sealed class GameSaveCatalog(DataDirectory directory)
             index.Receipts.Add(receipt);
             Commit(c.Id, index);
             File.Delete(path);
+            CampaignChanges.Signal(c.Id);
         }
         catch
         {
@@ -217,7 +218,7 @@ internal sealed class GameSaveCatalog(DataDirectory directory)
     {
         var journal = ReadSaved<GameRestoreJournal>(path);
         if (journal.SchemaVersion != 1 || journal.CampaignId != campaign || !Uuid(journal.BeforeId) || !Uuid(journal.AfterId) ||
-            !Uuid(journal.RequestId) || !AssetCatalog.IsHash(journal.Fingerprint)) throw Corrupt();
+            !Uuid(journal.RequestId) || !JsonFiles.IsHash(journal.Fingerprint)) throw Corrupt();
         return journal;
     }
     internal static void Recover(string root)

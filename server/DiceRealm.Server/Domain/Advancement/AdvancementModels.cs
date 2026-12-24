@@ -51,4 +51,8 @@ public sealed record AdvancementLink(string Ref = "", string Optional = "", stri
 public sealed record AdvancementFeatData(string Id, string Name, string Category, int Page, JsonElement Mechanics);
 public sealed record AdvancementOptionalData(string Id, string Name, string[] Types, int Page, JsonElement Mechanics);
 public sealed record AdvancementSpellData(string Id, string Name, int Level, string School, string[] Classes, bool DealsDamage,
-    int Page, bool ActionCasting, bool Ritual, bool SpellAttack, string Casting, JsonElement Range, JsonElement Duration, JsonElement Components);
+    int Page, bool ActionCasting, bool Ritual, bool SpellAttack, string Casting, JsonElement Range, JsonElement Duration, JsonElement Components)
+{
+    // Its components: "V", "S" or "M".
+    public bool Needs(string component) => Components.ValueKind == JsonValueKind.Object && Components.TryGetProperty(component.ToLowerInvariant(), out _);
+}

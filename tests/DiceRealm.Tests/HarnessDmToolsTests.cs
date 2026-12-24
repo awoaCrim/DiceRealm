@@ -14,7 +14,8 @@ internal static class HarnessDmToolsTests
     {
         // Synthetic Chinese rule bodies; ratings come from the pinned, real 2024 tables.
         LocalRuleEntry Monster(string id, string name, string canonical) => new(id, "monster", name, canonical, [],
-            "仅用于主持工具身份绑定的测试正文。", "XMM", 1, LocalRulesCatalog.SourceRevision, new string('a', 64), "translated");
+            "仅用于主持工具身份绑定的测试正文。", "XMM", 1, LocalRulesCatalog.SourceRevision, new string('a', 64), "translated",
+            id == "monster:xmm:zombie" ? TestMonsters.Zombie : null);
         LocalRuleEntry[] entries = [Monster("monster:xmm:zombie", "僵尸", "Zombie"),
             Monster("monster:xmm:skeleton", "骷髅", "Skeleton"), Monster("monster:xmm:adult-red-dragon", "成年红龙", "Adult Red Dragon")];
         var counts = new[] { "spell", "class", "subclass", "feature", "species", "background", "feat", "equipment", "magic_item", "monster", "condition", "rule", "language" }
@@ -38,9 +39,9 @@ internal static class HarnessDmToolsTests
         var auth = await game.AuthorizeHarness(owner.Snapshot.Id, owner.AccessToken, default);
         int cursor = (await host.Get(owner.Snapshot.Id))!.Version; string intent = Id();
         string db = Path.Combine(host.Root, "campaigns", owner.Snapshot.Id + ".sqlite"); byte[] before = File.ReadAllBytes(db);
-        Task<HarnessToolOutcome> Call(string tool, object args, int contract = 55) => game.HarnessTool(owner.Snapshot.Id, owner.AccessToken,
+        Task<HarnessToolOutcome> Call(string tool, object args) => game.HarnessTool(owner.Snapshot.Id, owner.AccessToken,
             auth.ActorId, intent, "主持参考", cursor, Id(), Id(), new(tool, HarnessJson.Element(args), Id()), [], default,
-            auth.Profile, contract, rulesCatalogVersion: pin);
+            auth.Profile, rulesCatalogVersion: pin);
         foreach (string topic in new[] { "checks", "objects", "traps", "hazards", "cr" })
         {
             var result = Body(await Call("dm_reference", new { topic })); Check.Equal("dnd2024", result.GetProperty("ruleset").GetString());
@@ -52,12 +53,12 @@ internal static class HarnessDmToolsTests
         Check.Equal(2, plan.GetProperty("partyLevels").GetArrayLength());
         Check.Equal(150, plan.GetProperty("budget").GetInt32());
         var zombie = plan.GetProperty("options")[0]; Check.Equal(100, zombie.GetProperty("totalXp").GetInt32());
-        Check.Equal("xmm:zombie", zombie.GetProperty("executableProfileId").GetString());
+        Check.True(zombie.GetProperty("playable").GetBoolean());
         var roster = Body(await Call("encounter_plan", new { difficulty = "high", monsters = new[] { new { id = "monster:xmm:zombie", count = 2 }, new { id = "monster:xmm:skeleton", count = 2 } } }));
         Check.Equal(200, roster.GetProperty("totalXp").GetInt32()); // No legacy 2x multiplier for four monsters.
         var dragon = Body(await Call("encounter_plan", new { difficulty = "high", monsters = new[] { new { id = "monster:xmm:adult-red-dragon", count = 1 } } }));
         Check.Equal("above_high", dragon.GetProperty("estimatedDifficulty").GetString());
-        Check.True(!dragon.GetProperty("roster")[0].TryGetProperty("executableProfileId", out var executable) || executable.ValueKind == JsonValueKind.Null);
+        Check.True(!dragon.GetProperty("roster")[0].GetProperty("playable").GetBoolean());
         foreach (var tier in new (decimal Cr, int Min, int Max)[] { (0m, 200, 800), (5m, 800, 8000), (11m, 8000, 64000), (17m, 60000, 600000) })
         foreach (string theme in new[] { "arcana", "armaments", "implements", "relics" })
         {
@@ -75,9 +76,33 @@ internal static class HarnessDmToolsTests
             try { await Call("treasure_generate", bad); throw new Exception("Invalid treasure accepted"); }
             catch (GameException ex) { Check.Equal("harness_invalid_payload", ex.Code); }
         }
-        try { await Call("dm_reference", new { topic = "objects" }, 54); throw new Exception("Historical contract gained a tool"); }
-        catch (GameException ex) { Check.Equal("harness_tool_unavailable", ex.Code); }
         Check.True(before.SequenceEqual(File.ReadAllBytes(db))); Check.Equal(0, dice.Count); Check.Equal(0, model.Calls);
+    }
+
+    public static async Task TheRareToolsWaitOnTheShelf()
+    {
+        int shown = 0;
+        var model = new Model((n, request) =>
+        {
+            bool On(string name) => request.Tools.Any(t => t.Name == name);
+            Check.True(request.Tools.Length <= 22, "a short list: " + request.Tools.Length); Check.True(On("world_record") && On("check_request") && On("party_award"));
+            Check.Equal(0, request.Messages.Last().Images.Length);
+            if (n == 1)
+            {
+                shown = request.Tools.Length;
+                Check.True(!On("dm_reference") && !On("treasure_generate") && !On("token_move") && !On("item_enhance") && HarnessToolShelf.Offers(request.Tools, "dm_reference"));
+                Check.True(request.Tools.Single(t => t.Name == "tools_open").Description.Contains("treasure_generate"));
+                return Tool("tools_open", new { names = new[] { "treasure_generate", "check_request" } }); // one on the shelf, one already here
+            }
+            if (n == 2) { Check.True(On("treasure_generate") && !On("dm_reference")); Check.Equal(shown + 1, request.Tools.Length); return Tool("dm_reference", new { subject = "objects" }); }
+            // Called straight from the shelf with the wrong words: nothing ran, and now its description is there.
+            if (n == 3) { Check.True(request.Messages.Last(m => m.Role == "tool").IsError == true && On("dm_reference") && On("treasure_generate")); return Tool("tools_open", new { names = new[] { "no_such_tool" } }); }
+            Check.True(request.Messages.Last(m => m.Role == "tool").IsError == true);
+            return Tool("world_record", new NarrativeHarnessArgs("码头上只有风声。", []));
+        });
+        await using var host = await Host.Start(configure: Configure(model));
+        var owner = await Create(host); var run = await Start(host, owner.Snapshot, "我听一听四周"); run = await Settled(host, owner.Snapshot.Id, run.Id);
+        Check.True(run.Status == "completed", run.Status + "/" + run.Error); Check.Equal(4, model.Calls);
     }
 
     public static async Task RealPiDirectTools()
@@ -87,7 +112,7 @@ internal static class HarnessDmToolsTests
         var model = new Model((n, request) =>
         {
             foreach (string name in new[] { "dm_reference", "encounter_plan", "treasure_generate" })
-                Check.True(request.Tools.Any(t => t.Name == name));
+                Check.True(HarnessToolShelf.Offers(request.Tools, name));
             if (n == 1) return Tool("dm_reference", new { topic = "objects" });
             if (n == 2) { Check.Equal("objects", Output(request, "dm_reference").GetProperty("topic").GetString()); return Tool("encounter_plan", new { difficulty = "high", query = "僵尸" }); }
             if (n == 3) { Check.Equal(50, Output(request, "encounter_plan").GetProperty("options")[0].GetProperty("xp").GetInt32()); return Tool("treasure_generate", new { challengeRating = 0.25 }); }

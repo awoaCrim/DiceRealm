@@ -29,11 +29,11 @@ internal static class NarrativeCheckTests
         var model = new Model((call, request) =>
         {
             var frame = Frame(request);
-            Check.True(frame.GetProperty("dmChecklist").GetProperty("instructions").GetString()!.Contains("AI"));
+            Check.True(request.Rules.Contains("你主动判断"));
             return call switch
             {
                 1 => Tool("actions_propose", new { candidateId = Choice(request, "观察") }, "observe"),
-                2 => Tool("check_request", new HarnessCheckV44Args("strength", "Athletics", "normal", "harbor", SceneBasis, Reason: PrivateReason), "missing-dc"),
+                2 => Tool("check_request", new HarnessCheckV62Args("strength", "Athletics", "harbor", SceneBasis, Reason: PrivateReason), "missing-dc"),
                 3 => Tool("check_request", Proposed(), "check"),
                 4 => Tool("world_record", new NarrativeHarnessArgs("角色站稳脚步，越过湿滑石阶。", []), "outcome"),
                 _ => throw new Exception("Unexpected new provider call after saved result")
@@ -79,8 +79,8 @@ internal static class NarrativeCheckTests
             Check.Equal(4, model.Calls); Check.Equal(1, dice.Count);
             Check.True((await Post<HarnessRunView>(h, id, $"harness/runs/{run.Id}/resume", resume)).Replayed);
             var activity = (await h.Http.GetFromJsonAsync<ActivityPage>($"/api/v1/campaigns/{id}/activity"))!;
-            var entry = activity.Entries.Single(e => e.ActionId == run.IntentId);
-            Check.True(entry.Steps!.Any(s => s.Result.Kind == "observe" && s.Result.Check is null));
+            var entry = activity.Entries.Single(e => e.ActionId == run.IntentId && e.Steps!.Any(s => s.Result.Kind == "check.resolve"));
+            Check.True(activity.Entries.Where(e => e.ActionId == run.IntentId).SelectMany(e => e.Steps!).Any(s => s.Result.Kind == "observe" && s.Result.Check is null));
             Check.Equal(1, entry.Steps!.Count(s => s.Result.Kind == "check.resolve"));
             Check.True(!JsonSerializer.Serialize(snapshot).Contains("PRIVATE_AI_REASON"));
         }
@@ -96,7 +96,7 @@ internal static class NarrativeCheckTests
         {
             1 => Tool("actions_propose", new { candidateId = Choice(request, "观察") }, "observe"),
             2 => Tool("world_record", new NarrativeHarnessArgs(answer, [], Complete: false), "answer"),
-            3 => Tool("check_request", Proposed(), "check"),
+            3 => new("", [new("check", "check_request", HarnessJson.Element(Proposed()))], 10, 10), // the answer has already told the table what is going on
             4 => Tool("world_record", new NarrativeHarnessArgs(outcome, []), "outcome"),
             _ => throw new Exception("Unexpected provider call")
         });
@@ -151,7 +151,7 @@ internal static class NarrativeCheckTests
         Check.True((await Post<ActionResponse>(h, id, "rolls/respond", roll)).Replayed);
         Check.Equal(1, dice.Count); Check.Equal(2, model.Calls);
         var activity = (await h.Http.GetFromJsonAsync<ActivityPage>($"/api/v1/campaigns/{id}/activity"))!;
-        Check.True(activity.Entries.Single(e => e.ActionId == run.IntentId).Steps!.Any(s => s.Result.RollId == roll.RollId && s.Result.Check is not null));
+        Check.True(activity.Entries.Last(e => e.ActionId == run.IntentId).Steps!.Any(s => s.Result.RollId == roll.RollId && s.Result.Check is not null));
     }
 
     public static async Task AiDifficultyBoundariesOldContractsAndAutomaticFailure()
@@ -161,26 +161,22 @@ internal static class NarrativeCheckTests
         var owner = await Create(h, Document); string id = owner.Snapshot.Id;
         var game = h.App.Services.GetRequiredService<GameService>();
         var store = h.App.Services.GetRequiredService<CampaignStore>();
-        async Task<HarnessToolOutcome> Call(object args, int contract = 44, string? intent = null)
+        async Task<HarnessToolOutcome> Call(object args, string? intent = null)
         {
             var auth = await game.AuthorizeHarness(id, owner.AccessToken, default);
             return await game.HarnessTool(id, owner.AccessToken, auth.ActorId, intent ?? Id(), "我沿台阶走向门口", auth.Version,
-                Id(), "narrative-check-boundary", new("check_request", HarnessJson.Element(args), "boundary"), [], default,
-                auth.Profile, contract, contextAlreadyRead: true);
+                Id(), "narrative-check-boundary", new("check_request", HarnessTests.Told("check_request", args), "boundary"), [], default,
+                auth.Profile, contextAlreadyRead: true);
         }
         int version = (await h.Get(id))!.Version;
-        foreach (int contract in new[] { 43, 44 })
         {
             var auth = await game.AuthorizeHarness(id, owner.AccessToken, default);
             const string input = "我沿台阶走向门口";
-            var frame = await game.ReadHarnessExecution(id, owner.AccessToken, auth.ActorId, Id(), input, auth.Version, default, contract);
+            var frame = await game.ReadHarnessExecution(id, owner.AccessToken, auth.ActorId, Id(), input, auth.Version, default);
             var projected = HarnessExecutionProtocol.Project(new(Preset.SystemPrompt,
-                [new("user", HarnessJson.Serialize(new { input, ruleset = "dnd2024", memory = new { } }))], HarnessTools.ForVersion(contract), 4096), frame, contract);
-            string coverage = Frame(projected).GetProperty("self").GetProperty("coverage").GetString()!;
-            Check.Equal(contract == 43, coverage.EndsWith("Only offered actions execute mechanics."));
-            Check.Equal(contract == 44, coverage.Contains("check_request"));
-            string correction = HarnessExecutionProtocol.ArgumentsRejected(version, "encounter_prepare", "encounter_source_unavailable", "bad citation", contract).Reply.Content;
-            Check.Equal(contract == 44, correction.Contains("continuous verbatim"));
+                [new("user", HarnessJson.Serialize(new { input, ruleset = "dnd2024", memory = new { } }))], HarnessTools.All, 4096), frame);
+            string correction = HarnessExecutionProtocol.ArgumentsRejected(version, "encounter_prepare", "encounter_source_unavailable", "bad citation").Reply.Content;
+            Check.True(correction.Contains("continuous verbatim"));
         }
         foreach (object invalid in new[] { Proposed(reason: ""), Proposed(source: "elsewhere"), Proposed(quote: "不存在于场景的危险"),
             Proposed(dc: 31), Proposed("save", "strength", "Athletics") })
@@ -189,19 +185,19 @@ internal static class NarrativeCheckTests
             catch (GameException e) { Check.True(e.Code is "invalid_ruling_check" or "check_source_unavailable" or "harness_invalid_payload"); }
             Check.Equal(version, (await h.Get(id))!.Version); Check.Equal(0, dice.Count);
         }
-        try { await Call(Proposed(), 43); throw new Exception("New fields changed frozen v43"); }
-        catch (GameException e) { Check.Equal("harness_invalid_payload", e.Code); }
-        try { await Call(new HarnessCheckArgs("strength", "Athletics", "normal", "harbor", SceneBasis, Dc: 15), 43); throw new Exception("Old v43 accepted AI DC"); }
-        catch (GameException e) { Check.Equal("check_source_unavailable", e.Code); }
         foreach (string type in new[] { "ability", "save" })
         {
-            try { await Call(new HarnessCheckV44Args("wisdom", type == "save" ? "" : "Perception", "normal", "harbor", SceneBasis, CheckType: type, Reason: PrivateReason), 50); throw new Exception("Active check accepted without DC"); }
+            try { await Call(new HarnessCheckV62Args("wisdom", type == "save" ? "" : "Perception", "harbor", SceneBasis, CheckType: type, Reason: PrivateReason)); throw new Exception("Active check accepted without DC"); }
             catch (GameException e) { Check.Equal("invalid_ruling_check", e.Code); }
             Check.Equal(version, (await h.Get(id))!.Version); Check.Equal(0, dice.Count);
         }
         string intent = Id();
-        var waiting = await Call(Proposed(), intent: intent);
-        Check.Equal("roll", waiting.Wait!.Kind); Check.Equal(0, dice.Count);
+        // The sheet's id and the table's own word name the same skill; one that does not go with the ability is answered with those that do.
+        foreach (var (named, skill) in new[] { ("sleight-of-hand", "Sleight of Hand"), ("巧手", "Sleight of Hand"), ("stealth", "Stealth"), ("", ""), ("飞檐", "飞檐") }) Check.Equal(skill, RuleNames.Skill(named));
+        try { await Call(Proposed(ability: "dexterity")); throw new Exception("Athletics went with dexterity"); }
+        catch (GameException e) { Check.True(e.Message.Contains("Acrobatics、Sleight of Hand、Stealth"), e.Message); }
+        var waiting = await Call(Proposed(skill: "运动"), intent: intent);
+        Check.Equal("roll", waiting.Wait!.Kind); Check.Equal("Athletics", (await h.Get(id))!.PendingRoll!.Preview!.Skill); Check.Equal(0, dice.Count);
         var cancelled = await Post<ActionResponse>(h, id, "rolls/respond", new RollResponseRequest(Id(), waiting.Version, waiting.Wait.Id, "cancel"));
         Check.Equal("cancelled", cancelled.Resolution.Status); Check.Equal(0, dice.Count);
         try { await Call(Proposed(dc: 10, reason: "换了更容易的理由"), intent: intent); throw new Exception("Cancelled task rerolled with new DC/reason"); }
@@ -212,6 +208,8 @@ internal static class NarrativeCheckTests
         await store.Access(id, owner.AccessToken, true, c =>
         {
             c.ActingCharacter = c.ActingCharacter with { Conditions = ["Unconscious"] };
+            c.Version++; c.Events.Add(new(Id(), c.Version, "party.condition", "已结算", "", "system", DateTimeOffset.UtcNow, new("resolved", "party.condition", "Arden陷入束缚：双手被麻绳反绑在背后。", null, []),
+                c.ActingActorId, Origin: new("", "", "", "", "Arden", "harbor", "", [])));
             return Task.FromResult(true);
         }, default);
         try { await Call(Proposed()); throw new Exception("Unconscious actor attempted active Athletics"); }
@@ -223,7 +221,8 @@ internal static class NarrativeCheckTests
         Check.Equal("automatic-failure", check.GetProperty("mode").GetString());
         Check.True(!check.GetProperty("success").GetBoolean());
         Check.Equal(0, (await h.Get(id))!.PendingRulings.Length);
-        var mental = await Call(Proposed("save", "wisdom", "", 10, "环境触发感知豁免，昏迷不会使此属性自动失败。"));
+        // What was settled here before everyone is as good a ground as what was told.
+        var mental = await Call(Proposed("save", "wisdom", "", 10, "环境触发感知豁免，昏迷不会使此属性自动失败。", quote: "双手被麻绳反绑在背后"));
         Check.Equal("roll", mental.Wait!.Kind); Check.Equal(0, dice.Count);
         var mentalResult = await Post<ActionResponse>(h, id, "rolls/respond",
             new RollResponseRequest(Id(), mental.Version, mental.Wait.Id, "roll"));
@@ -252,11 +251,19 @@ internal static class NarrativeCheckTests
         try
         {
             await game.HarnessTool(id, owner.AccessToken, auth.ActorId, Id(), "走上台阶", auth.Version, Id(), "keep-authored-dc",
-                new("check_request", HarnessJson.Element(Proposed(dc: 20, quote: basis)), "no-override"), [], default,
-                auth.Profile, 44, contextAlreadyRead: true);
+                new("check_request", HarnessTests.Told("check_request", Proposed(dc: 20, quote: basis)), "no-override"), [], default,
+                auth.Profile, contextAlreadyRead: true);
             throw new Exception("AI replaced authored DC12 with DC20");
         }
         catch (GameException e) { Check.Equal("check_source_unavailable", e.Code); }
         Check.Equal(snapshot.Version, (await h.Get(id))!.Version); Check.Equal(0, dice.Count);
+        // An ellipsis may join pieces of the text, but each piece has to stand there.
+        try { await game.HarnessTool(id, owner.AccessToken, auth.ActorId, Id(), "踩稳石阶走过去", auth.Version, Id(), "spliced-ground",
+            new("check_request", HarnessTests.Told("check_request", Proposed(dc: 11, quote: "门前的石阶……有三个强盗")), "spliced"), [], default, auth.Profile, contextAlreadyRead: true); throw new Exception("Spliced invention accepted"); }
+        catch (GameException e) { Check.Equal("check_source_unavailable", e.Code); }
+        // What was told of this place in front of everyone is ground enough for a check.
+        var told = await game.HarnessTool(id, owner.AccessToken, auth.ActorId, Id(), "踩稳石阶走过去", auth.Version, Id(), "told-ground",
+            new("check_request", HarnessTests.Told("check_request", Proposed(dc: 11, quote: "门前的石阶……通道仍然可见")), "told"), [], default, auth.Profile, contextAlreadyRead: true);
+        Check.Equal("roll", told.Wait!.Kind);
     }
 }

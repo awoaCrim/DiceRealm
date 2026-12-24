@@ -74,6 +74,8 @@ internal sealed class Host : IAsyncDisposable
             builder.Services.AddSingleton<IIntentInterpreter>(interpreter ?? (broken is null ? new OfflineText() : broken));
             builder.Services.AddSingleton<INarrator>(narrator ?? (broken is null ? new OfflineText() : broken));
             if (dice is not null) builder.Services.AddSingleton(dice);
+            // A scripted model answers for the host's calls only; reading a battle map has a test of its own.
+            builder.Services.Remove(builder.Services.Single(d => d.ImplementationType == typeof(MapSurveyor)));
             configure?.Invoke(builder);
         });
         await app.StartAsync();
@@ -85,7 +87,7 @@ internal sealed class Host : IAsyncDisposable
     // arrival scene. No server-side production adventure or prompt text exists to fall back to.
     public async Task<CreatedCampaign> Create(string name = "Test")
     {
-        var response = await Http.PostAsJsonAsync("/api/v1/campaigns",
+        var response = await Seed(Fixture.Campaign,
             new CreateCampaignRequest(name, "Arden", CharacterEngine.Fighter, TestContent.Document, TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Arden")));
         Check.Equal(HttpStatusCode.Created, response.StatusCode);
         var result = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
@@ -111,18 +113,87 @@ internal sealed class Host : IAsyncDisposable
             throw new Exception($"{kind}: expected OK, got {response.StatusCode} {await response.Content.ReadAsStringAsync()}");
         return (await response.Content.ReadFromJsonAsync<ActionResponse>())!;
     }
-    public async Task<CreatedCampaign> ApproveGuest(CreatedCampaign owner, CreatedCampaign guest)
+    // Campaigns whose host plays a character are made by service call; no HTTP route creates them.
+    // The answer keeps the shape the suite reads: 201 with the created campaign, or the error status.
+    public Task<HttpResponseMessage> Seed(Fixture kind, object body) => Task.FromResult(SeedNow(kind, body));
+    private HttpResponseMessage SeedNow(Fixture kind, object body)
+    {
+        try
+        {
+            string json = JsonSerializer.Serialize(body, JsonFiles.Options);
+            var created = kind switch
+            {
+                Fixture.Campaign => App.Services.GetRequiredService<GameService>().Create(Request<CreateCampaignRequest>(json)),
+                Fixture.Harness => App.Services.GetRequiredService<GameService>().CreateHarness(Request<CreateHarnessCampaignRequest>(json)),
+                _ => App.Services.GetRequiredService<AdventureSessionService>().CreateFromContent(Request<CreateCampaignFromContentRequest>(json))
+            };
+            return new(HttpStatusCode.Created) { Content = JsonContent.Create(created) };
+        }
+        catch (GameException ex) { return new((HttpStatusCode)ex.Status) { Content = JsonContent.Create(new { code = ex.Code, message = ex.Message }) }; }
+        catch (JsonException ex) { return new(HttpStatusCode.BadRequest) { Content = JsonContent.Create(new { code = "invalid_content", message = ex.Message }) }; }
+    }
+    private static T Request<T>(string json) => JsonSerializer.Deserialize<T>(json, JsonFiles.Options) ?? throw new JsonException("empty");
+
+    private string? admin;
+    // A player account the admin made, signed in: what joins a room.
+    public string Player(string username)
+    {
+        var accounts = App.Services.GetRequiredService<AccountStore>();
+        if (admin is null)
+        {
+            try { admin = accounts.Login("admin", AccountTests.AdminPassword).AccessToken; }
+            catch (GameException) { AccountTests.SeedAdminFixture(this); admin = accounts.Login("admin", AccountTests.AdminPassword).AccessToken; }
+        }
+        accounts.Create(admin, username, "player-fixture-password");
+        return accounts.Login(username, "player-fixture-password").AccessToken;
+    }
+    public async Task<HttpResponseMessage> JoinRoom(string player, JoinRoomRequest request)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Post, "/api/v1/rooms/join") { Content = JsonContent.Create(request) };
+        message.Headers.Authorization = new("Bearer", player);
+        return await Http.SendAsync(message);
+    }
+    // A player joins the owner's room with this build: the room opens to players first if it is closed.
+    public Task<CreatedCampaign> Guest(CreatedCampaign owner, CharacterBuild build) => Guest(owner.AccessToken, owner.Snapshot.Id, build);
+    public const string RoomPassword = "fixture-room-password";
+    public async Task<CreatedCampaign> Guest(string hostToken, string id, CharacterBuild build)
+    {
+        LastJoin = (Player("guest-" + Guid.NewGuid().ToString("N")[..12]), new(await OpenRoom(hostToken, id), RoomPassword, Guid.NewGuid().ToString(), build));
+        return await Rejoin(LastJoin);
+    }
+    // Opens the room to players with the fixture password and answers its number.
+    public async Task<string> OpenRoom(string hostToken, string id)
+    {
+        const string password = RoomPassword;
+        async Task<HttpResponseMessage> AsHost(HttpMethod method, string path, object? body = null)
+        {
+            using var message = new HttpRequestMessage(method, $"/api/v1/campaigns/{id}/{path}") { Content = body is null ? null : JsonContent.Create(body) };
+            message.Headers.Authorization = new("Bearer", hostToken);
+            return await Http.SendAsync(message);
+        }
+        var room = (await (await AsHost(HttpMethod.Get, "room")).Content.ReadFromJsonAsync<RoomView>())!;
+        var opened = await AsHost(HttpMethod.Post, "room", new ConfigureRoomRequest(Guid.NewGuid().ToString(), room.Version, true, password));
+        if (opened.StatusCode != HttpStatusCode.OK) throw new Exception("open room: " + opened.StatusCode + " " + await opened.Content.ReadAsStringAsync());
+        return (await (await AsHost(HttpMethod.Get, "room")).Content.ReadFromJsonAsync<RoomView>())!.RoomNumber;
+    }
+    // The last guest's join, to send again as a lost answer would be.
+    public (string Player, JoinRoomRequest Request) LastJoin { get; private set; }
+    public async Task<CreatedCampaign> Rejoin((string Player, JoinRoomRequest Request) join)
+    {
+        var joined = await JoinRoom(join.Player, join.Request);
+        if (joined.StatusCode != HttpStatusCode.OK) throw new Exception("join: " + joined.StatusCode + " " + await joined.Content.ReadAsStringAsync());
+        return await Joined(join.Player, joined);
+    }
+    public Task<CreatedCampaign> Guest(CreatedCampaign owner, string name) => Guest(owner, FullCreationTests.Named(name));
+    // The joined seat as the rest of the tests use it: the player's account token stands in for a seat token.
+    public static async Task<CreatedCampaign> Joined(string player, HttpResponseMessage response) =>
+        new(player, (await response.Content.ReadFromJsonAsync<JoinedRoom>(JsonFiles.Options))!.Snapshot);
+    // A joined guest's current view of the campaign.
+    public async Task<CreatedCampaign> ReadGuest(CreatedCampaign guest)
     {
         var previous = Http.DefaultRequestHeaders.Authorization;
-        Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-        var s = (await Get(owner.Snapshot.Id))!;
-        string actor = guest.Snapshot.Party!.SelfActorId;
-        var review = s.Party!.Members.Single(m => m.Id == actor).Review!;
-        var result = await Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/characters/review",
-            new ReviewCharacterRequest(Guid.NewGuid().ToString(), s.Version, actor, review.Revision, "approve", "回归场景已审核"));
-        Check.Equal(HttpStatusCode.OK, result.StatusCode);
         Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
-        var updated = guest with { Snapshot = (await Get(s.Id))! };
+        var updated = guest with { Snapshot = (await Get(guest.Snapshot.Id))! };
         Http.DefaultRequestHeaders.Authorization = previous;
         return updated;
     }
@@ -142,10 +213,12 @@ internal sealed class Host : IAsyncDisposable
 }
 internal sealed class FakeHandler(string content) : HttpMessageHandler
 {
+    public HttpResponseMessage? Refusal { get; set; }
     public int Calls { get; private set; }
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Calls++;
+        if (Refusal is { } refused) return Task.FromResult(refused);
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         { Content = new StringContent(content) });
     }
@@ -154,3 +227,5 @@ internal sealed class FakeHandler(string content) : HttpMessageHandler
         choices = new[] { new { message = new { content = JsonSerializer.Serialize(value) } } }
     });
 }
+
+public enum Fixture { Campaign, Harness, Content }

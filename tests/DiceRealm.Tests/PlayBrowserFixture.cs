@@ -32,7 +32,7 @@ internal static class PlayBrowserFixture
                 var frame = HarnessExecutionProtocolTests.Frame(request);
                 string who = frame.GetProperty("self").GetProperty("name").GetString()!;
                 return Tool("opening_commit", new OpeningNarrativeArgs(frame.GetProperty("opening").GetProperty("writePublic").GetBoolean()
-                    ? who + "站在门旁，雨水顺着檐角落下，码头上的灯一盏盏亮起。" : "", "你想起了路上的雨声，尚未答应任何委托。"));
+                    ? who + "站在门旁，雨水顺着檐角落下，码头上的灯一盏盏亮起。" : "", PrivateMessages: [new([frame.GetProperty("self").GetProperty("actorId").GetString()!], "你想起了路上的雨声，尚未答应任何委托。")]));
             }
             // An action asking "哪条路" first gets the host's question, so a tour can walk the answer path.
             using (var initial = JsonDocument.Parse(request.Messages.First(m => m.Role == "user").Content))
@@ -40,9 +40,9 @@ internal static class PlayBrowserFixture
                     return Tool("ask_player", new { question = "雨里有两条路：码头的石阶，和鱼市后的窄巷。你要走哪一条？" });
             if (!request.Messages.Any(m => m.Role == "tool" && m.Name == "check_request"))
                 return Tool("check_request", NarrativeCheckTests.Proposed());
-            string name = HarnessExecutionProtocolTests.Frame(request).GetProperty("self").GetProperty("name").GetString()!;
+            var self = HarnessExecutionProtocolTests.Frame(request).GetProperty("self"); string name = self.GetProperty("name").GetString()!;
             return Tool("world_record", new NarrativeHarnessArgs(name + "踏稳湿滑的石阶，松动的碎石从门框落下，擦着肩头滚进雨里。", [],
-                Private: "你注意到门框上方的石缝里卡着半截锈蚀的钥匙。"));
+                PrivateMessages: [new([self.GetProperty("actorId").GetString()!], "你注意到门框上方的石缝里卡着半截锈蚀的钥匙。")]));
         });
         await using var h = await Host.Start(dice: dice, configure: Configure(model, extra: b =>
         {
@@ -55,14 +55,9 @@ internal static class PlayBrowserFixture
         const string password = "fixture-play-password";
         await Ok(h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/room", new ConfigureRoomRequest(Guid.NewGuid().ToString(), room.Version, true, password)));
         string number = (await h.Http.GetFromJsonAsync<RoomView>($"/api/v1/campaigns/{id}/room"))!.RoomNumber;
-        string token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        var join = await Ok(h.Http.PostAsJsonAsync("/api/v1/rooms/join",
-            new JoinRoomRequest(number, password, Guid.NewGuid().ToString(), token, FullCreationTests.Named("米洛"))));
-        var guest = (await join.Content.ReadFromJsonAsync<CreatedCampaign>())!;
-        var current = (await h.Http.GetFromJsonAsync<CampaignSnapshot>($"/api/v1/campaigns/{id}", JsonFiles.Options))!;
-        var member = current.Party!.Members.Single(m => m.Id == guest.Snapshot.Party!.SelfActorId);
-        await Ok(h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/characters/review",
-            new ReviewCharacterRequest(Guid.NewGuid().ToString(), current.Version, member.Id, member.Review!.Revision, "approve", "隔离验证")));
+        string player = h.Player("milo");
+        var guest = await Host.Joined(player, await Ok(h.JoinRoom(player,
+            new JoinRoomRequest(number, password, Guid.NewGuid().ToString(), FullCreationTests.Named("米洛")))));
         string baseUrl = h.Http.BaseAddress!.GetLeftPart(UriPartial.Authority);
         JsonFiles.Write(statePath, new { baseUrl, campaignId = id, accessToken = guest.AccessToken, roomNumber = number, password, hostToken = owner.AccessToken, dataPath = h.Root,
             processId = Environment.ProcessId, fixture = "play-real-pi-fake-model" });

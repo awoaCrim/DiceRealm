@@ -4,9 +4,11 @@
 
 ## 玩家流程
 
-网页 `/play/` 在角色窗「成长」页，Unity 在角色窗口点“升级与成长 →”（工作台不再提供成长页）。读取成长机会，选择本次提升的职业，更新预览并补齐服务端返回的子职业、专长、法术等选择，最后确认这一级。每次只提升一级，总等级至多 20；资格来自已记录经验、明确里程碑或已启用剧本的二级条件，不能靠描述“我升级了”取得等级。
+玩家页 `/play/` 在角色窗「成长」页（工作台不再提供成长页）。读取成长机会，选择本次提升的职业，更新预览并补齐服务端返回的子职业、专长、法术等选择，最后确认这一级。每次只提升一级，总等级至多 20；资格来自已记录经验、明确里程碑或已启用剧本的二级条件，不能靠描述“我升级了”取得等级。
 
-预览不升级、不掷骰、不恢复资源，也不调用模型。当前角色未审核、存在待投掷/待处理意图、正在战斗、地点不能安全休整或尚未获资格时不能确认。服务端重新校验条件；隐藏按钮不构成权限边界。
+经验由服务端发（`ExperienceAwards.cs`，2026-12-22）：剧本 `experience` 表里的每条在条件成立的那次提交里发一次；表没有覆盖的遭遇（临时准备的遭遇，或没有经验表的剧本）在打赢或没开打就化解时，按怪物数据卡的挑战等级折算、存活队员平分。钱、物品，以及剧本没写到的事迹经验仍由主持用 `party_award` 发。
+
+预览不升级、不掷骰、不恢复资源，也不调用模型。存在待投掷/待处理意图、正在战斗或尚未获资格时不能确认（不限地点）。服务端重新校验条件；隐藏按钮不构成权限边界。
 
 草稿固定战役版本。轮询或关闭窗口不会自动改版；版本变化时保留旧选择，只能明确放弃后重新读取。修改选择会废弃旧预览。未发送选择只在当前客户端会话内保存；工作台按连接席位隔离。已经发送但结果未知的请求另外持久化，重试使用原端点、原 UUID、原版本和原正文。不能通过生成新 UUID 或套用最新版本重复升级。
 
@@ -31,7 +33,7 @@
 | 端点 | 请求 | 权限与结果 |
 |---|---|---|
 | `GET character/advancement` | 无正文 | 本人只读机会、职业选择；`preview` 可为 null |
-| `POST character/advancement/preview` | `expectedVersion, draft` | 本人已审核；返回只读选择组、问题与可能的角色预览 |
+| `POST character/advancement/preview` | `expectedVersion, draft` | 本人席位；返回只读选择组、问题与可能的角色预览 |
 | `POST character/advancement/apply` | `requestId, expectedVersion, draft` | 本人逐级提交；返回 `ActionResponse`，resolution.kind 为 `growth.apply` |
 | `POST characters/advancement/award` | `requestId, expectedVersion, actorId, kind, value, rationale` | 仅主持，且接收者须为已接纳角色；授予资格，不直接升级 |
 
@@ -39,7 +41,7 @@
 
 `Character.Advancement` 是可空追加状态（schemaVersion=1），包含各职业当前记录及连续的二级至当前级取得步骤；`Campaign.AdvancementAwards` 是可空依据记录。旧存档没有这些字段时保持原流程；已有高等级 Build 缺失取得历史时拒绝猜测。未来 schema 或坏记录不得当成空状态覆盖。
 
-apply 的身份校验早于回执查找；原席位回执早于可变版本/归档等检查。同一 UUID 的同一正文只提交一次，同一席位改正文冲突；不同席位的 UUID 空间隔离，撤权后不能靠旧回执绕过鉴权。回放返回当前快照及原 resolution，因此快照可能比当初的下一等级/下一版本更晚，客户端不能要求恰好 `expectedVersion + 1`。Unity 只接受匹配战役、角色、命令及完整成长状态的成功体；无效 2xx 仍保留原请求。
+apply 的身份校验早于回执查找；原席位回执早于可变版本/归档等检查。同一 UUID 的同一正文只提交一次，同一席位改正文冲突；不同席位的 UUID 空间隔离，撤权后不能靠旧回执绕过鉴权。回放返回当前快照及原 resolution，因此快照可能比当初的下一等级/下一版本更晚，客户端不能要求恰好 `expectedVersion + 1`。
 
 过期版本为 `stale_version`，ID 复用为 `idempotency_conflict`，未获资格/地点或等待状态为 `advancement_unavailable`（待投掷还可能返回 `roll_pending`），未完成选择为 `advancement_incomplete`。返回明确拒绝后可根据当前状态重新选择；网络失败、5xx 或不完整成功体表示结果未知，只能原样重试。
 
@@ -63,4 +65,4 @@ Magic Initiate 复用现有列表／属性／法术选择、免费与法术位�
 
 **取得能力不代表主动效果已自动结算。** 当前高级成长投影仍关闭旧受限战斗引擎的自动资格，后续战斗主线负责实际动作/反应/效果。已经接入的成长机制仍不等于全部主动能力语义，不应把 48 条等级路径通过当作完整 D&D 自动执行。
 
-验证代码见 `AdvancementTests`、`AdvancementRestTests`、`AdvancementRestHttpTests`、`AdvancementAuthorityTests`、`AdvancementFeatTests`、`AdvancementSpellChangeTests`、`AdvancementSpellChangeHttpTests`，Unity 的 `AdvancementInvariants`、`AdvancementTests`、`AdvancementSyncTests`，以及工作台成长测试和 `scripts/tests/test_advancement_catalog.py`。
+验证代码见 `AdvancementTests`、`AdvancementRestTests`、`AdvancementRestHttpTests`、`AdvancementAuthorityTests`、`AdvancementFeatTests`、`AdvancementSpellChangeTests`、`AdvancementSpellChangeHttpTests`，以及工作台成长测试和 `scripts/tests/test_advancement_catalog.py`。

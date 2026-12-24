@@ -93,55 +93,50 @@ test('option and label names read in Chinese, keeping unknown text',()=>{
   assert.equal(optionName('species:human/size','S'),'小型');
   assert.equal(ruleText('Human · 额外技能熟练'),'人类 · 额外技能熟练');
   assert.equal(ruleText('Humanoid · x'),'Humanoid · x','only whole names');
+  assert.equal(ruleText('来源class:cleric，消耗Spell Slots (2nd) ×1'),'来源牧师，消耗2 环法术位 ×1');
 });
 
 const origin='http://127.0.0.1:5180',T='a'.repeat(64),C='44444444-4444-4444-8444-444444444444';
 const memory=()=>{const map=new Map();return{getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,String(v)),removeItem:k=>map.delete(k),map};};
 const answer=(status,body)=>async()=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
-const seat=token=>({accessToken:token,snapshot:{id:C,version:3,name:'雨港',character:{name:'阿岚'},party:{isHost:false,selfActorId:'p2'}}});
+const joined=()=>({snapshot:{id:C,version:3,name:'雨港',character:{name:'阿岚'},party:{isHost:false,selfActorId:'p2'}}});
+const player={accessToken:T,user:{id:'u1',username:'alan',isAdmin:false,disabled:false}};
 
 test('a join is written down first and only that request is retried until answered',async()=>{
   const storage=memory(),b={...built(),identity:{...built().identity,name:'阿岚'}};
   join.saveDraft(storage,{build:b,step:7});
-  const request=join.beginJoin(storage,'12345678','pw',b);
-  assert.match(request.accessToken,/^[a-f0-9]{64}$/);
-  assert.throws(()=>join.beginJoin(storage,'12345678','pw',b),/还没有确认/);
+  const request=join.beginJoin(storage,'u1','12345678','pw',b);
+  assert.throws(()=>join.beginJoin(storage,'u1','12345678','pw',b),/还没有确认/);
+  assert.equal(join.pendingJoin(storage,'u2'),null,'another account on this browser does not see it');
   let sent=[];
   const via=reply=>createApi({fetchImpl:async(url,init)=>{sent.push([url,init.headers.Authorization,JSON.parse(init.body)]);return reply();}});
-  for(const [status,body] of [[503,{code:'unavailable',message:'忙'}],[429,{code:'rate_limited',message:'稍后'}]]){
-    await assert.rejects(join.sendJoin(via(answer(status,body)),storage,origin),e=>!e.cleared);
-    assert.deepEqual(join.pendingJoin(storage),request);
+  for(const [status,body] of [[503,{code:'unavailable',message:'忙'}],[429,{code:'rate_limited',message:'稍后'}],[401,{code:'account_unauthorized',message:'需要登录'}]]){
+    await assert.rejects(join.sendJoin(via(answer(status,body)),storage,origin,player),e=>!e.cleared);
+    assert.deepEqual(join.pendingJoin(storage,'u1'),request);
   }
-  // An answer that does not carry this request's seat is not a join.
-  await assert.rejects(join.sendJoin(via(answer(200,seat('b'.repeat(64)))),storage,origin),/不匹配/);
-  assert.ok(join.pendingJoin(storage));
-  assert.ok(sent.every(([url,auth,body])=>url==='/api/v1/rooms/join'&&auth===undefined&&JSON.stringify(body)===JSON.stringify(request)),'the same body, no seat token');
-  const {session}=await join.sendJoin(via(answer(200,seat(request.accessToken))),storage,origin);
-  assert.deepEqual(session,{baseUrl:origin,campaignId:C,accessToken:request.accessToken});
-  assert.equal(join.pendingJoin(storage),null);
+  // An answer without the player's own seat is not a join.
+  await assert.rejects(join.sendJoin(via(answer(200,{snapshot:{...joined().snapshot,party:{isHost:true}}})),storage,origin,player),/不匹配/);
+  assert.ok(join.pendingJoin(storage,'u1'));
+  const {userId,...body}=request;
+  assert.ok(sent.every(([url,auth,sentBody])=>url==='/api/v1/rooms/join'&&auth==='Bearer '+T&&JSON.stringify(sentBody)===JSON.stringify(body)),'the same body, as the signed-in player');
+  const {session}=await join.sendJoin(via(answer(200,joined())),storage,origin,player);
+  assert.deepEqual(session,{baseUrl:origin,campaignId:C,accessToken:T,accountId:'u1'});
+  assert.equal(join.pendingJoin(storage,'u1'),null);
   assert.equal(join.savedDraft(storage,catalog),null,'the submitted draft is done');
-  assert.deepEqual(join.seats(storage,origin).map(s=>s.label),['阿岚 · 雨港']);
-  assert.deepEqual(join.currentSeat(storage,origin),session);
 });
 
-test('a refused join can be changed and sent again; saved seats survive leaving',async()=>{
+test('a refused join can be changed and sent again; the room played last reopens for its player',async()=>{
   const storage=memory(),b=built();
-  join.beginJoin(storage,'12345678','wrong',b);
+  join.beginJoin(storage,'u1','12345678','wrong',b);
   const denied=createApi({fetchImpl:answer(401,{code:'room_access_denied',message:'房间号或密码不正确，或房间已关闭加入。'})});
-  await assert.rejects(join.sendJoin(denied,storage,origin),e=>e.cleared&&/密码不正确/.test(e.message));
-  assert.equal(join.pendingJoin(storage),null);
-  assert.ok(join.beginJoin(storage,'12345678','right',b));
-  const old={baseUrl:origin,campaignId:C,accessToken:T};
-  join.rememberSeat(storage,origin,old,'米洛 · 雨港');
-  join.leaveSeat(storage);
-  assert.equal(join.currentSeat(storage,origin),null);
-  assert.deepEqual(join.seats(storage,origin).map(s=>s.label),['米洛 · 雨港'],'leaving keeps the token');
-  join.rememberSeat(storage,origin,old);
-  assert.equal(join.seats(storage,origin)[0].label,'米洛 · 雨港','a later visit keeps the label');
-  join.forgetSeat(storage,origin,old);
-  assert.deepEqual([join.seats(storage,origin),join.currentSeat(storage,origin)],[[],null]);
-  storage.setItem('dicerealm.play.join.v1','{bad');
-  assert.throws(()=>join.pendingJoin(storage),/损坏/);
+  await assert.rejects(join.sendJoin(denied,storage,origin,player),e=>e.cleared&&/密码不正确/.test(e.message));
+  assert.equal(join.pendingJoin(storage,'u1'),null);
+  assert.ok(join.beginJoin(storage,'u1','12345678','right',b));
+  join.rememberRoom(storage,'u1',C);
+  assert.equal(join.lastRoom(storage,'u1'),C);assert.equal(join.lastRoom(storage,'u2'),'','another player does not reopen it');
+  join.leaveRoom(storage);assert.equal(join.lastRoom(storage,'u1'),'');
+  storage.setItem('dicerealm.play.join.v2','{bad');
+  assert.throws(()=>join.pendingJoin(storage,'u1'),/损坏/);
   assert.equal(join.savedDraft(storage,{revision:'other'}),null);
 });
 
@@ -171,7 +166,7 @@ test('growth draft: groups are answered in order and a subclass starts over',asy
   let step=growth.select(draft,groups,groups[1],'x');
   step=growth.select(step.draft,groups,groups[0],'a');
   assert.deepEqual(step.draft.selections,[{key:'spellbook',values:['a']}],'a changed earlier answer drops the later one');
-  assert.deepEqual(step.groups.map(x=>x.key),['spellbook']);
+  assert.deepEqual(step.groups.map(x=>x.key),['spellbook','cantrip'],'the later group stays on the page until the next preview');
   step=growth.select(step.draft,step.groups,groups[0],'b');
   assert.equal(growth.select(step.draft,step.groups,groups[0],'c'),null,'full');
   const sub=growth.select(step.draft,step.groups,g('subclass',1,['evoker']),'evoker');
@@ -179,18 +174,6 @@ test('growth draft: groups are answered in order and a subclass starts over',asy
   assert.deepEqual(growth.chooseClass(sub.draft,'fighter'),{revision:'r1',classId:'fighter',subclassId:'',selections:[]});
 });
 
-test('a returned character goes back with a note, and a rebuild carries its full build and name', async ()=>{
-  const {prepare,requestPath,seatMutations,versioned}=await import('../src/api.js');
-  assert.ok(seatMutations.has('character/resubmit')&&versioned.has('character/resubmit'),'a seat sends it, at the snapshot version');
-  const keep=prepare('character/resubmit',{requestId:'r',expectedVersion:9,revision:2,submission:'补充了背景故事'});
-  assert.deepEqual(keep,{requestId:'r',expectedVersion:9,revision:2,submission:'补充了背景故事',characterName:'',templateId:''},'the character stays');
-  assert.equal(requestPath('character/resubmit',{campaignId:'x'},keep),'/api/v1/campaigns/x/character/resubmit');
-  const build={...draft.emptyBuild({ruleset:'dnd2024',revision:'r1'}),classId:'wizard',identity:{name:'米洛',pronouns:'',appearance:'',personality:'',backstory:'',alignment:'neutral'}};
-  const rebuilt=prepare('character/resubmit',{requestId:'r',expectedVersion:9,revision:2,submission:'改成法师',build});
-  assert.equal(rebuilt.characterName,'米洛','the name is the build\'s own');
-  assert.equal(rebuilt.build.classId,'wizard');
-  assert.equal(rebuilt.templateId,'');
-});
 
 test('known places: here first, then where a route leads, each with the server note or the travel reason', async ()=>{
   const {placeRows}=await import('../src/play/places.js');
@@ -204,7 +187,7 @@ test('known places: here first, then where a route leads, each with the server n
   const rows=placeRows(map,travel);
   assert.deepEqual(rows.map(r=>[r.id,r.rank]),[['here','current'],['tower','travel'],['gate','travel'],['dock','visited'],['old','discovered']]);
   assert.equal(rows[2].note,'暂不能前往：等待投掷','a blocked route says why');
-  assert.equal(rows[1].note,'可沿当前路线前往');
+  assert.equal(rows[1].note,'','an open route needs no note');
   assert.equal(rows[0].go,null,'no travel to where you are');
   assert.deepEqual(placeRows(null,new Map()),[]);
 });

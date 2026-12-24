@@ -14,15 +14,24 @@ internal static class WorkbenchCombatTests
     internal static async Task<CreatedCampaign> CreateParty(Host h, bool hostOnly = true)
     {
         var document = StandardCombatTests.Document() with { StartSceneId = "harbor" };
-        var response = await h.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("工作台战况验收", hostOnly ? "" : "Arden",
+        var response = await h.Seed(Fixture.Campaign, new CreateCampaignRequest("工作台战况验收", hostOnly ? "" : "Arden",
             Adventure: document, Prompts: TestContent.Prompts, StartImmediately: true, Build: hostOnly ? null : FullCreationTests.Named("Arden")));
         Check.True(response.StatusCode == HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
         var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!; Auth(h, owner.AccessToken); return owner;
     }
-    internal static async Task<CampaignSnapshot> Begin(Host h, CreatedCampaign player)
+    // Travel is the host's (owner), the rest the player's.
+    internal static async Task<CampaignSnapshot> Begin(Host h, CreatedCampaign player, CreatedCampaign? owner = null)
     {
         Auth(h, player.AccessToken); var s = (await h.Get(player.Snapshot.Id))!;
-        s = (await h.Act(s, "talk")).Snapshot; s = (await h.Act(s, "travel", "causeway")).Snapshot;
+        s = (await h.Act(s, "talk")).Snapshot;
+        if (owner is null) s = (await h.Act(s, "travel", "causeway")).Snapshot;
+        else
+        {
+            Auth(h, owner.AccessToken);
+            var moved = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/party/travel", new PartyTravelRequest(Guid.NewGuid().ToString(), s.Version, "causeway"));
+            Check.True(moved.IsSuccessStatusCode, await moved.Content.ReadAsStringAsync());
+            Auth(h, player.AccessToken); s = (await h.Get(player.Snapshot.Id))!;
+        }
         return (await h.Act(s, "combat.start")).Snapshot;
     }
     internal static async Task<CampaignSnapshot> Confirm(Host h, CreatedCampaign player)
@@ -50,7 +59,7 @@ internal static class WorkbenchCombatTests
         var owner = await CreateParty(h); var first = await HarnessBoundaryTests.Guest(h, owner); var second = await HarnessBoundaryTests.Guest(h, owner);
         var empty = await Overview(h, owner); Check.Equal(JsonValueKind.Null, empty.GetProperty("combat").ValueKind); Check.Equal(0, Waits(empty).Length);
         var save = await Save(h, owner.Snapshot.Id, "开战前"); var entry = await Entry(h, owner.Snapshot.Id, save.GetProperty("saveId").GetString()!);
-        await Begin(h, first);
+        await Begin(h, first, owner);
         var pending = await Overview(h, owner); Check.Equal(2, Waits(pending).Length); Check.True(Waits(pending).All(w => w.GetProperty("state").GetString() == "pending"));
         Check.Equal(JsonValueKind.Null, pending.GetProperty("combat").ValueKind); Check.Equal(0, dice.Count);
         foreach (var row in Waits(pending)) SafeWait(row);
@@ -70,6 +79,36 @@ internal static class WorkbenchCombatTests
         Check.True(after.GetProperty("timelineId").GetString() != active.GetProperty("timelineId").GetString());
         Check.Equal(JsonValueKind.Null, after.GetProperty("combat").ValueKind); Check.Equal(0, Waits(after).Length); Check.Equal(3, dice.Count);
         Check.True(battle.Combat!.TurnOrder.Length == 3);
+    }
+    internal sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+    // A fight waits for the teammates at the table: one away when it is called is not asked, and one who leaves
+    // while it waits goes along once the rest have confirmed. Their characters still roll and fight.
+    public static async Task InitiativeWaitsOnlyForTheTable()
+    {
+        var clock = new Clock(); var before = SeatPresence.Clock; SeatPresence.Clock = clock;
+        try
+        {
+            var dice = new SequenceDice(20, 19, 1, 20, 19, 1);
+            await using var h = await Host.Start(dice: dice, configure: Configure(new Model((_, _) => throw new Exception("no model"))));
+            var owner = await CreateParty(h); var first = await HarnessBoundaryTests.Guest(h, owner); var second = await HarnessBoundaryTests.Guest(h, owner);
+            await Begin(h, first, owner);
+            Check.Equal(2, Waits(await Overview(h, owner)).Length);
+            clock.Now += SeatPresence.Window;
+            var started = await Confirm(h, first);
+            Check.Equal(3, dice.Count); Check.Equal("active", started.Combat!.Status); Check.Equal(3, started.Combat.TurnOrder.Length);
+
+            var away = await CreateParty(h); var here = await HarnessBoundaryTests.Guest(h, away); await HarnessBoundaryTests.Guest(h, away);
+            clock.Now += SeatPresence.Window;
+            await Begin(h, here, away);
+            Check.Equal(1, Waits(await Overview(h, away)).Length);
+            var fought = await Confirm(h, here);
+            Check.Equal("active", fought.Combat!.Status); Check.Equal(3, fought.Combat.TurnOrder.Length);
+        }
+        finally { SeatPresence.Clock = before; }
     }
     public static async Task CompleteWaitingTextAndArchivedRead()
     {
@@ -96,13 +135,13 @@ internal static class WorkbenchCombatTests
         var dice = new SequenceDice(15, 20, 19, 1); var model = new Model((_, _) => throw new Exception("No model"));
         await using var h = await Host.Start(dice: dice, configure: Configure(model));
         var owner = await CreateParty(h, false); var guest = await HarnessBoundaryTests.Guest(h, owner);
-        var map = SharedBoardTests.Install(h, owner.Snapshot.Id, png: SharedBoardTests.MapPng(768, 512)) with { CurrentScene = true };
+        var map = SharedBoardTests.InstallTactical(h, owner.Snapshot.Id, png: SharedBoardTests.MapPng(768, 512)) with { CurrentScene = true };
         await Mutate(h, owner, c =>
         {
             var spawns = PartyEngine.Characters(c).Select((p, i) => new BoardSpawn("", "creature", new("player", p.Id), new(p.Character.Name), 1.5 / 12, (i + 1.5) / 8, p.Id)).ToArray();
             SharedBoard.Execute(c, map, new(Id(), c.Version, map.Id, "spawn", Spawns: spawns, ExpectedMapVersion: map.Version), narrator: true, controlPlayers: true);
-            var placements = new[] { new EncounterPlacement("xmm:goblin-warrior", "PRIVATE_HIDDEN_GUARD", "ranged", new(5.5 / 12, 2.5 / 8), "three-quarters-cover", "隔离伏兵在掩护后且处于视线外。") };
-            var setup = RuntimeEncounters.Prepare(c, map, new() { Type = "square", CellPixels = 64 }, "伏兵交锋", c.SceneId, "隔离来源", "测试战术标尺", placements, [new(3, 2, "three-quarters-cover")]);
+            var placements = new[] { TestMonsters.Place("monster:xmm:goblin-warrior", "PRIVATE_HIDDEN_GUARD", "ranged", new(5.5 / 12, 2.5 / 8), "three-quarters-cover", "隔离伏兵在掩护后且处于视线外。") };
+            var setup = RuntimeEncounters.Prepare(c, map, MapScale.TacticalGrid(map), "伏兵交锋", c.SceneId, "隔离来源", "测试战术标尺", placements, [new(3, 2, "three-quarters-cover")]);
             setup = RuntimeEncounters.Establish(c, map, setup, placements, new RulesEngine(dice));
             c.RuntimeEncounters![0] = setup with { EngagementReason = "隔离实际交锋" };
             c.BoardMapContext = map; new CombatEngine(dice).Resolve(c, "combat.start", "");
@@ -127,9 +166,13 @@ internal static class WorkbenchCombatTests
             c.PendingRolls.Add(new() { Id = "removed-seat", ActorId = "missing-seat", Label = "must not appear", Description = "private", Version = c.Version + 1, Intent = new("combat.start", "") });
             c.PendingRolls.Add(new() { Id = "non-combat", ActorId = PartyEngine.HostId, Label = "not combat", Description = "private", Version = c.Version + 1, Intent = new("rest.hit_die", "") });
         });
+        var standing = await Overview(h, owner); Check.Equal(2, Waits(standing).Length);
+        Check.True(Waits(standing).All(w => w.GetProperty("state").GetString() == "pending"), "The call to initiative outlives other changes");
+        string scene = ""; await Mutate(h, owner, c => { scene = c.SceneId; c.SceneId = "harbor"; });
         var stale = await Overview(h, owner); Check.Equal(2, Waits(stale).Length); Check.True(Waits(stale).All(w => w.GetProperty("state").GetString() == "stale"));
         await Mutate(h, owner, c =>
         {
+            c.SceneId = scene;
             c.PendingRolls.RemoveAll(r => r.Id is "removed-seat" or "non-combat");
             foreach (var roll in c.PendingRolls) roll.Version = c.Version + 1;
             var member = c.PartyMembers.Single(); member.Character = member.Character with { HitPoints = 0, Conditions = ["Dead"] };

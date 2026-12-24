@@ -1,14 +1,11 @@
 // ruling-editor.js — 单个待处理请求的裁定表单（主持人）。
 // 常显回应与处理方式，附加说明按需展开；检定仍须玩家确认后由服务端掷骰。
 // 草稿跨路由保留在内存，已确认提交后清除；未确认请求由共享传输层恢复。
-import {h} from './dom.js';
-import {draftKey,readDraft,writeDraft,clearDraft} from './drafts.js';
+import {h,field,choice,oneLine} from './dom.js';
+import {draftKey,readDraft,readDraftObject,writeDraft,clearDraft} from './drafts.js';
 import {abilityLabels,skillLabel} from './rule-labels.js';
 
 export const skillsByAbility={strength:['Athletics'],dexterity:['Acrobatics','Sleight of Hand','Stealth'],constitution:[],intelligence:['Arcana','History','Investigation','Nature','Religion'],wisdom:['Animal Handling','Insight','Medicine','Perception','Survival'],charisma:['Deception','Intimidation','Performance','Persuasion']};
-const field=(label,input)=>{if(!input.hasAttribute('aria-label'))input.setAttribute('aria-label',label);return h('label.f',{},h('span',{},label),input);};
-const choice=pairs=>h('select',{},...pairs.map(([value,text])=>h('option',{value},text)));
-const plain=value=>String(value||'').replace(/[\r\n\t]/g,' ').trim();
 async function guarded(ctx,operation){try{await operation();}catch(error){ctx.report(error);}}
 
 export function rulingEditor(ctx,ruling,{isDisposed=()=>false,content=null}={}){
@@ -26,7 +23,7 @@ export function rulingEditor(ctx,ruling,{isDisposed=()=>false,content=null}={}){
   const rationale=h('textarea',{maxLength:1000,rows:3,placeholder:'告诉玩家如何处理，以及为什么'});
   const privateText=h('textarea',{maxLength:1000,rows:3,placeholder:'可选。只有行动的玩家（和你）能看到，队友收不到'});
   const key=draftKey(ctx.scope||ctx.snapshot?.id,ruling.id);
-  let saved={};try{saved=JSON.parse(readDraft(key)||'{}');}catch{saved={rationale:readDraft(key)};}
+  const saved=readDraftObject(key)||{};
   rationale.value=saved.rationale||'';privateText.value=saved.privateText||'';source.value=saved.source||'';dc.value=saved.dc||'';
   if(outcomeOptions.some(([value])=>value===saved.outcome))outcome.value=saved.outcome;
   if(Object.hasOwn(abilityLabels,saved.ability))ability.value=saved.ability;
@@ -57,17 +54,15 @@ export function rulingEditor(ctx,ruling,{isDisposed=()=>false,content=null}={}){
   [rationale,privateText,source,outcome,ability,skill,dc,mode,checkType].forEach(el=>{el.addEventListener('input',save);el.addEventListener('change',save);});
   skill.disabled=checkType.value==='save';
   const submit=h('button.btn.btn-primary',{type:'submit','data-write':'true','data-disabled-base':String(archived),disabled:archived});
-  const extra=h('details',{},h('summary',{},'补充说明（可选）'),
-    field('裁定依据',source),h('p.small.muted',{},'未填写时记为“主持根据当前情境裁定”。'),field('仅该玩家与你可见',privateText));
-  extra.open=!!(source.value||privateText.value);
+  const extra=h('div',{},field('裁定依据',source),field('仅该玩家与你可见',privateText));
   const fields=h('fieldset.ruling-fields', {disabled:archived},field('处理方式',outcome),field('给玩家的回应',rationale),checkBox,
-    guidance?h('details',{},h('summary',{},'参考剧本中的检定条件'),guidance):null,extra,notice,submit);
+    guidance?h('div',{},h('h4',{},'剧本中的检定条件'),guidance):null,extra,notice,submit);
   const form=h('form',{},fields);
   showOutcome();
   form.onsubmit=event=>{event.preventDefault();if(saving||submitted||archived||isDisposed()||ctx.hasPending?.())return;guarded(ctx,async()=>{
     if(ctx.snapshot?.version!==version)throw new Error('战役状态已更新，请重新打开这条裁定；未发送的草稿会保留。');
     const isCheck=outcome.value==='check';
-    const payload={rulingId:ruling.id,outcome:outcome.value,rationale:plain(rationale.value),ruleSource:plain(source.value)||'主持根据当前情境裁定',
+    const payload={rulingId:ruling.id,outcome:outcome.value,rationale:oneLine(rationale.value),ruleSource:oneLine(source.value)||'主持根据当前情境裁定',
       ability:isCheck?ability.value:'',skill:isCheck&&checkType.value==='ability'?skill.value:'',dc:isCheck?Number(dc.value):0,
       mode:isCheck?mode.value:'normal',checkType:isCheck?checkType.value:'ability'};
     if(privateText.value.trim())payload.privateText=privateText.value.trim();

@@ -24,7 +24,7 @@ v11 的候选冻结确切来源和选项；`CharacterActionIntent.ChoiceIds` 为
 
 ## 6. 验证
 
-`AdvancementRestChoiceTests` 核对四来源、窗口两种顺序、未来升级、其他来源重叠、消耗不变及坏 marker；`AdvancementRestChoiceHttpTests` 核对真实 long rest、重开等待、不同 UUID 竞态、原回执与跨席位；`AdvancementRestChoicePiTests` 用真实 Node/Pi/MCP + fake 模型核对候选→本人确认→重开续接、v10 排除和 v11 指纹。工作台 rest-choice-model/API/恢复测试加真实浏览器覆盖未确认预览、提交丢响应／原样重试和服务重开；不冒充原生 Unity 验收。
+`AdvancementRestChoiceTests` 核对四来源、窗口两种顺序、未来升级、其他来源重叠、消耗不变及坏 marker；`AdvancementRestChoiceHttpTests` 核对真实 long rest、重开等待、不同 UUID 竞态、原回执与跨席位；`AdvancementRestChoicePiTests` 用真实 Node/Pi/MCP + fake 模型核对候选→本人确认→重开续接、v10 排除和 v11 指纹。工作台 rest-choice-model/API/恢复测试加真实浏览器覆盖未确认预览、提交丢响应／原样重试和服务重开。
 
 ## 7. 错误与正确
 

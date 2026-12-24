@@ -37,23 +37,24 @@ internal static class MapScaleHarnessTests
             Check.Equal(call <= 2 ? "settlement" : "tactical", map.GetProperty("purpose").GetString());
             Check.Equal(call <= 2 ? 50d : 5d, map.GetProperty("grid").GetProperty("distance").GetDouble());
             Check.Equal("dm", map.GetProperty("grid").GetProperty("scaleBasis").GetProperty("kind").GetString());
-            Check.Equal(2, board.GetProperty("maps").GetArrayLength());
-            Check.True(request.Messages.Last().Images.Length > 0);
+            Check.Equal(1, board.GetProperty("maps").GetArrayLength()); // the other one; the current map is told once, in state
+            Check.Equal(call > 2, request.Messages.Last().Images.Length > 0); // the picture comes with working on the map
             if (call is 1 or 3 or 5) return Tool("context_read");
             if (call == 2) return Tool("map_select", new { mapId = localId, mapVersion = localVersion });
             if (call == 4)
             {
-                Check.Equal(0, board.GetProperty("state").GetProperty("tokens").GetArrayLength()); // Selecting did not teleport.
+                // The party stands on the map now in use, where it came in, until it is placed; its piece is the same one.
+                Check.Equal(entityId, board.GetProperty("state").GetProperty("tokens").EnumerateArray().Single().GetProperty("id").GetString());
                 return Tool("token_spawn", new { mapId = localId, spawns = new[] {
-                    new { existingId = entityId, kind = "creature", source = new { kind = "existing" }, appearance = new { name = "unchanged" }, x = .125, y = .3125 }
+                    new { id = entityId, x = .125, y = .3125 }
                 } });
             }
             if (call == 6)
             {
                 var player = board.GetProperty("state").GetProperty("tokens").EnumerateArray().Single();
                 Check.Equal(entityId, player.GetProperty("id").GetString()); Check.Equal(.125, player.GetProperty("x").GetDouble());
-                return Tool("encounter_prepare", new HarnessEncounterPrepareV42(localId, source, quote, "采用已保存局部尺度，明确布置敌方。",
-                    [new("xmm:skeleton", "石牙", "engage", .375, .3125)], []));
+                return Tool("encounter_prepare", new HarnessEncounterPrepare(localId, source, quote, "采用已保存局部尺度，明确布置敌方。",
+                    [new("monster:xmm:skeleton", "石牙", "engage", .375, .3125)], []));
             }
             Check.Equal(7, call);
             Check.Equal(2, board.GetProperty("state").GetProperty("tokens").GetArrayLength());
@@ -76,7 +77,7 @@ internal static class MapScaleHarnessTests
             entityId = placed.Result.EntityIds.Single();
             var input = new HarnessInputRequest(Id(), placed.Board.Version, "使用已有仓房局部图，明确布置我的位置与已知敌人，暂不开战。");
             // This test freezes the v42 preparation-and-layout contract; v46 prepares perception first.
-            var run = await StartHistorical(h, id, input, 42);
+            var run = await StartSeeded(h, id, input);
             run = await Settled(h, id, run.Id, 1600);
             if (modelFailure is not null) throw new Exception("Scripted model assertion failed", modelFailure);
             Check.True(run.Status == "completed", run.Status + "/" + run.Error + "/calls=" + model.Calls); Check.Equal(7, model.Calls);
@@ -98,8 +99,7 @@ internal static class MapScaleHarnessTests
             Check.True((await Post<HarnessRunView>(h, id, "harness/runs", input)).Replayed); Check.Equal(7, model.Calls);
             await h.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, false, c =>
             {
-                Check.Equal(2, c.Board!.Entities.Count); Check.True(RuntimeEncounters.Current(c)!.PreservesMapScale);
-                Check.Equal(.1, MapScale.FeetPerPixel(RuntimeEncounters.Current(c)!.Layout!.Grid));
+                Check.Equal(2, c.Board!.Entities.Count);
                 return Task.FromResult(true);
             }, default);
         }
@@ -116,31 +116,17 @@ internal static class MapScaleHarnessTests
         var placed = await SharedBoardTests.BoardPost<BoardCommandResponse>(h, id, "board/commands", new BoardCommandRequest(Id(), owner.Snapshot.Version,
             local.Id, "spawn", Spawns: [new("", "creature", new("player", actor), new("self"), .2, .3, actor)], ExpectedMapVersion: local.Version));
         var game = h.App.Services.GetRequiredService<GameService>();
-        foreach (int contract in new[] { 27, 35, 41, 42, 50, 51 })
-        {
-            var frame = await game.ReadHarnessExecution(id, owner.AccessToken, actor, Id(), "查看当前地图", placed.Board.Version, default, contract);
-            HarnessExecutionProtocol.Validate(frame, placed.Board.Version, contract);
-            var board = frame.Board!;
-            Check.Equal(local.Id, board.State!.Map.Id);
-            Check.Equal(.1, MapScale.FeetPerPixel(board.State.Map.Grid));
-            if (contract < 42)
-            {
-                Check.True(board.Maps is null && board.State.Map.Purpose is null && board.State.Map.Grid.ScaleBasis is null);
-                Check.True(board.State.Tokens.All(t => t.Size is null));
-            }
-            else
-            {
-                Check.Equal("tactical", board.State.Map.Purpose); Check.Equal("dm", board.State.Map.Grid.ScaleBasis!.Kind);
-                Check.Equal(contract >= 51 ? 5d : 10d, board.Maps!.Single().Grid.Distance); Check.Equal(5d, board.State.Map.Grid.Distance);
-                if (contract >= 51)
-                {
-                    Check.Equal(board.State.Map.Grid, board.Maps!.Single().Grid);
-                    Check.True(board.Notice.Contains("effective grid"));
-                    Check.Equal(10d, local.Grid.Distance); // The original asset calibration is not rewritten.
-                }
-                Check.True(board.State.Tokens.Single().Size is not null);
-            }
-        }
+        var frame = await game.ReadHarnessExecution(id, owner.AccessToken, actor, Id(), "查看当前地图", placed.Board.Version, default);
+        HarnessExecutionProtocol.Validate(frame, placed.Board.Version);
+        var board = frame.Board!;
+        Check.Equal(local.Id, board.State!.Map.Id);
+        Check.Equal(.1, MapScale.FeetPerPixel(board.State.Map.Grid));
+        Check.Equal("tactical", board.State.Map.Purpose); Check.Equal("dm", board.State.Map.Grid.ScaleBasis!.Kind);
+        Check.Equal(5d, board.Maps!.Single().Grid.Distance); Check.Equal(5d, board.State.Map.Grid.Distance);
+        Check.Equal(board.State.Map.Grid, board.Maps!.Single().Grid);
+        Check.True(board.Notice.Contains("effective grid"));
+        Check.Equal(10d, local.Grid.Distance); // The original asset calibration is not rewritten.
+        Check.True(board.State.Tokens.Single().Size is not null);
         Check.Equal(placed.Board.Version, (await h.Get(id))!.Version); Check.Equal(0, model.Calls);
     }
 
@@ -168,12 +154,14 @@ internal static class MapScaleHarnessTests
         {
             var owner = await Create(h); string id = owner.Snapshot.Id;
             var town = Install(h, id, "settlement", 50);
+            // The existing current map is anchored before a supplementary local map may be requested.
+            await Post<SelectMapResponse>(h, id, $"maps/{town.Id}/select", new SelectMapRequest(Id(), (await h.Get(id))!.Version, town.Version));
             var game = h.App.Services.GetRequiredService<GameService>(); var auth = await game.AuthorizeHarness(id, owner.AccessToken, default);
             string command = Id(), fingerprint = "isolated-original-request";
             Task<HarnessToolOutcome> Request(string key, string fp, string kind = "battle") => game.HarnessTool(id, owner.AccessToken, auth.ActorId,
                 Id(), "需要仓房外的局部战术图。", auth.Version, key, fp,
                 new("map_request", HarnessJson.Element(new { kind, purpose = "tactical", tacticalScale = new { longEdgeFeet = 120d } }), "map"),
-                [], default, auth.Profile, 42, contextAlreadyRead: true);
+                [], default, auth.Profile, contextAlreadyRead: true);
             var first = await Request(command, fingerprint);
             var response = ReadMap(first);
             Check.True(response.Map.Id != town.Id); Check.True(response.Map.Status is "pending" or "generating");

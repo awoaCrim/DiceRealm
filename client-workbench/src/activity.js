@@ -1,15 +1,12 @@
 // activity.js — 行动溯源与剧情后果（只读读取 + 队长显式落实）。
 // 服务端权威：此模块不掷骰、不计算规则、不自动确认。所有写入都必须先由服务端预览。
-import {h,card,kv,fmtTime,errorBox,confirmDialog} from './dom.js';
+import {h,spoken,card,kv,fmtTime,errorBox,confirmDialog,oneLine,field,choice} from './dom.js';
 import {newUuid,prepare,maximumStoryFacts} from './api.js';
-import {draftKey,readDraft,writeDraft,clearDraft} from './drafts.js';
+import {draftKey,readDraftObject,writeDraft,clearDraft} from './drafts.js';
 import {recordedCheckText} from './combat-log.js';
 
 export const activityStatusLabels={completed:'已处理',awaiting_clarification:'等待补充说明',awaiting_confirmation:'等待确认行动',awaiting_roll:'等待玩家投掷',cancelled:'已放弃',awaiting_ruling:'等待裁定',awaiting_consequence:'等待确认后果',rejected:'已驳回'};
 export const costOperations=new Set(['hp','temporary-hp','resource','inventory','exhaustion']);
-const plain=value=>String(value||'').replace(/[\r\n\t]/g,' ').trim();
-const field=(label,input)=>{input.setAttribute('aria-label',label);return h('label.f',{},h('span',{},label),input);};
-const choice=pairs=>h('select',{},...pairs.map(([value,text])=>h('option',{value},text)));
 
 // A number that got worse for the actor: HP/resource/inventory decreased, Exhaustion increased.
 export function paidChange(operation,before,after){
@@ -77,13 +74,12 @@ export class StoryReview {
 }
 
 // Paging over immutable event sequences: one read at a time, cursor from the server only.
-const parseDraft=raw=>{try{const value=JSON.parse(raw);return value&&typeof value==='object'?value:null;}catch{return null;}};
 
 // 共享传输层在回执确认后调用；只清理同一次修订的草稿。
 export function confirmAdventureCorrection(scope,payload){
   if(!payload?.originSequence||!payload.adventureDraftRevision)return;
   const key=draftKey(scope,'adventure-correction:'+payload.originSequence);
-  const state=parseDraft(readDraft(key));
+  const state=readDraftObject(key);
   if(state&&state.revision===payload.adventureDraftRevision&&state.version===payload.expectedVersion)clearDraft(key);
 }
 
@@ -98,7 +94,7 @@ export function correctionNotice(correction){
 function clarificationList(clarifications){
   if(!clarifications?.length)return null;
   return h('div.intent-clarifications',{},h('h4',{},'行动补充'),...clarifications.map(item=>h('div',{},
-    h('p.small.muted',{},item.question||''),h('p.small',{},item.answer||''))));
+    h('p.small.muted',{},item.question||''),h('p.small',{},spoken(item.answer||'')))));
 }
 function effectsList(ruling){
   const effects=ruling?.effects||[];
@@ -133,7 +129,7 @@ function contextBody(entry,ruling,compact=false){
 
 // Original action context for one ruling. Pending decisions load immediately; settled ones on demand.
 // The ruling's own effects and settled story come from the snapshot, so both seats read them without a request.
-export function renderRulingContext(ctx,ruling,{auto=false,compact=false,inline=false,isDisposed=()=>false}={}){
+export function renderRulingContext(ctx,ruling,{compact=false,isDisposed=()=>false}={}){
   const sequence=Number(ruling?.originSequence||0);
   const box=h('div.ruling-origin',{class:compact?'ruling-origin-compact':''});
   if(!Number.isInteger(sequence)||sequence<1){
@@ -143,8 +139,8 @@ export function renderRulingContext(ctx,ruling,{auto=false,compact=false,inline=
     return box;
   }
   const caption=compact?'玩家原话':`原始行动与已付消耗 · #${sequence}`;
-  const summary=h(inline?'h4':'summary',{},caption);
-  const details=h(inline?'section.ruling-origin-detail':'details.ruling-origin-detail',{},summary);
+  const summary=h('h4',{},caption);
+  const details=h('section.ruling-origin-detail',{},summary);
   let loading=false,done=false;
   async function load(){
     if(loading||done||isDisposed())return;
@@ -163,20 +159,19 @@ export function renderRulingContext(ctx,ruling,{auto=false,compact=false,inline=
       }
     } finally {loading=false;}
   }
-  details.addEventListener('toggle',()=>{if(details.open&&!done)load();});
   box.append(...[details,effectsList(ruling),storyList(ruling?.story)].filter(Boolean));
-  if(auto){details.open=!compact;load();}
+  load();
   return box;
 }
 
 // Host-only settlement form. Server preview is mandatory and the exact payload is confirmed once.
-export function renderStoryFollowup(ctx,ruling,{isDisposed=()=>false,auto=false,inline=false}={}){
+export function renderStoryFollowup(ctx,ruling,{isDisposed=()=>false}={}){
   if(!ctx.snapshot?.party?.isHost||!ruling||ruling.story||ruling.outcome==='reject')return null;
   const review=new StoryReview();
   const draft=draftKey(ctx.scope||ctx.snapshot.id,'story:'+ruling.id);
-  let saved={};try{saved=JSON.parse(readDraft(draft)||'{}');}catch{/* Ignore invalid in-memory draft. */}
-  const summary=h(inline?'h4':'summary',{},'追加剧情变化');
-  const details=h(inline?'section.story-followup':'details.story-followup',{},summary);
+  const saved=readDraftObject(draft)||{};
+  const summary=h('h4',{},'追加剧情变化');
+  const details=h('section.story-followup',{},summary);
   let options=null,loading=false,busy=false;
   async function loadOptions(){
     if(loading||isDisposed())return;
@@ -232,7 +227,7 @@ export function renderStoryFollowup(ctx,ruling,{isDisposed=()=>false,auto=false,
     [mode,rationale,source].forEach(el=>el.addEventListener('input',invalidate));
     function build(){
       if(!['facts','action','none'].includes(mode.value))throw new Error('请选择一种剧情处理方式。');
-      const rationaleText=plain(rationale.value),sourceText=plain(source.value);
+      const rationaleText=oneLine(rationale.value),sourceText=oneLine(source.value);
       if(!rationaleText||!sourceText)throw new Error('请填写裁定理由与依据。');
       if(mode.value==='facts'){
         const changes=factChanges(facts,selectedFacts);
@@ -259,7 +254,7 @@ export function renderStoryFollowup(ctx,ruling,{isDisposed=()=>false,auto=false,
         resultBox.replaceChildren(...[
           h('h4',{},'确认后，故事会这样继续'),h('p',{},result.resultText),
           ...visible.map(c=>h('p',{},`${c.label}：${c.before} → ${c.after}`)),
-          technical.length?h(inline?'section.advanced':'details.advanced',{},h(inline?'h4':'summary',{},`同时保存 ${technical.length} 项剧情标记`),...technical.map(c=>h('p.small',{},`${c.label}：${c.before} → ${c.after}`))):null,
+          technical.length?h('section.advanced',{},h('h4',{},`同时保存 ${technical.length} 项剧情标记`),...technical.map(c=>h('p.small',{},`${c.label}：${c.before} → ${c.after}`))):null,
           ...(result.warnings||[]).map(w=>h('p.small.muted',{},w))].filter(Boolean));
         commit.disabled=false;
       }catch(error){if(!isDisposed()&&revision===review.revision){review.invalidate();resultBox.replaceChildren(errorBox(error.message));}}
@@ -269,7 +264,7 @@ export function renderStoryFollowup(ctx,ruling,{isDisposed=()=>false,auto=false,
       if(busy||isDisposed()||ctx.hasPending())return;
       try{
         const revision=review.revision,request=review.payload(ctx.snapshot.version,ruling.id);
-        if(!await confirmDialog({title:'确认落实剧情后果？',lines:[plain(ruling.text),'只保存本次预览的变化；不会重掷检定、不会自动退款，也不能与其他模式混用。'],confirmText:'确认落实'}))return;
+        if(!await confirmDialog({title:'确认落实剧情后果？',lines:[oneLine(ruling.text),'只保存本次预览的变化；不会重掷检定、不会自动退款，也不能与其他模式混用。'],confirmText:'确认落实'}))return;
         if(isDisposed()||revision!==review.revision||ctx.snapshot.version!==request.expectedVersion)throw new Error('状态已更新，请重新预览剧情后果。');
         review.payload(ctx.snapshot.version,ruling.id);
         busy=true;commit.disabled=true;
@@ -281,7 +276,6 @@ export function renderStoryFollowup(ctx,ruling,{isDisposed=()=>false,auto=false,
     details.replaceChildren(...[summary,versionNotice,h('p.small.muted',{},options.notice||''),mode,factBox,actionBox,
       h('div.grid-2',{},field('裁定理由',rationale),field('规则依据',source)),preview,resultBox,commit].filter(Boolean));
   }
-  details.addEventListener('toggle',()=>{if(details.open&&!options)loadOptions();});
-  if(auto){details.open=true;loadOptions();}
+  loadOptions();
   return details;
 }

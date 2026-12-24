@@ -6,8 +6,6 @@ namespace DiceRealm.Server.Application;
 // that evidence exists, not that arbitrary prose or quantities semantically follow from it.
 public static class HarnessItemEvidence
 {
-    public const string Guidance = "物品陈述必须有依据：规则目录/模糊候选只说明物品类型，不证明此地有物、归属、数量或许可。只依据当前已确认场景资料、实际库存和权威结果；未知先读资料，不补造背景道具或赠物。旧模型正文/continuity/模型记录不能自证。新物资或即时获物的source.detail须摘录本次之前已存在的导入场景或当地公开preparation/dm记录；同次新写叙事/记忆不能作依据。保存前删除正文和记忆中无依据的物品陈述。";
-
     public static void Validate(Campaign c, StorySupplyProposal[]? proposals, StoryItemGrant[]? grants,
         IReadOnlyList<StorySupply>? supplies, IReadOnlySet<string> memoryIds, WorldMemoryEntry[] memoryPlan)
     {

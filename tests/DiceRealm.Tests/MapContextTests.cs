@@ -51,10 +51,7 @@ internal static class MapContextTests
             var publicHost = await host.Http.GetStringAsync(path + "?publishedOnly=true");
             Check.True(!publicHost.Contains("sceneIds") && !publicHost.Contains("sceneOptions") && !publicHost.Contains("beacon") && !publicHost.Contains("specification"));
             Check.Equal(1, (await host.Get(id))!.Version);
-            var invitation = new InviteRequest(Guid.NewGuid().ToString(), snapshot.Version, new string('a', 64));
-            Check.Equal(HttpStatusCode.OK, (await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/invitations", invitation)).StatusCode);
-            var joined = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/join", new JoinCampaignRequest(Guid.NewGuid().ToString(), invitation.InviteToken, new string('b', 64), "Guest", Build: FullCreationTests.Named("Guest")));
-            Check.Equal(HttpStatusCode.OK, joined.StatusCode); var guest = (await joined.Content.ReadFromJsonAsync<CreatedCampaign>())!;
+            var guest = await host.Guest(owner, "Guest");
             snapshot = (await host.Get(id))!;
             snapshot = (await host.Act(snapshot, "talk")).Snapshot;
             snapshot = (await host.Act(snapshot, "travel", "causeway")).Snapshot;
@@ -74,6 +71,8 @@ internal static class MapContextTests
             host.Http.DefaultRequestHeaders.Authorization = null;
             Check.Equal(HttpStatusCode.Unauthorized, (await host.Http.GetAsync(path)).StatusCode);
             host.Http.DefaultRequestHeaders.Authorization = new("Bearer", token);
+            // The guest's portrait job settles in the background (no provider here); let it land before comparing the two reads.
+            for (int i = 0; i < 200 && (await host.Get(id))!.Party!.Members.Any(m => m.Character?.Portrait?.Status == "pending"); i++) await Task.Delay(25);
             var version = (await host.Get(id))!.Version;
             var beforeBytes = JsonSerializer.Serialize((await host.Get(id))!, JsonFiles.Options);
             map = await Link(); Check.True(map.Published && !map.CurrentScene && map.SceneIds!.Length == 0);
@@ -96,7 +95,7 @@ internal static class MapContextTests
     public static async Task UnboundAndForeign()
     {
         await using var host = await Host.Start();
-        var draft = (await (await host.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("Blank", "Owner", Build: FullCreationTests.Named("Owner")))).Content.ReadFromJsonAsync<CreatedCampaign>())!;
+        var draft = (await (await host.Seed(Fixture.Campaign, new CreateCampaignRequest("Blank", "Owner", Build: FullCreationTests.Named("Owner")))).Content.ReadFromJsonAsync<CreatedCampaign>())!;
         host.Http.DefaultRequestHeaders.Authorization = new("Bearer", draft.AccessToken);
         var path = $"/api/v1/campaigns/{draft.Snapshot.Id}/maps";
         Check.Equal(0, (await host.Http.GetFromJsonAsync<MapLibraryView>(path))!.SceneOptions!.Length);

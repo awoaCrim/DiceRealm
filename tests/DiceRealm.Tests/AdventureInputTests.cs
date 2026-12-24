@@ -80,18 +80,17 @@ internal static class AdventureInputTests
         Check.Equal("awaiting_confirmation", oldReply.Resolution.Status); Check.True(oldReply.Snapshot.PendingIntent is not null);
     }
 
-    public static async Task ResourceConsentAndFrozenContext()
+    public static async Task NamedSpellAndFrozenContext()
     {
-        var provider = new Understanding(c => Select(c, "character.cast")); var dice = new SequenceDice();
+        var provider = new Understanding(c => new("action", [c.Commands.Single(x => x.Character?.Operation == "execute" && x.Label.StartsWith("Mage Armor", StringComparison.Ordinal)).Id], Source: "fixture"));
+        var dice = new SequenceDice();
         await using var h = await Host.Start(dice: dice, interpreter: provider);
-        var created = await h.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("Wizard", "法师", CharacterEngine.Fighter, TestContent.Document, TestContent.Prompts, true, Build: FullCreationTests.Named("法师", CharacterEngine.Wizard)));
+        var created = await h.Seed(Fixture.Campaign, new CreateCampaignRequest("Wizard", "法师", CharacterEngine.Fighter, TestContent.Document, TestContent.Prompts, true, Build: FullCreationTests.Named("法师", CharacterEngine.Wizard)));
         var owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!; h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-        var s = (await Post(h, owner.Snapshot.Id, "actions/input", Input(owner.Snapshot, "给自己施放法师护甲"))).Snapshot;
-        Check.True(s.PendingIntent is not null); Check.Equal(2, CharacterEngine.Value(s.Character.Required(), "Spell Slots (1st)"));
-        Check.True(s.PendingIntent!.Options[0].Details.Cost.Contains("法术位"));
-        var confirm = Input(s, "确认"); s = (await Post(h, s.Id, "actions/input", confirm)).Snapshot;
-        Check.Equal(1, CharacterEngine.Value(s.Character.Required(), "Spell Slots (1st)")); Check.Equal(0, dice.Count);
-        Check.True((await Post(h, s.Id, "actions/input", confirm)).Replayed);
+        var said = Input(owner.Snapshot, "给自己施放法师护甲"); var s = (await Post(h, owner.Snapshot.Id, "actions/input", said)).Snapshot;
+        Check.True(s.PendingIntent is null); Check.Equal(1, CharacterEngine.Value(s.Character.Required(), "Spell Slots (1st)")); Check.Equal(0, dice.Count);
+        Check.True((await Post(h, s.Id, "actions/input", said)).Replayed);
+        Check.Equal(1, CharacterEngine.Value((await h.Get(s.Id))!.Character.Required(), "Spell Slots (1st)"));
         // Separate campaign: another committed event invalidates an offered operation, never rebases it.
         await using var other = await Host.Start(); var ordinary = await other.Create(); var state = ordinary.Snapshot;
         state = (await Post(other, state.Id, "actions/interpret", Input(state, "观察"))).Snapshot;

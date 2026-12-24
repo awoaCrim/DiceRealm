@@ -1,0 +1,60 @@
+// What teammates do among themselves (spec/frontend/visual-game.md): who can be handed something, what the party keeps in
+// common, and the few words that cross the table without the host. Everything is settled by the server at once.
+import {h} from '../dom.js';
+import {equipmentName} from './dnd.js';
+
+// What a bag item is dragged as.
+export const DRAG='application/x-dicerealm-item';
+
+export const WORDS={wait:'等等',agree:'赞成',hold:'先别动',first:'我先上'};
+const members=s=>(s.party?.members||[]).filter(m=>m?.role==='player'&&!m.revoked&&m.character);
+const dead=c=>(c.conditions||[]).includes('Dead');
+export const matesOf=s=>members(s).filter(m=>m.id!==s.party?.selfActorId&&!dead(m.character)).map(m=>({id:m.id,name:m.character.name,classId:String(m.character.build?.classId||m.character.className||'').toLowerCase()}));
+// What teammates hold for everybody.
+export const sharedOf=s=>members(s).filter(m=>m.id!==s.party?.selfActorId).flatMap(m=>(m.character.inventory||[]).filter(i=>i.shared&&i.quantity>0).map(item=>({holder:m.id,holderName:m.character.name,item})));
+
+export const money=cp=>[[Math.floor(cp/100),'金'],[Math.floor(cp/10)%10,'银'],[cp%10,'铜']].filter(([n])=>n).map(([n,c])=>n+' '+c).join(' ');
+export const handedText=x=>x.cp?money(x.cp):equipmentName(x.itemId,x.name)+' ×'+x.quantity;
+// What has been put into this seat's hands since `before` was read.
+export function handedSince(before,after){
+  const last=Math.max(0,...(before.handed||[]).map(x=>x.sequence),before.version||0);
+  return (after.handed||[]).filter(x=>x.sequence>last);
+}
+
+// A place a bag item can be dropped on; take gets the item's id.
+export function dropOn(node,take){
+  const over=on=>event=>{if(![...event.dataTransfer?.types||[]].includes(DRAG))return false;event.preventDefault();event.stopPropagation();node.classList.toggle('is-over',on);return true;};
+  node.addEventListener('dragenter',over(true));node.addEventListener('dragover',over(true));node.addEventListener('dragleave',over(false));
+  node.addEventListener('drop',event=>{if(over(false)(event))take(event.dataTransfer.getData(DRAG));});
+}
+
+// The giving, taking and sharing offered on the bag's things and beside the teammates. send: one party/hand operation.
+export function createHands({snapshot,send,portrait}){
+  const button=(label,run)=>h('button.btn.btn-sm',{type:'button',onclick:run},label);
+  const count=(label,max,value=1)=>h('label.pop-amount',{},h('span',{},label),h('input',{type:'number',min:'0',max:String(max),value:String(value),inputmode:'numeric'}));
+  const read=node=>Math.max(0,Math.floor(Number(node.querySelector('input').value)||0));
+  // In a fight things change hands on one's own turn.
+  const free=()=>{const s=snapshot(),c=s.combat;return !s.archived&&!dead(s.character||{})&&(c?.status!=='active'||c.activeActorId===s.party?.selfActorId);};
+  const mates=()=>free()?matesOf(snapshot()).map(m=>({...m,face:portrait(m.id)?.cloneNode(true)||null})):[];
+  const give=(item,to,quantity=1)=>send({operation:'give',itemId:item.id,quantity,to});
+  // How many, then whom: one number for the whole list.
+  function some(item,list,label,run){
+    const n=item.quantity>1?count('数量',item.quantity):null;
+    return [n,...list.map(x=>button(label(x),()=>{const quantity=n?Math.min(read(n),item.quantity):1;if(quantity)run(x,quantity);}))];
+  }
+  const givable=item=>!(item.equipped&&item.quantity===1);
+  return {mates,give,
+    forItem(item){
+      if(!free()||!givable(item))return [];
+      return [...some(item,mates(),m=>'交给'+m.name,(m,n)=>give(item,m.id,n)),
+        matesOf(snapshot()).length&&!item.equipped?button(item.shared?'收回自用':'放进共用',()=>send({operation:'share',itemId:item.id,on:!item.shared})):null].filter(Boolean);
+    },
+    forDrop:(item,mate)=>some(item,[mate],m=>'交给'+m.name,(m,n)=>give(item,m.id,n)),
+    shared:()=>sharedOf(snapshot()),
+    forShared:(holder,item)=>free()?some(item,[holder],()=>'拿走',(from,quantity)=>send({operation:'take',itemId:item.id,quantity,from})):[],
+    forPurse(mate){
+      const parts=[['金',100],['银',10],['铜',1]].map(([name,cp])=>[count(name,9999,0),cp]);
+      return [h('div.pop-coins',{},...parts.map(([node])=>node)),button('给'+mate.name,()=>{const cp=parts.reduce((sum,[node,worth])=>sum+read(node)*worth,0);if(cp)send({operation:'give',to:mate.id,cp});})];
+    },
+    split:()=>snapshot().combat?.status!=='active'&&mates().length?h('button.btn.btn-sm.btn-ghost',{type:'button',onclick:()=>send({operation:'split'})},'平分'):null};
+}

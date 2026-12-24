@@ -25,7 +25,7 @@ public static class MapMarkers
         {
             npcs.TryGetValue(npc.Id, out var visible);
             // A placed annotation is not NPC tracking; in particular never reveal their hidden location.
-            result.Add(new("npc", npc.Id, visible?.Name ?? npc.Name, visible?.Summary ?? "",
+            result.Add(new("npc", npc.Id, visible?.PublicName ?? ContentRuntime.PublicName(c, npc), visible?.Introduction ?? "",
                 visible is null ? "hidden" : visible.Met ? "met" : "known", visible is not null));
         }
         foreach (var quest in c.Adventure.Quests)

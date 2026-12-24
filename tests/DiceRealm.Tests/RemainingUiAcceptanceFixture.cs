@@ -45,7 +45,7 @@ internal static class RemainingUiAcceptanceFixture
             var frame = HarnessExecutionProtocolTests.Frame(request);
             if (request.Tools.Any(t => t.Name == "opening_commit"))
                 return HarnessTests.Tool("opening_commit", new OpeningNarrativeArgs(
-                    "[固定模型键盘QA开场] 仅验证输入与HTTP，不代表真实模型质量。", ""));
+                    "[固定模型键盘QA开场] 仅验证输入与HTTP，不代表真实模型质量。"));
             string input = frame.GetProperty("context").GetProperty("intent").GetProperty("text").GetString()!;
             keyboardInputs.Enqueue(input);
             // Keep the genuine pending interval observable for repeated-key checks.
@@ -70,9 +70,9 @@ internal static class RemainingUiAcceptanceFixture
             BaseScores = [13, 12, 14, 15, 10, 8], BackgroundBonuses = [0, 0, 0, 2, 1, 0]
         };
         var response = keyboardMode
-            ? await host.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new CreateHarnessCampaignRequest(
+            ? await host.Seed(Fixture.Harness, new CreateHarnessCampaignRequest(
                 "[隔离固定模型QA] 非空键盘发送", build.Identity.Name, TestContent.Document, HarnessTests.Preset, Build: build))
-            : await host.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest(
+            : await host.Seed(Fixture.Campaign, new CreateCampaignRequest(
             "[隔离合成QA] 剩余界面补验", build.Identity.Name, Adventure: TestContent.Document,
             Prompts: TestContent.Prompts, StartImmediately: true, Build: build));
         Check.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -85,14 +85,7 @@ internal static class RemainingUiAcceptanceFixture
         foreach (string cls in new[] { "wizard", "fighter" })
             s = (await Post(host, path + "/character/advancement/apply", new ApplyAdvancementRequest(
                 Id(), s.Version, AdvancementTests.Complete(s.Character.Required(), cls)))).Snapshot;
-        string invite = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        response = await host.Http.PostAsJsonAsync(path + "/invitations", new InviteRequest(Id(), s.Version, invite));
-        Check.Equal(HttpStatusCode.OK, response.StatusCode);
-        response = await host.Http.PostAsJsonAsync(path + "/join", new JoinCampaignRequest(Id(), invite,
-            Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)), "[QA] 莉雅 · Lyra", CharacterEngine.Fighter,
-            Build: FullCreationTests.Named("[QA] 莉雅 · Lyra")));
-        Check.Equal(HttpStatusCode.OK, response.StatusCode);
-        var guest = await host.ApproveGuest(owner, (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!);
+        var guest = await host.Guest(owner, FullCreationTests.Named("[QA] 莉雅 · Lyra"));
         foreach (string actor in new[] { PartyEngine.HostId, guest.Snapshot.Party!.SelfActorId })
         {
             s = (await host.Get(s.Id))!;

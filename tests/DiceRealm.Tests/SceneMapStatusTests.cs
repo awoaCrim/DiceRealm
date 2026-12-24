@@ -22,7 +22,7 @@ internal static class SceneMapStatusTests
         Check.Equal(new SceneMapStatus("harbor","unavailable",false),State(false));
         Check.Equal(new SceneMapStatus("","unavailable",false),State(scene:""));
         Check.Equal(0,Directory.GetFiles(Path.Combine(root,"maps"),"*.json",SearchOption.AllDirectories).Length);
-        var spec=AssetTests.Spec() with{Grid=new(){Uncalibrated=true}};
+        var spec=AssetTests.Spec() with{Grid=new(){Uncalibrated=true},Purpose="settlement"};
         var receipt=CatalogCall<AutomaticMapResponse>(maps,"RequestAutomatic",campaign,"harbor",1,actor,Id(),Id(),spec);
         Check.Equal("pending",State().Status);Check.Equal("pending",State(false).Status);Check.True(!State(false).GenerationEnabled);
         string file=Directory.GetFiles(Path.Combine(root,"maps"),"*.json",SearchOption.AllDirectories).Single(),before=File.ReadAllText(file);
@@ -54,23 +54,17 @@ internal static class SceneMapStatusTests
         for(int i=0;i<3;i++)
         {
             var library=(await h.Http.GetFromJsonAsync<MapLibraryView>(route))!;Check.Equal(new SceneMapStatus("harbor","missing",true),library.Status);Check.Equal(0,library.Maps.Length);
-            var frame=await game.ReadHarnessExecution(owner.Snapshot.Id,owner.AccessToken,auth.ActorId,Id(),"巡视港口",auth.Version,default,22);
+            var frame=await game.ReadHarnessExecution(owner.Snapshot.Id,owner.AccessToken,auth.ActorId,Id(),"巡视港口",auth.Version,default);
             Check.Equal(library.Status,frame.Map);Check.True(frame.AvailableTools.Contains("map_request"));
             foreach(var state in new[]{"unavailable","missing","pending","generating","ready","failed","withheld"})
             foreach(bool enabled in new[]{false,true})
             {
                 if(state=="unavailable"&&enabled)continue;
-                var projected=HarnessExecutionProtocol.Capture(frame.Version,frame.Context,frame.Combat,frame.Self,22,new("harbor",state,enabled));
-                HarnessExecutionProtocol.Validate(projected,frame.Version,22);
-                Check.Equal(state=="missing"&&enabled,projected.AvailableTools.Contains("map_request"));
+                var map=new SceneMapStatus("harbor",state,enabled);var projected=frame with{Map=map,AvailableTools=HarnessExecutionProtocol.Capture(frame.Version,frame.Context,frame.Combat,frame.Self,map,hasImportedSkills:frame.HasImportedSkills,board:frame.Board,agent:frame.Agent).AvailableTools};
+                HarnessExecutionProtocol.Validate(projected,frame.Version);
+                Check.Equal(enabled,projected.AvailableTools.Contains("map_request"));
             }
-            foreach(int version in new[]{15,19,20,21})
-            {
-                var old=await game.ReadHarnessExecution(owner.Snapshot.Id,owner.AccessToken,auth.ActorId,Id(),"巡视港口",auth.Version,default,version);
-                HarnessExecutionProtocol.Validate(old,old.Version,version);Check.True(!HarnessJson.Element(old).TryGetProperty("map",out _));
-                Check.Throws<InvalidDataException>(()=>HarnessExecutionProtocol.Validate(old with{Map=frame.Map},old.Version,version));
-            }
-            Check.Throws<InvalidDataException>(()=>HarnessExecutionProtocol.Validate(frame with{Map=frame.Map! with{SceneId="hidden"}},frame.Version,22));
+            Check.Throws<InvalidDataException>(()=>HarnessExecutionProtocol.Validate(frame with{Map=frame.Map! with{SceneId="hidden"}},frame.Version));
         }
         Check.True(before.SequenceEqual(File.ReadAllBytes(database)));Check.Equal(0,images.Calls);Check.Equal(0,model.Calls);
         var catalog=h.App.Services.GetRequiredService<MapCatalog>();
@@ -78,8 +72,8 @@ internal static class SceneMapStatusTests
         catalog.Generate(owner.Snapshot.Id,manual.Id,AssetTests.Generate(manual));await AssetTests.Until(()=>Task.FromResult(catalog.Get(owner.Snapshot.Id,manual.Id,true).Status=="ready"));
         manual=catalog.Get(owner.Snapshot.Id,manual.Id,true);catalog.Publish(owner.Snapshot.Id,manual.Id,new(Id(),manual.Version,true,true));
         var files=Directory.GetFiles(Path.Combine(h.Root,"maps"),"*.json",SearchOption.AllDirectories).ToDictionary(p=>p,File.ReadAllText);
-        var denied=await game.HarnessTool(owner.Snapshot.Id,owner.AccessToken,auth.ActorId,Id(),"巡视",auth.Version,Id(),Id(),new("map_request",HarnessJson.Element(new{kind="region"}),"unexpected"),[],default,auth.Profile,22,true);
-        Check.Equal("refresh_required",JsonDocument.Parse(denied.Reply.Content).RootElement.GetProperty("protocol").GetProperty("phase").GetString());
+        var denied=await game.HarnessTool(owner.Snapshot.Id,owner.AccessToken,auth.ActorId,Id(),"巡视",auth.Version,Id(),Id(),new("map_request",HarnessJson.Element(new{kind="region",purpose="region"}),"unexpected"),[],default,auth.Profile,true);
+        Check.Equal("ready",JsonDocument.Parse(denied.Reply.Content).RootElement.GetProperty("protocol").GetProperty("phase").GetString());
         Check.Equal(files.Count,Directory.GetFiles(Path.Combine(h.Root,"maps"),"*.json",SearchOption.AllDirectories).Length);
         foreach(var file in files)Check.Equal(file.Value,File.ReadAllText(file.Key));Check.Equal(1,images.Calls);Check.Equal(0,model.Calls);
         foreach(bool archived in new[]{false,true})

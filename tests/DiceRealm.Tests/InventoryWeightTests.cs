@@ -28,12 +28,10 @@ internal static class InventoryWeightTests
         Check.Equal(before, HarnessJson.Serialize(c));
         c.Character = c.Character with { Inventory = [
             new("shield", "显示名不定身份", 2, false, "equipment:xphb:robe"),
-            new("linked", "内容身份", 1, false), new("longsword", "显式未知不回退", 4, false, "xphb:missing"),
+            new("linked", "内容身份", 1, false, "magic_item:xdmg:amulet-of-health"), new("longsword", "显式未知不回退", 4, false, "xphb:missing"),
             new("loose-coins", "金币", 50, false, "equipment:xphb:gold-piece"),
             new("silver", "银币", 1, false, "xphb:silver-piece"),
             new("copper-piece", "覆盖runtime身份", 2, false, "equipment:xphb:missing")] };
-        c.Adventure = c.Adventure! with { Items = [new("linked", "披风", "magic_item:xdmg:amulet-of-health"),
-            new("shield", "冲突内容身份", "equipment:xphb:chain-mail")] };
         weight = CharacterPlayEngine.View(c).Weight!;
         Check.Equal(10.02m, weight.TotalPounds); Check.Equal(6L, weight.UnknownCount);
         var empty = InventoryWeight.Project(c.Character with { Inventory = [] });

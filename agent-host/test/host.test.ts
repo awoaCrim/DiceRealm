@@ -486,3 +486,24 @@ test("new provider-default output has no app token cap; legacy payload remains u
         assert.equal(payloads(host, "model")[0]?.maxTokens, 0);
     });
 });
+
+test("an enum in another spelling is the value it means; one off the list is answered with the list", async () => {
+	await withHost(async (host) => {
+		let modelCalls = 0;
+		const complete = await executeRun(host, makeRun(), {
+			onModel: () => {
+				modelCalls += 1;
+				const scope = modelCalls === 1 ? "队伍" : "Party";
+				return modelCalls > 2
+					? { result: { text: "done", toolCalls: [] } }
+					: { result: { text: "", toolCalls: [{ id: `c${modelCalls}`, name: "get_context", arguments: { scope } }] } };
+			},
+			onTool: () => ({ result: { content: "ok", isError: false, stop: false } }),
+		});
+		assert.equal(complete.type, "complete");
+		const refused = (payloads(host, "model")[1]?.messages as Message[]).at(-1);
+		assert.equal(refused?.isError, true);
+		assert.match(refused?.content ?? "", /scope 不能是 "队伍"，只能是：party、scene/);
+		assert.deepEqual(payloads(host, "tool").map((call) => call.arguments), [{ scope: "party" }]);
+	});
+});

@@ -17,7 +17,7 @@ public static class BuildEvaluator
         var cls = data.Classes.SingleOrDefault(c => c.Id == build.ClassId);
         var species = data.Species.SingleOrDefault(c => c.Id == build.SpeciesId);
         var background = data.Backgrounds.SingleOrDefault(c => c.Id == build.BackgroundId);
-        if (cls is null) Issue("class", "class_required", "请选择当前目录中的一级职业。", "$class");
+        if (cls is null) Issue("class", "class_required", "请选择职业。", "$class");
         if (species is null) Issue("origin", "species_required", "请选择物种。", "$species");
         if (background is null) Issue("origin", "background_required", "请选择背景。", "$background");
         bool scoresValid = build.BaseScores.Length == 6;
@@ -34,19 +34,20 @@ public static class BuildEvaluator
                 && (bonuses.Order().SequenceEqual(new[] {0,0,0,0,1,2}) || bonuses.Order().SequenceEqual(new[] {0,0,0,1,1,1}));
         }
         if (!bonusesValid) Issue("abilities", "background_boost_invalid", "从所选背景的三项属性中，选择不同项 +2/+1，或三项各 +1。", "$bonuses");
-        if (string.IsNullOrWhiteSpace(build.Identity.Name) || build.Identity.Name.Trim().Length > 40 || build.Identity.Name.Any(char.IsControl))
-            Issue("details", "name_required", "姓名须为 1..40 个可见字符。", "$name");
+        if (string.IsNullOrWhiteSpace(build.Identity.Name)) Issue("details", "name_required", "请填写名字。", "$name");
+        else if (build.Identity.Name.Trim().Length > 40 || build.Identity.Name.Any(char.IsControl))
+            Issue("details", "name_required", "名字最多 40 个字，不能含控制字符。", "$name");
         if (!BuildCatalog.Alignments.Contains(build.Identity.Alignment)) Issue("details", "alignment_invalid", "请选择有效阵营。", "$alignment");
         var resolver = new BuildChoices(data, build, issues); resolver.Resolve(cls, species, background);
         var (inventory, copper) = Equipment(data, build, cls, background, resolver, issues);
         resolver.Finish();
         var notices = new List<string> { "仅创建一级单职业角色；建卡选择与游戏内自动结算分开。未自动化的能力、法术、装备效果需主持裁定，不会由文字直接修改数值。", "改变职业、物种、背景或来源分支后，请复查依赖步骤；当前选择须重新检查后才能采用。" };
         if (resolver.Skills.Count != resolver.Skills.Distinct().Count()) notices.Add("存在重复获得的技能熟练：同一技能只计一次熟练加值，不自动叠加、转换为专精或赠送其他技能。");
+        // The numbers do not depend on the name or story, so a build missing only those still previews.
         Character? character = null;
-        if (issues.Count == 0 && scoresValid && bonusesValid)
+        if (issues.All(i => i.Step == "details") && scoresValid && bonusesValid)
         {
             character = Derive(build, data, cls!, species!, background!, resolver, inventory, copper);
-            if (!character.BuildMechanics!.AutomatedCombat) notices.Add("此构筑可保存、探索并提交主持裁定；固定遭遇的自动战斗暂不接受此能力组合。不会用战士模板代算。完整选择仍保存在角色卡中。");
             if (character.Inventory.All(i => !i.Equipped)) notices.Add("尚未准备任何装备：预览 AC 使用无甲规则。持有护甲不会自动视为穿戴。");
         }
         var steps = BuildCatalog.Steps.Select(step => new BuildStep(step,
@@ -148,8 +149,8 @@ public static class BuildEvaluator
         var spellcasting = allSpells.Length == 0 ? null : new Spellcasting(cls.SpellAbility == "" ? "multiple" : BuildCatalog.AbilityName(cls.SpellAbility),
             cls.SpellAbility == "" ? 0 : 2 + Mod(cls.SpellAbility), cls.SpellAbility == "" ? 0 : 10 + Mod(cls.SpellAbility),
             allSpells.Select(s => new SpellView(s.Id,s.Name,s.Level,build.PreparedSpells.Contains(s.Id) || choices.Spells.Any(g => g.Id == s.Id) || s.Level == 0,
-                automatic && cls.Id == "wizard" && (build.Cantrips.Contains(s.Id) || build.PreparedSpells.Contains(s.Id)) && s.Id is "fire-bolt" or "magic-missile" or "mage-armor",
-                "见来源规则", "创建取得；未列入自动化的法术需主持裁定，施法不会在建卡时自动发生。")).ToArray());
+                automatic && cls.Id == "wizard" && (build.Cantrips.Contains(s.Id) || build.PreparedSpells.Contains(s.Id)) && s.Id is "fire-bolt" or "magic-missile",
+                s.Casting, s.Summary)).ToArray());
         var resources = new List<Resource> { new($"Hit Dice (d{cls.HitDie})",1,1) };
         if (species.Id == "human") resources.Add(new("Heroic Inspiration",0,1));
         if (cls.Slots > 0) resources.Add(new(cls.PactMagic ? "Pact Slots (1st)" : "Spell Slots (1st)",cls.Slots,cls.Slots));
@@ -172,17 +173,18 @@ public static class BuildEvaluator
             character = character with { PlayState = character.PlayState! with { ActiveWeaponId = BuildCatalog.ItemId(activeWeapon!) } };
         }
         character = PlayResources.Ensure(character);
-        var loadout = EquipmentLoadout.Read(character);
+        var loadout = EquipmentLoadout.Initial(character);
         if (EquipmentLoadout.Validate(character, loadout) == "")
         {
             character = EquipmentLoadout.Commit(character, loadout);
-            character = character with { ArmorClass = BuildRuntime.ArmorClass(character, false) };
+            character = character with { ArmorClass = BuildRuntime.ArmorClass(character, 0) };
         }
         return character;
     }
-    internal static int ArmorClass(string classId, int dex, int con, int wis, bool defense, BuildEquipment[] equipped, bool mageArmor = false) =>
-        ArmorClassCalculation(classId, dex, con, wis, defense, equipped, mageArmor).Value;
-    internal static ArmorClassCalculation ArmorClassCalculation(string classId, int dex, int con, int wis, bool defense, BuildEquipment[] equipped, bool mageArmor = false)
+    // spellBase: an unarmored base a spell sets (Mage Armor 13), 0 for none.
+    internal static int ArmorClass(string classId, int dex, int con, int wis, bool defense, BuildEquipment[] equipped, int spellBase = 0) =>
+        ArmorClassCalculation(classId, dex, con, wis, defense, equipped, spellBase).Value;
+    internal static ArmorClassCalculation ArmorClassCalculation(string classId, int dex, int con, int wis, bool defense, BuildEquipment[] equipped, int spellBase = 0)
     {
         var armor = equipped.FirstOrDefault(e => e.Kind is "LA" or "MA" or "HA"); bool shield = equipped.Any(e => e.Kind == "S");
         int result; var sources = new List<string>();
@@ -195,8 +197,8 @@ public static class BuildEvaluator
         }
         else
         {
-            result = (mageArmor ? 13 : 10) + dex;
-            string formula = (mageArmor ? "Mage Armor 13" : "无甲 10") + " + DEX " + dex;
+            result = Math.Max(10, spellBase) + dex;
+            string formula = (spellBase > 10 ? "法术护甲 " + spellBase : "无甲 10") + " + DEX " + dex;
             if (classId == "barbarian" && 10 + dex + con > result)
             { result = 10 + dex + con; formula = "Barbarian无甲防御：10 + DEX " + dex + " + CON " + con; }
             if (classId == "monk" && !shield && 10 + dex + wis > result)

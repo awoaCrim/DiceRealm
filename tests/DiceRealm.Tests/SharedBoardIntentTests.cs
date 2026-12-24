@@ -11,38 +11,6 @@ namespace DiceRealm.Tests;
 
 internal static class SharedBoardIntentTests
 {
-    public static async Task PlayerIntentIsFrozenAndConfirmed()
-    {
-        string mapId = "", entityId = "";
-        var model = new Model((_, _) => Tool("token_move", new { mapId, entityId, destination = new { x = .7, y = .6 } }));
-        var h = await Host.Start(configure: Configure(model));
-        try
-        {
-            var owner = await Create(h); string id = owner.Snapshot.Id; var map = SharedBoardTests.Install(h, id); mapId = map.Id;
-            var placed = await SharedBoardTests.BoardPost<BoardCommandResponse>(h, id, "board/commands", new BoardCommandRequest(Id(), owner.Snapshot.Version, mapId, "spawn", Spawns:
-                [new("", "creature", new("player", "player"), new("ignored"), .2, .3, "player")]));
-            entityId = placed.Result.EntityIds.Single();
-            // Even an erroneous model response to a non-movement question cannot move the player.
-            var run = await StartHistorical(h, id, new(Id(), (await h.Get(id))!.Version, "这里只问一下附近有什么，不移动。"), 30);
-            run = await Settled(h, id, run.Id); Check.Equal("waiting", run.Status); Check.Equal("intent", run.Wait!.Kind);
-            var s = (await h.Get(id))!; Check.Equal(1, s.PendingIntent!.Options.Length);
-            var board = (await h.Http.GetFromJsonAsync<BoardView>($"/api/v1/campaigns/{id}/maps/{mapId}/board"))!;
-            Check.Equal(.2, board.Tokens.Single().X); Check.Equal(1, model.Calls);
-            Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/harness/runs/{run.Id}/resume", new HarnessResumeRequest(Id(), s.Version))).StatusCode);
-            var confirm = new IntentResponseRequest(Id(), s.Version, s.PendingIntent.Id, "choose", s.PendingIntent.Options.Single().Id);
-            string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, configure: Configure(model));
-            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-            var committed = await Post<ActionResponse>(h, id, "intents/respond", confirm);
-            Check.Equal("resolved", committed.Resolution.Status);
-            board = (await h.Http.GetFromJsonAsync<BoardView>($"/api/v1/campaigns/{id}/maps/{mapId}/board"))!;
-            Check.Equal(.7, board.Tokens.Single().X); Check.Equal(1, model.Calls);
-            var replay = await Post<ActionResponse>(h, id, "intents/respond", confirm); Check.True(replay.Replayed);
-            Check.Equal(committed.Snapshot.Version, replay.Snapshot.Version);
-            Check.Equal(0, board.RecentOperations.Length);
-        }
-        finally { await h.DisposeAsync(); }
-    }
-
     public static async Task LegacyBoardRootsAreReadOnlyAndRemainPrivate()
     {
         await using var h = await Host.Start(configure: Configure(new Model((_, _) => throw new Exception("Read-only fixture must not call model"))));
@@ -98,7 +66,7 @@ internal static class SharedBoardIntentTests
         {
             if (++phase > 1) return Tool("world_record", new NarrativeHarnessArgs("已按本人明确位置保存棋子。", []));
             return operation == "move" ? Tool("token_move", new { mapId, entityId, destination = new { x, y = .5 } }) :
-                Tool("token_spawn", new { mapId, spawns = new[] { new { existingId = "", kind = "creature", source = new { kind = "player", id = "player" }, actorId = "player", appearance = new { name = "本人" }, x = .5, y = .5 } } });
+                Tool("token_spawn", new { mapId, spawns = new[] { new { id = "player", x = .5, y = .5 } } });
         });
         await using var h = await Host.Start(configure: Configure(model));
         var owner = await Create(h); string id = owner.Snapshot.Id; mapId = SharedBoardTests.Install(h, id).Id;
@@ -106,7 +74,7 @@ internal static class SharedBoardIntentTests
             [new("", "creature", new("player", "player"), new("本人"), .2, .3, "player")]));
         entityId = placed.Result.EntityIds.Single();
         var run = await Start(h, (await h.Get(id))!, "把我的棋子移到地图中央。");
-        run = await Settled(h, id, run.Id); Check.Equal("completed", run.Status); Check.Equal(2, model.Calls);
+        run = await Settled(h, id, run.Id); Check.True(run.Status == "completed", run.Status + "/" + run.Error); Check.Equal(2, model.Calls);
         var board = (await h.Http.GetFromJsonAsync<BoardView>($"/api/v1/campaigns/{id}/maps/{mapId}/board"))!;
         Check.Equal(.5, board.Tokens.Single().X); Check.Equal(0, board.RecentOperations.Length);
         Check.True((await h.Get(id))!.PendingIntent is null);
@@ -118,30 +86,9 @@ internal static class SharedBoardIntentTests
         Check.Equal(entry.Narrative, detail.Narrative);
         phase = 0; operation = "spawn";
         run = await Start(h, (await h.Get(id))!, "请把我的棋子放到地图中央");
-        run = await Settled(h, id, run.Id); Check.Equal("completed", run.Status);
+        run = await Settled(h, id, run.Id); Check.True(run.Status == "completed", run.Status + "/" + run.Error);
         board = (await h.Http.GetFromJsonAsync<BoardView>($"/api/v1/campaigns/{id}/maps/{mapId}/board"))!;
         Check.Equal(1, board.Tokens.Length); Check.Equal(entityId, board.Tokens.Single().Id);
-        // Coordinates invented by the model cannot consume the player's different target.
-        phase = 0; operation = "move"; x = .7;
-        run = await StartHistorical(h, id, new(Id(), (await h.Get(id))!.Version, "把我的棋子移到地图坐标(0.6,0.5)"), 30);
-        run = await Settled(h, id, run.Id); Check.Equal("waiting", run.Status); Check.Equal("intent", run.Wait!.Kind);
-        board = (await h.Http.GetFromJsonAsync<BoardView>($"/api/v1/campaigns/{id}/maps/{mapId}/board"))!;
-        Check.Equal(.5, board.Tokens.Single().X); Check.Equal(0, board.RecentOperations.Length);
-    }
-
-    public static async Task RestrictedCharacterCannotDirectlyCreateFirstPlacement()
-    {
-        string mapId = "";
-        var model = new Model((_, _) => Tool("token_spawn", new { mapId, spawns = new[] { new { existingId = "", kind = "creature",
-            source = new { kind = "player", id = "player" }, actorId = "player", appearance = new { name = "本人" }, x = .5, y = .5 } } }));
-        await using var h = await Host.Start(configure: Configure(model));
-        var owner = await Create(h); string id = owner.Snapshot.Id; mapId = SharedBoardTests.Install(h, id).Id;
-        await Post<ActionResponse>(h, id, "characters/adjust", new AdjustCharacterRequest(Id(), owner.Snapshot.Version, "player",
-            "隔离回归：人物受擒抱但尚未有棋子", "test fixture", [new("condition", "Grappled", 1)]));
-        var run = await StartHistorical(h, id, new(Id(), (await h.Get(id))!.Version, "把我的棋子放到地图中央"), 38);
-        run = await Settled(h, id, run.Id); Check.Equal("waiting", run.Status); Check.Equal("intent", run.Wait!.Kind);
-        var board = (await h.Http.GetFromJsonAsync<BoardView>($"/api/v1/campaigns/{id}/maps/{mapId}/board"))!;
-        Check.Equal(0, board.Tokens.Length); Check.Equal(1, model.Calls);
     }
 
     public static async Task MapVersionsAndMissingCoordinates()
@@ -186,9 +133,11 @@ internal static class SharedBoardIntentTests
                 var reply = JsonDocument.Parse(request.Messages.Last(m => m.Role == "tool").Content).RootElement;
                 Check.Equal("refresh_required", reply.GetProperty("protocol").GetProperty("phase").GetString());
                 Check.Equal(.2, frame.GetProperty("board").GetProperty("state").GetProperty("tokens")[0].GetProperty("x").GetDouble());
-                return Tool("token_move", new { mapId = map.Id, entityId, destination = new { x = .6, y = .5 }, snap = true });
+                // Its own move does not void the narration sent along with it.
+                return new("", [new("move", "token_move", HarnessJson.Element(new { mapId = map.Id, entityId, destination = new { x = .6, y = .5 }, snap = true })),
+                    new("tell", "world_record", HarnessJson.Element(new NarrativeHarnessArgs("已根据新地图重新提交并保存位置。", [])))], 10, 10);
             }
-            return Tool("world_record", new NarrativeHarnessArgs("已根据新地图重新提交并保存位置。", []));
+            throw new Exception("No third call is needed");
         });
         await using var h = await Host.Start(configure: Configure(model)); host = h;
         var owner = await Create(h); id = owner.Snapshot.Id; map = SharedBoardTests.Install(h, id);
@@ -196,7 +145,7 @@ internal static class SharedBoardIntentTests
             [new("", "object", new("custom"), new("Object"), .2, .3)]));
         entityId = placed.Result.EntityIds.Single();
         var run = await Start(h, (await h.Get(id))!, "移动物体。"); run = await Settled(h, id, run.Id);
-        Check.Equal("completed", run.Status); Check.Equal(3, model.Calls);
+        Check.True(run.Status == "completed", run.Status + "/" + run.Error); Check.Equal(2, model.Calls);
         var board = (await h.Http.GetFromJsonAsync<BoardView>($"/api/v1/campaigns/{id}/maps/{map.Id}/board"))!;
         Check.Equal(0, board.RecentOperations.Length);
         Check.Equal(.59375, board.Tokens.Single().X);

@@ -31,23 +31,23 @@ public static class CharacterRuleDetails
         return new(version, actorId, character.Id, details.FeatureDetails ?? [], details.RuleDetailsNotice);
     }
 
-    public static CharacterSheetView Enrich(CharacterSheetView sheet, LocalRulesCatalog catalog, ContentItem[]? contentItems = null)
+    public static CharacterSheetView Enrich(CharacterSheetView sheet, LocalRulesCatalog catalog)
     {
         try
         {
             string? version = catalog.CaptureVersion();
             return Project(sheet, version is null ? null : catalog.Read(version),
-                version is null ? "未配置本地中文规则库；仅显示已有速查，未匹配的能力不会猜测说明。" : "", contentItems);
+                version is null ? "未配置本地中文规则库；仅显示已有速查，未匹配的能力不会猜测说明。" : "");
         }
         catch (GameException error) when (error.Code is "rules_catalog_corrupt" or "rules_catalog_unavailable")
         {
-            return Project(sheet, null, error.Message, contentItems);
+            return Project(sheet, null, error.Message);
         }
     }
 
-    public static CharacterSheetView Project(CharacterSheetView sheet, LocalRulesPackage? package, string notice = "", ContentItem[]? contentItems = null)
+    public static CharacterSheetView Project(CharacterSheetView sheet, LocalRulesPackage? package, string notice = "")
     {
-        if (package is null) return sheet with { FeatureDetails = [], ItemDetails = Items(sheet, null, contentItems, TotalLimit), RuleDetailsNotice = notice };
+        if (package is null) return sheet with { FeatureDetails = [], ItemDetails = Items(sheet, null, TotalLimit), RuleDetailsNotice = notice };
         var character = sheet.Character;
         var build = BuildCatalog.Get();
         var advancement = AdvancementCatalog.Get();
@@ -123,7 +123,7 @@ public static class CharacterRuleDetails
             remaining -= text.Length;
             results.Add(new(index, label, text, "规则说明仅供查阅；当前次数、加值和可执行选项以角色状态与服务端操作条件为准。", group));
         }
-        return sheet with { FeatureDetails = results.ToArray(), ItemDetails = Items(sheet, package, contentItems, remaining), RuleDetailsNotice = notice };
+        return sheet with { FeatureDetails = results.ToArray(), ItemDetails = Items(sheet, package, remaining), RuleDetailsNotice = notice };
 
         bool OwnedContext(string id)
         {
@@ -151,7 +151,7 @@ public static class CharacterRuleDetails
         }
     }
 
-    private static SheetItemDetail[] Items(CharacterSheetView sheet, LocalRulesPackage? package, ContentItem[]? contentItems, int remaining)
+    private static SheetItemDetail[] Items(CharacterSheetView sheet, LocalRulesPackage? package, int remaining)
     {
         var character = sheet.Character;
         var items = new List<SheetItemDetail>();
@@ -161,7 +161,16 @@ public static class CharacterRuleDetails
                 .Select(i => (Id: i.ItemId, RulesId: (string?)i.RulesId)));
         foreach (var item in references)
         {
-            string? rulesId = item.RulesId ?? contentItems?.FirstOrDefault(i => i.Id == item.Id)?.RulesId;
+            if (character.Inventory.FirstOrDefault(i => i.Id == item.Id)?.Magic is { } magic)
+            {
+                var owned = character.Inventory.First(i => i.Id == item.Id);
+                var basis = magic.Base == "" ? null : ItemMetadata.Find(magic.Base, null);
+                string charges = magic.Charges is { } ch ? $"\n\n充能：{owned.Charges ?? 0}/{ch.Maximum}" : "";
+                items.Add(new(item.Id, owned.Name, magic.Text + charges, "", basis?.WeightPounds is not null, basis?.WeightPounds ?? 0,
+                    false, 0, "", "magic"));
+                continue;
+            }
+            string? rulesId = item.RulesId;
             var metadata = ItemMetadata.Find(item.Id, rulesId);
             // Metadata and full text use the same exact identity; unknown explicit identities never fall back.
             string? identity = rulesId ?? metadata?.Id;

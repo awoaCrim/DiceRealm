@@ -91,15 +91,11 @@ public sealed partial class ModelRequestLog
             using var db = Open(); using var cmd = db.CreateCommand();
             cmd.CommandText = "SELECT " + Columns + " FROM requests r WHERE ($campaign IS NULL OR campaignId=$campaign) AND ($before IS NULL OR id<$before)" +
                 " AND ($run IS NULL OR runId=$run) AND ($failed=0 OR (finished=1 AND (status IS NULL OR status<200 OR status>=300)))" +
-                // A run contains many different model slots. Only a later retry of the exact
-                // same wire request may clear this alert; an unrelated HTTP 200 is not recovery.
-                " AND ($unresolved=0 OR NOT (r.finished=1 AND r.runId<>'' AND r.requestBody<>''" +
-                " AND (r.status IS NULL OR r.status IN (408,429) OR r.status BETWEEN 500 AND 599)" +
-                " AND EXISTS (SELECT 1 FROM requests s WHERE s.campaignId=r.campaignId AND s.runId=r.runId AND s.client=r.client" +
-                " AND s.method=r.method AND s.url=r.url AND s.requestBody=r.requestBody AND s.id>r.id AND s.attempt>r.attempt" +
-                " AND s.finished=1 AND s.status BETWEEN 200 AND 299" +
-                " AND NOT EXISTS (SELECT 1 FROM requests reset WHERE reset.campaignId=r.campaignId AND reset.runId=r.runId" +
-                " AND reset.client=r.client AND reset.id>r.id AND reset.id<s.id AND reset.attempt<=r.attempt))))" +
+                // The alert is about the provider, not the lost reply: one that was out of reach has recovered once the
+                // same client is answered again in this campaign. A refusal (401, 400…) stays: it would only repeat.
+                " AND ($unresolved=0 OR NOT (r.finished=1 AND (r.status IS NULL OR r.status IN (408,429) OR r.status BETWEEN 500 AND 599)" +
+                " AND EXISTS (SELECT 1 FROM requests s WHERE s.campaignId=r.campaignId AND s.client=r.client AND s.id>r.id" +
+                " AND s.finished=1 AND s.status BETWEEN 200 AND 299)))" +
                 " ORDER BY id DESC LIMIT $limit";
             cmd.Parameters.AddWithValue("$campaign", (object?)campaignId ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$before", (object?)before ?? DBNull.Value);

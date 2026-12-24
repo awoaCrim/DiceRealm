@@ -44,7 +44,7 @@ export async function renderInitialAdventure(mount,ctx,{parseImport,downloadJson
   const submit=h('button.btn.btn-primary',{type:'button','data-write':'true','data-disabled-base':String(!!ctx.snapshot.archived),disabled:!!ctx.snapshot.archived,onclick:activate},'校验并启用首次设定');
   const library=h('section',{'aria-label':'剧本库'});
   const manual=h('section',{'aria-label':'手动导入'},
-    card('手动导入剧本与叙事','启用后剧本固定，提示词可在「提示词」页修改。',
+    card('手动导入剧本与叙事','',
       field('adventure','剧本 JSON',8),field('prompt','叙事提示词原文',8),
       h('section',{},h('h4',{},'可选：工作方法（按需参考文档）'),
         h('p.small.muted',{},'模型按需读取；无工作方法时保留 []。'),field('methods','工作方法 JSON',5)),
@@ -58,7 +58,7 @@ export async function renderInitialAdventure(mount,ctx,{parseImport,downloadJson
   function choose(panel){
     for(const tab of tabs){const on=tab.panel===panel;tab.panel.hidden=!on;tab.classList.toggle('active',on);tab.setAttribute('aria-pressed',String(on));}
   }
-  const view=h('div.view',{},pageHead('首次冒险设定','选择一个剧本开始这场战役。'),h('div.page-tabs',{},...tabs),library,manual);
+  const view=h('div.view',{},pageHead('首次冒险设定'),h('div.page-tabs',{},...tabs),library,manual);
   choose(draft.adventure||draft.prompt?manual:library);
   const backup=h('input',{type:'file',accept:'.json,application/json','aria-label':'载入设定草稿备份'});
   backup.addEventListener('change',async()=>{
@@ -84,7 +84,7 @@ export async function renderInitialAdventure(mount,ctx,{parseImport,downloadJson
       if(!captured.prompt.trim())throw Error('请提供自己的叙事提示词。');
       const payload={requestId:newUuid(),expectedVersion:version,adventure,prompt:captured.prompt,methods:list,setupDraftRevision:captured.revision};
       confirming=true;
-      const accepted=await confirmDialog({title:'启用首次冒险设定？',lines:[adventure.name,'剧本将固定到当前房间；已有队员与审核状态保留。启用不生成图片、不调用模型。'],confirmText:'确认启用'});
+      const accepted=await confirmDialog({title:'启用首次冒险设定？',lines:[adventure.name,'剧本将固定到当前房间；已有队员保留。启用不生成图片、不调用模型。'],confirmText:'确认启用'});
       confirming=false;
       if(!accepted||!current()||draft!==captured||read(scope).revision!==captured.revision||ctx.snapshot.version!==version||ctx.hasPending?.())return;
       submitting=true;submit.disabled=true;

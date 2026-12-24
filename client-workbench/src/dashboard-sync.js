@@ -1,24 +1,26 @@
 import {h} from './dom.js';
+import {createPoller,isAway} from './poller.js';
 
-// Read-only, one request at a time. A failure stops polling until an explicit retry.
-export function watchDashboard(mount,connection,onSnapshot,{schedule=setTimeout,cancel=clearTimeout,delay=2500}={}){
-  let disposed=false,loading=false,timer=null,resumed=false;
-  const message=h('span'),retry=h('button.btn.btn-ghost',{type:'button',hidden:true,onclick:()=>poll()},'重新连接看板');
+// Read-only, one request at a time. A server out of reach is tried again by itself; a refusal waits for an explicit retry.
+// A connection that can wait for changes reads only after one; otherwise it reads every delay.
+export function watchDashboard(mount,connection,onSnapshot,{schedule=setTimeout,cancel=clearTimeout,delay=connection.changed?120:2500}={}){
+  let resumed=false;
+  const message=h('span'),retry=h('button.btn.btn-ghost',{type:'button',hidden:true,onclick:()=>poller.poll()},'重新连接看板');
   const status=h('div.dashboard-sync',{role:'status'},message,retry);mount.append(status);
-  // A background tab skips its turn and resumes within one interval of becoming visible.
-  function later(){if(!disposed)timer=schedule(()=>{timer=null;if(globalThis.document?.hidden)later();else poll();},delay);}
-  async function poll(){
-    if(disposed||loading)return;
-    if(timer!=null){cancel(timer);timer=null;}
-    loading=true;retry.disabled=true;
+  const poller=createPoller(mount,async alive=>{
+    retry.disabled=true;
     try{
-      const value=await connection.snapshot();if(disposed)return;
+      if(connection.changed&&!await connection.changed())return alive();
+      const value=await connection.snapshot();if(!alive())return false;
       if(value)onSnapshot(value,{live:!resumed});resumed=false;
-      message.textContent='已同步';retry.hidden=true;later();
-    }catch(error){if(!disposed){resumed=true;message.textContent='实时同步已暂停：'+error.message;retry.hidden=false;}}
-    finally{loading=false;if(!disposed)retry.disabled=false;}
-  }
-  mount.addEventListener('dispose',()=>{disposed=true;if(timer!=null)cancel(timer);},{once:true});
-  message.textContent='自动同步中';later();
-  return {poll};
+      message.textContent='已同步';status.classList.remove('is-off');retry.hidden=true;return true;
+    }catch(error){
+      if(!alive())return false;
+      resumed=true;status.classList.add('is-off');retry.hidden=isAway(error);
+      message.textContent=isAway(error)?'连接中断，正在重试…':'实时同步已暂停：'+error.message;return isAway(error)&&'away';
+    }
+    finally{if(alive())retry.disabled=false;}
+  },{schedule,cancel,delay});
+  message.textContent='自动同步中';poller.later();
+  return {poll:poller.poll};
 }

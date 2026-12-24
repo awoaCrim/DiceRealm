@@ -47,12 +47,57 @@ public sealed partial class GameService
         }, ct);
     }
 
+    // A teammate answers a party move or rest. A no ends it; the last yes carries it out as the one who proposed it.
+    // Whoever has left the table since is waited for no longer and goes along; when that leaves nobody to answer, the
+    // one who proposed it says to go.
+    public Task<ActionResponse> AnswerPartyAsk(string id, string token, PartyAnswerRequest request, CancellationToken ct)
+    {
+        RequestId(request.RequestId);
+        return store.Access(id, token, true, async c =>
+        {
+            var result = await AnswerAsk(c, request);
+            return new ActionResponse(Snapshot(c), ActionUnderstanding.ForViewer(c, result), false);
+        }, ct);
+    }
+
+    private async Task<Resolution> AnswerAsk(Campaign c, PartyAnswerRequest request)
+    {
+        string voter = c.ActingActorId, name = c.ActingCharacter.Name;
+        bool Settled(PendingIntent i) => i.Consent!.All(v => v.Answer == "yes" || v.Answer == "" && !SeatPresence.Online(c.Id, v.ActorId));
+        var intent = c.PendingIntents.FirstOrDefault(i => i.Id == request.IntentId && i.Status == "pending" && i.Consent is not null &&
+            (i.ActorId == voter ? request.Agree && Settled(i) : i.Consent.Any(v => v.ActorId == voter && v.Answer == "")))
+            ?? throw new GameException("party_ask_unavailable", "这个提议已经有结果了。", 409);
+        intent.Consent = intent.Consent!.Select(v => v.ActorId == voter ? v with { Answer = request.Agree ? "yes" : "no" } : v).ToArray();
+        var option = intent.Options.Single();
+        Resolution result = new("resolved", "party.answer", request.Agree ? "已同意。" : "已拒绝。", null, [], IntentId: intent.Id);
+        if (!request.Agree || Settled(intent))
+        {
+            if (request.Agree) intent.Consent = intent.Consent.Select(v => v with { Answer = "yes" }).ToArray();
+            c.ActingActorId = intent.ActorId;
+            try
+            {
+                if (request.Agree) result = await ExecuteIntentOption(c, intent, option.Id, request.RequestId);
+                else
+                {
+                    result = new("resolved", "party.declined", $"{name}不同意{option.Label}，队伍没有动身。", null, [], IntentId: intent.Id);
+                    RecordIntent(c, intent, result, result.Kind);
+                    ActionUnderstanding.Complete(c, result, IntentOrigin(c, intent));
+                }
+            }
+            finally { c.ActingActorId = voter; }
+        }
+        return result;
+    }
+
     private async Task<Resolution> RespondToIntentCore(Campaign c, IntentResponseRequest request, bool autoExecute = false)
     {
         if (c.Version != request.ExpectedVersion) throw new GameException("stale_version", "状态已更新，请同步当前意图。", 409);
         var intent = ActionUnderstanding.Current(c);
         if (intent is null || intent.Id != request.IntentId)
             throw new GameException("intent_unavailable", "该意图不属于当前席位，或已处理。", 409);
+        // A party move or rest waits for the others; its proposer can only withdraw it.
+        if (intent.Consent is not null && request.Decision != "cancel")
+            throw new GameException("party_consent_pending", "等队友同意后才会出发或休息。", 409);
         Resolution result;
         if (request.Decision == "cancel")
         {
@@ -63,7 +108,8 @@ public sealed partial class GameService
         else
         {
             RequireIntentContext(c, request.ExpectedVersion);
-            if (intent.Version != c.Version)
+            // Like a roll: the other seats' moves do not void it, and the chosen action is checked again.
+            if (ContextualRolls.ChangedFor(c, intent.ActorId, intent.Version))
                 throw new GameException("intent_context_changed", "意图依据的状态已变化，请放弃后重新描述。", 409);
             if (request.Decision == "clarify")
             {
@@ -74,7 +120,10 @@ public sealed partial class GameService
                     : await InterpretIntent(c, intent, root: false, autoExecute, request.RequestId);
             }
             else if (request.Decision == "ruling")
+            {
+                RequireLegacyInput(c); // an AI host's table has no human to refer it to
                 result = ReferIntent(c, intent, "已将原意图与补充说明交给主持判断。尚未执行或扣除资源。", false);
+            }
             else
             {
                 result = await ExecuteIntentOption(c, intent, request.OptionId, request.RequestId);
@@ -88,17 +137,18 @@ public sealed partial class GameService
         var option = intent.Options.FirstOrDefault(o => o.Id == optionId)
             ?? throw new GameException("intent_option_unavailable", "只能选择当前意图提供的行动。", 409);
         if (option.BoardCommand is { } board) return ExecuteConfirmedBoard(c, intent, board, requestId);
-        if (option.WorldRoute is { } route)
+        if (option.Action is { Kind: "party.rest" } rest)
         {
-            var result = WorldRoutes.Apply(c, route, intent.Id);
-            RecordIntent(c, intent, result, "world.route");
-            ActionUnderstanding.Complete(c, result, IntentOrigin(c, intent));
-            return result;
+            var (restKind, until) = PartyRest.Read(rest.Target);
+            var rested = PartyRest.Rest(c, restKind, rules, intent.Id, until) with { IntentId = intent.Id };
+            RecordIntent(c, intent, rested, rested.Kind);
+            ActionUnderstanding.Complete(c, rested, IntentOrigin(c, intent));
+            return rested;
         }
         if (option.Consequence is { } consequence)
         {
             var scene = Adventure.Current(c); var before = ActivityRecords.Capture(c); long time = c.ElapsedSeconds;
-            var result = VerifiedStoryConsequences.Apply(c, consequence, intent.Id, requestId);
+            var result = ExperienceAwards.Settle(c, VerifiedStoryConsequences.Apply(c, consequence, intent.Id, requestId));
             intent.ResultOrigin = new(intent.Text, option.Label, "story.verified", consequence.ActionId, c.ActingCharacter.Name,
                 scene.Id, scene.Title, ActivityRecords.Changes(before, c), time, c.ElapsedSeconds, intent.Clarifications.ToArray());
             RecordIntent(c, intent, result, "story.verified", origin: intent.ResultOrigin);
@@ -171,7 +221,7 @@ public sealed partial class GameService
                 ? "离线标签匹配未覆盖这次行动。已交给主持判断，尚未掷骰或消耗资源。"
                 : "此意图没有可以直接确认的现有操作，已交给主持判断。尚未掷骰或消耗资源。", root);
         intent.Options = decision.CandidateIds.Select(id => candidates.Single(c => c.Id == id)).ToArray();
-        intent.Question = decision.Decision == "action" ? "请核对目标、来源和成本，再确认你要采取的行动。" : decision.Question;
+        intent.Question = decision.Decision == "action" ? "要这样做吗？" : decision.Question;
         var result = new Resolution(decision.Decision == "action" ? "awaiting_confirmation" : "awaiting_clarification",
             root ? "intent.request" : "intent.clarify", intent.Question, null, [], IntentId: intent.Id);
         RecordIntent(c, intent, result, root ? "intent.request" : "intent.clarify");
@@ -196,8 +246,9 @@ public sealed partial class GameService
         return new(intent.Text, "自由行动", "natural", "", c.ActingCharacter.Name, scene.Id, scene.Title, [],
             c.ElapsedSeconds, c.ElapsedSeconds, intent.Clarifications.ToArray());
     }
-    private static void RecordIntent(Campaign c, PendingIntent intent, Resolution result, string kind, string narrative = "", string source = "system", string privateText = "", PrivateStoryMessage[]? privateMessages = null, ActionOrigin? origin = null)
+    private static void RecordIntent(Campaign c, PendingIntent intent, Resolution result, string kind, string narrative = "", string source = "system", string privateText = "", PrivateStoryMessage[]? privateMessages = null, ActionOrigin? origin = null, ActionChange[]? changes = null)
     {
+        result = ExperienceAwards.Settle(c, result);
         c.Version++;
         intent.Version = c.Version;
         intent.Result = result;
@@ -205,7 +256,11 @@ public sealed partial class GameService
             intent.PrivateRoot = true;
         // A private-root continuation owns its own audit. Reusing ResultOrigin would copy
         // the private event's changes/metadata along with its input into later public events.
-        origin ??= intent.PrivateRoot ? IntentOrigin(c, intent) : intent.ResultOrigin ?? IntentOrigin(c, intent);
+        // What changed is this step's own; an earlier step's changes stay with that step.
+        var scene = Adventure.Current(c);
+        origin ??= (intent.PrivateRoot ? IntentOrigin(c, intent) : intent.ResultOrigin ?? IntentOrigin(c, intent)) with
+            { SceneId = scene.Id, SceneTitle = scene.Title, Changes = changes ?? [], ElapsedSecondsBefore = c.ClockBefore ?? c.ElapsedSeconds, ElapsedSecondsAfter = c.ElapsedSeconds };
+        c.ClockBefore = c.ElapsedSeconds;
         intent.ResultOrigin = origin with { Clarifications = intent.Clarifications.ToArray() };
         ActivityRecords.Link(c, result);
         c.Events.Add(new(Guid.NewGuid().ToString(), c.Version, kind, result.Summary, narrative, source, DateTimeOffset.UtcNow,

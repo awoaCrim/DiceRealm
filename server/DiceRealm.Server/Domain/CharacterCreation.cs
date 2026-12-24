@@ -11,7 +11,7 @@ public static class CharacterCreation
 {
     public static readonly string[] Abilities = ["strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma"];
     private static readonly int[] StandardArray = [15, 14, 13, 12, 10, 8];
-    private static readonly string[] Skills = ["Acrobatics", "Animal Handling", "Arcana", "Athletics", "Deception", "History", "Insight", "Intimidation", "Investigation", "Medicine", "Nature", "Perception", "Performance", "Persuasion", "Religion", "Sleight of Hand", "Stealth", "Survival"];
+    private static readonly string[] Skills = Rules.Skills;
     public static CreationCatalog Catalog() => new("dnd2024", "XPHB", "e5f3e77b303a92df10487207857200245e71957c", Abilities, StandardArray, Skills,
     [
         new(CharacterEngine.Fighter, "Fighter", ["Acrobatics", "Animal Handling", "Athletics", "History", "Insight", "Intimidation", "Persuasion", "Perception", "Survival"],

@@ -12,7 +12,10 @@ public sealed record ContentCondition
 }
 public sealed record ContentEffect(string Op, string Key = "", int Amount = 0);
 public sealed record ContentOutcome(string Text, ContentEffect[] Effects);
-public sealed record ContentCheck(string Ability, string Skill, int Dc);
+// Fall: failing by Margin or more is a fall of Feet; the server rolls its damage and the character lands Prone.
+public sealed record ContentFall(int Margin, int Feet);
+public sealed record ContentCheck(string Ability, string Skill, int Dc,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContentFall? Fall = null);
 public sealed record ContentAction
 {
     public string Id { get; init; } = "";
@@ -42,14 +45,21 @@ public sealed record ContentScene
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Unlocated { get; init; }
     public bool SafeRest { get; init; }
+    // What the place is like to be in: its weather (clear, rain, fog) and its sound (inn). The table's light,
+    // rain and sound come from these and the world clock, never from reading the prose. Absent stays absent.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Weather { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Ambience { get; init; }
     public bool PreGenerate { get; init; }
     public ContentExit[] Exits { get; init; } = [];
     public ContentAction[] Actions { get; init; } = [];
     public ContentVariant[] Variants { get; init; } = [];
     public ContentEncounter? Encounter { get; init; }
 }
+// An adventure item: a narrative-only one, or a magic item whose mechanics come with it (granted by party_award).
 public sealed record ContentItem(string Id, string Name,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RulesId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MagicItemData? Magic = null);
 public sealed record ContentObjective(string Text, ContentCondition Complete)
 {
     // Null keeps legacy objectives public and their serialized content fingerprint unchanged.
@@ -59,16 +69,45 @@ public sealed record ContentObjective(string Text, ContentCondition Complete)
 public sealed record ContentQuest(string Id, string Title, string Summary, string Reward, ContentCondition Visible,
     ContentCondition Active, ContentCondition Complete, ContentObjective[] Objectives);
 public sealed record ContentNpc(string Id, string Name, string SceneId, string FactionId, string Summary,
-    ContentCondition Visible, ContentCondition Met, ContentLocation[] Locations);
+    ContentCondition Visible, ContentCondition Met, ContentLocation[] Locations)
+{
+    // How the NPC looks, for their portrait (age, build, face, hair, clothes). Absent stays absent.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Appearance { get; init; }
+    // What the party calls them until their own name comes out (a title or epithet such as 玻璃手杖);
+    // Named is when it does. The two go together.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Alias { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ContentCondition? Named { get; init; }
+    // What the party knows of them on meeting. Summary is the host's own knowledge and never reaches a player.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Introduction { get; init; }
+}
 public sealed record ContentLocation(ContentCondition When, string SceneId);
 public sealed record ContentAdjustment(ContentCondition When, int Amount);
 public sealed record ContentFaction(string Id, string Name, ContentCondition Visible, ContentAdjustment[] Adjustments);
+// Experience the adventure awards, given by the server once, as soon as When holds. Each: Amount is every member's own;
+// otherwise it is the total the living share.
+public sealed record ContentExperience(string Id, string Reason, int Amount, ContentCondition When, bool Each = false);
+// Where the adventure brings the dead back: NpcId performs the rite in SceneId for gold, Prices[0] for a level 1 character
+// and so on, the last for every higher level. Text tells the rite (Revivals).
+public sealed record ContentRevival(string SceneId, string NpcId, int[] Prices, string Text);
 public sealed record ContentBranch(string Id, string Choice, string Label, ContentCondition When);
-public sealed record ContentEnemy(string Id, string Name, int X, int Y, int HitPoints, int ArmorClass, int Speed,
+// HitPoints, ArmorClass and Speed may be left out when RulesId names a package monster: they come from its stat block. Hit
+// Points the adventure does give stand over the block's.
+public sealed record ContentEnemy(string Id, string Name, int X, int Y, int HitPoints = 0, int ArmorClass = 0, int Speed = 0,
     int InitiativeModifier = 1, int AttackBonus = 3, int DamageDice = 1, int DamageDie = 4, int DamageBonus = 1,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Tactic = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RulesId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, int>? SavingThrows = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, int>? SavingThrows = null,
+    // The rules package's stat block for RulesId ("monster:xmm:bandit"), frozen when the enemy is placed.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MonsterStats? Stats = null,
+    // The adventure's person this enemy is: the fight names them as the party knows them then.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NpcId = null,
+    // When this enemy gives up: at or below these hit points as its turn begins, and what that settles.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContentYield? Yield = null);
+public sealed record ContentYield(int HitPoints, ContentEffect[] Effects);
 public sealed record ContentEncounter
 {
     public string Id { get; init; } = "";
@@ -77,6 +116,10 @@ public sealed record ContentEncounter
     public ContentCondition When { get; init; } = new();
     public bool Repeatable { get; init; }
     public bool Nonlethal { get; init; } = true;
+    // An ambush: the enemies lie hidden until it springs. Their Stealth meets each member's passive
+    // Perception then; a member who noticed none is surprised. Its start is the host's, never offered.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Hidden { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Mode { get; init; }
     public ContentEnemy[] Enemies { get; init; } = [];
@@ -88,6 +131,9 @@ public sealed record ContentEncounter
 // fact, HP, inventory, DC or combat parameter and is seeded as public world memory on activation.
 public sealed record InitialKnowledgeEntry(string Id, string Kind, string Name, string Summary, string SceneId,
     string Visibility, string RevealSceneId = "");
+// A chapter of the adventure as its book tells it, for the AI host alone: the places it covers and the text itself.
+// The scenes, exits and actions below are what the engine can settle; where they fall short, this text decides.
+public sealed record ContentChapter(string Id, string Title, string[] SceneIds, string Text);
 public sealed record AdventureDocument
 {
     public int FormatVersion { get; init; } = 1;
@@ -95,12 +141,26 @@ public sealed record AdventureDocument
     public string Version { get; init; } = "";
     public string Name { get; init; } = "";
     public string StartSceneId { get; init; } = "";
+    // The time of day the adventure begins, in minutes after midnight; with it the world keeps a clock.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Clock { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ContentOpening? Opening { get; init; }
     public string SourceText { get; init; } = "";
     public string StyleProfile { get; init; } = "";
     public string[] VisualConstraints { get; init; } = [];
     public ContentCondition? Level2Milestone { get; init; }
+    // How many characters its encounters were written for (EncounterFit). Null: they are met as written.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? PartySize { get; init; }
+    // Null: the adventure writes no experience down, and a won encounter is worth its stat blocks.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ContentExperience[]? Experience { get; init; }
+    // Null: only the party's own magic brings anyone back.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ContentRevival? Revival { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ContentChapter[]? Chapters { get; init; }
     public ContentScene[] Scenes { get; init; } = [];
     // Null is omitted from serialization so documents authored before this field keep their
     // exact content binding fingerprint; legacy saves deserialize it as absent.

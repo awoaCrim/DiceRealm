@@ -58,9 +58,9 @@ test('late world page never replaces a changed campaign, version or disposed vie
   for(const change of ['campaign','version','dispose']){
     const ctx=context();delete ctx.snapshot.worldMemoryPaging;let resolve,disposed=false,calls=0;
     ctx.read=()=>{calls++;return new Promise(r=>{resolve=r;});};
-    const card=worldMemoryCard(ctx,()=>disposed),query=input(card,'检索世界信息');
+    const card=worldMemoryCard(ctx,()=>disposed),query=input(card,'搜索记录');
     query.value='old';query.dispatchEvent({type:'keydown',key:'Enter',isComposing:true});assert.equal(calls,0);
-    button(card,'检索').dispatchEvent({type:'click'});assert.equal(calls,1);
+    query.dispatchEvent({type:'keydown',key:'Enter',preventDefault(){}});assert.equal(calls,1);
     if(change==='campaign')ctx.snapshot.id='other';else if(change==='version')ctx.snapshot.version++;else disposed=true;
     resolve(page([{...entry(),name:'LATE-SECRET'}]));await settle();
     assert.ok(!card.textContent.includes('LATE-SECRET'));
@@ -76,18 +76,18 @@ test('category switches keep query, reset offset and ignore older requests inclu
   await click(button(card,'地点'));assert.equal(reads[1].args.kind,'place');
   assert.equal(tabs[2].getAttribute('aria-selected'),'true');
   reads[0].resolve({...page([{...entry(),kind:'npc',name:'过时的人物'}])});await settle();
-  assert.ok(!card.textContent.includes('过时的人物'));assert.equal(button(card,'检索').disabled,true);
+  assert.ok(!card.textContent.includes('过时的人物'));
   reads[1].resolve(page([{...entry(),kind:'place',name:'远方灯塔'}]));await settle();
-  assert.match(card.textContent,/远方灯塔/);assert.equal(button(card,'检索').disabled,false);
-  const query=input(card,'检索世界信息');query.value='灯';await click(button(card,'任务'));
+  assert.match(card.textContent,/远方灯塔/);
+  const query=input(card,'搜索记录');query.value='灯';await click(button(card,'任务'));
   assert.deepEqual(reads[2].args,{expectedVersion:4,query:'灯',kind:'quest',offset:0,limit:32,scope:'host'});
   reads[2].reject(new Error('临时读取失败'));await settle();assert.match(card.textContent,/临时读取失败/);
   assert.equal(tabs[1].getAttribute('aria-selected'),'true');assert.equal(query.value,'灯');
-  await click(button(card,'检索'));assert.equal(reads[3].args.kind,'quest');
-  reads[3].resolve({...page([]),total:0});await settle();assert.match(card.textContent,/没有符合条件的任务记录/);
+  query.dispatchEvent({type:'keydown',key:'Enter',preventDefault(){}});await settle();assert.equal(reads[3].args.kind,'quest');
+  reads[3].resolve({...page([]),total:0});await settle();assert.match(card.textContent,/没有符合条件的任务/);
   tabs[1].dispatchEvent({type:'keydown',key:'ArrowRight',preventDefault(){}});
   assert.equal(document.activeElement,tabs[2]);assert.equal(reads[4].args.kind,'place');
-  assert.deepEqual(tabs.map(tab=>tab.tabIndex),[-1,-1,0,-1]);
+  assert.deepEqual(tabs.map(tab=>tab.tabIndex),[-1,-1,0,-1,-1]);
   reads[4].resolve({...page([]),total:0});await settle();
 });
 
@@ -104,8 +104,8 @@ test('switching categories preserves correction drafts and invalidates detached 
 test('guest query stays public, renders empty match and never opens correction UI',async()=>{
   const ctx=context();ctx.snapshot.party.isHost=false;let requested;
   ctx.read=async(name,args)=>{requested=args;return {...page([]),scope:'public',total:0};};
-  const card=worldMemoryCard(ctx);await click(button(card,'检索'));
-  assert.equal(requested.scope,'public');assert.ok(card.textContent.includes('暂无人物记录'));
+  const card=worldMemoryCard(ctx);input(card,'搜索记录').dispatchEvent({type:'keydown',key:'Enter',preventDefault(){}});await settle();
+  assert.equal(requested.scope,'public');assert.ok(card.textContent.includes('还没有人物'));
   assert.equal(card.querySelectorAll('.world-correct').length,0);
   assert.equal(button(card,'下一页').disabled,true);
   assert.equal(card.querySelector('.world-paging').hidden,true,'empty or single-page results do not show two disabled controls');

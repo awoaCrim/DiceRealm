@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 using DiceRealm.Server.Application;
 using DiceRealm.Server.Domain;
+using DiceRealm.Server.Infrastructure;
 using Microsoft.AspNetCore.RateLimiting;
 
 namespace DiceRealm.Server.Api;
@@ -41,20 +42,28 @@ internal static class RoomEndpoints
 
     internal static void MapRooms(this RouteGroupBuilder api, Func<HttpContext, string> token)
     {
-        api.MapPost("/rooms", async (HttpContext context, GameService game) =>
-        {
-            var request = await ContentEndpoints.Read<CreateRoomRequest>(context, 4096, requireConstructorParameters: true);
-            var result = game.CreateRoom(request);
-            return Results.Created("/api/v1/campaigns/" + result.Snapshot.Id, result);
-        });
         api.MapPost("/campaigns/{id}/adventure/setup", async (string id, HttpContext context, GameService game) =>
             await game.InitializeRoomAdventure(id, token(context), await ContentEndpoints.Read<InitializeRoomAdventureRequest>(context, 1024 * 1024, requireConstructorParameters: true), context.RequestAborted));
         api.MapGet("/campaigns/{id}/room", (string id, HttpContext context, GameService game) =>
             game.GetRoom(id, token(context), context.RequestAborted));
         api.MapPost("/campaigns/{id}/room", async (string id, HttpContext context, GameService game) =>
             await game.ConfigureRoom(id, token(context), await ContentEndpoints.Read<ConfigureRoomRequest>(context, 4096, requireConstructorParameters: true), context.RequestAborted));
-        api.MapPost("/rooms/join", async (HttpContext context, GameService game) =>
-            await game.JoinRoom(await ContentEndpoints.Read<JoinRoomRequest>(context, 65536, requireConstructorParameters: true), context.RequestAborted))
+        api.MapPost("/campaigns/{id}/difficulty", async (string id, HttpContext context, GameService game) =>
+            await game.SetDifficulty(id, token(context), await ContentEndpoints.Read<SetDifficultyRequest>(context, 1024, requireConstructorParameters: true), context.RequestAborted));
+        api.MapPost("/rules/entries", async (HttpContext context, GameService game) =>
+        {
+            var request = await ContentEndpoints.Read<RuleEntriesRequest>(context, 16384);
+            return await game.RuleEntries(string.IsNullOrEmpty(request.CampaignId) ? "" : token(context), request, context.RequestAborted);
+        }).RequireRateLimiting("room-join");
+        api.MapPost("/rooms/check", async (HttpContext context, GameService game, AccountStore accounts) =>
+            await game.CheckRoom(accounts.Require(AccountEndpoints.Token(context)), await ContentEndpoints.Read<RoomCheckRequest>(context, 1024, requireConstructorParameters: true), context.RequestAborted))
+            .WithMetadata(new RoomJoinAdmission()).RequireRateLimiting("room-join");
+        api.MapPost("/rooms/join", async (HttpContext context, GameService game, AccountStore accounts) =>
+        {
+            string accountToken = AccountEndpoints.Token(context);
+            var user = accounts.Require(accountToken);
+            return await game.JoinRoom(user, accountToken, await ContentEndpoints.Read<JoinRoomRequest>(context, 65536, requireConstructorParameters: true), context.RequestAborted);
+        })
             .WithMetadata(new RoomJoinAdmission()).RequireRateLimiting("room-join");
     }
 }

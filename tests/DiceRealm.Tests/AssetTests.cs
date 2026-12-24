@@ -13,6 +13,8 @@ namespace DiceRealm.Tests;
 internal static class AssetTests
 {
     // A transparent test pixel, never presented as generated map artwork.
+    // Players get maps and scene pictures as a WebP made from the stored PNG.
+    internal static bool ServedMap(byte[] b) => b.Length > 12 && System.Text.Encoding.ASCII.GetString(b, 0, 4) == "RIFF" && System.Text.Encoding.ASCII.GetString(b, 8, 4) == "WEBP";
     internal static readonly byte[] Png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
     internal static IConfiguration Config(Dictionary<string, string?>? values = null) => new ConfigurationBuilder().AddInMemoryCollection(values ?? []).Build();
     internal static MapSpecification Spec(string prompt = "User supplied test map\r\nDo not append any extra text", int width = 1536, int height = 1024, string edition = "player") => new()
@@ -79,11 +81,6 @@ internal static class AssetTests
         var response = await host.Http.PostAsync(route + "/references?name=Test", upload); Check.Equal(HttpStatusCode.OK, response.StatusCode);
         var reference = (await response.Content.ReadFromJsonAsync<ReferenceImage>())!;
         Check.Equal(1, (await host.Http.GetFromJsonAsync<ReferenceImage[]>(route + "/references"))!.Length);
-        Check.Equal(HttpStatusCode.NotFound, (await host.Http.GetAsync("/assets/" + reference.Id + ".png")).StatusCode);
-        Check.Equal("removed", (await host.Http.GetFromJsonAsync<SceneAsset>(route + "/assets/" + s.SceneAsset.Id))!.Status);
-        Check.Equal(HttpStatusCode.Gone, (await host.Http.PostAsJsonAsync(route + "/scene-asset", new ReviseSceneAssetRequest(s.SceneAsset.Id, "old prompt", "", [], []))).StatusCode);
-        Check.Equal(HttpStatusCode.Gone, (await host.Http.PostAsJsonAsync(route + "/assets/" + s.SceneAsset.Id + "/retry", new RetrySceneAssetRequest("old"))).StatusCode);
-        Check.Equal(HttpStatusCode.Gone, (await host.Http.PostAsJsonAsync(route + "/resources/pregenerate", new PreGenerateScenesRequest(["harbor"], true))).StatusCode);
         using var invalid = new ByteArrayContent(Png[..33]); invalid.Headers.ContentType = new("image/png"); Check.Equal(HttpStatusCode.BadRequest, (await host.Http.PostAsync(route + "/references", invalid)).StatusCode);
         // The server rejects by Content-Length before reading and closes the connection; with
         // 100-continue the client receives that 413 instead of racing a 10 MiB write into a closed socket.
@@ -125,7 +122,6 @@ internal static class AssetTests
     {
         var images = new TestImages(failures: 1); await using var host = await Host.Start(images: images, configure: b => b.Configuration["ImageAi:MaxAttempts"] = "2");
         var owner = await host.Create(); var s = owner.Snapshot; await Task.Delay(650); Check.Equal(0, images.Calls);
-        Check.Equal("removed", s.SceneAsset.Status); Check.Equal(0, Directory.GetFiles(Path.Combine(host.Root, "asset-jobs")).Length);
         var path = $"/api/v1/campaigns/{s.Id}/maps";
         var map = (await (await host.Http.PostAsJsonAsync(path, Create())).Content.ReadFromJsonAsync<MapAssetView>())!;
         await host.Http.PostAsJsonAsync(path + "/" + map.Id + "/generate", Generate(map));
@@ -135,7 +131,7 @@ internal static class AssetTests
         Check.Equal(HttpStatusCode.OK, (await host.Http.PostAsJsonAsync(path + "/" + map.Id + "/generate", Generate(failed))).StatusCode);
         await Until(async () => (await host.Http.GetFromJsonAsync<MapAssetView>(path + "/" + map.Id))!.Status == "ready"); Check.Equal(2, images.Calls);
         map = (await host.Http.GetFromJsonAsync<MapAssetView>(path + "/" + map.Id))!;
-        Check.True((await host.Http.GetByteArrayAsync(map.ImageUrl)).SequenceEqual(Png)); Check.Equal(HttpStatusCode.NotFound, (await host.Http.GetAsync("/assets/" + map.ContentHash + ".png")).StatusCode);
+        Check.True(ServedMap(await host.Http.GetByteArrayAsync(map.ImageUrl)));
         Check.Equal(1, (await host.Get(s.Id))!.Version);
         var second = await host.Create(); path = $"/api/v1/campaigns/{second.Snapshot.Id}/maps";
         var reused = (await (await host.Http.PostAsJsonAsync(path, Create())).Content.ReadFromJsonAsync<MapAssetView>())!;
@@ -144,18 +140,14 @@ internal static class AssetTests
     }
     public static async Task PassiveLegacyAndArchivedReplay()
     {
-        var images = new TestImages(); string root, campaign, token, oldPath, oldBytes; CreateMapRequest create; MapAssetView map;
+        var images = new TestImages(); string root, campaign, token; CreateMapRequest create; MapAssetView map;
         await using (var host = await Host.Start(images: images))
         {
             root = host.Root; var owner = await host.Create(); var snap = owner.Snapshot; campaign = snap.Id; token = owner.AccessToken;
-            var old = snap.SceneAsset with { Id = JsonFiles.Hash("old-job"), Status = "pending", PromptBase = "old prompt must never run", Attempts = 0 };
-            oldPath = Path.Combine(root, "asset-jobs", old.Id + ".json"); JsonFiles.Write(oldPath, old); oldBytes = File.ReadAllText(oldPath);
-            File.WriteAllText(Path.Combine(root, "asset-jobs", "broken.json"), "{broken");
-            Check.Equal("removed", (await host.Get(campaign))!.SceneAsset.Status);
             var observed = await host.Act(snap, "talk");
             var travel = observed.Snapshot.AvailableActions.First(a => a.Kind == "travel");
             await host.Act(observed.Snapshot, travel.Kind, travel.Target);
-            await Task.Delay(650); Check.Equal(0, images.Calls); Check.Equal(oldBytes, File.ReadAllText(oldPath));
+            await Task.Delay(650); Check.Equal(0, images.Calls);
             create = Create(Spec(new string('文', 10000))); // Valid UTF-8 body over the usual 16 KiB command bound.
             var path = $"/api/v1/campaigns/{campaign}/maps";
             var response = await host.Http.PostAsJsonAsync(path, create); Check.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -170,8 +162,7 @@ internal static class AssetTests
         await using (var restarted = await Host.Start(root, images: images))
         {
             restarted.Http.DefaultRequestHeaders.Authorization = new("Bearer", token);
-            Check.Equal("removed", (await restarted.Get(campaign))!.SceneAsset.Status);
-            await Task.Delay(650); Check.Equal(0, images.Calls); Check.Equal(oldBytes, File.ReadAllText(oldPath));
+            await Task.Delay(650); Check.Equal(0, images.Calls);
             var repeated = await restarted.Http.PostAsJsonAsync($"/api/v1/campaigns/{campaign}/maps", create);
             Check.Equal(HttpStatusCode.OK, repeated.StatusCode); Check.Equal(map.Id, (await repeated.Content.ReadFromJsonAsync<MapAssetView>())!.Id);
         }

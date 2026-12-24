@@ -36,7 +36,7 @@ internal static class HarnessCombatPromptTests
             var h = await Host.Start(dice: dice, configure: configure);
             try
             {
-                var created = await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new CreateHarnessCampaignRequest("内置战斗回归", "Arden",
+                var created = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("内置战斗回归", "Arden",
                     StandardCombatTests.Document(), Preset with { CombatSystemPrompt = custom }, Build: FullCreationTests.Named("Arden", CharacterEngine.Fighter)));
                 Check.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
                 var owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!;
@@ -70,43 +70,6 @@ internal static class HarnessCombatPromptTests
             }
             finally { await h.DisposeAsync(); }
         }
-    }
-
-    public static async Task MissingCombatSourceIsVisibleAndRecoverable()
-    {
-        var model = new Model((_, request) =>
-        {
-            var frame = HarnessExecutionProtocolTests.Frame(request);
-            return Tool("combat_delegate", new CombatDelegateArgs(frame.GetProperty("agent").GetProperty("encounterId").GetString()!, "已发生真实交锋。", []));
-        });
-        var dice = new SequenceDice();
-        await using var h = await Host.Start(dice: dice, configure: Configure(model));
-        var owner = await Create(h, StandardCombatTests.Document()); string id = owner.Snapshot.Id;
-        var game = h.App.Services.GetRequiredService<GameService>();
-        var current = await game.ReadHarnessExecution(id, owner.AccessToken, "player", Id(), "核对当前交锋", owner.Snapshot.Version, default, 39);
-        Check.Equal(false, current.Agent!.CombatPromptReady!.Value);
-        Check.True(!current.AvailableTools.Contains("combat_delegate"));
-        Check.True(current.WorkingContext!.Guidance.Contains("未采用独立战斗主持提示词"));
-        HarnessExecutionProtocol.Validate(current, current.Version, 39);
-        var legacy = await game.ReadHarnessExecution(id, owner.AccessToken, "player", Id(), "旧运行", owner.Snapshot.Version, default, 38);
-        Check.True(legacy.Agent!.CombatPromptReady is null && legacy.AvailableTools.Contains("combat_delegate"));
-        HarnessExecutionProtocol.Validate(legacy, legacy.Version, 38);
-        var failed = await StartHistorical(h, id, new(Id(), owner.Snapshot.Version, "继续已发生的交锋"), 38);
-        failed = await Settled(h, id, failed.Id);
-        Check.Equal("failed", failed.Status); Check.Equal("combat_prompt_required", failed.Error);
-        var business = AdventureSessions.View(failed);
-        Check.True(business.Notice.Contains("缺少战斗主持提示词") && business.Notice.Contains("不会重建或重掷"));
-        Check.Equal(0, dice.Count); Check.Equal(owner.Snapshot.Version, (await h.Get(id))!.Version);
-        Check.Equal(0, await h.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, false,
-            c => Task.FromResult(c.CombatAgentSessions?.Count ?? 0), default));
-        var settings = (await h.Http.GetFromJsonAsync<AdventureSettingsView>($"/api/v1/campaigns/{id}/adventure/settings"))!;
-        var saved = await Post<AdventureSettingsResult>(h, id, "adventure/settings/draft", new SaveAdventureSettingsDraftRequest(Id(), settings.SettingsVersion,
-            settings.Active.ContentId, settings.Active.ContentVersion + 1, settings.Active.Prompt, settings.Active.Methods, "独立战斗作者稿，只处理当前实际战斗。"));
-        saved = await Post<AdventureSettingsResult>(h, id, "adventure/settings/publish", new PublishAdventureSettingsRequest(Id(), saved.Settings.SettingsVersion));
-        await Post<AdventureSettingsResult>(h, id, "adventure/settings/activate", new ActivateAdventureSettingsRequest(Id(), saved.Settings.SettingsVersion, saved.Settings.LatestRevision));
-        current = await game.ReadHarnessExecution(id, owner.AccessToken, "player", Id(), "核对已修复配置", owner.Snapshot.Version, default, 39);
-        Check.Equal(true, current.Agent!.CombatPromptReady!.Value); Check.True(current.AvailableTools.Contains("combat_delegate"));
-        Check.Equal(1, model.Calls); Check.Equal(0, dice.Count); // Configuration reads/activation do not retry the failed run.
     }
 
     public static async Task SeparateVersionedSourceAndReplay()

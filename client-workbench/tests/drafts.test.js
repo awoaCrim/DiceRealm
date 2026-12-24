@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {draftKey,readDraft,writeDraft,clearDraft,clearCampaignDrafts,draftCount} from '../src/drafts.js';
+import {draftKey,readDraft,writeDraft,clearDraft,clearCampaignDrafts} from '../src/drafts.js';
 
 test('drafts keep unsent text per campaign and ruling and clear on request',()=>{
   clearCampaignDrafts('c1');clearCampaignDrafts('c2');
@@ -19,7 +19,6 @@ test('drafts keep unsent text per campaign and ruling and clear on request',()=>
 test('clearing one campaign leaves other campaigns alone',()=>{
   clearCampaignDrafts('c1');clearCampaignDrafts('c2');
   writeDraft(draftKey('c1','r1'),'a');writeDraft(draftKey('c1','r2'),'b');writeDraft(draftKey('c2','r1'),'c');
-  assert.ok(draftCount()>=3);
   clearCampaignDrafts('c1');
   assert.equal(readDraft(draftKey('c1','r1')),'');
   assert.equal(readDraft(draftKey('c1','r2')),'');

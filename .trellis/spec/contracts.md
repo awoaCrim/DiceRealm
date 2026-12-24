@@ -23,13 +23,11 @@
 3. 只有新请求检查版本、可用性并执行；状态、本次需要的事件和回执一起持久化后才确认成功。普通换装/棋盘摆位允许显式无事件版本，覆盖校验见[持久化规范](backend/database-guidelines.md#无操作流水的状态提交)。
 4. 客户端发送前保存端点、原请求 ID 和完整 payload。断线/超时/5xx/不完整成功响应都可能已执行，不改 ID、不刷新版本后自动重发、不重掷。
 
-实现依据：[GameService.Act](../../server/DiceRealm.Server/Application/GameService.cs)、[HostCommand](../../server/DiceRealm.Server/Application/PartyService.cs)、PendingActionStore、[工作台 pending](../../client-workbench/src/pending.js)。
+实现依据：[GameService.Act](../../server/DiceRealm.Server/Application/GameService.cs)、[HostCommand](../../server/DiceRealm.Server/Application/PartyService.cs)、[工作台 pending](../../client-workbench/src/pending.js)。
 
 ### 纯预览
 
 预览不写入、掷骰或扣费，也不预留版本。编辑表单、换目标、版本变化、失败或晚到响应都要使旧预览失效；确认提交已预览的同一份请求，服务端仍重新验证。
-
-Unity 的普通行动确认使用服务端 action metadata；主持调整与剧情后果有单独的 preview POST。不要为形式统一给每个只读页面制造确认弹窗。
 
 ### 读取
 
@@ -37,7 +35,7 @@ Unity 的普通行动确认使用服务端 action metadata；主持调整与剧�
 - 异步结果须校验会话/席位、版本和当前视图代次；旧结果不能覆盖新操作。
 - 普通快照只有最近一段事件。历史通过序号和冻结 `through` 分页，不以当前数组长度猜测完整性。
 - `/activity` 的 `entries` 可能为空而 `nextAfter` 仍前进；`through` 冻结原事件范围，关联裁定反映响应 `version` 的状态，不能声称冻结了所有后续信息。
-- `/activity` 与 `/journal` 的历史窗口可能早于经明确授权清空后的首条保留事件。按过滤前的存储页判断读尽：`events.Length < limit` 时 `nextAfter=through, hasMore=false`；满页按最后原事件序号推进，不能按公开条目数提前结束。原 `after>=0`、`after<=through<=version`、`limit=1..100` 校验及权限不变。例如version51只保留45起的历史，`after=0&through=1`合法返回空页且nextAfter=1，不能返回nextAfter=0/hasMore=true。读取不补造事件或更改回执；普通换装/棋盘摆位产生的显式无事件版本也适用此分页语义，不能因此放宽未声明的漏写检测。回归 `JournalTests.ResetHistoryWindowsTerminateWithoutWriting` 覆盖旧空窗口、无公开根的满页、最新窗口、终点与数据库字节不变；维护后还须通过真实Player的向后窗口读取验证，不能仅检查默认最新页。
+- `/activity` 与 `/journal` 的历史窗口可能早于经明确授权清空后的首条保留事件。按过滤前的存储页判断读尽：`events.Length < limit` 时 `nextAfter=through, hasMore=false`；满页按最后原事件序号推进，不能按公开条目数提前结束。原 `after>=0`、`after<=through<=version`、`limit=1..100` 校验及权限不变。例如version51只保留45起的历史，`after=0&through=1`合法返回空页且nextAfter=1，不能返回nextAfter=0/hasMore=true。读取不补造事件或更改回执；普通换装/棋盘摆位产生的显式无事件版本也适用此分页语义，不能因此放宽未声明的漏写检测。回归 `JournalTests.ResetHistoryWindowsTerminateWithoutWriting` 覆盖旧空窗口、无公开根的满页、最新窗口、终点与数据库字节不变；维护后还须验证向后窗口读取，不能仅检查默认最新页。
 - 行动原文、已付消耗、裁定和剧情结果按真实关联连接；旧数据缺失时明示未知，不找另一条事件补齐。按需投掷使用 rollId，主持对旧行动的回应按 originSequence 读取，不替换成最近的其他检定。
 - 新投掷生命周期必须先持久化未执行请求，确认后才执行一次；关闭 UI 不是取消，更新 expectedVersion 不能绕过冻结上下文。团队行动逐席位确认，不能用队长确认代替队友。字段/状态由 [ContextualRollService](../../server/DiceRealm.Server/Application/ContextualRollService.cs) 管理，后续新掷骰行动须同步声明与零骰起始回归。
 
@@ -62,9 +60,9 @@ Unity 的普通行动确认使用服务端 action metadata；主持调整与剧�
 
 ## 6. 必要验证
 
-对受影响路径覆盖首次执行、同请求重放、不同 payload 冲突、并发旧版本、重启后重放和席位权限。按需投掷另验证确认前零骰/零消耗、关闭/取消/过期、全队确认与原行动关联，见 [ContextualRollTests](../../tests/DiceRealm.Tests/ContextualRollTests.cs)。预览覆盖零副作用与编辑后失效；分页覆盖超出快照尾部以及空根页面；新可空 DTO 在真实 Unity 中验证。
+对受影响路径覆盖首次执行、同请求重放、不同 payload 冲突、并发旧版本、重启后重放和席位权限。按需投掷另验证确认前零骰/零消耗、关闭/取消/过期、全队确认与原行动关联，见 [ContextualRollTests](../../tests/DiceRealm.Tests/ContextualRollTests.cs)。预览覆盖零副作用与编辑后失效；分页覆盖超出快照尾部以及空根页面。
 
-参考：[ContinuityTests.cs](../../tests/DiceRealm.Tests/ContinuityTests.cs)、[ContinuityBoundaryTests.cs](../../tests/DiceRealm.Tests/ContinuityBoundaryTests.cs)、StoryFlowTests.cs、[activity.test.js](../../client-workbench/tests/activity.test.js)。命令见 [验证规范](verification.md)。
+参考：[ContinuityTests.cs](../../tests/DiceRealm.Tests/ContinuityTests.cs)、[ContinuityBoundaryTests.cs](../../tests/DiceRealm.Tests/ContinuityBoundaryTests.cs)、[activity.test.js](../../client-workbench/tests/activity.test.js)。命令见 [验证规范](verification.md)。
 
 ## 7. 错误与正确示例
 
@@ -74,8 +72,6 @@ Unity 的普通行动确认使用服务端 action metadata；主持调整与剧�
 错误：先掷骰再弹确认；队长替全队确认；给过期 rollId 填最新版本强行提交
 正确：先保存未执行请求 → 对应席位确认 → 再校验上下文 → 执行一次并保存结果
 ```
-
-Unity 的 `PendingActionStore.TryLoad` 对损坏文件返回 false，但将状态置为 `Blocked`（`HasPending=true, CanRetry=false`），保留文件并阻止新请求覆盖；不能再把 false 当作没有未确认操作。恢复校验端点、原 payload 中 requestId / 正版本与可选 fingerprint，旧无指纹合法记录兼容。损坏 legacy 文件不会被迁移或由队员领走。回归见 CoreInvariants 的 ContextualPending 和 Unity Archive/Party 恢复测试。
 
 ## 8. 自然意图：候选确认、私有续答与发布
 
@@ -123,7 +119,7 @@ Unity 的 `PendingActionStore.TryLoad` 对损坏文件返回 false，但将状�
 
 ### 必要测试
 
-[ActionUnderstandingTests](../../tests/DiceRealm.Tests/ActionUnderstandingTests.cs) 覆盖解释/补充零效果、回执并发/重启、席位/冻结版本、全部读取投影的隐私哨兵、公开后可读和取消后仍私密、外发上下文与原提示词。Unity 需真实 JsonUtility 空对象归一化、关闭/轮询/草稿/候选来源，以及 晚完成提交 对会话和 pending-store 的隔离。纯上下文/DOM 测试不证明真实供应商质量或原生输入。
+[ActionUnderstandingTests](../../tests/DiceRealm.Tests/ActionUnderstandingTests.cs) 覆盖解释/补充零效果、回执并发/重启、席位/冻结版本、全部读取投影的隐私哨兵、公开后可读和取消后仍私密、外发上下文与原提示词。纯上下文/DOM 测试不证明真实供应商质量。
 
 ### 错误与正确
 
@@ -171,9 +167,9 @@ Unity 的 `PendingActionStore.TryLoad` 对损坏文件返回 false，但将状�
 
 ### 错误与正确
 
-错误：把 SavedMap.Markers 和全剧本名称直接序列化给玩家，再在 Unity 隐藏 gm 标记。
+错误：把 SavedMap.Markers 和全剧本名称直接序列化给玩家，再在前端隐藏 gm 标记。
 
-正确：先在服务端用当前权威公开投影过滤，再返回允许的信息；Unity 只为当前仍合法的旅行提供现有预览入口。
+正确：先在服务端用当前权威公开投影过滤，再返回允许的信息；前端只为当前仍合法的旅行提供现有预览入口。
 
 ## 10. 场景：主输入、角色审核与世界信息跨端增量
 
@@ -208,7 +204,7 @@ Good：本人批准后输入交谈，非机械 narration 保存有来源的线�
 
 ### 6. Tests Required
 
-[AdventureInputTests](../../tests/DiceRealm.Tests/AdventureInputTests.cs) 断言主输入状态/consent/回执；[CharacterReviewTests](../../tests/DiceRealm.Tests/CharacterReviewTests.cs) 断言 pending 权限及 legacy；[WorldMemoryTests](../../tests/DiceRealm.Tests/WorldMemoryTests.cs) 断言原子性、隐私、纠错精确根和重启；[world-memory.test.js](../../client-workbench/tests/world-memory.test.js) 断言确认后 GET 失败不复活、旧回执不清新草稿、stale 明确 discard。Unity 的 InputAdventureTests 及 StoryFlow/UI 消费者须检查旧 DTO、正文/投掷说明、不强弹辅助面板和不伪造地图节点；引擎自动测试、原生输入与真实双端验证分别记录，不能相互替代。
+[AdventureInputTests](../../tests/DiceRealm.Tests/AdventureInputTests.cs) 断言主输入状态/consent/回执；CharacterReviewTests 断言 pending 权限及 legacy；[WorldMemoryTests](../../tests/DiceRealm.Tests/WorldMemoryTests.cs) 断言原子性、隐私、纠错精确根和重启；[world-memory.test.js](../../client-workbench/tests/world-memory.test.js) 断言确认后 GET 失败不复活、旧回执不清新草稿、stale 明确 discard。
 
 ### 7. Wrong vs Correct
 
@@ -233,7 +229,7 @@ Good：本人批准后输入交谈，非机械 narration 保存有来源的线�
 
 整理只使用显式输入与独立作者 prompt；不改变既有 PromptBundle 指纹。生成前原子保存 unknown，授权后先重放原 ID/指纹，早于归档、离线、配置等可变限制；并发同 ID 和重启不得第二次外发。准备调用不长期持有 CampaignStore 游戏锁，不修改游戏版本或绑定。缺失数值字段不能悄悄变成0：供应商解析和准备 HTTP 的 `ContentEndpoints.Read(..., requireConstructorParameters:true)` 都要求必需构造参数，旧内容端点维持原缺省合同。
 
-`initialKnowledge` 缺省 null 和 `unlocated` 缺省 false 均忽略序列化以保持旧内容指纹。指纹、内容绑定和请求回执都对 `JsonFiles.Options` 的输出求哈希，因此其换行固定为 LF（`NewLine = "\n"`），同一数据在各平台哈希一致；不要对含平台换行或其他环境相关文本的内容求持久哈希。2026-11-21 之前 Windows 上记录的哈希是 CRLF 版本，与 macOS 计算结果不同，不做双哈希兼容（影响见项目审查）。初始知识是非机械 WorldMemory，`host/public/arrival` 由 `WorldMemories.IsPublic/Public` 统一过滤；普通 AI 即使由主持游玩也不能拿到 host/尚未访问知识。不能只过滤 Hidden。未知位置的列表消费者忽略所有坐标，不能补 (0,0) 或把布局当地理证据。
+`initialKnowledge` 缺省 null 和 `unlocated` 缺省 false 均忽略序列化以保持旧内容指纹。指纹、内容绑定和请求回执都对 `JsonFiles.Options` 的输出求哈希，因此其换行固定为 LF（`NewLine = "\n"`），同一数据在各平台哈希一致；不要对含平台换行或其他环境相关文本的内容求持久哈希。2026-11-21 之前 Windows 上记录的哈希是 CRLF 版本，与 macOS 计算结果不同，不做双哈希兼容。初始知识是非机械 WorldMemory，`host/public/arrival` 由 `WorldMemories.IsPublic/Public` 统一过滤；普通 AI 即使由主持游玩也不能拿到 host/尚未访问知识。不能只过滤 Hidden。未知位置的列表消费者忽略所有坐标，不能补 (0,0) 或把布局当地理证据。
 
 ### 4. Validation & Error Matrix
 
@@ -252,7 +248,7 @@ Good：来源摘录通过，主持整体采用→检查→独立试跑→明确�
 
 ### 6. Tests Required
 
-[PreparationTests](../../tests/DiceRealm.Tests/PreparationTests.cs)、[BoundaryTests](../../tests/DiceRealm.Tests/PreparationBoundaryTests.cs)、[ConcurrencyTests](../../tests/DiceRealm.Tests/PreparationConcurrencyTests.cs) 覆盖完整外发字节数（包含 prompt/转义）、严格 JSON、来源/缺口、旧指纹、跨席位、并发等待时游戏可读、重启、unknown 与坏记录。双端需真实浏览器 CAS/关页/丢响应及真实 Unity DTO/未知列表/旅行确认/到达公开验证，不以 fake 结果宣称在线质量。
+[PreparationTests](../../tests/DiceRealm.Tests/PreparationTests.cs)、[BoundaryTests](../../tests/DiceRealm.Tests/PreparationBoundaryTests.cs)、[ConcurrencyTests](../../tests/DiceRealm.Tests/PreparationConcurrencyTests.cs) 覆盖完整外发字节数（包含 prompt/转义）、严格 JSON、来源/缺口、旧指纹、跨席位、并发等待时游戏可读、重启、unknown 与坏记录。双端需真实浏览器 CAS/关页/丢响应，不以 fake 结果宣称在线质量。
 
 ### 7. Wrong vs Correct
 
@@ -269,7 +265,7 @@ Good：来源摘录通过，主持整体采用→检查→独立试跑→明确�
 
 ### 2. Signatures
 
-`POST /api/v1/harness/campaigns(CreateHarnessCampaignRequest)`；战役下 `POST harness/runs(HarnessInputRequest)`、`GET harness/runs/active`、`GET harness/runs/{id}`、`POST .../resume(HarnessResumeRequest)`、无正文 `POST .../cancel`。所有者为 [HarnessRunService](../../server/DiceRealm.Server/Application/HarnessRunService.cs)、[HarnessGameService](../../server/DiceRealm.Server/Application/HarnessGameService.cs)、[HarnessRunStore](../../server/DiceRealm.Server/Infrastructure/HarnessRunStore.cs) 和 `agent-host/`。
+战役下 `POST harness/runs(HarnessInputRequest)`、`GET harness/runs/active`、`GET harness/runs/{id}`、`POST .../resume(HarnessResumeRequest)`、无正文 `POST .../cancel`。所有者为 [HarnessRunService](../../server/DiceRealm.Server/Application/HarnessRunService.cs)、[HarnessGameService](../../server/DiceRealm.Server/Application/HarnessGameService.cs)、[HarnessRunStore](../../server/DiceRealm.Server/Infrastructure/HarnessRunStore.cs) 和 `agent-host/`。
 
 ### 3. Contracts
 
@@ -283,7 +279,7 @@ Good：来源摘录通过，主持整体采用→检查→独立试跑→明确�
 - 普通行动/世界记忆使用有界PUBLIC投影，即使操作者是主持；模型执行上下文按冻结契约另行授权，v38本人开场补充及已公开分享见第20节，不能泛化为读取所有私人资料。日志按席位私有。契约3的公共世界检索与本Run实际对象引用见[世界检索协议](../../docs/harness-runtime.md#公开世界检索与更新引用契约3)：契约3..14由context_read/search授对象更新引用，v15也可由新模型槽位实际提供的PUBLIC执行帧授予，写入或wait续接清除，done回放不重新授予；公开世界共享与仅本人历史分别授权。运行终态冷存不删除回执，不把活动容量变成终身输入次数上限。活动`steps`保存权威步骤，最终叙事不得抹掉检定、来源及消耗。
 - 契约4按需读取本地中文资料，`RulesCatalogVersion`在新Run接受时绑定并持久化；旧0..3不升级，done回放不查当前库。规则查读不给行动或世界对象引用，不把规则全文等同能力/结算支持；出处留内部不进前端，详见[规则查读协议](../../docs/harness-runtime.md#本地中文规则查读契约4)。
 - 完成意图由Domain在同事务同步 `intent.Version=c.Version`。旧多步marker落后时，所有历史读取统一通过 `HarnessMemories.ResultVersion` 从已存步骤最大版本派生，不能在GET迁移、改旧Run记忆/回执或clamp未来坏版本。源与回归见 `ActionUnderstanding.Complete`、`HarnessContinuationRegressionTests`；具体投影语义见[故障恢复](../../docs/harness-runtime.md#5-持久化与故障恢复)。
-- v15父端在每个新模型槽位自动只读校验并提供PUBLIC执行帧、当前候选enum及可用工具，外发前持久started+frame；旧done回放不重新授引用。写入或等待清引用，同批后续受保护写入返回零副作用refresh_required，下一model自动给新帧，不自动重做工具。用户system原文/native parts、领域确认、旧0..14目录与unknown边界不变。完整字段和状态见[执行协议](../../docs/harness-runtime.md#父端执行帧与短工具协议契约15)。
+- v15父端在每个新模型槽位自动只读校验并提供PUBLIC执行帧、当前候选enum及可用工具，外发前持久started+frame；旧done回放不重新授引用。写入或等待清引用，同批后续受保护写入返回零副作用refresh_required，下一model自动给新帧，不自动重做工具。用户system原文/native parts、领域确认、旧0..14目录与unknown边界不变。完整字段和状态见[执行协议](../../docs/harness-runtime.md#父端执行帧与短工具协议契约15)。已存步骤的帧里的可用工具是当时提供给模型的记录，读取时只查结构（不重复、名字非空），不按当前代码重算（2026-12-10：新增 `party_rest` 后旧运行被判损坏，主持页「进度同步已暂停」）。
 - v22仅对新运行提供当前公开场景地图状态`frame.map`，HTTP图册共用三字段白名单；仅missing+generationEnabled提供并执行map_request，旧原回执优先。读取/打开页面不排图，0..21目录/帧冻结，详见[地图状态合同](backend/integrations.md#当前场景地图状态契约22)。角色sheet的可空weight为服务器只读库存投影，来源/未知计重与旧响应兼容见[客户端负重合同](../../docs/client-contract.md#carried-inventory-weight)，不改变库存/容量或加惩罚。
 - v14地图缺最新情境只返回无副作用的恢复结果，不能扩大到其他错误；旧0..13冻结、map原回执仍优先。具体反馈与不执行边界见[地图情境刷新](../../docs/harness-runtime.md#地图情境刷新契约14)。
 - active发现先绑定可信actor，只读有界未结束热记录，不接受客户端actor、不在GET恢复/升级。Run进度只投影白名单步骤元数据与冻结绑定标识，绝不序列化Result/Outcome/原始模型消息；旧Step无toolName显示通用步骤。调度后执行器拥有可变实例，HTTP从原子存储副本投影，不能并发枚举执行器的Steps。
@@ -352,7 +348,7 @@ v36起探索通过 `combat_delegate` 在先攻等待之前持久化稳定战斗�
 
 ## 14. 业务冒险与设定前端边界
 
-[业务冒险与设定](../../docs/adventure-sessions.md) 定义 `/campaigns/from-content` 与 `/campaigns/{id}/adventure/*` 的完整字段；[工作台规范](frontend/workbench.md) 定义客户端状态与回归。前端呈现战役、行动、本人确认、结果和内容准备；仅主持可在剧情页读取安全执行步骤，成功后默认折叠并保留历史入口，精确actor/action索引、按run过滤的HTTP日志及publicOnly服务端投影的权限/失败矩阵见[只读进度合同](../../docs/adventure-sessions.md#主持执行进度只读)。不提供 Run/hash 管理或执行引擎选择；工作台仅面向 PC 桌面。`AdventureSessionService` 无状态转交，第12–13节继续拥有权威与回执。
+[业务冒险与设定](../../docs/adventure-sessions.md) 定义 `/campaigns/{id}/adventure/*` 的完整字段；[工作台规范](frontend/workbench.md) 定义客户端状态与回归。前端呈现战役、行动、本人确认、结果和内容准备；仅主持可在剧情页读取安全执行步骤，成功后默认折叠并保留历史入口，精确actor/action索引、按run过滤的HTTP日志及publicOnly服务端投影的权限/失败矩阵见[只读进度合同](../../docs/adventure-sessions.md#主持执行进度只读)。不提供 Run/hash 管理或执行引擎选择；工作台仅面向 PC 桌面。`AdventureSessionService` 无状态转交，第12–13节继续拥有权威与回执。
 
 旧 pending 原端点/ID/完整正文重试，不改路由；创建无 requestId，结果未知不自动重建。保存草稿、发布、启用独立：发送前冻结内容身份和设定版本，重试不按当前状态重算。`matchesActive` 不等于已发布，fingerprint 不显示。GET/继续/停止不代同意；停止保留已提交效果及领域等待，未确认模型结果不补发。
 
@@ -369,7 +365,7 @@ v36起探索通过 `combat_delegate` 在先攻等待之前持久化稳定战斗�
 ### 3. Contracts
 preview 只读且不带 requestId；apply 只接原修订和来源选项，由授权席位确定角色，不接派生数值。服务端同一 evaluator 负责预览和应用，保留伤势/消耗/身份、追加连续取得历史。回执返回当前快照而非冻结的下一版本，客户端验证命令/战役/角色及结构，不能强求 `expectedVersion+1`。未知请求只原样重试；正常和共享重试 ACK 只清自己的草稿修订。
 
-两端的草稿版本与当前快照分离；编辑、换席位、关闭视图、较新的预览响应或失败重查使旧预览不能被采用。Unity 用真实 JsonUtility 验证 null/missing，不能把 materialized 空成长对象当有效记录；重建面板读取焦点时使用 Unity 的原生 null 判断，不能对已销毁 GameObject 直接 `?.name`。
+两端的草稿版本与当前快照分离；编辑、换席位、关闭视图、较新的预览响应或失败重查使旧预览不能被采用。
 
 成长后的休整复用原动作与按需投掷。生命骰 target 选具体已有骰池，奥术回想 target 选当前已花费槽位组合；候选由服务器生成，不能从客户端传骰面/治疗量/任意资源补账。新取得法术来源列表不得在升级时混合旧列表；单独的休息/替换流程需自己的来源校验。
 
@@ -382,25 +378,24 @@ Magic Initiate 替换按已有专长实例而非此次职业归属：`spell-chan
 Good：本人预览→明确确认→丢响应→同字节重试仅一级提交；多职业短休同意后只花所选骰池。Base：无 advancement 的旧角色仍走旧路径；旧短休 target 语义保留。Bad：默默将未发送草稿换成最新版本、客户端自动选择首项专长、升级恢复全部伤势或扣错主职业生命骰。
 
 ### 6. Tests Required
-`AdvancementTests`/`AdvancementFeatTests` 验真实取得与派生，不以路径可完成代替效果断言；`AdvancementStateTests` 验坏职业法术资格/子职业历史拒绝且原件不改；`AdvancementSpellChangeTests`/`AdvancementSpellChangeHttpTests` 验跨职业替换、不同来源同名保留、花费守恒、六血统总等级授予、来源次数成长与重启旧回执；`AdvancementAuthorityTests` 验审核、授奖、不同 ID 竞态、席位回执和撤权；`AdvancementRestHttpTests` 验确认前零骰/零时钟/零消耗、选池、并发与重开。Unity `AdvancementInvariants`/`AdvancementTests`/`AdvancementSyncTests` 验深拷贝、malformed 2xx、精确重试及关闭/换席位/新版本晚响应；工作台需对应逻辑和真实浏览器业务验证。规则编译器负例须证明 `python -O` 不能绕过固定源哈希。
+`AdvancementTests`/`AdvancementFeatTests` 验真实取得与派生，不以路径可完成代替效果断言；`AdvancementStateTests` 验坏职业法术资格/子职业历史拒绝且原件不改；`AdvancementSpellChangeTests`/`AdvancementSpellChangeHttpTests` 验跨职业替换、不同来源同名保留、花费守恒、六血统总等级授予、来源次数成长与重启旧回执；`AdvancementAuthorityTests` 验审核、授奖、不同 ID 竞态、席位回执和撤权；`AdvancementRestHttpTests` 验确认前零骰/零时钟/零消耗、选池、并发与重开。工作台需对应逻辑和真实浏览器业务验证。规则编译器负例须证明 `python -O` 不能绕过固定源哈希。
 
 ### 7. Wrong vs Correct
 错误：重复取得 Magic Initiate 沿用已拥有列表；Skilled 只加名字；恩惠抗性只存在表单选择里。正确：按已有来源排除重复列表，把确认的技能/工具/抗性写入服务端派生并保留来源步骤，未实现主动效果仍明确区分。
 
-## 16. 明确世界路线与派生地图信息
+## 16. 剧情判定、世界路线与派生地图信息
 
-1. **范围**：Domain `WorldRoutes`拥有拓扑，`Adventure.Exits`供显示成本和实际travel共用；应用层接本人intent确认，MapMarkers只派生可见关联。详细字段归[世界维护](../../docs/world-maintenance.md)，不修改导入文档或把叙事当机械成功。
-2. **签名**：工具契约6新增`world_routes(offset,limit)`、`world_route_propose(routeId,sceneId,memoryId,seconds,bidirectional,open,reason)`；私有可空`Campaign.WorldAtlas` schema1、ActionCandidate可空WorldRoutePlan；旧0..5目录冻结。确认复用intents/respond。地图响应新增只读`automaticMarkers`，人工输入字段不变。
-3. **合同**：新路线从当前位置开始，仅已读knownScenes或本run实际读过的独立公开place；先fresh context_read，再完整验证/冻结候选。确认前仅保存私有等待，不产生atlas/时间/骰/资源。choose同版本重新验证后一次提交，确认不自动旅行；任何导入端点对均禁止动态覆盖（含关闭/单向/条件路线）。地点源名/摘要动态投影，未知位置unlocated，无安全休息或奖励授权；隐藏目的地不旅行，已在隐藏地点可中性展示并返回公开端点。路线字段自身未迁移SQLite；后续世界信息规模化采用第17节schema2。采用新字段后的存档不能拿旧程序忽略字段当安全回滚。
-4. **校验/错误**：缺fresh context→harness_context_required；秘密/未读/错类型/重复对/导入覆盖/坏seconds或源revision→invalid_world_route；不改变路线→world_route_unchanged；过期确认→intent_context_changed/stale_version；存储坏版本/引用/重复/来源→invalid_world_atlas。授权先于存储领域检查，坏存档保留。自动标记没有可见锚点不产生；不能以memory kind提交人工地图接口，invalid_map_markers。
-5. **例**：公开place→本人确认180秒往返→后续travel实际180秒；旧无atlas和自动字段仍可读；拒绝复制隐藏场景同名place、从模型文字直接改visited、把自动标记抄入手工列表、用旧版本继续确认。
-6. **测试**：WorldRouteTests/WorldMapTests断言计划前后相等、权限与引用、开闭/方向/隐藏、并发与重开零重复、取消/过期、未来schema保留、MapCatalog字节/版本/发布/图片不变、自动标记128界限。真实Pi/MCP fake链与真实浏览器本人输入/确认/继续/重开必须区分供应商质量。Unity DisplayMarkers合并显示但人工markers数组不变；memory不允许MarkerTravel；旧null归一化需Editor验证。当前Unity实现为隔离暂存、尚未落地/Editor验证，不能报双端完成。
-7. **正误**：错误是把记忆SceneId当新像素位置或从叙事数字造travelSeconds；正确是明确秒数的受限提议经本人确认，图面仅沿用既有公开地点锚点。错误是提高WorldMemory常量就声称规模化；正确是另外实现有授权与兼容证据的索引/分页存储。
+1. **归属**：剧情由 AI 主持照剧本正文判断，不经玩家或人类主持确认；骰子、生命、战斗、钱物、经验数额、位置和存档归系统。Domain `StoryAdvance` 拥有进展，`WorldRoutes` 拥有路线，`Adventure.Exits` 供显示和实际旅行共用，`MapMarkers` 只派生可见关联。字段见[世界路线](../../docs/world-maintenance.md)和[剧情判定](../../docs/harness-runtime.md#剧本正文与剧情判定契约68)。
+2. **正文优先**：`AdventureDocument.Chapters` 是依据，scenes 的出口、条件和行动是系统能自动结算的辅助。数据缺了不改剧本硬补，先看主持能否照正文判断；正文里必须写明地图上才有的通路。
+3. **合同**：主持判定的路线盖过同一对地点的剧本出口，剧本文档不改；一次多条，全部成立或全部不改。进展只收剧本里有意义的 id，任务、出口、经验由原引擎派生，不另写一套。叙事文字本身不改任何状态。
+4. **隐私**：正文、进展 id 和判定理由只给主持；玩家看到的行不写 id。地点记录被隐藏后不作目的地，队伍已在那里时中性展示并可返回。
+5. **错误**：参数不对返回 `invalid_world_route` / `invalid_story_advance` 给主持改，不让整次行动失败；坏存档报 `invalid_world_atlas` 并保留原件。自动标记没有可见锚点不产生。
+6. **测试**：`WorldRouteTests`、`WorldMapTests`；改规则书或工具后用真实模型看请求正文和工具调用。
 
 ## 17. 世界信息规模化：分页与原子索引
 
 ### 1. 范围
-世界非机械信息从全聚合数组改为独立权威行；不改变行动确认、旅行、奖励或地图发布权限。源码与测试已更新，日常启用和Unity真实交付仍由父任务验收。
+世界非机械信息从全聚合数组改为独立权威行；不改变行动确认、旅行、奖励或地图发布权限。
 
 ### 2. 签名
 `GET campaigns/{id}/world/memory?expectedVersion&query&kind&offset&limit&scope`返回`WorldMemoryPage(version,scope,entries,total,nextOffset)`；`IWorldMemoryIndex`提供Count/Find/NameExists/Read/Upsert，仅在授权CampaignStore gate内使用。SQLite user_version2的world_entries/world_terms与state/events/receipts同事务保存；私有storage marker1。
@@ -415,7 +410,7 @@ Good：本人预览→明确确认→丢响应→同字节重试仅一级提交�
 正常：同版分页找到cold ID后以该revision纠错，同事务更新权威行及词项。兼容：SQLite1 GET不升级；首次成功授权写才备份旧库并迁移；旧JSON保留，旧回执原样查读。拒绝：丢失索引不可当空库重建；客户端不把前256标为全部，不把翻页响应合入权威snapshot；迟到页面不能进入另一席位/战役/版本。
 
 ### 6. 验证
-`WorldScaleTests`覆盖8192行state体积/有界实际加载/词项索引查询计划、公开分页无重无漏、隐藏到达和名称冲突、overlay读己写、事件回执故障原子回滚、备份字节/迁移失败/重开、旧v6冻结、真实Pi/MCP的offset300旧ID更新。工作台world-memory-paging回归检查严格GET/版本范围/冷记录纠错/晚响应/IME；真实浏览器检查搜索纠错与重开。UnityCore及EditMode暂存tests不能冒充已合并Editor/Player。
+`WorldScaleTests`覆盖8192行state体积/有界实际加载/词项索引查询计划、公开分页无重无漏、隐藏到达和名称冲突、overlay读己写、事件回执故障原子回滚、备份字节/迁移失败/重开、旧v6冻结、真实Pi/MCP的offset300旧ID更新。工作台world-memory-paging回归检查严格GET/版本范围/冷记录纠错/晚响应/IME；真实浏览器检查搜索纠错与重开。
 
 ### 7. 错误与正确做法
 错误：只把256改8192，继续每次反序列化全文；或另建无事务同步的缓存作为新真相。正确：独立权威行、同事务派生词项索引、请求内overlay和授权分页。错误：只恢复SQLite而重置或丢掉外发额度/Run unknown；正确：正式切换前完整一致备份，保存已尝试外发的事实。完整说明归[世界信息存储](../../docs/world-memory-storage.md)。
@@ -423,7 +418,7 @@ Good：本人预览→明确确认→丢响应→同字节重试仅一级提交�
 ## 18. 完整建卡唯一入口与无角色主持
 
 ### 1. 范围与触发
-新角色接纳、战役创建、审核、队伍遍历及可空角色消费必须遵守本节。工作台只创建/准备战役、邀请与审核，玩家只在 Unity 邀请页完整建卡；不恢复预设旁路或在网页复制建卡器。具体字段归[客户端协议](../../docs/client-contract.md#full-level-one-character-build)。
+新角色接纳、战役创建、审核、队伍遍历及可空角色消费必须遵守本节。工作台只创建/准备战役、邀请与审核，玩家只在玩家页完整建卡；不恢复预设旁路或在网页复制建卡器。具体字段归[客户端协议](../../docs/client-contract.md#full-level-one-character-build)。
 
 ### 2. 签名与所有者
 `GameService.CreateCore`区分无角色主持和显式完整build兼容创建；所有新角色接纳统一用`CharacterEngine.CreateComplete`。`PartyService.Join`与角色replacement在原已接受回执之后检查新建门禁。`Campaign.HostOnlySeat`缺省false且false不写出；`Campaign.Character/HostReview`在true时必须为null，`PartyEngine.ValidateSeats`在授权读取/保存检查，不将坏旧档猜成新主持。旧模板默认值与请求序列化不能随UI删除而改动，否则旧fingerprint会失效。
@@ -434,8 +429,6 @@ Good：本人预览→明确确认→丢响应→同字节重试仅一级提交�
 - `CanAdmitCharacter`统一邀请/加入/批准的门禁：不在战斗中且没有人倒地即可，不再要求剧本安全休息地点（2026-11-22，后来的玩家由契约58入场句介绍）；仍受归档/待投掷（批准）/容量限制。新host最多四个玩家，旧host玩家仍四人总数；撤销记录仍占容量。
 - 玩家行动权限先要求实际角色，再审核。无角色host没有本人行动/成长/角色卡，管理读取仍可用。试跑需真实已批准玩家，隔离深拷贝当前状态而非按一级build重建；原伤势、等级和已耗资源不能被重置。新host战役物品后果归实际行动者，裁定归原ruling.actor；旧host库存语义保留。
 - 空队伍rest是合法读取，participants为空时三种选项全部不可用且有原因，不推进时间。工作台snapshot只接受明确host的null角色，不能放宽guest/missing响应；空角色纠错不造目标或发空命令。
-- Unity `ApiJson`按character.id恢复真实null；`RequirePlayerConnection`在Import/Switch/Refresh保存或BindPending前拒绝主持连接，保留原session/pending/库/草稿。加入页无角色时主动作进入全屏建卡，不发送空build；新建独立空稿，关闭自动保存，恢复后重验。复核末步直接加入；有效成功回执后保存完整本机角色，跨房间选档合法即可加入。已发送pending独立保留；本机失败先恢复已确认回执，不新发加入。数据合同见[建卡与本机角色](frontend/character-creation.md)。
-
 ### 4. 校验与错误矩阵
 | 条件 | 结果 |
 |---|---|
@@ -447,10 +440,10 @@ Good：本人预览→明确确认→丢响应→同字节重试仅一级提交�
 | 原已接受请求 | 身份/授权/指纹核对后回原结果，新build政策不得截断恢复 |
 
 ### 5. 正常、兼容与拒绝
-正常：空白host→邀请→Unity完整采用→pending→工作台批准→玩家行动。兼容：旧host有真实角色且HP已减少，读取/重启仍保留；旧已接受join原回执可恢复。拒绝：给DM造默认战士、把第一个玩家当共享背包、未采用就提交、遇null主持连接覆盖当前玩家。
+正常：空白host→邀请→玩家页完整建卡→pending→工作台批准→玩家行动。兼容：旧host有真实角色且HP已减少，读取/重启仍保留；旧已接受join原回执可恢复。拒绝：给DM造默认战士、把第一个玩家当共享背包、未采用就提交、遇null主持连接覆盖当前玩家。
 
 ### 6. 必需验证
-`FullBuildOnlyTests`覆盖缺失/非法/混合、零副作用、接受前后旧请求及replacement；`HostOnlyCampaignTests`覆盖三创建路径、空管理/休整、首次邀请批准、非安全地点加入/容量、管理与玩家权限、试跑当前状态、物品实际归属、重启及损坏旧档。Unity真实JsonUtility与`HostConnectionSyncTests`覆盖null/missing/object、导入/切换/刷新1GET/0POST及所有原本机状态不变；`PartyUiTests`覆盖无预设、空白新建与单次完成加入；`LocalCharacterTests`和`RoomJoinSyncTests`覆盖草稿恢复、完整归档及成功后本机写失败恢复零重复POST。工作台`host-only.test.js`/`party-rest.test.js`覆盖无角色载荷、空响应、无composer和空目标。最终需实际浏览器设置房间→原生Player空白完整建卡/采用/加入→审核，并从重建的嵌入资源页面检查，不以磁盘JS或DOM替身冒充运行包。
+`FullBuildOnlyTests`覆盖缺失/非法/混合、零副作用、接受前后旧请求及replacement；`HostOnlyCampaignTests`覆盖三创建路径、空管理/休整、首次邀请批准、非安全地点加入/容量、管理与玩家权限、试跑当前状态、物品实际归属、重启及损坏旧档。工作台`host-only.test.js`/`party-rest.test.js`覆盖无角色载荷、空响应、无composer和空目标。最终需实际浏览器设置房间→玩家页空白完整建卡/加入→审核。
 
 ### 7. 错误与正确
 错误：删UI模板按钮但保留无build发送；或在旧回执之前拒绝所有preset请求。正确：新请求唯一完整构筑入口，原接受回执优先；主持创建无角色，由真实玩家独立建卡加入。
@@ -461,9 +454,9 @@ Good：本人预览→明确确认→丢响应→同字节重试仅一级提交�
 - 新`POST /rooms`只有名称且创建无角色主持；InitialAdventureSetup缺省false，旧`/campaigns`不获得转换资格。新`adventure/setup`复用ChangeContent：授权→原回执→版本/资格→完整内容+原prompt/profile/启用/清标识同事务。已有席位审核保持，非主持/旧战役/非法输入零提交。创建本身没有请求回执，不伪造未知创建恢复。
 - 固定号只在host首次开启room写入时Reserve，GET不分配；目录唯一号与campaign双向唯一，孤立预留无权限，重试复用。RoomCredentials慢PBKDF2盐哈希；host room命令指纹用高熵host capability HMAC密码，不能通过无密钥快哈希绕过慢密码验证。不得将RoomSettings下发快照。
 - 新room join严格完整build；共享密码只允许新admission，每席位仍独立token。已接受回执凭原token可越过换密/关闭，不能越过撤席位；改正文冲突、坏构筑/容量/地点拒绝均零副作用。未知/错密统一拒绝，有界正文及真实peer/全局限流。
-- Unity旧pending无schema保持原邀请路径，新schema2明确rooms/join，actual snapshot.id才是campaign；429/未知结果保留原字节，迟到响应重验会话/代次。工作台首次设定与room配置仍走唯一pending，确认只清匹配修订；首次设定是标签页内存草稿，别宣称为IDB持久化。
+- 工作台首次设定与room配置仍走唯一pending，确认只清匹配修订；首次设定是标签页内存草稿，别宣称为IDB持久化。
 - Good：name→设定→固定号/密码→客户端采用→加入→审核。Base：旧邀请/旧已接受请求及旧角色不变。Bad：把房间密码当所有人的席位token、GET创建索引、把普通旧空白战役静默转新内核、超时换requestId补入房。
-- 验证：`RoomTests`覆盖轮换/关闭/并发/重启/回执/匿名枚举/413/预留故障窗口，`InitialAdventureTests`覆盖首次原子性/旧拒绝/原prompt/重启；工作台与RoomJoinSyncTests另测迟到、原请求、草稿和真实双端。
+- 验证：`RoomTests`覆盖轮换/关闭/并发/重启/回执/匿名枚举/413/预留故障窗口，`InitialAdventureTests`覆盖首次原子性/旧拒绝/原prompt/重启；工作台另测迟到、原请求、草稿和真实双端。
 
 ## 20. 自动地图、持久开场与实际知情范围
 
@@ -472,7 +465,7 @@ Good：本人预览→明确确认→丢响应→同字节重试仅一级提交�
 3. **合同**：地图使用当前场景有效选择，无显式选择时才回退最新合格图，活动战斗锁原图；读取不生图。开场沿原队列/冻结绑定/回执保存共同阶段一次及本人入场一次，公共和个人均可空，不造秘密或接受任务。v43消息保存在原事件，按实际收件人授权，可非行动者/多人；主持代读不能转述，真实主持角色若为收件人则可。事件/裁定/活动/opening逐片段输出privateParts，不顺带发原输入/判定/Origin，无关席位不发空壳。新空公共根持久PrivateRoot，后续Published不得重开原输入或整组steps；公共续接只投影本事件，非行动者Origin.Input/Label/Clarifications清空，continuationOf指原根，冷历史/详情/更正/战斗召回遵守同一边界。手写转述提交精确source+text（≤1024）；快速转述提交source+quick:true，由现有辅助模型单次生成立即公开，不增加预览或确认；只有明确快速请求可外发，生成回执不随游戏读档回退，模型等待不持战役锁，发布前复核授权/来源/时间线。两种转述只发布所说文字；source修订仍绑定原文，同源不同文字可重复转述，不把源标为全文公开，不授地图权限。原缺省quick且无text的全文请求及回执保留，不向旧pending补新字段。公开副本/席位回执同事务、独立序号，不递增机械Version或重基Run/roll。v43的knownInformation每model slot从原存储读取本人已知相关正文，无host旁路，不建私人流水；0..42目录/旧帧/已开始Run不回填。精确DTO、选择边界归[契约43](../../docs/harness-runtime.md#当前契约43按实际知情范围交付)。
 4. **拒绝与恢复**：非法来源 `invalid_story_source`，空白/超长/非法控制字符转述 `invalid_story_text`；非收件人/伪造/不可见/已变且未公开来源统一 `private_story_unavailable`；同请求异文 `idempotency_conflict`。快速请求不可兼有text；disabled/failed/unknown及时间线错误详见业务协议，完整失败无公开、未知外发不补发，generated只重试发布；同ID并发与重启不得重调模型。新工具未知或重复收件人、空消息、无依据discoveryIds、非空新旧私文混用为 `harness_invalid_payload`，全部原子拒绝。普通新行动缺入场 `opening_required`，重复入场 `opening_completed`，现场已变/战斗 `opening_context_changed`；GET不调模型，已失败/未知开场不自动新建重发。共享原回执先于可变限制，但始终先鉴权；来源修订代替机械版本校验。迟到地图/消息响应须按连接、场景/席位和视图代次丢弃。
 5. **正常/兼容/拒绝例**：正常为A行动、B/C共同读信、D收不到；B手写或快速转述一句，D只见该句、不见剩余信文/位置。兼容为旧内容缺Opening、旧privateText/无text全文分享及原pending原字节恢复。拒绝按职业编秘密、把主持未揭露资料任意私发、主持代他人转述、让空公共变秘密提醒、借转述授发现或任务。
-6. **验收要点**：`KnowledgeVisibilityTests`覆盖多实际收件人各投影/空分页/冷历史/重启、明确转述、真实Pi空完成与相关旧知识、空开场及精确地图释放；同Run私→公→私与后续公开机械步骤，验证即时交付、无原输入泄漏、公共变化保留、冷历史与原请求重放。`QuickRetellingTests`验证单外发、并发、重启、权限/时间线及failed/unknown；`AdventureOpeningTests`、`PrivateStorySharingTests`、`PrivateStoryTests`和v42golden守护旧合同。双端验非行动者canShare、多个PartId、空编辑/取消零写、同源再次转述、同版本同步与原pending/回执；实际Player/headless浏览器另验阅读/焦点/提交/丢响应重载原样retry。fake模型只证明链路，不替代供应商语义质量。
+6. **验收要点**：`KnowledgeVisibilityTests`覆盖多实际收件人各投影/空分页/冷历史/重启、明确转述、真实Pi空完成与相关旧知识、空开场及精确地图释放；同Run私→公→私与后续公开机械步骤，验证即时交付、无原输入泄漏、公共变化保留、冷历史与原请求重放。`QuickRetellingTests`验证单外发、并发、重启、权限/时间线及failed/unknown；`AdventureOpeningTests`、`PrivateStorySharingTests`、`PrivateStoryTests`和v42golden守护旧合同。双端验非行动者canShare、多个PartId、空编辑/取消零写、同源再次转述、同版本同步与原pending/回执；真实浏览器另验阅读/焦点/提交/丢响应重载原样retry。fake模型只证明链路，不替代供应商语义质量。
 7. **正误**：错误是全文预填后单击广播、给分享增加expectedVersion、以host身份读取所有人的模型知识，或普通私聊释放全部待发现目标；正确是实际收件人手写明确正文，或明确点击快速转述生成一次后直接发布；原请求和生成回执保留，已知快照按实际角色取源，发现逐recipient+discoveryId核验。既有system、旧目录与已冻结槽位不因新合同重写。
 
 ## 21. 存档时间线与死亡终局
@@ -482,7 +475,7 @@ Good：本人预览→明确确认→丢响应→同字节重试仅一级提交�
 3. **合同**：每次load/restart生成新timeline；不同timeline允许版本下降，必须清旧活动/地图/运行/分享/等待缓存并使迟到读取失效。pending冻结原header/body，过期不得跨分支重发。服务端授权后在真实campaign gate检查；存档控制原回执先于timeline/版本，首次房号/邀请接纳无header但保留当前权限校验。死亡以权威Dead判定，0HP/Stable不等于Dead；有效已批准队伍非空且全dead才GameEnded，结束后撤销席位不解除。canAct只表示角色生命/终局，不代替审核、归档权限。
 4. **拒绝/恢复**：旧分支写409 `campaign_timeline_changed`；死人新行动/roll及普通resume/model外发前拒`character_dead`或`game_over`。v49唯一例外是已接受的战斗主持仍有待交付动作/原队列：允许沿原Run生成已结算动作和终局叙述，不能发起角色新行动；叙述与队列耗尽后恢复拒绝。保留只读、取消、已提交回执和战斗return整理，不允许unknown变回生成。非DM存档403；并发档位修订`game_save_changed`、执行中`game_save_busy`。
 5. **正常/兼容/拒绝**：初始缺timeline保持旧契约；新timeline低版本读取可用，旧pending保留过期证据；审核退回仍可重交，不能标成死亡。禁止仅隐藏按钮或把全灭当归档。
-6. **验证**：GameSaveTests/GameSaveCombatTests/CampaignLifecycleTests覆盖HTTP权限、丢响应原样重放、未来外发隔离、死者零AI与倒地/空房；Unity真实JsonUtility、pending与新timeline缓存；工作台game-saves测试与真实双端保存→死亡→重开→原席位新行动。
+6. **验证**：GameSaveTests/GameSaveCombatTests/CampaignLifecycleTests覆盖HTTP权限、丢响应原样重放、未来外发隔离、死者零AI与倒地/空房；工作台game-saves测试与真实浏览器保存→死亡→重开→原席位新行动。
 7. **正误**：错误是读档后自动给旧请求换header，或用较大version压住恢复快照；正确是按timeline换分支、只重读当前状态、保留旧请求身份供明确处理。
 
 ## 22. 投前难度、交接发言与本地预准备

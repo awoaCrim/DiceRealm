@@ -57,6 +57,32 @@ internal static class ReadyWeaponsTests
         Check.True(!c.Character.Conditions.Contains("Prone"));
         return Task.CompletedTask;
     }
+    // 2024: rogues train with martial Finesse or Light weapons, monks with martial Light ones.
+    public static Task LimitedMartialTraining()
+    {
+        var rogue = BuildEvaluator.Create(FullCreationTests.Complete("rogue", "elf", "sage"));
+        var monk = BuildEvaluator.Create(FullCreationTests.Complete("monk", "elf", "sage"));
+        var wizard = BuildEvaluator.Create(FullCreationTests.Complete("wizard", "elf", "sage"));
+        bool Trained(Character c, string id) => BuildCatalog.Trained(c.BuildMechanics!.WeaponTraining, PlayCatalog.Equipment(id)!);
+        Check.True(Trained(rogue, "rapier") && Trained(rogue, "hand-crossbow") && Trained(rogue, "dagger") && !Trained(rogue, "longsword"));
+        Check.True(Trained(monk, "shortsword") && !Trained(monk, "rapier"));
+        Check.True(!Trained(wizard, "rapier"));
+        // A Staff focus fights as a Quarterstaff and is not a separate mastery choice.
+        Check.Equal("quarterstaff", BuildCatalog.MasteryWeapon("wooden-staff"));
+        Check.Equal("rapier", BuildCatalog.MasteryWeapon("rapier"));
+        return Task.CompletedTask;
+    }
+    // A new rogue holds shortsword and dagger (Light pair) with the shortbow as its ranged set.
+    public static Task InitialHands()
+    {
+        var build = FullCreationTests.Complete("rogue", "elf", "sage");
+        var owned = BuildEvaluator.Create(build).Inventory.Select(i => i.Id).ToHashSet();
+        build = build with { Purchases = build.Purchases.Concat(new[] { "dagger", "shortsword", "shortbow" }.Where(id => !owned.Contains(id)).Select(id => new BuildPurchase(id, 1))).ToArray(),
+            Equipped = ["shortsword", "dagger", "shortbow"] };
+        var l = EquipmentLoadout.Read(BuildEvaluator.Create(build));
+        Check.Equal("shortsword", l.MeleeMainHandId); Check.Equal("dagger", l.MeleeOffHandId); Check.Equal("shortbow", l.RangedMainHandId);
+        return Task.CompletedTask;
+    }
     public static Task CreationAndStandardCombat()
     {
         var build = FullCreationTests.Complete("rogue", "elf", "sage");

@@ -45,7 +45,7 @@ public sealed class SceneReferences(DataDirectory directory)
     {
         lock (gate)
         {
-            if (!AssetCatalog.IsHash(hash) || !File.Exists(Path.Combine(OwnerPath(campaignId), hash + ".json")))
+            if (!JsonFiles.IsHash(hash) || !File.Exists(Path.Combine(OwnerPath(campaignId), hash + ".json")))
                 throw new GameException("reference_not_found", "参考图不属于当前战役，或尚未登记。", 404);
             var path = ImagePath(hash);
             if (!File.Exists(path)) throw new GameException("reference_content_missing", "参考图文件缺失，请重新登记。", 409);

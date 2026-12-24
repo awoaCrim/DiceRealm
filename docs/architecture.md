@@ -9,9 +9,9 @@
 
 ### 技术选型
 
-玩家客户端采用 Unity 6 LTS 的 2D/uGUI，主持工作台采用独立的浏览器 ES modules 前端，后端采用 .NET 10 ASP.NET Core。采用 C# 不代表把规则编译进客户端：客户端仅持有序列化 DTO 和展示状态，服务端单独管理所有规则、持久状态与外部模型调用。
+玩家页与主持工作台都是浏览器 ES modules 前端，后端采用 .NET 10 ASP.NET Core。规则不在浏览器中实现：网页仅持有服务端返回的状态并展示，服务端单独管理所有规则、持久状态与外部模型调用。
 
-旧参考版本是 Node/Express 与网页客户端。没有迁移旧状态管理、开发数据库、Prompt 存档或路由。原始参考和归档保持不动，新实现位于 [服务端](../server/DiceRealm.Server/) 和 Unity 工程。
+旧参考版本是 Node/Express 与网页客户端。没有迁移旧状态管理、开发数据库、Prompt 存档或路由。原始参考和归档保持不动，新实现位于 [服务端](../server/DiceRealm.Server/) 和 [client-workbench](../client-workbench/)。
 
 先建立可玩闭环，再按实际行为增加资源、地图、战斗、角色、世界和协作模块。当前原型范围内的纵向功能已落地；未覆盖的规则明确进入裁定，不建立无行为的空框架。
 
@@ -21,9 +21,9 @@
 
 | 模块 | 接口与职责 | 不承担的职责 |
 |---|---|---|
-| [Domain](../server/DiceRealm.Server/Domain/) | 角色、导入场景、行动结果、d20 检定、内容校验与执行 | 网络、AI、Unity、文件操作 |
+| [Domain](../server/DiceRealm.Server/Domain/) | 角色、导入场景、行动结果、d20 检定、内容校验与执行 | 网络、AI、文件操作 |
 | [CombatEngine](../server/DiceRealm.Server/Domain/CombatEngine.cs) | 导入受限遭遇的先攻、回合、格子、攻击、NPC、资源与非致命恢复 | 通用战斗全规则、AI、网络 |
-| [StandardCombat](../server/DiceRealm.Server/Domain/StandardCombat/) | 标准 2024 遭遇的先攻、几何、伤害、法术与专注，见 [标准战斗](standard-combat.md) | 网络、AI、Unity |
+| [StandardCombat](../server/DiceRealm.Server/Domain/StandardCombat/) | 标准 2024 遭遇的先攻、几何、伤害、法术与专注，见 [标准战斗](standard-combat.md) | 网络、AI |
 | [GameService](../server/DiceRealm.Server/Application/GameService.cs) | 创建、读取、提交行动、日志、生成快照 | 任意 AI 状态补丁、完整战斗 |
 | [AdventureSessionService](../server/DiceRealm.Server/Application/AdventureSessionService.cs) | 无状态业务门面：授权转交与 DTO 投影，映射到 Harness/GameService，见 [冒险会话](adventure-sessions.md) | 状态、回执与事务（仍归内核服务） |
 | [Rooms](../server/DiceRealm.Server/Domain/Rooms.cs) / [RoomService](../server/DiceRealm.Server/Application/RoomService.cs) | 8 位房间号与共享密码入房，见 [入房](room-onboarding.md) | 战役规则与角色状态 |
@@ -35,12 +35,11 @@
 | [AI ports](../server/DiceRealm.Server/Application/AiPorts.cs) | 意图、叙事、图片生成的独立接口 | 状态写入、规则决定 |
 | [CampaignStore](../server/DiceRealm.Server/Infrastructure/CampaignStore.cs) | 授权、战役串行事务、SQLite 状态/事件/回执、一次性旧原型导入 | 叙事、多节点写入 |
 | [MapCatalog](../server/DiceRealm.Server/Infrastructure/MapCatalog.cs) | 地图描述、地点关联、比较版本、原请求回执、发布权限、私有缓存 | 场景自动生图与角色状态写入 |
-| [AssetCatalog](../server/DiceRealm.Server/Infrastructure/AssetCatalog.cs) | 只读旧场景图片 | 认领或重启旧任务 |
+| AssetCatalog | 只读旧场景图片 | 认领或重启旧任务 |
 | [SceneReferences](../server/DiceRealm.Server/Infrastructure/SceneReferences.cs) | PNG 校验、内容地址、战役所有权、登记配额 | 任意路径读取、远程 URL 下载 |
 | [MapWorker](../server/DiceRealm.Server/Infrastructure/ImageGeneration.cs) | 只执行已确认的地图任务、超时与租约检查 | 自动重试可能已计费的请求，或自动向玩家发布 |
 | [API host](../server/DiceRealm.Server/Api/DiceRealmHost.cs) | HTTP、输入和错误映射、凭证、私有地图下载及旧公开图片兼容 | 客户端数值预测 |
-| Unity Core | DTO、持久待确认请求、会话、缓存路径 | D&D 权威逻辑 |
-| Unity UI | 场景、大厅、角色、地图、战斗与只读手记 | 主持表单、资源编辑、归档、权威数值 |
+| [玩家页](../client-workbench/play.html) | 房间加入、建卡、冒险、角色、地图、战斗与手记 | 主持表单、资源编辑、归档、权威数值 |
 | [主持工作台](../client-workbench/) | PC 桌面内容创作、隔离试跑、邀请、DM 裁定、地图和历史；新 Harness 本人输入/确认；通过同源 API 写入 | 直接访问数据库、执行客户端权威规则 |
 
 只在有真实替换需要的地方设接口：骰子生产/测试来源、离线/在线文本适配器、图片供应商。没有为所有普通方法再加一层空转发接口。
@@ -49,7 +48,7 @@
 
 ### 前端职责
 
-游玩和管理分别由两个前端承载。Unity 冒险画面不创建主持表单；工作台仅作为另一种经过授权的 API 调用者。大厅、手记和角色页按使用时机分开，场景主画面不再展示所有服务端行动。具体入口与凭证安全见 [前端职责划分](frontend-separation.md)。
+游玩和管理分别由两个前端承载。玩家页不创建主持表单；工作台仅作为另一种经过授权的 API 调用者。大厅、手记和角色页按使用时机分开，场景主画面不再展示所有服务端行动。具体入口与凭证安全见 [前端职责划分](frontend-separation.md)。
 
 ---
 
@@ -59,7 +58,7 @@
 
 ```mermaid
 sequenceDiagram
-    participant U as Unity
+    participant U as 玩家页
     participant G as GameService
     participant S as CampaignStore
     participant R as RulesEngine
@@ -117,7 +116,7 @@ sequenceDiagram
 
 地图记录原子保存描述、状态、发布标记、认领租约与请求回执。启动时把残留 `generating` 标为失败，不重发可能已计费的请求；超时、断线和供应商错误也不自动重试。供应商身份改变时排队任务失败，旧回执不能重新触发后续失败。
 
-缓存键包含用户原始提示词、请求尺寸、参考图顺序和供应商身份。实际输出尺寸单独保存；最终图片哈希与请求缓存键不同。新图片在私有目录，按战役和地图权限下载；只有审核发布的玩家版进入 Unity 图册。两个前端解码前核对大小、哈希与实际尺寸。
+缓存键包含用户原始提示词、请求尺寸、参考图顺序和供应商身份。实际输出尺寸单独保存；最终图片哈希与请求缓存键不同。新图片在私有目录，按战役和地图权限下载；只有审核发布的玩家版进入玩家页图册。两个前端解码前核对大小、哈希与实际尺寸。
 
 参考图由主持人登记、选择，只有独立的服务端开关明确允许外发后才用于 multipart 编辑。真实模型的大尺寸输出和制图质量没有保证。详见 [地图指南](maps.md)。
 
@@ -127,7 +126,7 @@ sequenceDiagram
 
 主持工作台从战役已启用的剧本读取地点选项，独立地图记录保存关联。服务端按当前权威 `SceneId` 投影 `currentScene`，不把完整关联列表发送给玩家。该元数据不参与图片缓存身份，也不进入游戏状态事务的写入流程。
 
-Unity 以席位和当前地点为选择上下文，换地点时优先关联图，同地点同步时保留手动选择。打开图册期间独立读取地图版本，撤下图片不依赖战役版本变化；未变化的纹理和列表按钮保持原实例。关联不改动探索路线，也不把地图像素当成战斗格子。使用方法见 [地图指南](maps.md)。
+关联不改动探索路线，也不把地图像素当成战斗格子。使用方法见 [地图指南](maps.md)。
 
 ---
 
@@ -135,7 +134,7 @@ Unity 以席位和当前地点为选择上下文，换地点时优先关联图�
 
 [Adventure.Map](../server/DiceRealm.Server/Domain/Adventure.cs) 在同一个快照内投影已访问节点与当前合法 travel 目标。节点不携带完整场景文本、原始出口或隐藏条件；连线只表示当前可通行路线，不暴露完整拓扑。当前节点、已探索节点、未访问但可前往节点有不同展示状态。
 
-Unity 的 地图面板 只渲染这个投影。点击仍调用原有的 `SubmitChoice("travel", target)`，复用持久待确认请求、版本检查和幂等回执。已访问地点不等于可以直接传送；服务端在行动事务内再次验证出口。
+玩家页地图只渲染这个投影；点击提交 `travel` 行动，复用待确认请求、版本检查和幂等回执。已访问地点不等于可以直接传送；服务端在行动事务内再次验证出口。
 
 ---
 
@@ -149,7 +148,7 @@ Unity 的 地图面板 只渲染这个投影。点击仍调用原有的 `SubmitC
 
 ### 长期存储与成本控制
 
-[CampaignStore](../server/DiceRealm.Server/Infrastructure/CampaignStore.cs) 将全量事件和回执从每次加载的聚合中移到 SQLite 索引表，短事务原子提交。授权后迁移保留原 JSON，既有回执不丢弃。Unity 历史页面冻结读取截止点；回顾从已保存的事实投影，不另加模型成本。归档、导出与备份边界见 [长期存储](history-and-storage.md)。
+[CampaignStore](../server/DiceRealm.Server/Infrastructure/CampaignStore.cs) 将全量事件和回执从每次加载的聚合中移到 SQLite 索引表，短事务原子提交。授权后迁移保留原 JSON，既有回执不丢弃。历史页面冻结读取截止点；回顾从已保存的事实投影，不另加模型成本。归档、导出与备份边界见 [长期存储](history-and-storage.md)。
 
 [ProviderBudget](../server/DiceRealm.Server/Infrastructure/ProviderBudget.cs) 在供应商 HTTP 前持久预留调用次数，限制战役日额、全局日额与全局累计额。它与游戏事务分开，所以失败动作或供应商故障不会退回已经尝试的成本额度。地图与旧场景历史共用持久额度账本；首次进入场景不再调用图片供应商。详见 [地图管线](maps.md)。
 
@@ -166,4 +165,6 @@ Unity 的 地图面板 只渲染这个投影。点击仍调用原有的 `SubmitC
 
 [PartyEngine](../server/DiceRealm.Server/Domain/PartyEngine.cs) 保留原角色为队长，为每个队员保存独立角色与凭证哈希。存储层验证请求凭证后设置不可序列化的 `ActingActorId`；角色引擎通过 `ActingCharacter` 访问明确的角色，保存时不会把队员写入队长字段。剧情物品和奖励保持队长单次领取。战斗 NPC 以明确的目标单位更新角色，不靠临时交换全局角色实现。
 
-请求幂等键、Unity 待确认文件和本机存档均按席位隔离。GET 轮询仅在空闲、无待确认请求且会话代次未变化时应用更高版本，避免旧读取覆盖新行动或另一席位。邀请和 DM 命令在原有事务内记录审计，权限与边界见 [协作说明](party-and-rulings.md)。
+同步不定时轮询：`GET /campaigns/{id}/changes?seen=N` 在房间有任何落盘变化（战役状态、执行记录、地图、头像与场景图、读档）时立刻返回新的 `seen`，否则最多挂 25 秒；客户端拿到变化后并行重读快照、冒险与地图。`seen` 只在本进程内有意义，重启后与旧值不同即视为有变化。
+
+请求幂等键按席位隔离。GET 读取仅在空闲、无待确认请求且会话代次未变化时应用更高版本，避免旧读取覆盖新行动或另一席位。邀请和 DM 命令在原有事务内记录审计，权限与边界见 [协作说明](party-and-rulings.md)。

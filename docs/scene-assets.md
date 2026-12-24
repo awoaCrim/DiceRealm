@@ -1,38 +1,36 @@
-# 旧场景图片兼容说明
+# 场景插图
 
-场景生图已移除。新功能是独立的 [地图图册与生图](maps.md)，不再根据剧本场景、世界状态或行动安排图片生成。
-
----
-
-### 保留与停止的行为
-
-旧图片、视觉修订、任务文件、场景指针和历史调用计数原样保留。已经完成且文件有效的旧图片仍可显示；未完成、失败或损坏的旧资源只返回停止状态，不写回旧任务，也不会因为新服务器启动、供应商变化、启用剧本或进入场景而重新执行。
-
-[AssetCatalog](../server/DiceRealm.Server/Infrastructure/AssetCatalog.cs) 现在只读，不依赖图片供应商，没有认领或完成任务的方法。单个损坏旧任务不会让其他战役的快照失败。没有旧图片的场景返回 `removed / scene_generation_removed`，Unity 使用中性占位，不轮询场景生成。
-
-旧剧本的 `imagePrompt`、`preGenerate`、`styleProfile` 和 `visualConstraints` 继续接受、保存并原样导出，保证旧内容文件可读取；这些字段不再安排任何生图。不要通过填写旧字段请求地图，请在地图页填写或导入独立描述。
+玩家页在叙事后面垫一张当前场景的氛围插图：压暗、边缘渐隐、极慢推移，新图交叉淡入；系统设置减少动态效果时静止。它只是背景，没有坐标和比例，不和战术地图混用（战术地图见 [地图图册与生图](maps.md)）。
 
 ---
 
-### 兼容接口
+### 生成
 
-| 接口 | 当前行为 |
+- **从不阻塞**：快照只读取已画好的图。场景没有图时 `sceneArt` 为 `null`，玩家看到的是暗色桌面和正文；图画好后下一次快照带上它，客户端淡入。
+- **何时排队**：读取战役快照时，把玩家所在场景、一步可达的相邻场景、以及剧本里 `preGenerate: true` 的场景排进后台队列（已归档和离线试跑的战役不排）。没有配置图片供应商时不记录任何东西，配置后再排。
+- **按模组共享**：插图身份是「画风版本 + 场景对玩家可见的标题与概述 + 剧本的 `imagePrompt`、`styleProfile`、`visualConstraints`」的哈希，与房间无关。同一模组在所有房间里每个场景只画一次；场景变体改了标题或概述，就是一张新图。
+- **不重发**：后台 [ArtWorker](../server/DiceRealm.Server/Infrastructure/ArtWorker.cs) 一次画一张（先场景，后 NPC 头像），发出前先把记录标成 `generating`。失败或因重启中断的记录不再自动重发同一身份。
+- **提示词**：[SceneArt](../server/DiceRealm.Server/Application/SceneArt.cs) 只放场景对玩家可见的文字，要求宽幅电影感远景、中间留静、无前景人物与文字。尺寸请求 1536×1024，供应商可能返回相近比例。
+
+存储在数据目录的 `scene-art/`（记录）和 `scene-art-images/`（按内容哈希命名的 PNG）。
+
+### NPC 头像
+
+同一套 [ArtCatalog](../server/DiceRealm.Server/Infrastructure/ArtCatalog.cs)：玩家能知道的剧本 NPC（世界视图里的 `npcs`）在读取快照时排队画头肩像，身份是「画风版本 + 名字 + `summary` + 剧本可选的 `appearance`」的哈希，同模组所有房间共用。[NpcPortraits](../server/DiceRealm.Server/Application/NpcPortraits.cs) 与玩家头像同一画风，尺寸 1024×1024。画好前世界视图里的 NPC 没有 `portrait`。模组所有遭遇（含 DM 临时遭遇）的敌人也提前排队，身份是「画风版本 + 遭遇里的名字 + 规则生物（`rulesId` 末段）+ 类型」的哈希；战斗中敌方单位带 `portrait`。存储在 `npc-portraits/` 与 `npc-portraits-images/`。
+
+---
+
+### 接口
+
+| 接口 | 行为 |
 |---|---|
-| `POST /api/v1/campaigns/{id}/scene-asset` | 鉴权和主持权限检查后返回 `410 scene_generation_removed` |
-| `POST /api/v1/campaigns/{id}/assets/{assetId}/retry` | 同上，不恢复旧任务 |
-| `POST /api/v1/campaigns/{id}/resources/pregenerate` | 同上，不预生成任何场景 |
-| `GET /api/v1/campaigns/{id}/assets/{assetId}` | 鉴权读取旧状态；当前中性占位 ID 也可查询 |
-| `POST /api/v1/campaigns/{id}/assets/{assetId}/reference` | 主持人可把旧的已就绪图片登记为当前战役参考图，不调用模型 |
-| `GET /api/v1/campaigns/{id}/resources` | 保留额度与说明，`mainScenes` 为空、`canPreGenerate=false` |
-
-旧成品的 `/assets/{hash}.png` 地址仍保持原有公开行为，以免破坏已有存档；它不适合私人素材。新地图位于独立私有目录，必须通过战役与地图 ID 鉴权下载，不会被这个兼容路由公开。
-
-旧客户端遗留的未确认场景操作可以重发原请求，以接收明确的 410 拒绝；不能把它改成新的地图请求。新的地图生成使用自己的 UUID、版本和确认流程。
+| 快照 `sceneArt` | `{id, contentHash, width, height}`，未画好时为 `null` |
+| `GET /api/v1/campaigns/{id}/scene-art/{artId}?contentHash=` | 战役成员鉴权后返回 WebP（首次请求时由原 PNG 转成，存在原图旁），浏览器按内容哈希长期缓存；哈希不符或未就绪返回 404 |
+| 快照 `world.npcs[].portrait`、`combat.units[].portrait`（敌方） | 同上形状；未画好时省略 |
+| `GET /api/v1/campaigns/{id}/npc-portraits/{artId}?contentHash=` | 同上，返回 NPC 或敌人头像 |
 
 ---
 
 ### 验证
 
-[地图与兼容测试](../tests/DiceRealm.Tests/AssetTests.cs) 检查旧 pending 文件在场景进入、游戏行动及服务器重启后保持原始字节，且图片供应商调用为零；同时检查损坏旧文件隔离、停止接口、当前占位 ID 查询与存档版本不变。[资源额度测试](../tests/DiceRealm.Tests/ResourceTests.cs) 检查独立地图的权限与额度。
-
-旧场景生图、视觉修订和预生成的验收记录保留在历史文档中，不代表当前功能仍可调用。
+[场景插图测试](../tests/DiceRealm.Tests/SceneArtTests.cs) 检查：进入场景时快照不等图、相邻场景一起排队、画好后快照带上并可鉴权下载、第二个房间复用同一张图且不再调用供应商、重启后没有遗留排队。

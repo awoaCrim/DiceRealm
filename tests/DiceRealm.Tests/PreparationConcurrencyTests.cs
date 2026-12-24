@@ -148,13 +148,7 @@ internal static class PreparationConcurrencyTests
             Check.Equal("ready", (await prepared.Content.ReadFromJsonAsync<PreparationResult>())!.Status);
         }
         Check.Equal(1, generator.Calls);
-        var invite = new InviteRequest(Id(), owner.Snapshot.Version, new string('a', 64));
-        using (var invitation = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{campaignId}/invitations", invite))
-            Check.Equal(HttpStatusCode.OK, invitation.StatusCode);
-        using var joined = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{campaignId}/join",
-            new JoinCampaignRequest(Id(), invite.InviteToken, new string('b', 64), "Guest", Build: FullCreationTests.Named("Guest")));
-        Check.Equal(HttpStatusCode.OK, joined.StatusCode);
-        var guest = (await joined.Content.ReadFromJsonAsync<CreatedCampaign>())!;
+        var guest = await host.Guest(owner, "Guest");
         var foreign = await host.Create("Other");
         // Host.Create sets a default bearer; remove it so the null-token case is actually anonymous.
         host.Http.DefaultRequestHeaders.Authorization = null;

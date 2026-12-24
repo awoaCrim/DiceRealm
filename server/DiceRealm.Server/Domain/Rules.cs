@@ -10,6 +10,7 @@ public sealed class ServerDice : IDice
 
 public sealed class RulesEngine(IDice dice)
 {
+    public IDice Dice => dice;
     public static int AbilityModifier(int score) => (int)Math.Floor((score - 10) / 2d);
     public int[] RollDice(int count, int sides)
     {
@@ -19,12 +20,31 @@ public sealed class RulesEngine(IDice dice)
         return result;
     }
 
+    // Halfling Luck rerolls a natural 1 once and keeps the new roll.
+    public int Reroll(Character c) => D20(c) is var roll and >= 1 and <= 20 ? roll : throw new InvalidOperationException("Invalid dice source.");
+    private int D20(Character c) => dice.Roll(20) is var roll && roll == 1 && c.Build?.SpeciesId == "halfling" ? dice.Roll(20) : roll;
+
     public static string[] SavingProficiencies(Character c) => c.BuildMechanics?.Saves ??
         BuildCatalog.Get().Classes.FirstOrDefault(x => x.Name == c.ClassName)?.Saves.Select(BuildCatalog.AbilityName).ToArray() ?? [];
-    public static int TestModifier(Character c, string ability, string skill, bool savingThrow) => CharacterEngine.Ability(c,ability)
-        + (savingThrow ? (SavingProficiencies(c).Contains(ability) ? c.ProficiencyBonus : 0)
-            : (c.Skills.Contains(skill) ? c.ProficiencyBonus : 0) + ((c.Expertise ?? []).Contains(skill) ? c.ProficiencyBonus : 0) + BuildRuntime.ExtraSkillBonus(c,skill,ability))
-        + (savingThrow ? WearableEquipment.SaveBonus(c) : WearableEquipment.SkillBonus(c, ability, skill)) - 2*c.Exhaustion;
+    public static int TestModifier(Character c, string ability, string skill, bool savingThrow) => TestModifierParts(c, ability, skill, savingThrow).Sum(p => p.Value);
+    // The terms of a d20 test's modifier, each named (the roll card lists them); the ability's always, the rest when not zero.
+    public static RollPart[] TestModifierParts(Character c, string ability, string skill, bool savingThrow)
+    {
+        List<RollPart> parts = [new("ability", CharacterEngine.Ability(c, ability))];
+        if (savingThrow) parts.Add(new("proficiency", SavingProficiencies(c).Contains(ability) ? c.ProficiencyBonus : 0));
+        else
+        {
+            parts.Add(new("proficiency", c.Skills.Contains(skill) ? c.ProficiencyBonus : 0));
+            parts.Add(new("expertise", (c.Expertise ?? []).Contains(skill) ? c.ProficiencyBonus : 0));
+            parts.Add(new("feature", BuildRuntime.ExtraSkillBonus(c, skill, ability)));
+        }
+        parts.Add(new("equipment", savingThrow ? WearableEquipment.SaveBonus(c) : WearableEquipment.SkillBonus(c, ability, skill)));
+        parts.Add(new("exhaustion", -2 * c.Exhaustion)); parts.Add(new("ordeal", -c.Ordeal));
+        return [.. parts.Where(p => p.Kind == "ability" || p.Value != 0)];
+    }
+    // A death saving throw has no ability: what the equipment adds and exhaustion takes away.
+    public static RollPart[] DeathSaveParts(Character c) =>
+        [.. new RollPart[] { new("equipment", WearableEquipment.SaveBonus(c)), new("exhaustion", -2 * c.Exhaustion), new("ordeal", -c.Ordeal) }.Where(p => p.Value != 0)];
     public static bool AutomaticSaveFailure(Character c, string ability) =>
         ability is "strength" or "dexterity" && c.Conditions.Any(x => x is "Unconscious" or "Stunned" or "Paralyzed" or "Petrified");
 
@@ -37,11 +57,20 @@ public sealed class RulesEngine(IDice dice)
         return 10 + TestModifier(c, "wisdom", "Perception", false) + (advantage == disadvantage ? 0 : advantage ? 5 : -5);
     }
 
+    // Evasion (Rogue and Monk 7): a DEX save for half damage takes none on a success and half on a failure, unless Incapacitated.
+    public static bool Evasion(Character c) => (NaturalActions.ClassLevel(c, "rogue") >= 7 || NaturalActions.ClassLevel(c, "monk") >= 7) &&
+        !c.Conditions.Any(x => x is "Incapacitated" or "Paralyzed" or "Petrified" or "Stunned" or "Unconscious");
+
     // Shared read-only mode projection for consent preview and the actual sheet test.
-    public static string SheetTestMode(Character c, string ability, string skill, bool savingThrow, string mode)
+    // extraAdvantage: one more source of Advantage the roller adds (a Luck Point), cancelled by any Disadvantage.
+    public static string SheetTestMode(Character c, string ability, string skill, bool savingThrow, string mode, bool extraAdvantage = false)
     {
         if (savingThrow && AutomaticSaveFailure(c, ability)) return "automatic-failure";
-        bool advantage = mode == "advantage", disadvantage = mode == "disadvantage";
+        bool advantage = mode == "advantage" || extraAdvantage, disadvantage = mode == "disadvantage";
+        // Danger Sense
+        advantage |= savingThrow && ability == "dexterity" && NaturalActions.ClassLevel(c, "barbarian") >= 2 && !c.Conditions.Contains("Incapacitated");
+        // A lasting spell: saves of an ability (Haste, Beacon of Hope), checks of an ability (Enhance Ability).
+        advantage |= (c.Effects ?? []).Any(e => e.Hold?.Mods is { } m && (savingThrow ? (m.Favored ?? []).Contains(ability) : m.CheckFavored == ability));
         if (!savingThrow)
         {
             advantage |= WearableEquipment.Advantage(c, ability, skill);
@@ -50,13 +79,13 @@ public sealed class RulesEngine(IDice dice)
         return advantage == disadvantage ? "normal" : advantage ? "advantage" : "disadvantage";
     }
 
-    public DiceCheck SheetTest(Character c, SheetCheckOption option, string mode)
+    public DiceCheck SheetTest(Character c, SheetCheckOption option, string mode, bool extraAdvantage = false)
     {
         int modifier=TestModifier(c,option.Ability,option.Skill,option.SavingThrow);
-        string effective = SheetTestMode(c, option.Ability, option.Skill, option.SavingThrow, mode);
+        string effective = SheetTestMode(c, option.Ability, option.Skill, option.SavingThrow, mode, extraAdvantage);
         if(effective == "automatic-failure")
             return new(option.Ability,"",[],0,modifier,0,0,false,"automatic-failure",HasDc:false,TestKind:"save");
-        int[] rolls=effective=="normal"?[dice.Roll(20)]:[dice.Roll(20),dice.Roll(20)];
+        int[] rolls=effective=="normal"?[D20(c)]:[D20(c),D20(c)];
         if(rolls.Any(x=>x is <1 or >20))throw new InvalidOperationException("Invalid dice source.");
         int selected=effective=="advantage"?rolls.Max():effective=="disadvantage"?rolls.Min():rolls[0];
         return new(option.Ability,option.Skill,rolls,selected,modifier,selected+modifier,0,false,effective,HasDc:false,TestKind:option.SavingThrow?"save":"ability");
@@ -70,7 +99,7 @@ public sealed class RulesEngine(IDice dice)
         // Any amount of both advantage and disadvantage cancels. No stacking.
         disadvantage |= ability == "dexterity" && skill == "Stealth" && BuildRuntime.StealthDisadvantage(character);
         var mode = advantage == disadvantage ? "normal" : advantage ? "advantage" : "disadvantage";
-        var rolls = mode == "normal" ? new[] { dice.Roll(20) } : new[] { dice.Roll(20), dice.Roll(20) };
+        var rolls = mode == "normal" ? new[] { D20(character) } : new[] { D20(character), D20(character) };
         if (rolls.Any(r => r is < 1 or > 20)) throw new InvalidOperationException("Invalid dice source.");
         var selected = mode switch
         {
@@ -85,15 +114,6 @@ public sealed class RulesEngine(IDice dice)
 public static class StarterCharacter
 {
     // Additive upgrade is limited to the only historical preset, which previously had no rest commands.
-    public static Character Upgrade(Character c)
-    {
-        if (c.TemplateId != "human-fighter-soldier-2024" || c.Creation is not null) return c;
-        var current = Create(c.Name);
-        var resources = c.Resources.ToList();
-        if (!resources.Any(r => r.Name == "Hit Dice (d10)")) resources.Add(new("Hit Dice (d10)", c.Level, c.Level));
-        if (!resources.Any(r => r.Name == "Heroic Inspiration")) resources.Add(new("Heroic Inspiration", 0, 1));
-        return c with { Features = c.Level == 1 ? current.Features : c.Features, Resources = resources.ToArray(), Effects = c.Effects ?? [] };
-    }
     public static Character Create(string name)
     {
         int[] scores = [17, 13, 15, 10, 12, 8];

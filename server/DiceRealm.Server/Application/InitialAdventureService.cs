@@ -23,6 +23,7 @@ public sealed partial class GameService
             if (!c.InitialAdventureSetup || !c.HostOnlySeat || c.ContentActivated || c.SceneId.Length != 0 || c.Harness is not null)
                 throw new GameException("content_locked", "此战役不能初始化；已开始与旧版战役不会被转换或重置。", 409);
             if (!configuration.GetValue("Harness:Enabled", false)) throw HarnessJson.Conflict("harness_disabled");
+            adventure = localRules.WithMonsters(adventure);
             ContentValidator.Validate(adventure);
             if (methods is null || methods.Any(m => m is null))
                 throw new GameException("invalid_harness_profile", "需要有效的工作方法列表；没有方法时请提交空列表。");

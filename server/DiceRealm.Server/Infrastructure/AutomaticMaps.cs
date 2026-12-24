@@ -18,8 +18,8 @@ public sealed partial class MapCatalog
     private static void ValidateAutomaticState(SavedMap map)
     {
         if (map.Specification?.ImportSource is not null) ValidateImportedState(map);
-        if (map.LibrarySource is { } origin && (origin.Adventure is null || !AssetCatalog.IsHash(origin.Adventure.Hash) ||
-            !AssetCatalog.IsHash(origin.PackageHash) || !AssetCatalog.IsHash(origin.ContentHash) || map.Specification?.ImportSource is null ||
+        if (map.LibrarySource is { } origin && (origin.Adventure is null || !JsonFiles.IsHash(origin.Adventure.Hash) ||
+            !JsonFiles.IsHash(origin.PackageHash) || !JsonFiles.IsHash(origin.ContentHash) || map.Specification?.ImportSource is null ||
             map.Status == "ready" && map.ContentHash != origin.ContentHash))
             throw new InvalidDataException("Invalid library map provenance.");
         if (map.Specification?.StyleReference is not null || map.Specification?.GenerationBasis is not null ||
@@ -51,7 +51,7 @@ public sealed partial class MapCatalog
         foreach (var (key, receipt) in map.AutomaticReceipts!)
         {
             var response = receipt?.Response;
-            if (!AssetCatalog.IsHash(key) || string.IsNullOrWhiteSpace(receipt?.Fingerprint) || receipt.Fingerprint.Length > 128 ||
+            if (!JsonFiles.IsHash(key) || string.IsNullOrWhiteSpace(receipt?.Fingerprint) || receipt.Fingerprint.Length > 128 ||
                 response is null || response.Version < 1 || response.Map is null || response.Map.Id != map.Id ||
                 response.Map.Status is not ("pending" or "generating" or "ready" or "failed" or "withheld") ||
                 response.Map.Published && response.Map.Status != "ready" ||
@@ -144,45 +144,42 @@ public sealed partial class MapCatalog
                 if (map.AutomaticReceipts is not { } receipts || !receipts.TryGetValue(key, out var saved)) continue;
                 if (saved.Fingerprint != fingerprint) throw new GameException("idempotency_conflict", "地图请求编号已用于另一份请求。", 409);
                 if (response is not null) throw new InvalidDataException("Ambiguous automatic map receipt.");
-                response = AutomaticResponse(map, sceneId, saved.Response.Version, true, purpose, requirePublishedReady: true);
+                response = AutomaticResponse(map, sceneId, saved.Response.Version, purpose, requirePublishedReady: true);
             }
             return response;
         }
     }
     internal AutomaticMapResponse RequestAutomatic(string campaignId, string sceneId, int version, string actor,
         string commandId, string fingerprint, MapSpecification specification, AdventureLibrary? library = null,
-        int toolContractVersion = 13, double? tacticalExtentFeet = null)
+        double? tacticalExtentFeet = null, bool ahead = false)
     {
         lock (gate)
         {
             if (AutomaticReceipt(campaignId, actor, commandId, fingerprint) is { } receipt) return receipt;
             Validate(specification);
-            bool purposeSlots = toolContractVersion >= 42;
-            if (purposeSlots && (specification.Purpose is null || (specification.Purpose == "tactical") != tacticalExtentFeet.HasValue) ||
-                tacticalExtentFeet is { } extent && (!double.IsFinite(extent) || extent is < 10 or > 160 || !purposeSlots))
+            if (specification.Purpose is null || (specification.Purpose == "tactical") != tacticalExtentFeet.HasValue ||
+                tacticalExtentFeet is { } extent && (!double.IsFinite(extent) || extent is < 10 or > 160))
                 throw new InvalidOperationException("Automatic local maps require an explicit DM physical extent.");
             if (specification.Edition != "player" || specification.ReferenceImages.Length != 0 || specification.ImportSource is not null ||
                 specification.StyleReference is not null || specification.Grid.Type != "none" || !specification.Grid.Uncalibrated || string.IsNullOrWhiteSpace(sceneId))
                 throw new InvalidOperationException("Automatic maps require a public scene-only specification.");
             var campaignMaps = CampaignMaps(campaignId).ToArray();
             var associated = campaignMaps.Where(candidate => IsPlayerMap(candidate) && candidate.SceneIds.Contains(sceneId) && ValidImage(candidate.ContentHash) &&
-                (!purposeSlots || candidate.Specification.Purpose == specification.Purpose &&
-                    (specification.Purpose != "tactical" || UsableTacticalMap(candidate, sceneId))))
+                candidate.Specification.Purpose == specification.Purpose &&
+                    (specification.Purpose != "tactical" || UsableTacticalMap(candidate, sceneId)))
                 .OrderBy(candidate => candidate.Id, StringComparer.Ordinal).FirstOrDefault();
             if (associated is not null)
                 return SaveAutomaticReceipt(associated, actor, commandId, fingerprint,
-                    new(version, new(associated.Id, "ready", true, purposeSlots ? ReadyMapNotice(associated) : "地图已可在地图页查看。它是示意图，不构成路线、距离或战斗位置的依据。")));
-            // v0..41 keeps its scene slot; v42 has one slot per explicit purpose, never per seat/call.
-            // Neither path retries a failed/withheld job just because a new command arrived.
-            string slot = purposeSlots ? "automatic-public-map-v2:" + campaignId + ":" + sceneId + ":" + specification.Purpose
-                : "automatic-public-map-v1:" + campaignId + ":" + sceneId;
+                    new(version, new(associated.Id, "ready", true, ReadyMapNotice(associated))));
+            // One slot per explicit purpose, never per seat/call; a new command never retries a failed/withheld job.
+            string slot = "automatic-public-map-v2:" + campaignId + ":" + sceneId + ":" + specification.Purpose;
             var digest = Convert.FromHexString(JsonFiles.Hash(slot));
             string id = new Guid(digest.AsSpan(0, 16)).ToString();
             SavedMap map;
             if (File.Exists(PathFor(campaignId, id)))
             {
                 map = Read(campaignId, id);
-                if (map.AutomaticSceneId != sceneId || purposeSlots && map.AutomaticPurpose != specification.Purpose) throw new GameException("map_idempotency_conflict", "该地图编号已用于另一份地图。", 409);
+                if (map.AutomaticSceneId != sceneId || map.AutomaticPurpose != specification.Purpose) throw new GameException("map_idempotency_conflict", "该地图编号已用于另一份地图。", 409);
             }
             else
             {
@@ -207,15 +204,33 @@ public sealed partial class MapCatalog
                         { Snapshot = new(source.Version, source.ContentHash, adventure!, "description") });
                 Validate(specification);
                 map = new SavedMap { Id = id, CampaignId = campaignId, Specification = specification, Status = "pending",
-                    SceneIds = [sceneId], AutomaticSceneId = sceneId, AutomaticPurpose = purposeSlots ? specification.Purpose : null,
-                    AutomaticTacticalExtentFeet = tacticalExtentFeet, AutoPublish = true, ProviderIdentity = generator.CacheIdentity };
+                    SceneIds = [sceneId], AutomaticSceneId = sceneId, AutomaticPurpose = specification.Purpose,
+                    AutomaticTacticalExtentFeet = tacticalExtentFeet, AutoPublish = true, Ahead = ahead, ProviderIdentity = generator.CacheIdentity };
                 var cached = CachedHash(map); if (cached is not null) map = Ready(map, cached);
             }
-            var response = AutomaticResponse(map, sceneId, version, purposeSlots, specification.Purpose);
+            var response = AutomaticResponse(map, sceneId, version, specification.Purpose);
             return SaveAutomaticReceipt(map, actor, commandId, fingerprint, response);
         }
     }
-    private AutomaticMapResponse AutomaticResponse(SavedMap map, string sceneId, int version, bool purposeSlots,
+    // Whether a place already has its battle map, asked for or drawn. The ground of a finished one is wanted again: a server that
+    // stopped while it was reading has forgotten that it was.
+    internal bool BattleMapAsked(string campaignId, string sceneId)
+    {
+        lock (gate)
+        {
+            var maps = CampaignMaps(campaignId).Where(m => m.SceneIds.Contains(sceneId) && m.Specification.Purpose == "tactical").ToArray();
+            foreach (var map in maps) WantTerrain(campaignId, View(map, false));
+            return maps.Length > 0;
+        }
+    }
+    // The party has come to a place whose map was drawn ahead of them: it is theirs to see now.
+    internal void Reached(string campaignId, string sceneId)
+    {
+        lock (gate)
+            foreach (var map in CampaignMaps(campaignId).Where(m => m.Ahead && m.AutomaticSceneId == sceneId).ToArray())
+                Save(map with { Ahead = false, Published = map.Published || map.AutoPublish && map.Status == "ready", Version = map.Version + 1 });
+    }
+    private AutomaticMapResponse AutomaticResponse(SavedMap map, string sceneId, int version,
         string? purpose, bool requirePublishedReady = false)
     {
         // Keep the established queue response unchanged. Only live readiness additionally
@@ -223,12 +238,12 @@ public sealed partial class MapCatalog
         string status = map.Status == "ready" && !ValidImage(map.ContentHash) ? "failed"
             : !map.SceneIds.Contains(sceneId) || !map.AutoPublish && !map.Published ||
                 requirePublishedReady && map.Status == "ready" && !map.Published ||
-                purposeSlots && (map.Specification.Purpose != purpose ||
-                    purpose == "tactical" && map.Status == "ready" && !UsableTacticalMap(map, sceneId))
+                map.Specification.Purpose != purpose ||
+                purpose == "tactical" && map.Status == "ready" && !UsableTacticalMap(map, sceneId)
                 ? "withheld" : map.Status;
         return new(version, new(map.Id, status, map.Published && status == "ready", status switch
         {
-            "ready" => purposeSlots ? ReadyMapNotice(map) : "地图已可在地图页查看。它是示意图，不构成路线、距离或战斗位置的依据。",
+            "ready" => ReadyMapNotice(map),
             "pending" or "generating" => "地图正在生成，完成后会自动出现在地图页；无需重复请求。",
             "withheld" when requirePublishedReady && !map.SceneIds.Contains(sceneId) => "本次地图已不再关联当前场景，不能用于本场布局；没有重新生成或发布。",
             "withheld" when requirePublishedReady && map.Specification.Purpose != purpose => "本次地图用途已不符合原请求，不能用于本场布局；没有重新生成或发布。",

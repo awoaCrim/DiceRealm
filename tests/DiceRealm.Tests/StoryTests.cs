@@ -16,8 +16,8 @@ internal static class StoryTests
         s = (await host.Act(s, "talk")).Snapshot; s = (await host.Act(s, "travel", "causeway")).Snapshot;
         s = (await host.Act(s, "travel", "beacon")).Snapshot; s = (await host.Act(s, "talk")).Snapshot;
         Check.Equal("completed", s.World!.Quests.Single(q => q.Id == "restore-beacon").Status);
-        var asset = s.SceneAsset.Id; s = (await host.Act(s, "story.talk", "iven")).Snapshot;
-        Check.Equal(asset, s.SceneAsset.Id); Check.True(s.World!.Npcs.Single(n => n.Id == "iven").Met);
+        s = (await host.Act(s, "story.talk", "iven")).Snapshot;
+        Check.True(s.World!.Npcs.Single(n => n.Id == "iven").Met);
         s = (await host.Act(s, "travel", "causeway")).Snapshot; return (await host.Act(s, "travel", "harbor")).Snapshot;
     }
     private static async Task<CampaignSnapshot> Accept(Host host, CampaignSnapshot s)

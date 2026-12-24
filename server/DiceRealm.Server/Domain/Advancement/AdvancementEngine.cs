@@ -222,9 +222,10 @@ public static partial class AdvancementEngine
             if (cls.Id is "paladin" or "ranger" or "rogue") masteryCount = 2;
             if (masteryCount > 0)
             {
-                var options = BuildCatalog.Get().Equipment.Where(e => e.Mastery.Length > 0 && (e.WeaponCategory == "simple" || Weapons.Contains(e.WeaponCategory)));
+                var options = BuildCatalog.Get().Equipment.Where(e => e.Mastery.Length > 0 && e.Kind != "SCF" && (e.WeaponCategory == "simple" || BuildCatalog.Trained(Weapons, e)));
                 var ownPrevious = State.Classes.SingleOrDefault(c => c.ClassId == cls.Id)?.Masteries ?? [];
-                var chosen = Choose("masteries", "本职业武器精通", masteryCount, options.Select(e => new BuildOption(e.Id, e.Name)), ownPrevious.Length == masteryCount ? ownPrevious : []);
+                // When the count grows, the masteries already known stay chosen and only the new one is left to pick.
+                var chosen = Choose("masteries", "本职业武器精通", masteryCount, options.Select(e => new BuildOption(e.Id, e.Name)), ownPrevious.Length <= masteryCount ? ownPrevious : []);
                 ClassMasteries = chosen;
                 Masteries = chosen.Concat(State.Classes.Where(c => c.ClassId != cls.Id).SelectMany(c => c.Masteries ?? []))
                     .Concat(State.Steps.SelectMany(s => s.Choices.Selections.Where(v => v.Key == "feat:mastery").SelectMany(v => v.Values))).Distinct().ToArray();

@@ -1,0 +1,6 @@
+These sound effects are public domain (CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/).
+hover, press, success, failure: Kenney, Interface Sounds (www.kenney.nl)
+open, close, page, draw: Kenney, RPG Audio (www.kenney.nl)
+dice: Kenney, Casino Audio (www.kenney.nl)
+hit, critical, miss: StarNinjas, 20 Sword Sound Effects (opengameart.org)
+rain (Summer Rain on Terrace, #1019), inn (Small Restaurant Conversations, #3542): Joseph SARDIN, BigSoundBank.com; cut to seamless loops

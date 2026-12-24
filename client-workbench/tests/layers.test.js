@@ -25,29 +25,23 @@ test('only the explicit confirmation accepts; × and native dismissal restore th
   assert.equal(doc.body.querySelector('dialog'),null);
 });
 
-test('topbar panels are exclusive and one Escape dismisses only the current non-modal layer',()=>{
-  const doc=installDom(),panels={};let keydown;
-  for(const [id,title] of [['reading-controls','阅读与操作'],['account-controls','账户菜单']]){
-    const body=h('div.topbar-panel');body.prepend=element=>{body.children.unshift(element);};
-    const summary=h('summary',{'aria-label':title},title);summary.focus=()=>{doc.activeElement=summary;};
-    if(id==='account-controls')body.append(h('button.btn',{},'我的战役'));
-    panels[id]=h('details',{id},summary,body);
-  }
-  doc.getElementById=id=>panels[id];doc.addEventListener=(event,handler)=>{if(event==='keydown')keydown=handler;};
+test('the account menu closes by its button, by Escape outside a modal, and after an action',()=>{
+  const doc=installDom();let keydown;
+  const body=h('div.topbar-panel');body.prepend=element=>{body.children.unshift(element);};
+  const summary=h('summary',{'aria-label':'账户菜单'},'账户菜单');summary.focus=()=>{doc.activeElement=summary;};
+  body.append(h('button.btn',{},'修改密码'));
+  const menu=h('details',{id:'account-controls'},summary,body);
+  doc.getElementById=id=>id==='account-controls'?menu:null;doc.addEventListener=(event,handler)=>{if(event==='keydown')keydown=handler;};
   let modal=false;doc.querySelector=()=>modal?{}:null;
   setupTopbarPanels(doc);
-  const reading=panels['reading-controls'],connection=panels['account-controls'];
-  reading.open=true;reading.dispatchEvent({type:'toggle'});
-  connection.open=true;connection.dispatchEvent({type:'toggle'});assert.equal(reading.open,false);
-  click(connection.querySelector('.close-button'));assert.equal(connection.open,false);
-  assert.equal(doc.activeElement,connection.querySelector('summary'));
-  reading.open=true;
+  menu.open=true;click(menu.querySelector('.close-button'));assert.equal(menu.open,false);
+  assert.equal(doc.activeElement,summary);
+  menu.open=true;
   const event={key:'Escape',preventDefault(){this.prevented=true;}};
-  modal=true;keydown(event);assert.equal(reading.open,true);
-  modal=false;keydown({...event,isComposing:true});assert.equal(reading.open,true);
-  keydown(event);assert.equal(reading.open,false);assert.equal(event.prevented,true);
-  assert.equal(doc.activeElement,reading.querySelector('summary'));
-  connection.open=true;click(connection.querySelector('.btn'));
-  assert.equal(connection.open,false,'account action dismisses its menu');
-  assert.equal(doc.activeElement,connection.querySelector('summary'));
+  modal=true;keydown(event);assert.equal(menu.open,true);
+  modal=false;keydown({...event,isComposing:true});assert.equal(menu.open,true);
+  keydown(event);assert.equal(menu.open,false);assert.equal(event.prevented,true);
+  menu.open=true;click(menu.querySelector('.btn'));
+  assert.equal(menu.open,false,'account action dismisses its menu');
+  assert.equal(doc.activeElement,summary);
 });

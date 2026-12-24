@@ -18,6 +18,7 @@ public static class JsonFiles
     };
     public static string Hash(string value) => Hash(Encoding.UTF8.GetBytes(value));
     public static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+    public static bool IsHash(string? value) => value is { Length: 64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     public static T Read<T>(string path) => JsonSerializer.Deserialize<T>(File.ReadAllBytes(path), Options)
         ?? throw new InvalidDataException("Empty saved document.");

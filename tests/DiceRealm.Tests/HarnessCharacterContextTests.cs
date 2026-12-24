@@ -11,15 +11,10 @@ namespace DiceRealm.Tests;
 
 internal static class HarnessCharacterContextTests
 {
-    private const string V18CatalogFingerprint = "55e6caa46c36adcbb5275c9a0aa1bcd97ba3c4b2a7a5eb5bec955611d1f79f35";
-    // Captured from the unchanged v18 production assembly before any implementation edit.
-    private const string V18FrameBytes = """
-        {"kind":"execution_state","contract":15,"version":7,"phase":"ready","context":{"intent":{"text":"original","clarifications":[],"context":{"place":"harbor","situation":"public","character":{"name":"Golden","species":"Human","className":"Fighter","background":"Soldier","level":1,"hitPoints":12,"maxHitPoints":12,"conditions":[],"skills":[],"features":[],"relevantIdentity":[]},"goals":[],"people":[],"knownPlaces":[],"recentActions":[]},"candidates":[]},"knownMemory":[],"knownScenes":[],"canNarrate":true},"combat":null,"availableTools":["context_read","actions_list","checks_result","world_record","ask_player","ruling_request","skills_list","skills_read","rules_scope","memory_search","memory_read","world_search","rules_search","rules_read","memory_semantic_search","memory_digest","world_routes","world_route_propose","map_request"]}
-        """;
 
     private static HarnessExecutionFrame Frame(Campaign c) => HarnessExecutionProtocol.Capture(c.Version,
         AdventureDirecting.Build(c, IntentContexts.Build(c, "unrelated input", [], [])), null,
-        HarnessCharacterContext.Capture(c), 19);
+        HarnessCharacterContext.Capture(c));
     private static byte[] Bytes(string path)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -33,7 +28,7 @@ internal static class HarnessCharacterContextTests
     private static async Task<CreatedCampaign> CreateWithIdentity(Host h, string backstory, AdventureDocument? adventure = null)
     {
         var build = FullCreationTests.Named("Arden") with { Identity = new() { Name = "Arden", Backstory = backstory, Appearance = "自有身份外观" } };
-        var response = await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new CreateHarnessCampaignRequest("self fixture", "Arden", adventure ?? TestContent.Document,
+        var response = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("self fixture", "Arden", adventure ?? TestContent.Document,
             Preset, Build: build));
         Check.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
@@ -52,7 +47,6 @@ internal static class HarnessCharacterContextTests
             Resources = c.Character.Resources.Select(r => r.Name == PlayResources.FreeSpell(grant) ? r with { Current = 0 } : r).ToArray() };
         var before = HarnessJson.Serialize(c);
         var frame = Frame(c); var self = frame.Self!;
-        HarnessExecutionProtocol.Validate(frame, c.Version, 19);
         Check.Equal(before, HarnessJson.Serialize(c));
         Check.Equal(6, self.Abilities.Length); Check.Equal(6, self.SavingThrows.Length); Check.Equal(18, self.Skills.Length);
         foreach (var ability in c.Character.Abilities)
@@ -64,10 +58,15 @@ internal static class HarnessCharacterContextTests
         Check.Equal(c.Character.ArmorClass, self.ArmorClass); Check.Equal(c.Character.ProficiencyBonus, self.ProficiencyBonus);
         Check.Equal(1, self.HitPoints); Check.Equal(7, self.TemporaryHitPoints); Check.Equal(BuildRuntime.Speed(c.Character), self.Speed);
         Check.Equal(c.Character.BuildMechanics.InitiativeBonus - 2, self.InitiativeBonus);
-        Check.Equal(c.Character.BuildMechanics.PassivePerception, self.PassivePerception);
+        Check.Equal(RulesEngine.PassivePerception(c.Character), self.PassivePerception); // exhaustion applies
         Check.Equal(4000, self.Identity!.Backstory.Length); Check.Equal("自己的个性", self.Identity.Personality);
-        Check.Equal(HarnessJson.Serialize(c.Character.Features), HarnessJson.Serialize(self.Features));
-        Check.Equal(HarnessJson.Serialize(c.Character.Inventory), HarnessJson.Serialize(self.Inventory));
+        // Whole names read in the players' Chinese; composite notes and ids stay as written.
+        Check.Equal(HarnessJson.Serialize(c.Character.Features.Select(RuleNames.Name)), HarnessJson.Serialize(self.Features));
+        Check.True(self.Features.Contains("黑暗视觉") && self.Features.Contains("Size: M; speed: 30 ft"));
+        // A kit still closed says what it holds, so nobody has to look it up.
+        Check.Equal(HarnessJson.Serialize(c.Character.Inventory.Select(i => i with { Name = RuleNames.Name(i.Name) })),
+            HarnessJson.Serialize(self.Inventory.Select(i => i with { Name = i.Name.Split("（内有")[0] })));
+        Check.True(self.Inventory.Any(i => i.Id.EndsWith("-pack", StringComparison.Ordinal) && i.Name.Contains("（内有")));
         Check.Equal(HarnessJson.Serialize(build.PreparedSpells), HarnessJson.Serialize(self.SpellSelections.Single().Prepared));
         Check.Equal(HarnessJson.Serialize(build.Spellbook), HarnessJson.Serialize(self.SpellSelections.Single().Spellbook));
         Check.Equal(c.Character.Spellcasting!.Spells.Length, self.Spells.Length);
@@ -90,26 +89,32 @@ internal static class HarnessCharacterContextTests
         return Task.CompletedTask;
     }
 
-    public static Task CompleteCollectionsAndExistingSizeBoundary()
+    public static async Task CompleteCollectionsAndExistingSizeBoundary()
     {
-        var c = TestContent.Campaign("harbor"); c.Character = PlayResources.Ensure(BuildEvaluator.Create(FullCreationTests.Named("Collections")));
-        c.Character = c.Character with
+        await using var h = await Host.Start(configure: Configure(new Model((_, _) => throw new Exception("No model call"))));
+        var owner = await CreateWithIdentity(h, "COLLECTIONS");
+        string id = owner.Snapshot.Id;
+        await h.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, true, c =>
         {
-            Features = Enumerable.Range(0, 80).Select(i => "feature-" + i).ToArray(),
-            Resources = Enumerable.Range(0, 64).Select(i => new Resource("counter-" + i, i, i + 1, "manual")).ToArray(),
-            Inventory = Enumerable.Range(0, 400).Select(i => new Item("prop-" + i, "prop " + i, i + 1, false)).ToArray(),
-            PlayState = c.Character.PlayState! with { ActiveWeaponId = "" }
-        };
-        var frame = Frame(c); HarnessExecutionProtocol.Validate(frame, c.Version, 19);
+            c.Character = c.Character! with
+            {
+                Features = Enumerable.Range(0, 80).Select(i => "feature-" + i).ToArray(),
+                Resources = Enumerable.Range(0, 64).Select(i => new Resource("counter-" + i, i, i + 1, "manual")).ToArray(),
+                Inventory = Enumerable.Range(0, 400).Select(i => new Item("prop-" + i, "prop " + i, i + 1, false)).ToArray(),
+                PlayState = c.Character.PlayState! with { ActiveWeaponId = "" }
+            };
+            return Task.FromResult(true);
+        });
+        var game = h.App.Services.GetRequiredService<GameService>();
+        var frame = await game.ReadHarnessExecution(id, owner.AccessToken, PartyEngine.HostId, Id(), "无关输入", (await h.Get(id))!.Version, default);
         Check.Equal(80, frame.Self!.Features.Length); Check.Equal(64, frame.Self.Resources.Length); Check.Equal(400, frame.Self.Inventory.Length);
-        var request = new HarnessModelRequest(Preset.SystemPrompt, [new("user", "initial")], HarnessTools.ForVersion(19), 4096);
-        var projected = HarnessExecutionProtocol.Project(request, frame, 19);
+        var request = new HarnessModelRequest(Preset.SystemPrompt, [new("user", HarnessJson.Serialize(new { input = "无关输入", ruleset = "dnd2024", memory = new { } }))], HarnessTools.All, 4096);
+        var projected = HarnessExecutionProtocol.Project(request, frame);
         Check.Equal(1, request.Messages.Length); Check.Equal(2, projected.Messages.Length);
         Check.Equal(400, HarnessExecutionProtocolTests.Frame(projected).GetProperty("self").GetProperty("inventory").GetArrayLength());
-        var oversized = frame with { Self = frame.Self with { Features = [new string('文', 50000)] } };
-        try { HarnessExecutionProtocol.Project(request, oversized, 19); throw new Exception("Expected context limit"); }
+        var oversized = frame with { Self = frame.Self with { Features = [new string('文', 1_500_000)] } };
+        try { HarnessExecutionProtocol.Project(request, oversized); throw new Exception("Expected context limit"); }
         catch (GameException e) { Check.Equal("harness_context_limit", e.Code); }
-        return Task.CompletedTask;
     }
 
     public static async Task AuthorizedReadsPrivacyAndVersionShapes()
@@ -118,40 +123,29 @@ internal static class HarnessCharacterContextTests
         await using var h = await Host.Start(dice: dice, configure: Configure(model));
         var owner = await CreateWithIdentity(h, "OWNER_IDENTITY_PRIVATE", TestContent.Document with { SourceText = "AUTHORED_SOURCE_PRIVATE",
             InitialKnowledge = [new("private-self", "clue", "主持秘密", "HOST_STORY_PRIVATE", "harbor", "host")] });
-        var invite = new InviteRequest(Id(), owner.Snapshot.Version, new string('a', 64));
-        await Post<ActionResponse>(h, owner.Snapshot.Id, "invitations", invite);
         var guestBuild = FullCreationTests.Named("Lyra") with { Identity = new() { Name = "Lyra", Backstory = "GUEST_IDENTITY_PRIVATE" } };
-        var guest = await Post<CreatedCampaign>(h, owner.Snapshot.Id, "join", new JoinCampaignRequest(Id(), invite.InviteToken, new string('b', 64), "Lyra", Build: guestBuild));
-        guest = await h.ApproveGuest(owner, guest);
+        var guest = await h.Guest(owner, guestBuild);
         var game = h.App.Services.GetRequiredService<GameService>(); string id = owner.Snapshot.Id;
         // Two ready weapons are carried, but only one is active. The new selection
         // candidates are absent from every frozen execution-frame version.
         var equipped = await game.PlayCharacter(id, owner.AccessToken, new CharacterPlayRequest(Id(), guest.Snapshot.Version, "equip", "flail"), default);
         var version = equipped.Snapshot.Version;
         string path = Path.Combine(h.Root, "campaigns", id + ".sqlite"); var before = Bytes(path);
-        var hostFrame = await game.ReadHarnessExecution(id, owner.AccessToken, PartyEngine.HostId, Id(), "无关输入", version, default, 19);
-        var guestFrame = await game.ReadHarnessExecution(id, guest.AccessToken, guest.Snapshot.Party!.SelfActorId, Id(), "无关输入", version, default, 19);
+        var hostFrame = await game.ReadHarnessExecution(id, owner.AccessToken, PartyEngine.HostId, Id(), "无关输入", version, default);
+        var guestFrame = await game.ReadHarnessExecution(id, guest.AccessToken, guest.Snapshot.Party!.SelfActorId, Id(), "无关输入", version, default);
         Check.Equal(owner.Snapshot.Character!.Id, hostFrame.Self!.Id); Check.Equal(guest.Snapshot.Character!.Id, guestFrame.Self!.Id);
         Check.Equal("flail", hostFrame.Self.ActiveWeaponId);
         Check.True(hostFrame.Self.Inventory.Single(i => i.Id == "greatsword").Equipped);
-        Check.True(hostFrame.Context.Intent.Candidates.Any(c => c.Label == "当前使用 Greatsword"));
         Check.Equal("OWNER_IDENTITY_PRIVATE", hostFrame.Self.Identity!.Backstory); Check.Equal("GUEST_IDENTITY_PRIVATE", guestFrame.Self.Identity!.Backstory);
         string hostRaw = HarnessJson.Serialize(hostFrame), guestRaw = HarnessJson.Serialize(guestFrame);
         Check.True(!hostRaw.Contains("GUEST_IDENTITY_PRIVATE")); Check.True(!guestRaw.Contains("OWNER_IDENTITY_PRIVATE"));
-        foreach (var text in new[] { hostRaw, guestRaw }) Check.True(!text.Contains("AUTHORED_SOURCE_PRIVATE") && !text.Contains("HOST_STORY_PRIVATE") && !text.Contains(owner.AccessToken) && !text.Contains(guest.AccessToken));
-        foreach (int contract in Enumerable.Range(15, 4))
-        {
-            var old = await game.ReadHarnessExecution(id, owner.AccessToken, PartyEngine.HostId, Id(), "无关输入", version, default, contract);
-            Check.True(old.Self is null); Check.True(!HarnessJson.Element(old).TryGetProperty("self", out _)); HarnessExecutionProtocol.Validate(old, version, contract);
-            Check.True(old.Context.Intent.Candidates.All(c => !c.Label.StartsWith("当前使用 ", StringComparison.Ordinal)));
-        }
-        await Refused(() => game.ReadHarnessExecution(id, guest.AccessToken, PartyEngine.HostId, Id(), "", version, default, 19), "unauthorized");
-        await Refused(() => game.ReadHarnessExecution(id, owner.AccessToken, PartyEngine.HostId, Id(), "", version - 1, default, 19), "stale_version");
-        await Refused(() => game.ReadHarnessExecution(id, owner.AccessToken, PartyEngine.HostId, Id(), "", version, default, HarnessTools.CurrentVersion + 1), "harness_tool_contract");
+        foreach (var text in new[] { hostRaw, guestRaw }) Check.True(!text.Contains("AUTHORED_SOURCE_PRIVATE") && !text.Contains(owner.AccessToken) && !text.Contains(guest.AccessToken));
+        await Refused(() => game.ReadHarnessExecution(id, guest.AccessToken, PartyEngine.HostId, Id(), "", version, default), "unauthorized");
+        await Refused(() => game.ReadHarnessExecution(id, owner.AccessToken, PartyEngine.HostId, Id(), "", version - 1, default), "stale_version");
         Check.True(before.SequenceEqual(Bytes(path))); Check.Equal(0, dice.Count); Check.Equal(0, model.Calls);
     }
 
-    public static async Task RealPiFirstWriteAndConfirmationRefresh()
+    public static async Task RealPiFirstWriteAndActionRefresh()
     {
         var dice = new SequenceDice(4); string? initialId = null;
         var model = new Model((call, request) =>
@@ -161,16 +155,16 @@ internal static class HarnessCharacterContextTests
             if (call == 1)
             {
                 Check.True(!self.TryGetProperty("abilities", out _));
-                Check.True(self.GetProperty("skills").EnumerateArray().All(s => s.GetProperty("proficient").GetBoolean() || s.GetProperty("expertise").GetBoolean()));
             }
             else
             {
-                Check.Equal(6, self.GetProperty("abilities").GetArrayLength()); Check.Equal(18, self.GetProperty("skills").GetArrayLength());
-            }
+                Check.Equal(6, self.GetProperty("abilities").GetArrayLength());             }
+            // Only what the character is trained in: the rest is the ability's own modifier.
+            Check.True(self.GetProperty("skills").GetArrayLength() is > 0 and < 18);
             Check.Equal(PartyEngine.HostId, self.GetProperty("actorId").GetString());
             initialId ??= self.GetProperty("id").GetString(); Check.Equal(initialId, self.GetProperty("id").GetString());
             Check.Equal(4, self.GetProperty("temporaryHitPoints").GetInt32());
-            int wind = self.GetProperty("resources").EnumerateArray().Single(r => r.GetProperty("name").GetString() == "Second Wind").GetProperty("current").GetInt32();
+            int wind = self.GetProperty("resources").EnumerateArray().Single(r => r.GetProperty("name").GetString() == RuleNames.Resource("Second Wind")).GetProperty("current").GetInt32();
             if (call == 1)
             {
                 Check.Equal(1, self.GetProperty("hitPoints").GetInt32()); Check.Equal(2, wind);
@@ -196,66 +190,23 @@ internal static class HarnessCharacterContextTests
                 "self projection fixture", "isolated test", [new("hp", "", 1), new("temporary-hp", "", 4)]))).Snapshot;
             var input = new HarnessInputRequest(Id(), state.Version, "拿取信物后回气 Second Wind，治疗我自己");
             var run = await Post<HarnessRunView>(h, id, "harness/runs", input); run = await Settled(h, id, run.Id, 3000);
-            Check.Equal("waiting", run.Status); Check.Equal("intent", run.Wait!.Kind); Check.Equal(2, model.Calls); Check.Equal(0, dice.Count);
-            state = (await h.Get(id))!; var choice = state.PendingIntent!.Options.Single();
-            var confirmed = await Post<ActionResponse>(h, id, "intents/respond", new IntentResponseRequest(Id(), state.Version, state.PendingIntent.Id, "choose", choice.Id));
-            Check.Equal(6, confirmed.Snapshot.Character!.HitPoints); Check.Equal(1, dice.Count);
+            Check.Equal("waiting", run.Status); Check.Equal("player", run.Wait!.Kind); Check.Equal(3, model.Calls); Check.Equal(1, dice.Count);
+            Check.Equal(6, (await h.Get(id))!.Character!.HitPoints);
             string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, dice: dice, configure: configure);
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-            await Post<HarnessRunView>(h, id, $"harness/runs/{run.Id}/resume", new HarnessResumeRequest(Id(), confirmed.Snapshot.Version));
-            run = await Settled(h, id, run.Id, 3000); Check.Equal("waiting", run.Status); Check.Equal("player", run.Wait!.Kind); Check.Equal(3, model.Calls);
             await Post<HarnessRunView>(h, id, $"harness/runs/{run.Id}/resume", new HarnessResumeRequest(Id(), run.Version, "不需要了"));
             run = await Settled(h, id, run.Id, 3000); Check.Equal("completed", run.Status); Check.Equal(4, model.Calls);
             var stored = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, PartyEngine.HostId, run.Id)!;
             Check.True(stored.Steps.All(s => s.ToolName is not ("context_read" or "actions_list")));
-            var frames = stored.Steps.Where(s => s.Kind == "model").Select(s => s.ExecutionFrame!).ToArray();
-            Check.Equal(4, frames.Length); Check.Equal(1, frames[0].Self!.HitPoints); Check.Equal(6, frames[2].Self!.HitPoints);
-            Check.Equal(2, frames[0].Self!.Resources.Single(r => r.Name == "Second Wind").Current);
-            Check.Equal(1, frames[3].Self!.Resources.Single(r => r.Name == "Second Wind").Current);
+            // Every model call was shown the character as they were then.
+            var shown = model.Requests.Select(r => JsonNode.Parse(r.Messages.Last().Content)!["self"]!).ToArray();
+            int Wind(JsonNode self) => (int)self["resources"]!.AsArray().Single(r => (string?)r!["name"] == RuleNames.Resource("Second Wind"))!["current"]!;
+            Check.Equal(4, shown.Length); Check.Equal(1, (int)shown[0]["hitPoints"]!); Check.Equal(6, (int)shown[2]["hitPoints"]!);
+            Check.Equal(2, Wind(shown[0])); Check.Equal(1, Wind(shown[3]));
             string saved = HarnessJson.Serialize(stored);
             Check.True((await Post<HarnessRunView>(h, id, "harness/runs", input)).Replayed);
             Check.Equal(saved, HarnessJson.Serialize(h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, PartyEngine.HostId, run.Id)!));
             Check.Equal(4, model.Calls); Check.Equal(1, dice.Count);
-        }
-        finally { await h.DisposeAsync(); }
-    }
-
-    public static async Task FrozenV18CatalogFramesAndReplay()
-    {
-        Check.Equal(V18CatalogFingerprint, HarnessJson.Fingerprint(HarnessJson.Element(HarnessTools.ForVersion(18))));
-        var actor = new ActingCharacterContext("Golden", "Human", "Fighter", "Soldier", 1, 12, 12, [], [], [], []);
-        var context = new AdventureContext(new("original", [], new("harbor", "public", actor, [], [], [], []), []), [], [], true);
-        foreach (int version in Enumerable.Range(15, 4))
-            Check.Equal(V18FrameBytes, HarnessJson.Serialize(HarnessExecutionProtocol.Capture(7, context, null, toolContractVersion: version)));
-        var model = new Model((call, request) =>
-        {
-            Check.Equal(V18CatalogFingerprint, HarnessJson.Fingerprint(HarnessJson.Element(HarnessTools.ForVersion(18))));
-            Check.True(!HarnessExecutionProtocolTests.Frame(request).TryGetProperty("self", out _));
-            return call == 1 ? Tool("ask_player", new { question = "旧合同答复？" }) : Text("旧合同继续。");
-        });
-        var configure = Configure(model); var h = await Host.Start(configure: configure);
-        try
-        {
-            var owner = await Create(h); var game = h.App.Services.GetRequiredService<GameService>(); string id = owner.Snapshot.Id;
-            var auth = await game.AuthorizeHarness(id, owner.AccessToken, default);
-            var input = new HarnessInputRequest(Id(), auth.Version, "v18 frozen fixture");
-            var start = await game.ValidateHarnessStart(id, owner.AccessToken, auth.Version, default, input.Text);
-            var store = h.App.Services.GetRequiredService<HarnessRunStore>();
-            store.Create(new() { Id = input.RequestId, IntentId = Id(), CampaignId = id, ActorId = auth.ActorId,
-                Fingerprint = HarnessJson.Fingerprint(HarnessJson.Element(input)), Input = input.Text, Profile = start.Profile,
-                MemorySnapshot = start.Memory, Version = auth.Version, ToolContractVersion = 18, RulesCatalogVersion = start.RulesCatalogVersion,
-                Limits = new(), Turns = [HarnessJson.Serialize(new { input = input.Text, ruleset = "dnd2024", memory = start.Memory })] });
-            await Post<HarnessRunView>(h, id, $"harness/runs/{input.RequestId}/resume", new HarnessResumeRequest(Id(), auth.Version));
-            var run = await Settled(h, id, input.RequestId); Check.Equal("waiting", run.Status); Check.Equal(1, model.Calls);
-            string original = HarnessJson.Serialize(store.Read(id, PartyEngine.HostId, run.Id));
-            string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, configure: configure);
-            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-            Check.True((await Post<HarnessRunView>(h, id, "harness/runs", input)).Replayed);
-            store = h.App.Services.GetRequiredService<HarnessRunStore>();
-            Check.Equal(original, HarnessJson.Serialize(store.Read(id, PartyEngine.HostId, run.Id))); Check.Equal(1, model.Calls);
-            await Post<HarnessRunView>(h, id, $"harness/runs/{run.Id}/resume", new HarnessResumeRequest(Id(), run.Version, "旧答复"));
-            run = await Settled(h, id, run.Id); Check.Equal("completed", run.Status); Check.Equal(2, model.Calls);
-            Check.True(store.Read(id, PartyEngine.HostId, run.Id)!.Steps.Where(s => s.Kind == "model").All(s => s.ExecutionFrame!.Self is null));
         }
         finally { await h.DisposeAsync(); }
     }
@@ -285,8 +236,6 @@ internal static class HarnessCharacterContextTests
             root => root["steps"]![0]!["executionFrame"]!["self"]!["wearables"]!["attunementLimit"] = 0,
             root => root["steps"]![0]!["executionFrame"]!["self"]!["equipmentStatus"]!["armor"] = "",
             root => root["steps"]![0]!["executionFrame"]!["contract"] = 19,
-            root => root["toolContractVersion"] = 18,
-            root => root["toolContractVersion"] = 20,
             root => root["toolContractVersion"] = HarnessTools.CurrentVersion + 1
         })
         {

@@ -8,7 +8,8 @@ public sealed record ActivityEntry(int Sequence, int Version, string ActorId, Da
     string Status, bool Legacy, ActionOrigin? Origin, Resolution? InitialResult, string Narrative, string NarrativeSource, PendingRuling? Ruling, AdventureCorrection? Correction = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] HarnessActionStep[]? Steps = null, string PrivateText = "", string ActionId = "",
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int ContinuationOf = 0,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] PrivateStoryPart[]? PrivateParts = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] PrivateStoryPart[]? PrivateParts = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] TableVoice[]? Voices = null);
 public sealed record HarnessActionStep(int Sequence, Resolution Result, ActionOrigin? Origin);
 public sealed record ActivityPage(string CampaignId, int Version, int Through, int After, int NextAfter, bool HasMore, ActivityEntry[] Entries);
 public sealed record StoryFact(string Key, bool Present);
@@ -69,7 +70,7 @@ public static class ActivityRecords
         int root = c.PendingIntents.FirstOrDefault(p => p.Id == resolution.IntentId)?.RootSequence ?? c.Version;
         if (i >= 0 && c.PendingRulings[i].OriginSequence == 0) c.PendingRulings[i] = c.PendingRulings[i] with { OriginSequence = root };
     }
-    public static bool IsRoot(GameEvent e) => e.Kind != "story.opening" && (!string.IsNullOrEmpty(e.Resolution?.IntentId) ? e.Kind == "intent.request" : (string.IsNullOrEmpty(e.Resolution?.RollId) || e.Kind == "roll.request") && (e.Origin is not null || e.Kind is "adjudicate" or "observe" or "travel" ||
+    public static bool IsRoot(GameEvent e) => e.Kind != "story.opening" && (!string.IsNullOrEmpty(e.Resolution?.IntentId) ? e.Kind == "intent.request" : (string.IsNullOrEmpty(e.Resolution?.RollId) || e.Kind is "roll.request" or "check.resolve") && (e.Origin is not null || e.Kind is "adjudicate" or "observe" or "travel" ||
         ContentRuntime.IsContentKind(e.Kind) || e.Kind.StartsWith("rest.") || e.Kind.StartsWith("party.rest.") || e.Kind.StartsWith("combat.") || e.Kind.StartsWith("growth.") ||
         e.Kind.StartsWith("equipment.") || e.Kind.StartsWith("character.") && e.Kind is not ("character.adjust" or "character.review" or "character.resubmit")));
     // Older board-first Harness turns saved board.* instead of intent.request. Recover only
@@ -92,6 +93,9 @@ public static class ActivityRecords
             ruling is null ? roll?.Status == "pending" ? "awaiting_roll" : roll?.Status == "cancelled" ? "cancelled" : "completed" : ruling.Outcome == "reject" ? "rejected" : ruling.Story is not null ? "completed" :
             ruling.Status == "awaiting_roll" ? "awaiting_roll" : ruling.Status == "pending" ? "awaiting_ruling" : ruling.Outcome == "check" && ruling.EffectsRequestId == "" ? "awaiting_consequence" : "completed";
         var origin = roll?.ResultOrigin ?? mechanical?.Origin ?? intent?.ResultOrigin ?? e.Origin;
+        // The entry as a whole changed what every one of its steps did.
+        if (origin is not null && intent?.HarnessSteps is { Count: > 0 } done)
+            origin = origin with { Changes = done.SelectMany(s => s.Origin?.Changes ?? []).Concat(origin.Changes).Distinct().ToArray() };
         if (intent is not null && origin is not null) origin = origin with { Input = intent.Text, Clarifications = intent.Clarifications.ToArray() };
         bool harnessNarrative = intent?.HarnessSteps is not null && intent.NarrativeSource == "harness" && intent.Narrative.Length > 0;
         var result = roll?.Result ?? mechanical?.Result ?? current;
@@ -101,7 +105,7 @@ public static class ActivityRecords
             harnessNarrative ? "harness" : roll?.NarrativeSource ?? intent?.NarrativeSource ?? e.NarrativeSource, ruling is null ? null : ActionUnderstanding.ForViewer(c, ruling),
             c.AdventureCorrections.FirstOrDefault(x => x.OriginSequence == e.Sequence),
             intent?.HarnessSteps?.Select(step => step with { Result = ActionUnderstanding.ForViewer(c, step.Result), Origin = CombatVisibility.ProjectOrigin(c, step.Origin, step.Result) }).ToArray(),
-            ActionUnderstanding.MaySeePrivate(c, e.ActorId) ? intent?.PrivateText is { Length: > 0 } text ? text : e.PrivateText : "", intent?.Id ?? e.Resolution?.IntentId ?? "");
+            ActionUnderstanding.MaySeePrivate(c, e.ActorId) ? intent?.PrivateText is { Length: > 0 } text ? text : e.PrivateText : "", intent?.Id ?? e.Resolution?.IntentId ?? "", Voices: intent?.Voices);
     }
     // A private root cannot license an intent-wide view. Keep the event's own result,
     // narrative and mechanical step; never substitute the intent's latest mutable values.

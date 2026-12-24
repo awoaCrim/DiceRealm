@@ -34,7 +34,7 @@ public sealed class PrivateStoryRetellings(DataDirectory directory, AiConfigurat
             if (File.Exists(path))
             {
                 var prior = JsonFiles.Read<Saved>(path);
-                if (prior.SchemaVersion != 1 || !AssetCatalog.IsHash(prior.Fingerprint) || prior.Timeline is null ||
+                if (prior.SchemaVersion != 1 || !JsonFiles.IsHash(prior.Fingerprint) || prior.Timeline is null ||
                     prior.Status is not ("issued" or "generated" or "failed") ||
                     (prior.Status == "generated" ? !ValidText(prior.Text) : prior.Text is not null))
                     throw new InvalidDataException("Invalid retelling receipt; original preserved.");

@@ -17,9 +17,8 @@ test('generated provenance remains schematic independently of calibration',async
 test('host atlas reads metadata then selected authenticated bytes; never writes or generates',async()=>{
   const root=document.createElement('div'),reads=[];
   await renderMapReader(root,{snapshot:{party:{isHost:true}},read:async(kind,p)=>{reads.push({kind,p});return kind==='maps'?{maps:[map]}:new Blob(['png'],{type:'image/png'});},submit:()=>assert.fail('read only')});
-  assert.deepEqual(reads.map(x=>x.kind),['maps']);assert.equal(button(root,'原始尺寸').hidden,true);
-  button(root,'原图 · 仅主持').dispatchEvent('click');await settle();
-  assert.deepEqual(reads[1],{kind:'map-image',p:{mapId:'one'}});assert.match(root.textContent,/主持版 · 不向玩家公开/);
+  assert.equal(reads[0].kind,'maps');await settle();
+  assert.deepEqual(reads[1],{kind:'map-image',p:{mapId:'one',contentHash:map.contentHash}},'the atlas opens on a map instead of an empty pane');assert.match(root.textContent,/主持版 · 不向玩家公开/);
   assert.equal(root.querySelectorAll('img').length,1);assert.equal(button(root,'原始尺寸').hidden,false);
   root.dispatchEvent('dispose');assert.equal(root.querySelectorAll('img').length,0);
 });
@@ -33,6 +32,6 @@ test('guest cannot read atlas; stale selected images and disposed loads cannot r
 test('failed image clears old bytes and offers explicit retry, not a background loop',async()=>{
   const root=document.createElement('div');let calls=0;
   await renderMapReader(root,{snapshot:{party:{isHost:true}},read:async kind=>{if(kind==='maps')return {maps:[map]};calls++;throw Error('403');}});
-  button(root,'原图 · 仅主持').dispatchEvent('click');await settle();assert.equal(calls,1);assert.match(root.textContent,/重新点击该地图重试/);
+  await settle();assert.equal(calls,1);assert.match(root.textContent,/重新点击该地图重试/);
   assert.equal(root.querySelectorAll('img').length,0);assert.equal(button(root,'原始尺寸').hidden,true);
 });

@@ -8,7 +8,7 @@ public sealed partial class GameService
         int offset, int limit, string scope, CancellationToken ct) => store.Access(id, token, false, c =>
     {
         if (scope is not ("public" or "host") || query is null || query.Length > 120 || query.Any(char.IsControl) ||
-            kind is not ("" or "npc" or "quest" or "place" or "clue") || offset is < 0 or > WorldMemories.MaximumEntries || limit is < 1 or > 32)
+            kind is not ("" or "npc" or "quest" or "place" or "clue" or "deed") || offset is < 0 or > WorldMemories.MaximumEntries || limit is < 1 or > 32)
             throw new GameException("invalid_world_query", "世界信息查询条件或分页范围不合法。");
         if (scope == "host") PartyEngine.RequireHost(c);
         if (expectedVersion != c.Version) throw new GameException("stale_version", "世界信息已变化，请刷新后重新检索。", 409);
@@ -47,7 +47,7 @@ public sealed partial class GameService
         var changes = before is null ? [] : ActivityRecords.Changes(before, c);
         WorldMemories.Apply(c, plan);
         var result = new Resolution("narrated", "adventure.narrate", "已回应你的行动" + (plan.Length > 0 ? "，并同步 " + plan.Length + " 条公开冒险信息" : "") +
-            "。本次仅推进叙事与已知信息，未结算检定、资源、奖励或路线变化。", null, plan.Select(m => "memory:" + m.Id).ToArray(), IntentId: intent.Id);
+            HarnessHistorySources.NarrationOnlyNote, null, plan.Select(m => "memory:" + m.Id).ToArray(), IntentId: intent.Id);
         var origin = IntentOrigin(c, intent) with { Changes = changes };
         if (changes.Length > 0)
         {
@@ -55,7 +55,7 @@ public sealed partial class GameService
             intent.ResultOrigin = origin;
         }
         RecordIntent(c, intent, result, root ? "intent.request" : "intent.narrate", decision.Narrative, decision.Source, privateText, privateMessages,
-            origin: privateMessages is not null || intent.PrivateRoot ? origin : null);
+            origin: privateMessages is not null || intent.PrivateRoot ? origin : null, changes: changes);
         string previousNarrative = intent.Narrative, previousSource = intent.NarrativeSource;
         ActionUnderstanding.Complete(c, result, origin, decision.Narrative, decision.Source, privateText,
             publish: privateMessages is null ? null : decision.Narrative.Length > 0);

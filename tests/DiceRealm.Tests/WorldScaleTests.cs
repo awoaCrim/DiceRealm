@@ -93,46 +93,6 @@ internal static class WorldScaleTests
         Console.WriteLine("WORLD SCALE: 8192 authoritative rows; bounded snapshot 256/context 32/search 6; 8189 public IDs paged exactly once; indexed Chinese/ASCII substring queries.");
     }
 
-    public static async Task MigrationBackupRollbackAndReplay()
-    {
-        var h = await Host.Start();
-        try
-        {
-            var c = Fixture(20); string id = c.Id, originalPath = Path.Combine(h.Root, "campaigns", id + ".json");
-            JsonFiles.Write(originalPath, c); byte[] original = File.ReadAllBytes(originalPath);
-            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", "wrong");
-            Check.Equal(HttpStatusCode.Unauthorized, (await h.Http.GetAsync($"/api/v1/campaigns/{id}")).StatusCode);
-            Check.True(!File.Exists(Path.ChangeExtension(originalPath, ".sqlite")));
-            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", Token); await h.Get(id);
-            Check.Equal(1L, (long)Sql(h.Root, id, "PRAGMA user_version")!);
-            string database = Path.ChangeExtension(originalPath, ".sqlite"); byte[] beforeRead = File.ReadAllBytes(database);
-            await h.Http.GetFromJsonAsync<WorldMemoryPage>($"/api/v1/campaigns/{id}/world/memory?expectedVersion=1");
-            Check.True(beforeRead.SequenceEqual(File.ReadAllBytes(database)), "GET must not migrate or rebuild");
-            Sql(h.Root, id, "CREATE TRIGGER fail_new_event BEFORE INSERT ON events WHEN NEW.sequence>1 BEGIN SELECT RAISE(ABORT,'fixture'); END;");
-            byte[] before = File.ReadAllBytes(database);
-            var request = new CorrectWorldMemoryRequest(Id(), 1, "large-00000", 1, "迁移后海灯", "已核对的新消息", "active", false, "隔离纠错测试");
-            var store = h.App.Services.GetRequiredService<CampaignStore>();
-            await Reject(() => store.Access(id, Token, true, loaded =>
-            {
-                WorldMemories.Correct(loaded, request); Advance(loaded); return Task.FromResult(true);
-            }));
-            Check.Equal(1L, (long)Sql(h.Root, id, "PRAGMA user_version")!);
-            Check.Equal(0L, (long)Sql(h.Root, id, "SELECT COUNT(*) FROM sqlite_master WHERE name='world_entries'")!);
-            Check.True(before.SequenceEqual(File.ReadAllBytes(database)), "failed migration must preserve exact original database");
-            string[] backups = Directory.GetFiles(Path.GetDirectoryName(database)!, id + ".sqlite.pre-world-v2.*.bak");
-            Check.Equal(1, backups.Length); Check.True(before.SequenceEqual(File.ReadAllBytes(backups[0])));
-            Sql(h.Root, id, "DROP TRIGGER fail_new_event");
-            var result = await Post<ActionResponse>(h, id, "world/correct", request); Check.Equal(2, result.Snapshot.Version);
-            Check.Equal(2L, (long)Sql(h.Root, id, "PRAGMA user_version")!);
-            Check.Equal(20L, (long)Sql(h.Root, id, "SELECT COUNT(*) FROM world_entries")!);
-            Check.True(original.SequenceEqual(File.ReadAllBytes(originalPath)));
-            string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root); h.Http.DefaultRequestHeaders.Authorization = new("Bearer", Token);
-            var replay = await Post<ActionResponse>(h, id, "world/correct", request);
-            Check.True(replay.Replayed); Check.Equal(HarnessJson.Serialize(result.Resolution), HarnessJson.Serialize(replay.Resolution));
-            Check.Equal(2, replay.Snapshot.Version); Check.Equal(2L, (long)Sql(root, id, "SELECT COUNT(*) FROM events")!);
-        }
-        finally { await h.DisposeAsync(); }
-    }
     public static async Task OverlayAndAtomicReceipts()
     {
         await using var h = await Host.Start(); var store = h.App.Services.GetRequiredService<CampaignStore>();
@@ -174,13 +134,10 @@ internal static class WorldScaleTests
 
     public static async Task CorruptionAuthorizationAndFrozenContract()
     {
-        Check.Equal("19c7c6a424fccd2f2ad2a84ec6d38db16a4c7579aaf0347dd2e1352936e4398f", HarnessJson.Fingerprint(HarnessJson.Element(HarnessTools.ForVersion(6))));
-        Check.True(HarnessTools.Supports(7));
-        Check.Equal(256, HarnessTools.ForVersion(6).Single(t => t.Name == "world_search").InputSchema.GetProperty("properties").GetProperty("offset").GetProperty("maximum").GetInt32());
-        Check.Equal(8192, HarnessTools.ForVersion(7).Single(t => t.Name == "world_search").InputSchema.GetProperty("properties").GetProperty("offset").GetProperty("maximum").GetInt32());
+        Check.Equal(8192, HarnessTools.All.Single(t => t.Name == "world_search").InputSchema.GetProperty("properties").GetProperty("offset").GetProperty("maximum").GetInt32());
         var c = Fixture(600);
-        Error("harness_invalid_payload", () => HarnessWorldSearch.Search(c, new("", Offset: 257), 6));
-        Check.Equal(6, HarnessWorldSearch.Search(c, new("", Offset: 300), 7).Entries.Length);
+        Error("harness_invalid_payload", () => HarnessWorldSearch.Search(c, new("", Offset: 8193)));
+        Check.Equal(6, HarnessWorldSearch.Search(c, new("", Offset: 300)).Entries.Length);
         await using var h = await Host.Start(); h.App.Services.GetRequiredService<CampaignStore>().Create(c);
         Sql(h.Root, c.Id, "DROP TABLE world_terms");
         string file = Path.Combine(h.Root, "campaigns", c.Id + ".sqlite"); byte[] before = File.ReadAllBytes(file);
@@ -190,36 +147,6 @@ internal static class WorldScaleTests
         var result = await h.Http.GetAsync($"/api/v1/campaigns/{c.Id}"); Check.Equal(HttpStatusCode.Conflict, result.StatusCode);
         using var error = JsonDocument.Parse(await result.Content.ReadAsStringAsync()); Check.Equal("invalid_world_memory_store", error.RootElement.GetProperty("code").GetString());
         Check.True(before.SequenceEqual(File.ReadAllBytes(file)));
-        // Corrupt legacy bodies must fail after authentication but before import/key extraction.
-        foreach (string shape in new[] { "name", "entry", "list", "marker" })
-        {
-            var legacy = Fixture(1);
-            var node = JsonSerializer.SerializeToNode(legacy, JsonFiles.Options)!.AsObject();
-            if (shape == "name") node["worldMemory"]![0]!["name"] = null;
-            if (shape == "entry") node["worldMemory"]![0] = null;
-            if (shape == "list") node["worldMemory"] = null;
-            if (shape == "marker") node["worldMemoryStorageVersion"] = 2;
-            string original = Path.Combine(h.Root, "campaigns", legacy.Id + ".json");
-            File.WriteAllText(original, node.ToJsonString(JsonFiles.Options));
-            byte[] originalBytes = File.ReadAllBytes(original);
-            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", "wrong");
-            Check.Equal(HttpStatusCode.Unauthorized, (await h.Http.GetAsync($"/api/v1/campaigns/{legacy.Id}")).StatusCode);
-            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", Token);
-            var rejected = await h.Http.GetAsync($"/api/v1/campaigns/{legacy.Id}");
-            Check.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
-            using var detail = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync());
-            Check.Equal("invalid_world_memory_store", detail.RootElement.GetProperty("code").GetString());
-            Check.True(!File.Exists(Path.ChangeExtension(original, ".sqlite")));
-            Check.True(originalBytes.SequenceEqual(File.ReadAllBytes(original)));
-        }
-        // SQLite1 is equally strict and never upgrades a corrupt body.
-        var old = Fixture(1); string oldFile = Path.Combine(h.Root, "campaigns", old.Id + ".json");
-        JsonFiles.Write(oldFile, old); await h.Get(old.Id);
-        Sql(h.Root, old.Id, "UPDATE state SET json=json_set(json,'$.worldMemory[0].name',null)");
-        string oldDatabase = Path.ChangeExtension(oldFile, ".sqlite"); byte[] oldBytes = File.ReadAllBytes(oldDatabase);
-        Check.Equal(HttpStatusCode.Conflict, (await h.Http.GetAsync($"/api/v1/campaigns/{old.Id}")).StatusCode);
-        Check.True(oldBytes.SequenceEqual(File.ReadAllBytes(oldDatabase)));
-        Check.Equal(0, Directory.GetFiles(Path.GetDirectoryName(oldDatabase)!, old.Id + ".sqlite.pre-world-v2.*.bak").Length);
     }
     public static async Task RealPiBeyondLegacyCursor()
     {

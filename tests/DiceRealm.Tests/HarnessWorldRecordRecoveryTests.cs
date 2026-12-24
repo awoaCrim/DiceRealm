@@ -52,7 +52,7 @@ internal static class HarnessWorldRecordRecoveryTests
                     before = DatabaseBytes();
                     string description = request.Tools.Single(t => t.Name == "world_record").InputSchema.GetProperty("properties")
                         .GetProperty("memory").GetProperty("items").GetProperty("properties").GetProperty("id").GetProperty("description").GetString()!;
-                    Check.True(description.Contains("Never invent an ID", StringComparison.Ordinal));
+                    Check.True(description.Contains("新建不写", StringComparison.Ordinal));
                     return Record("invented-clue-id"); // no root exists yet: rejected HarnessRoot must roll back too
                 case 2:
                     Rejected(request);
@@ -113,29 +113,48 @@ internal static class HarnessWorldRecordRecoveryTests
         finally { await h.DisposeAsync(); }
     }
 
-    public static async Task HistoricalV16StillFailsAndGameGateStaysStrict()
+    // A teammate moves the table on while the host thinks: the run goes on from the present instead of failing.
+    public static async Task OvertakenRunGoesOn()
+    {
+        Host? h = null; string id = "", token = ""; int moved = 0;
+        // Another seat's settled event, twice: once while the first call is chosen, once before the next frame is read.
+        void Teammate() => h!.App.Services.GetRequiredService<CampaignStore>().Access(id, token, true, c =>
+        {
+            c.Version++; moved = c.Version;
+            c.Events.Add(new(Guid.NewGuid().ToString(), c.Version, "party.ready", "队友表了态。", "", "system", DateTimeOffset.UtcNow, null, "teammate"));
+            return Task.FromResult(true);
+        }, default).GetAwaiter().GetResult();
+        var model = new Model((call, request) =>
+        {
+            switch (call)
+            {
+                case 1: { string candidate = Choice(request, "观察"); Teammate(); return Tool("actions_propose", new { candidateId = candidate }); }
+                case 2:
+                    var last = request.Messages.Last(m => m.Role == "tool"); Check.True(last.IsError == true && last.Content.Contains("overtaken", StringComparison.Ordinal));
+                    Check.Equal(moved, Frame(request).GetProperty("version").GetInt32());
+                    return Tool("actions_propose", new { candidateId = Choice(request, "观察") });
+                case 3: return Record("");
+                case 4: return Text("公开测试叙事。线索已保存。");
+                default: throw new Exception("Unexpected model call " + call);
+            }
+        });
+        h = await Host.Start(configure: Configure(model));
+        await using (h)
+        {
+            var owner = await Create(h); id = owner.Snapshot.Id; token = owner.AccessToken;
+            var run = await Settled(h, id, (await Start(h, owner.Snapshot, "观察四周")).Id);
+            Check.True(run.Status == "completed", run.Status + "/" + run.Error + " " + model.Failure);
+            Check.Equal(1, (await h.Get(id))!.Events.Count(e => e.Kind == "observe"));
+        }
+    }
+
+    public static async Task GameGateStaysStrict()
     {
         var model = new Model((_, _) => Record("invented-clue-id"));
         await using var h = await Host.Start(configure: Configure(model)); var owner = await Create(h);
         var game = h.App.Services.GetRequiredService<GameService>();
         var auth = await game.AuthorizeHarness(owner.Snapshot.Id, owner.AccessToken, default);
-        var request = new HarnessInputRequest(Id(), auth.Version, "旧合同提议");
-        var context = await game.ValidateHarnessStart(owner.Snapshot.Id, owner.AccessToken, auth.Version, default, request.Text);
-        // A persisted old run fixture, not a production downgrade option.
-        var fixture = new HarnessRun
-        {
-            Id = request.RequestId, IntentId = Id(), CampaignId = owner.Snapshot.Id, ActorId = auth.ActorId,
-            Fingerprint = HarnessJson.Fingerprint(HarnessJson.Element(request)), Input = request.Text,
-            Profile = context.Profile, MemorySnapshot = context.Memory, Version = auth.Version,
-            ToolContractVersion = 16, RulesCatalogVersion = context.RulesCatalogVersion, Limits = new(),
-            Turns = [HarnessJson.Serialize(new { input = request.Text, ruleset = "dnd2024", memory = context.Memory })]
-        };
-        h.App.Services.GetRequiredService<HarnessRunStore>().Create(fixture);
         string path = Path.Combine(h.Root, "campaigns", owner.Snapshot.Id + ".sqlite"); byte[] before = File.ReadAllBytes(path);
-        await Post<HarnessRunView>(h, owner.Snapshot.Id, $"harness/runs/{fixture.Id}/resume", new HarnessResumeRequest(Id(), auth.Version));
-        var run = await Settled(h, owner.Snapshot.Id, fixture.Id);
-        Check.Equal("failed", run.Status); Check.Equal("invalid_world_memory", run.Error); Check.Equal(1, model.Calls);
-        Check.True(before.SequenceEqual(File.ReadAllBytes(path)));
         foreach (var (token, version, code) in new[]
         {
             (owner.AccessToken, auth.Version, "invalid_world_memory"),
@@ -146,7 +165,7 @@ internal static class HarnessWorldRecordRecoveryTests
             try
             {
                 await game.HarnessTool(owner.Snapshot.Id, token, auth.ActorId, Id(), "严格校验", version, Id(), "strict-world-record",
-                    new("world_record", Record("invented-clue-id").ToolCalls[0].Arguments, "strict"), [], default, auth.Profile, 17, true, []);
+                    new("world_record", Record("invented-clue-id").ToolCalls[0].Arguments, "strict"), [], default, auth.Profile, true, []);
                 throw new Exception("Expected strict game-gate rejection");
             }
             catch (GameException error) { Check.Equal(code, error.Code); }

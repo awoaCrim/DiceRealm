@@ -50,8 +50,7 @@ public sealed partial class GameService
             c.ActingPendingAbilityCheck = null;
             CharacterEngine.Sync(c);
             var ch = c.ActingCharacter;
-            var resolution = new Resolution("resolved", "growth.apply", ch.Name + " 完成成长：总等级 " + ch.Level + "，本次提升 "
-                + request.Draft.ClassId + "。已保存子职业、法术及其他取得选择；保留伤势和已消耗资源。", null,
+            var resolution = new Resolution("resolved", "growth.apply", ch.Name + " 升到 " + ch.Level + " 级（" + request.Draft.ClassId + "）。伤势和已用掉的能力不因升级恢复。", null,
                 ["level:" + ch.Level, "character:" + ch.Id]);
             c.Version++;
             var scene = Adventure.Current(c);

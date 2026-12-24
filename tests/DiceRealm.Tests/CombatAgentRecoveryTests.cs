@@ -56,8 +56,7 @@ internal static class CombatAgentRecoveryTests
             s => s["return"]!["log"] = null,
             s => s["return"]!["inputs"]![0]!["runId"] = Id(),
             s => s["profile"]!["hash"] = new string('0', 64),
-            s => s["parentCredentialHash"] = null,
-            s => s["toolContractVersion"] = 999
+            s => s["parentCredentialHash"] = null
         };
         var store = h.App.Services.GetRequiredService<CampaignStore>();
         var game = h.App.Services.GetRequiredService<GameService>();
@@ -99,14 +98,14 @@ internal static class CombatAgentRecoveryTests
     {
         var document = StandardCombatTests.Document();
         string startLabel = document.Scenes.Single(s => s.Id == "causeway").Encounter!.StartLabel;
-        var model = new Model((n, request) =>
+        var model = CombatFlow.Script((n, request) =>
         {
             var frame = HarnessExecutionProtocolTests.Frame(request);
             if (n == 1) return Tool("combat_delegate", new CombatDelegateArgs(frame.GetProperty("agent").GetProperty("encounterId").GetString()!, "真实交锋。", []));
             if (n == 2)
             {
                 string candidate = frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
-                    .Single(c => c.GetProperty("label").GetString() == startLabel).GetProperty("id").GetString()!;
+                    .Single(c => c.GetProperty("label").GetString() == RuleNames.Label(startLabel)).GetProperty("id").GetString()!;
                 return Tool("actions_propose", new { candidateId = candidate });
             }
             Check.Equal(3, n); Check.True(request.Messages.Any(m => m.Content.Contains("combatReturn")));
@@ -116,13 +115,13 @@ internal static class CombatAgentRecoveryTests
         var h = await Host.Start(dice: dice, configure: Configure(model, runtime));
         try
         {
-            var created = await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new CreateHarnessCampaignRequest("隔离恢复 " + stage, "Arden", document,
+            var created = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("隔离恢复 " + stage, "Arden", document,
                 Preset with { CombatSystemPrompt = "独立战斗主持原文" }, Build: FullCreationTests.Named("Arden", CharacterEngine.Fighter)));
             Check.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
             var owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!;
             string id = owner.Snapshot.Id, token = owner.AccessToken;
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", token);
-            var parentView = await StartHistorical(h, id, new(Id(), owner.Snapshot.Version, "我回应进攻。"), 47);
+            var parentView = await StartSeeded(h, id, new(Id(), owner.Snapshot.Version, "我回应进攻。"));
             parentView = await Settled(h, id, parentView.Id); Check.Equal("delegated", parentView.Status);
             var store = h.App.Services.GetRequiredService<CampaignStore>();
             var runs = h.App.Services.GetRequiredService<HarnessRunStore>();
@@ -141,25 +140,20 @@ internal static class CombatAgentRecoveryTests
                 // The real battle remains authoritative; no effect or callback is replayed.
                 before.Status = "running"; before.ExecutionStartedAt = DateTimeOffset.UtcNow.AddMinutes(-30); runs.Save(before);
             }
-            var snapshot = (await h.Get(id))!;
-            snapshot = (await Post<ActionResponse>(h, id, "rolls/respond", new RollResponseRequest(Id(), snapshot.Version, snapshot.PendingRoll!.Id, "roll"))).Snapshot;
-            snapshot = (await h.Act(snapshot, "combat.disengage")).Snapshot;
-            var player = snapshot.Combat!.Units.Single(u => u.Id == "player");
-            snapshot = (await h.Act(snapshot, "combat.move", "0," + player.Y)).Snapshot;
-            snapshot = (await h.Act(snapshot, "combat.retreat")).Snapshot;
-            Check.Equal("retreated", snapshot.Combat!.Status); Check.Equal(2, dice.Count);
+            await CombatFlow.EndBattle(h, owner);
+            var snapshot = (await h.Get(id))!; Check.Equal(2, dice.Count);
             parentView = await Settled(h, id, before.Id);
             Check.Equal(stage == "cancelled" ? "cancelled" : "interrupted", parentView.Status);
-            Check.Equal(2, model.Calls);
+            Check.Equal(2, model.Scripted);
             var received = runs.Read(id, battle.ParentActorId, before.Id)!;
             string returnId = received.CombatReturnId!; Check.True(returnId is not null);
             if (stage == "consumed") await RejectDamagedSessionsWithoutWriting(h, id, token, battle);
             Check.Equal(1, received.Turns.Count(t => t.Contains("\"combatReturn\"")));
-            Check.Equal("cancelled", runs.Read(id, battle.Inputs[0].ActorId, child.Id)!.Status);
+            Check.Equal("completed", runs.Read(id, battle.Inputs[0].ActorId, child.Id)!.Status);
             if (stage == "cancelled")
             {
                 Check.True(await store.Access(id, token, false, c => Task.FromResult(CombatAgentSessions.Current(c) is null)));
-                Check.Equal(2, model.Calls); return;
+                Check.Equal(2, model.Scripted); return;
             }
             // Restore the durable artifacts at each crash boundary in this disposable fixture.
             // No battle/HP/dice/events are rolled back or replayed.
@@ -180,13 +174,13 @@ internal static class CombatAgentRecoveryTests
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", token);
             runtime.Paused = false;
             await h.Get(id); await h.Http.GetAsync($"/api/v1/campaigns/{id}/adventure");
-            Check.Equal(2, model.Calls); Check.Equal(2, dice.Count);
+            Check.Equal(2, model.Scripted); Check.Equal(2, dice.Count);
             var resume = new HarnessResumeRequest(Id(), version);
             if (stage == "revoked")
             {
                 var denied = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/harness/runs/{before.Id}/resume", resume);
                 Check.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
-                Check.Equal(2, model.Calls);
+                Check.Equal(2, model.Scripted);
                 var unchanged = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, battle.ParentActorId, before.Id)!;
                 Check.Equal(received.Resumes.Count, unchanged.Resumes.Count); Check.Equal(received.Turns.Count, unchanged.Turns.Count);
                 return;
@@ -196,9 +190,9 @@ internal static class CombatAgentRecoveryTests
             Check.True(parentView.Status == "completed", stage + ":" + parentView.Error);
             var final = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, battle.ParentActorId, before.Id)!;
             Check.Equal(returnId, final.CombatReturnId); Check.Equal(1, final.Turns.Count(t => t.Contains("\"combatReturn\"")));
-            Check.Equal(3, model.Calls); Check.Equal(2, dice.Count);
+            Check.Equal(3, model.Scripted); Check.Equal(2, dice.Count);
             Check.True((await Post<HarnessRunView>(h, id, $"harness/runs/{before.Id}/resume", resume)).Replayed);
-            Check.Equal(3, model.Calls); Check.Equal(version + 1, (await h.Get(id))!.Version);
+            Check.Equal(3, model.Scripted); Check.Equal(version + 1, (await h.Get(id))!.Version);
         }
         finally { await h.DisposeAsync(); }
     }

@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace DiceRealm.Server.Domain;
 
 // Public narrative knowledge is separate from authored facts, inventories, routes and rules.
@@ -7,7 +9,8 @@ namespace DiceRealm.Server.Domain;
 public sealed record WorldMemoryEntry(string Id, string Kind, string Name, string Summary, string Status, string SceneId,
     int Revision, int OriginSequence, int UpdatedSequence, string ActorId, string Source, bool Hidden = false,
     string Visibility = "public", string RevealSceneId = "");
-public sealed record WorldMemoryProposal(string Id, string Kind, string Name, string Summary, string Status, string SceneId);
+// A new record has no id: it may be left out.
+public sealed record WorldMemoryProposal([Optional, DefaultParameterValue("")] string Id, string Kind, string Name, string Summary, string Status, string SceneId);
 public sealed record CorrectWorldMemoryRequest(string RequestId, int ExpectedVersion, string MemoryId, int Revision,
     string Name, string Summary, string Status, bool Hidden, string Reason);
 public sealed record AdventureCorrection(int OriginSequence, string Text, string Reason, string CorrectedBy, DateTimeOffset CorrectedAt, int Sequence);
@@ -23,6 +26,9 @@ public static class WorldMemories
     public static bool IsPublic(Campaign c, WorldMemoryEntry entry) => !entry.Hidden &&
         (entry.Visibility == "public" || entry.Visibility == "arrival" &&
             !string.IsNullOrEmpty(entry.RevealSceneId) && c.VisitedScenes.Contains(entry.RevealSceneId));
+    // What the party is known for, the latest last: short labels people may bring up later.
+    public static string[]? Deeds(Campaign c) => Read(c, kind: "deed", limit: SnapshotLimit).Entries.Where(e => IsPublic(c, e)).OrderBy(e => e.UpdatedSequence).TakeLast(8)
+        .Select(e => e.Name + "：" + e.Summary).ToArray() is { Length: > 0 } deeds ? deeds : null;
     public static WorldMemoryEntry? Find(Campaign c, string id) => WorldMemoryIndex.For(c).Find(id);
     public static WorldMemorySlice Read(Campaign c, string[]? words = null, string kind = "", int offset = 0, int limit = 32,
         bool host = false, bool localFirst = true, string[]? scenes = null) => WorldMemoryIndex.For(c).Read(new(words ?? [], kind,
@@ -60,18 +66,22 @@ public static class WorldMemories
             throw new GameException("invalid_world_memory", "世界信息提议的数量或结构不合法。");
         var planned = new List<WorldMemoryEntry>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var p in proposals)
+        foreach (var proposed in proposals)
         {
-            if (p.Id is null || p.SceneId is null || p.Kind is not ("npc" or "quest" or "place" or "clue"))
-                throw new GameException("invalid_world_memory", "世界信息只能记录人物、任务、地点或线索。");
+            // The same matter told again under a new name is the record it already has, brought up to date.
+            var p = proposed is { Id: "", Kind: not null, SceneId: not null, Summary: not null } && Same(c, proposed, proposals) is { } told ? proposed with { Id = told.Id } : proposed;
+            if (p.Id is null || p.SceneId is null || p.Kind is not ("npc" or "quest" or "place" or "clue" or "deed"))
+                throw new GameException("invalid_world_memory", "世界信息只能记录人物、任务、地点、线索或事迹。");
             string name = Text(p.Name, 80), summary = Text(p.Summary, 800, multiline: true);
             Status(p.Status);
+            // Only a quest or a clue can be under way; a person or a place is simply known.
+            string status = p is { Status: "active", Kind: "npc" or "place" or "deed" } ? "known" : p.Status;
             if (p.SceneId.Length > 0 && !knownScenes.Contains(p.SceneId))
                 throw new GameException("invalid_world_memory", "只能关联已知的公开地点，未知位置必须留空。");
             WorldMemoryEntry? existing = null;
             if (p.Id.Length > 0)
             {
-                if (!offeredIds.Contains(p.Id) || (existing = Find(c, p.Id)) is null || !IsPublic(c, existing) || existing.Kind != p.Kind)
+                if (p == proposed && !offeredIds.Contains(p.Id) || (existing = Find(c, p.Id)) is null || !IsPublic(c, existing) || existing.Kind != p.Kind)
                     throw new GameException("invalid_world_memory", "只能更新此次上下文中提供的同类公开信息。");
                 if (!seen.Add(p.Id)) throw new GameException("invalid_world_memory", "同一信息不能重复更新。");
             }
@@ -84,14 +94,34 @@ public static class WorldMemories
             // An automatically repeated observation is not new evidence. Validate it first,
             // then preserve its original revision, actor, source and ordering when unchanged.
             if (existing is not null && existing.Name == name && existing.Summary == summary &&
-                existing.Status == p.Status && existing.SceneId == p.SceneId) continue;
-            planned.Add(new(existing?.Id ?? Guid.NewGuid().ToString(), p.Kind, name, summary, p.Status, p.SceneId,
+                existing.Status == status && existing.SceneId == p.SceneId) continue;
+            planned.Add(new(existing?.Id ?? Guid.NewGuid().ToString(), p.Kind, name, summary, status, p.SceneId,
                 (existing?.Revision ?? 0) + 1, existing?.OriginSequence ?? originSequence, c.Version + 1, c.ActingActorId, source,
                 Visibility: existing?.Visibility ?? "public", RevealSceneId: existing?.RevealSceneId ?? ""));
         }
         if (WorldMemoryIndex.For(c).Count + planned.Count(m => Find(c, m.Id) is null) > MaximumEntries)
             throw new GameException("world_memory_capacity", "公开冒险信息已达当前容量，未应用新的提议。", 409);
         return planned.ToArray();
+    }
+    // What a step closed: the named public records read resolved from now on, their wording kept. One rewritten in the same step has its own say.
+    public static WorldMemoryEntry[] Settle(Campaign c, string[] ids, WorldMemoryEntry[] plan, string source) =>
+        [.. ids.Distinct(StringComparer.Ordinal).Where(id => plan.All(m => m.Id != id)).Select(id =>
+                Find(c, id) is { } entry && IsPublic(c, entry) ? entry : throw new GameException("invalid_world_memory", "settled 只能写已提供的公开记录 id。"))
+            .Where(entry => entry.Status != "resolved")
+            .Select(entry => entry with { Status = "resolved", Revision = entry.Revision + 1, UpdatedSequence = c.Version + 1, ActorId = c.ActingActorId, Source = source })];
+    // Records of one kind at one place that share this much of their wording are about one thing (in play the retellings of a
+    // scene share a third to a half, different matters of the same place a tenth).
+    private const double SameMatter = .3;
+    private const int SameMatterWords = 12;
+    private static WorldMemoryEntry? Same(Campaign c, WorldMemoryProposal p, WorldMemoryProposal[] all)
+    {
+        if (p.SceneId.Length == 0) return null;
+        static HashSet<(char, char)> Pairs(string text) => text.Zip(text.Skip(1)).Where(x => char.IsLetterOrDigit(x.First) && char.IsLetterOrDigit(x.Second)).ToHashSet();
+        var words = Pairs(p.Summary);
+        return words.Count < SameMatterWords ? null : Read(c, kind: p.Kind, scenes: [p.SceneId]).Entries
+            .Where(e => all.All(x => x?.Id != e.Id)).Select(e => (Entry: e, Words: Pairs(e.Summary))).Where(x => x.Words.Count >= SameMatterWords)
+            .Select(x => (x.Entry, Share: x.Words.Count(words.Contains) / (double)Math.Min(x.Words.Count, words.Count)))
+            .Where(x => x.Share >= SameMatter).OrderByDescending(x => x.Share).Select(x => x.Entry).FirstOrDefault();
     }
     public static void Apply(Campaign c, WorldMemoryEntry[] plan)
     {
@@ -112,6 +142,8 @@ public static class WorldMemories
         return new("resolved", "world.correct", "DM 更正冒险信息：" + name + "。" + summary + "。状态：" + request.Status +
             (request.Hidden ? "；已从当前世界信息中隐藏。" : "。") + "理由：" + reason, null, ["memory:" + current.Id, "origin:" + current.OriginSequence]);
     }
+    // A model that escapes its line breaks twice still means a break: two in a row are never words of a story.
+    public static string Breaks(string text) => text.Contains(@"\n\n", StringComparison.Ordinal) ? text.Replace(@"\n", "\n", StringComparison.Ordinal) : text;
     public static string Text(string? value, int maximum, bool multiline = false)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Length > maximum || value.Any(c => char.IsControl(c) && !(multiline && c is '\n' or '\r' or '\t')))

@@ -67,7 +67,7 @@ internal static class PromptSemanticsAcceptance
             await using (var host = await Host.Start(seed, configure: Configure(new Model((_, _) => throw new InvalidOperationException("Seed must not call a provider.")),
                 extra: builder => builder.Configuration["LocalRules:Directory"] = rulesDirectory)))
             {
-                using var response = await host.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new CreateHarnessCampaignRequest(
+                using var response = await host.Seed(Fixture.Harness, new CreateHarnessCampaignRequest(
                     "新隔离语义样本 " + sample.Id, "Arden", Adventure(), new("prompt-recheck", 1, oldText ?? newText), [], Build: FullCreationTests.Named("Arden")));
                 response.EnsureSuccessStatusCode(); owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
                 host.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);

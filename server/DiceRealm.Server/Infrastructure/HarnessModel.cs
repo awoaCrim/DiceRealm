@@ -15,9 +15,12 @@ public sealed class OpenAiHarnessModel(HttpClient http, IConfiguration configura
         var uri = settings.Resolve("openai-chat");
         string identity = JsonFiles.Hash("openai-chat\n" + uri.AbsoluteUri + "\n" + settings.Model);
         int imageBase64Bytes = HarnessProviderJson.ImageBase64Bytes(request.Messages);
-        if (request.PriorProviderIdentities.Any(prior => prior != identity) || request.ProviderHistory.Any(h => h.Continuation is not null))
+        // This history is plain messages, so a run begun on another model goes on with the one chosen since (a run waits
+        // through a whole fight). Native parts of another provider cannot be read here.
+        if (request.ProviderHistory.Any(h => h.Continuation is not null))
             throw new HarnessModelNotSentException(HarnessModelRejection.Contract);
         var messages = new List<object> { new { role = "system", content = request.System } };
+        if (request.Rules.Length > 0) messages.Add(new { role = "system", content = request.Rules });
         for (int messageIndex = 0; messageIndex < request.Messages.Length; messageIndex++)
         {
             var m = request.Messages[messageIndex];
@@ -50,7 +53,7 @@ public sealed class OpenAiHarnessModel(HttpClient http, IConfiguration configura
             ["tools"] = request.Tools.Select(t => new { type = "function", function = new { name = t.Name, description = t.Description, parameters = t.InputSchema } }).ToArray()
         };
         if (request.MaxTokens > 0) payload["max_tokens"] = request.MaxTokens;
-        if (settings.ThinkingLevel != "off") payload["reasoning_effort"] = settings.ThinkingLevel;
+        if ((request.Thinking ?? settings.ThinkingLevel(request.Combat)) is not "off" and var effort) payload["reasoning_effort"] = effort;
         string body = HarnessProviderJson.Serialize(payload);
         HarnessProviderJson.Bound(body, imageBase64Bytes, request.ContextPolicy);
         using (var preflight = new HttpRequestMessage(HttpMethod.Post, uri)) settings.Authenticate(preflight);
@@ -96,7 +99,8 @@ public sealed class OpenAiHarnessModel(HttpClient http, IConfiguration configura
                         var function = call.GetProperty("function");
                         using var args = JsonDocument.Parse(function.GetProperty("arguments").GetString()!, new JsonDocumentOptions { MaxDepth = 32 });
                         HarnessJson.Validate(args.RootElement);
-                        tools.Add(new(call.GetProperty("id").GetString()!, function.GetProperty("name").GetString()!, args.RootElement.Clone()));
+                        string name = function.GetProperty("name").GetString()!;
+                        tools.Add(new(call.GetProperty("id").GetString()!, name, HarnessTools.WithoutUnaskedReason(name, args.RootElement)));
                     }
                 }
                 stage = "usage";
@@ -111,7 +115,7 @@ public sealed class OpenAiHarnessModel(HttpClient http, IConfiguration configura
                 }
                 if (text.Length > 8192 || text.Length == 0 && tools.Count == 0 || inputTokens < 0 || outputTokens < 0 ||
                     request.ContextPolicy != HarnessContextCompactor.HistoryPolicy && (inputTokens > 1000000 || outputTokens > 1000000) ||
-                    tools.Any(t => string.IsNullOrWhiteSpace(t.Id) || t.Id.Length > 128 || !request.Tools.Any(d => d.Name == t.Name) || t.Arguments.ValueKind != JsonValueKind.Object) ||
+                    tools.Any(t => string.IsNullOrWhiteSpace(t.Id) || t.Id.Length > 128 || !HarnessToolShelf.Offers(request.Tools, t.Name) || t.Arguments.ValueKind != JsonValueKind.Object) ||
                     tools.Select(t => t.Id).Distinct().Count() != tools.Count) throw HarnessJson.Conflict("harness_model_output");
                 budget.RecordTextUsage(campaignId, root);
                 return new(text, tools.ToArray(), inputTokens, outputTokens)

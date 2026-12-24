@@ -41,7 +41,7 @@ internal static class ContentTests
     }
     private static async Task<CreatedCampaign> Draft(Host host)
     {
-        var response = await host.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("Empty", "Tester", Build: FullCreationTests.Named("Tester")));
+        var response = await host.Seed(Fixture.Campaign, new CreateCampaignRequest("Empty", "Tester", Build: FullCreationTests.Named("Tester")));
         Check.Equal(HttpStatusCode.Created, response.StatusCode);
         var created = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
         host.Http.DefaultRequestHeaders.Authorization = new("Bearer", created.AccessToken);
@@ -58,8 +58,7 @@ internal static class ContentTests
         var text = new RecordingText(); await using var host = await Host.Start(interpreter: text, narrator: text);
         var created = await Draft(host); var s = created.Snapshot;
         Check.Equal("draft", s.Content!.Status); Check.Equal("", s.Scene.Id); Check.Equal(0, s.AvailableActions.Length);
-        Check.Equal(0, s.Map.Nodes.Length); Check.Equal("removed", s.SceneAsset.Status);
-        Check.Equal(0, Directory.GetFiles(Path.Combine(host.Root, "asset-jobs")).Length);
+        Check.Equal(0, s.Map.Nodes.Length); Check.True(s.SceneArt is null);
         Check.Equal(HttpStatusCode.Conflict, (await host.Send(s.Id, new(Guid.NewGuid().ToString(), s.Version, "natural", Text: "invent a world"))).StatusCode);
         Check.Equal(HttpStatusCode.Conflict, (await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/content/activate", new ActivateContentRequest(Guid.NewGuid().ToString(), s.Version))).StatusCode);
         var original = s.Version;
@@ -78,21 +77,16 @@ internal static class ContentTests
         var activation = new ActivateContentRequest(Guid.NewGuid().ToString(), s.Version);
         s = (await Change(host, s, "activate", activation)).Snapshot;
         Check.Equal("active", s.Content!.Status); Check.Equal("node-x", s.Scene.Id); Check.Equal("User arrival X", s.Events.Last().Text);
-        Check.Equal(0, text.Calls); Check.Equal(0, Directory.GetFiles(Path.Combine(host.Root, "asset-jobs")).Length);
         Check.True(!JsonSerializer.Serialize(s).Contains("PRIVATE"));
         var exported = (await host.Http.GetFromJsonAsync<CampaignContentExport>($"/api/v1/campaigns/{s.Id}/content"))!;
         Check.Equal(Document().SourceText, exported.Adventure!.SourceText); Check.Equal(Prompts().Intent, exported.Prompts!.Intent);
         Check.Equal(HttpStatusCode.Conflict, (await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/content/adventure", new ImportAdventureRequest(Guid.NewGuid().ToString(), s.Version, Document()))).StatusCode);
         Check.True((await Change(host, s, "activate", activation)).Replayed);
-        // Legacy scene-authoring ports cannot resurrect the removed generation feature.
-        var revision = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/scene-asset", new ReviseSceneAssetRequest(s.SceneAsset.Id, "User image prompt", "User style", [], []));
-        Check.Equal(HttpStatusCode.Gone, revision.StatusCode);
-        Check.Equal(0, Directory.GetFiles(Path.Combine(host.Root, "asset-jobs")).Length);
     }
     public static async Task RuntimeReplayAndRestart()
     {
         var text = new RecordingText(); var dice = new SequenceDice(12); var host = await Host.Start(dice: dice, interpreter: text, narrator: text);
-        var create = await host.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("Imported", "Tester", Adventure: Document(), Prompts: Prompts(), StartImmediately: true, Build: FullCreationTests.Named("Tester")));
+        var create = await host.Seed(Fixture.Campaign, new CreateCampaignRequest("Imported", "Tester", Adventure: Document(), Prompts: Prompts(), StartImmediately: true, Build: FullCreationTests.Named("Tester")));
         var created = (await create.Content.ReadFromJsonAsync<CreatedCampaign>())!;
         host.Http.DefaultRequestHeaders.Authorization = new("Bearer", created.AccessToken); var s = created.Snapshot;
         Check.True(!s.AvailableActions.Any(a => a.Kind == "travel"));
@@ -127,12 +121,10 @@ internal static class ContentTests
         }
         Check.Equal(1, (await host.Get(s.Id))!.Version);
         Check.Throws<GameException>(() => ContentValidator.Validate(Document() with { Scenes = [Document().Scenes[0] with { Actions = [new() { Id = "illegal", Success = new("x", [new("hp", "player", 999)]) }] }] }));
-        var responseCreate = await host.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("Permissions", "Host", Adventure: Document(), Prompts: Prompts(), StartImmediately: true, Build: FullCreationTests.Named("Host")));
+        var responseCreate = await host.Seed(Fixture.Campaign, new CreateCampaignRequest("Permissions", "Host", Adventure: Document(), Prompts: Prompts(), StartImmediately: true, Build: FullCreationTests.Named("Host")));
         created = (await responseCreate.Content.ReadFromJsonAsync<CreatedCampaign>())!; s = created.Snapshot;
         host.Http.DefaultRequestHeaders.Authorization = new("Bearer", created.AccessToken);
-        string inviteToken = new('a', 64), guestToken = new('b', 64);
-        var invited = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/invitations", new InviteRequest(Guid.NewGuid().ToString(), s.Version, inviteToken)); Check.Equal(HttpStatusCode.OK, invited.StatusCode);
-        var joined = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/join", new JoinCampaignRequest(Guid.NewGuid().ToString(), inviteToken, guestToken, "Guest", Build: FullCreationTests.Named("Guest"))); Check.Equal(HttpStatusCode.OK, joined.StatusCode);
+        string guestToken = (await host.Guest(created, "Guest")).AccessToken;
         host.Http.DefaultRequestHeaders.Authorization = new("Bearer", guestToken); s = (await host.Get(s.Id))!;
         Check.Equal(HttpStatusCode.Forbidden, (await host.Http.GetAsync($"/api/v1/campaigns/{s.Id}/content")).StatusCode);
         Check.Equal(HttpStatusCode.Forbidden, (await host.Http.GetAsync($"/api/v1/campaigns/{s.Id}/content/prompt-history")).StatusCode);
@@ -140,7 +132,6 @@ internal static class ContentTests
         Check.Equal(HttpStatusCode.Forbidden, (await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/content/trial", new TrialRequest(Guid.NewGuid().ToString(), s.Version, new string('c', 64), Document(), Prompts()))).StatusCode);
         Check.Equal(HttpStatusCode.Forbidden, (await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/content/prompts-bind", new BindPromptsRequest(Guid.NewGuid().ToString(), s.Version, "absent"))).StatusCode);
         Check.Equal(HttpStatusCode.Forbidden, (await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/content/prompts", new ImportPromptsRequest(Guid.NewGuid().ToString(), s.Version, Prompts("3")))).StatusCode);
-        Check.Equal(HttpStatusCode.Forbidden, (await host.Send(s.Id, new(Guid.NewGuid().ToString(), s.Version, "script.action", "unlock"))).StatusCode);
     }
     private sealed class WireHandler : HttpMessageHandler
     {
@@ -170,23 +161,5 @@ internal static class ContentTests
         Check.True(!data.RootElement.TryGetProperty("facts", out _));
         Check.True(!handler.User.Contains("author source"), "Narration must not send the complete authored script.");
         Check.Equal("server outcome", data.RootElement.GetProperty("outcome").GetString());
-    }
-    private sealed class Minimum : IDice { public int Roll(int sides) => 1; }
-    public static Task ImportedEncounters()
-    {
-        var encounter = new ContentEncounter { Id = "two-units", Title = "Author encounter", StartLabel = "Author start", Enemies = [new("target-a", "A", 5, 1, 4, 10, 5), new("target-b", "B", 5, 3, 4, 10, 5)], Victory = new("Author victory", [new("fact", "won")]) };
-        var document = Document() with { Scenes = [Document().Scenes[0] with { Exits = [], Encounter = encounter }], Quests = [], Branches = [] };
-        ContentValidator.Validate(document);
-        var c = new Campaign { Id = Guid.NewGuid().ToString(), Name = "test", TokenHash = "test", Character = CharacterEngine.Create("Tester", CharacterEngine.Wizard), Adventure = document, Prompts = Prompts(), ContentActivated = true, SceneId = "node-x" };
-        var engine = new CombatEngine(new Minimum());
-        engine.Resolve(c, "combat.start", "");
-        Check.Equal(2, c.Combat!.Units.Count(u => u.Team == "enemy"));
-        Check.True(CombatEngine.Choices(c).Any(a => a.Target == "magic-missile:target-b"));
-        engine.Resolve(c, "combat.cast", "magic-missile:target-a"); Check.Equal("active", c.Combat.Status); Check.True(!c.Facts.Contains("won"));
-        var saved = JsonSerializer.Serialize(c, JsonFiles.Options); c = JsonSerializer.Deserialize<Campaign>(saved, JsonFiles.Options)!;
-        engine.Resolve(c, "combat.end_turn", ""); engine.Resolve(c, "combat.cast", "magic-missile:target-b");
-        Check.Equal("victory", c.Combat!.Status); Check.True(c.Facts.Contains("won")); Check.Equal("Author victory", c.Combat.Log.Last().Text);
-        Check.Throws<GameException>(() => engine.Resolve(c, "combat.start", ""));
-        return Task.CompletedTask;
     }
 }

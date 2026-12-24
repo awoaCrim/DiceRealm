@@ -2,6 +2,12 @@
 // 所有不可信内容一律经 textContent 进入文档。
 
 import {attachDialogDrag} from './dialog-drag.js';
+import {proseText} from './rule-labels.js';
+
+// Attributes a player reads.
+const READ = new Set(['title', 'aria-label', 'placeholder', 'alt']);
+/** Words as somebody said or typed them: shown exactly so. */
+export const spoken = text => document.createTextNode(String(text));
 
 export function h(tag, attrs = {}, ...children) {
   let el;
@@ -19,11 +25,11 @@ export function h(tag, attrs = {}, ...children) {
   for (const [k, v] of Object.entries(attrs ?? {})) {
     if (v == null || v === false) continue;
     if (k === 'class') el.className += ' ' + v;
-    else if (k === 'text') el.textContent = String(v);
+    else if (k === 'text') el.textContent = proseText(v);
     else if (k === 'value') el.value = String(v);
     else if (k === 'checked') el.checked = true;
     else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
-    else el.setAttribute(k, v === true ? '' : String(v));
+    else el.setAttribute(k, v === true ? '' : READ.has(k) ? proseText(v) : String(v));
   }
   add(el, children);
   return el;
@@ -31,7 +37,7 @@ export function h(tag, attrs = {}, ...children) {
 export function add(el, children) {
   for (const c of children.flat(4)) {
     if (c == null || c === false) continue;
-    el.appendChild(typeof c === 'object' && c.nodeType ? c : document.createTextNode(String(c)));
+    el.appendChild(typeof c === 'object' && c.nodeType ? c : document.createTextNode(proseText(c)));
   }
   return el;
 }
@@ -47,17 +53,50 @@ export const initial = (name, fallback = '？') => {
 export const fmtClock = (iso) => { const date = iso ? new Date(iso) : null; return date && !Number.isNaN(date.getTime()) ? date.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' }) : ''; };
 export const fmtTime = (iso) => { const date = iso ? new Date(iso) : null; return date && !Number.isNaN(date.getTime()) ? date.toLocaleString('zh-CN', { hour12: false }) : '—'; };
 
+/** 数字与带正负号的加值；缺值一律写「—」。 */
+export const number = value => Number.isFinite(value) ? String(value) : '—';
+export const signed = value => Number.isFinite(value) ? (value >= 0 ? '+' : '−') + Math.abs(value) : '—';
+/** 一行文字：去掉换行与制表符。 */
+export const oneLine = value => String(value || '').replace(/[\r\n\t]/g, ' ').trim();
+
+/** 表单项：标签在上，控件在下；控件没有自己的名字时用标签命名。 */
+export function field(label, control) {
+  if (!control.hasAttribute('aria-label')) control.setAttribute('aria-label', label);
+  return h('label.f', {}, h('span', {}, label), control);
+}
+/** 下拉选择：[[值, 文字], …]，可给当前值。 */
+export function choice(pairs, selected) {
+  const select = h('select', {}, ...pairs.map(([value, text]) => h('option', { value }, text)));
+  if (selected !== undefined) select.value = String(selected ?? '');
+  return select;
+}
+/** 复制按钮：点后短暂显示结果，再恢复原文字。 */
+export function copyButton(label, text, { primary = false } = {}) {
+  const button = h('button.btn' + (primary ? '.btn-primary' : '.btn-ghost'), { type: 'button', onclick: async () => {
+    try { await navigator.clipboard.writeText(text); button.textContent = '已复制'; } catch { button.textContent = '复制失败'; }
+    setTimeout(() => { button.textContent = label; }, 2400);
+  } }, label);
+  return button;
+}
+/** SVG 元素。 */
+export function svgNode(tag, attrs = {}, text = '') {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+  if (text) node.textContent = text;
+  return node;
+}
+
 export function card(title, hint, ...body) {
   return h('section.card', {},
     title ? h('h3', {}, title, hint ? h('span.hint', {}, ` ${hint}`) : null) : null,
     body);
 }
-// Every page opens with the same head: title, optional one-line purpose, and the page's
+// Every page opens with the same head: title and the page's
 // own actions on the right. Refreshing lives in the top bar, not in each head.
-export function pageHead(title, sub, ...actions) {
+export function pageHead(title, ...actions) {
   const list = actions.flat().filter(Boolean);
   return h('div.view-head', {},
-    h('div.view-heading', {}, h('h1.view-title', {}, title), sub ? h('p.view-sub', {}, sub) : null),
+    h('div.view-heading', {}, h('h1.view-title', {}, title)),
     list.length ? h('div.view-actions', {}, list) : null);
 }
 export function kv(pairs) {
@@ -99,9 +138,10 @@ export function confirmDialog({ title, lines = [], confirmText = '确认发起',
     close.setAttribute('autofocus', '');
     const dlg = h('dialog.modal', { 'aria-labelledby': titleId },
       h('div.modal-head', {}, h('h3', {id: titleId}, title), close),
-      h('div.small', {}, lines.map(line => h('p', {}, line))),
-      h('div.btn-row', {},
-        h('button.btn.' + (danger ? 'btn-danger' : 'btn-primary'), { type: 'button', onclick: () => { accepted = true; dlg.close(); } }, confirmText)));
+      h('div.workspace-dialog-body', {},
+        h('div.small', {}, lines.map(line => h('p', {}, line))),
+        h('div.btn-row', {},
+          h('button.btn.' + (danger ? 'btn-danger' : 'btn-primary'), { type: 'button', onclick: () => { accepted = true; dlg.close(); } }, confirmText))));
     document.body.appendChild(dlg);
     dlg.addEventListener('close', () => { dlg.remove(); if(opener?.isConnected)opener.focus(); resolve(accepted); }, { once: true });
     attachDialogDrag(dlg);dlg.showModal();

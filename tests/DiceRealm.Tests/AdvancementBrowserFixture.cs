@@ -38,7 +38,7 @@ internal static class AdvancementBrowserFixture
                 {
                     Identity = new() { Name = "成长浏览器隔离角色" }, BaseScores = [13, 12, 14, 15, 10, 8], BackgroundBonuses = [0, 0, 0, 2, 1, 0]
                 };
-                var created = await host.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("成长浏览器隔离验证", build.Identity.Name,
+                var created = await host.Seed(Fixture.Campaign, new CreateCampaignRequest("成长浏览器隔离验证", build.Identity.Name,
                     Adventure: TestContent.Document, Prompts: TestContent.Prompts, StartImmediately: true, Build: build));
                 Check.Equal(HttpStatusCode.Created, created.StatusCode);
                 owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!;

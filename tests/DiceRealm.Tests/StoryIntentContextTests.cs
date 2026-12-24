@@ -28,38 +28,28 @@ internal static class StoryIntentContextTests
         await using var h = await Host.Start(configure: Configure(new Model((_, _) => throw new Exception("No provider expected"))));
         var owner = await Create(h, Document(), skills: []);
         var game = h.App.Services.GetRequiredService<GameService>();
-        async Task<HarnessExecutionFrame> Read(int contract) => await game.ReadHarnessExecution(owner.Snapshot.Id, owner.AccessToken,
-            PartyEngine.HostId, Id(), "观察周围", owner.Snapshot.Version, default, contract);
+        async Task<HarnessExecutionFrame> Read() => await game.ReadHarnessExecution(owner.Snapshot.Id, owner.AccessToken,
+            PartyEngine.HostId, Id(), "观察周围", owner.Snapshot.Version, default);
         string database = Path.Combine(h.Root, "campaigns", owner.Snapshot.Id + ".sqlite");
         var before = File.ReadAllBytes(database);
-        var old = await Read(23); string oldBytes = HarnessJson.Serialize(old);
-        Check.True(!oldBytes.Contains("scenePresentation") && !oldBytes.Contains("hasImportedSkills"));
-        Check.True(old.AvailableTools.Contains("skills_list"));
-        var frame = await Read(24); HarnessExecutionProtocol.Validate(frame, frame.Version, 24);
+        var frame = await Read(); HarnessExecutionProtocol.Validate(frame, frame.Version);
         Check.Equal(Document().Scenes.Single(s => s.Id == "harbor").Arrival, frame.ScenePresentation!.Arrival);
         Check.True(!frame.AvailableTools.Contains("skills_list") && !frame.AvailableTools.Contains("skills_read"));
-        Check.Equal(oldBytes, HarnessJson.Serialize(await Read(23)));
-        var prior = await Read(28); string priorBytes = HarnessJson.Serialize(prior);
-        var current = await Read(29);
-        Check.True(!prior.WorkingContext!.Guidance.Contains("不表示攻击已经发生"));
-        Check.True(current.WorkingContext!.Guidance.Contains("不表示攻击已经发生"));
-        Check.True(current.WorkingContext.Guidance.Contains("缺意图/目标先问玩家"));
-        Check.Equal(priorBytes, HarnessJson.Serialize(await Read(28)));
         Check.True(before.SequenceEqual(File.ReadAllBytes(database)), "Capture must be pure");
-        Check.Throws<InvalidDataException>(() => HarnessExecutionProtocol.Validate(frame with { ScenePresentation = null }, frame.Version, 24));
-        Check.Throws<InvalidDataException>(() => HarnessExecutionProtocol.Validate(frame with { HasImportedSkills = null }, frame.Version, 24));
-        Check.Throws<InvalidDataException>(() => HarnessExecutionProtocol.Validate(frame with { ScenePresentation = frame.ScenePresentation with { SceneId = "secret" } }, frame.Version, 24));
+        Check.Throws<InvalidDataException>(() => HarnessExecutionProtocol.Validate(frame with { ScenePresentation = null }, frame.Version));
+        Check.Throws<InvalidDataException>(() => HarnessExecutionProtocol.Validate(frame with { HasImportedSkills = null }, frame.Version));
+        Check.Throws<InvalidDataException>(() => HarnessExecutionProtocol.Validate(frame with { ScenePresentation = frame.ScenePresentation with { SceneId = "secret" } }, frame.Version));
         var store = h.App.Services.GetRequiredService<CampaignStore>();
         await store.Access(owner.Snapshot.Id, owner.AccessToken, true, c => { c.Facts.Add("changed"); return Task.FromResult(0); });
-        frame = await Read(24);
+        frame = await Read();
         Check.Equal("天已放晴，船驶进港湾。", frame.ScenePresentation!.CurrentSummary);
         Check.True(frame.ScenePresentation.Arrival.Contains("白色灯塔") && frame.ScenePresentation.Notice.Contains("take precedence"));
         await store.Access(owner.Snapshot.Id, owner.AccessToken, true, c => { c.SceneId = "causeway"; c.VisitedScenes.Add("causeway"); return Task.FromResult(0); });
-        frame = await Read(24);
+        frame = await Read();
         Check.Equal("OTHER_SCENE_ARRIVAL_causeway", frame.ScenePresentation!.Arrival);
         Check.True(!HarnessJson.Serialize(frame.ScenePresentation).Contains("白色灯塔"));
         await store.Access(owner.Snapshot.Id, owner.AccessToken, true, c => { c.VisitedScenes.Remove("causeway"); return Task.FromResult(0); });
-        Check.Equal("", (await Read(24)).ScenePresentation!.Arrival);
+        Check.Equal("", (await Read()).ScenePresentation!.Arrival);
     }
 
     public static async Task RealPiUsesActiveSkillsAndQuestionScope()
@@ -74,12 +64,11 @@ internal static class StoryIntentContextTests
                 Check.True(request.Tools.All(t => t.Name is not ("skills_list" or "skills_read")));
                 // Contract 56: complete entry prose is present in every exploration frame, not only the first.
                 Check.True(frame.GetProperty("scenePresentation").GetProperty("arrival").GetString()!.Contains("白色灯塔"));
-                Check.True(request.Tools.Single(t => t.Name == "actions_propose").Description.Contains("full labeled action"));
-                string record = request.Tools.Single(t => t.Name == "world_record").Description;
-                Check.True(record.Contains("agreements or accepted quests"), "world_record description: " + record);
-                // v29 wording ("not evidence of an attack") was rewritten in v35/v44; the same rule now reads:
-                Check.True(request.Tools.Single(t => t.Name == "ruling_request").Description.Contains("genuinely unsupported mechanical event"));
-                Check.True(request.Messages.Any(m => m.Content.Contains("口头威胁或关系敌对，不自动等于已经开战")), "checklist keeps threats from counting as attacks");
+                // v63: the same rules, each stated once in the rule book or the tool's own description.
+                Check.True(request.Tools.Single(t => t.Name == "actions_propose").Description.Contains("完整含义"));
+                Check.True(request.Rules.Contains("不替玩家加上承诺、接任务"), "no invented agreements or accepted quests");
+                Check.True(!request.Tools.Any(t => t.Name == "ruling_request") && request.Rules.Contains("没有人类主持"), "no human host to wait for");
+                Check.True(request.Rules.Contains("威胁、对峙、发现敌人 → 仍按交流处理"), "threats do not count as attacks");
                 return Tool("world_record", new NarrativeHarnessArgs("莫娜回答了当前问题，没有替你决定接下委托。", []));
             }
             catch (Exception e) { failure = e; throw; }
@@ -138,9 +127,9 @@ internal static class StoryIntentContextTests
         await using var h = await Host.Start(configure: Configure(new Model((_, _) => throw new Exception("No real provider"))));
         var owner = await Create(h, Document(), skills: []);
         var game = h.App.Services.GetRequiredService<GameService>();
-        var frame = await game.ReadHarnessExecution(owner.Snapshot.Id, owner.AccessToken, PartyEngine.HostId, Id(), "观察周围", owner.Snapshot.Version, default, 24);
+        var frame = await game.ReadHarnessExecution(owner.Snapshot.Id, owner.AccessToken, PartyEngine.HostId, Id(), "观察周围", owner.Snapshot.Version, default);
         var initial = HarnessJson.Serialize(new { input = "观察周围", ruleset = "dnd2024", memory = new { } });
-        var request = HarnessExecutionProtocol.Project(new(Preset.SystemPrompt, [new("user", initial)], HarnessTools.ForVersion(24), 4096), frame, 24);
+        var request = HarnessExecutionProtocol.Project(new(Preset.SystemPrompt, [new("user", initial)], HarnessTools.All, 4096), frame);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["DataPath"] = Path.Combine(Path.GetTempPath(), "scene-provider-" + Id()),
@@ -163,12 +152,12 @@ internal static class StoryIntentContextTests
                 if (visited) c.VisitedScenes.Add("causeway"); else c.VisitedScenes.Remove("causeway");
                 return Task.FromResult(0);
             });
-            frame = await game.ReadHarnessExecution(owner.Snapshot.Id, owner.AccessToken, PartyEngine.HostId, Id(), "观察周围", owner.Snapshot.Version, default, 24);
-            request = HarnessExecutionProtocol.Project(new(Preset.SystemPrompt, [new("user", initial)], HarnessTools.ForVersion(24), 4096), frame, 24);
+            frame = await game.ReadHarnessExecution(owner.Snapshot.Id, owner.AccessToken, PartyEngine.HostId, Id(), "观察周围", owner.Snapshot.Version, default);
+            request = HarnessExecutionProtocol.Project(new(Preset.SystemPrompt, [new("user", initial)], HarnessTools.All, 4096), frame);
             await adapter.Complete(request, Id(), default);
             actual = wire.Body.GetRawText();
             Check.Equal(visited, actual.Contains("OTHER_SCENE_ARRIVAL_causeway"));
-            Check.True(!actual.Contains("白色灯塔") && !actual.Contains("NEVER_"));
+            Check.True(!actual.Contains("NEVER_")); // the opening narration stays in published history
         }
     }
 }

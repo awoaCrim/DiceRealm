@@ -2,14 +2,13 @@
 
 ## 使用顺序
 
-1. 主持在工作台只填写房间名称并创建。此时只有主持席位，没有预设玩家角色，也没有默认剧本或提示词。
-2. 创建后进入内容准备，选择自己的剧本 JSON，填写或导入原叙事提示词；可选导入方法文件。明确确认后首次启用。后续叙事设定继续使用原有独立版本的保存、发布、启用功能。
-3. 在工作台左侧「邀请玩家」页（`#/room`）设置共享加入密码并开启加入，已有玩家进入后仍可从此页邀请。首次开启时分配固定的8位房间号，换密码和暂时关闭加入都不换号。密码8–128字符，空格属于密码的一部分；不能只含空白或控制字符。服务器不会返回已保存密码，忘记时设置新密码。
-4. 玩家首次在网页 `/play/`「加入房间」（或 Unity「冒险 → 加入房间」）填写房间号与共享密码，在客户端完整建卡、复核并采用，然后提交。所有成员使用同一房间密码，但各自取得独立的私有席位连接；仍须主持批准角色后参与冒险。
-5. 未确认提交只重试原请求。关闭加入或换密码不踢出已有成员；接受过的原加入请求仍可凭原席位凭证确认结果。撤销席位后不能借旧请求恢复权限。
-6. 回到玩过的房间：游戏主页「我的房间」选择对应房间，使用原角色和原席位继续，无需重输共享密码或建卡。列表是本机加入记录，不是所有服务器的公开房间目录；重启后仍保留。切换失败保持原连接，原未确认行动须先恢复。
+1. 管理员在工作台「玩家账号」页给每位玩家开账号（用户名与初始密码），不开放注册。
+2. 管理员在工作台「房间」页创建房间：填房间名，从剧本库选一部剧本和难度，一步完成建房、启用剧本与提示词、开启加入，服务端生成共享密码并只返回这一次。也可以选「导入自己的剧本」，建空房后在内容准备页导入剧本 JSON 与原叙事提示词，再到「房间 › 邀请」页设密码开启加入。
+3. 建房后进入「房间 › 邀请」页（`#/room`）：显示房间号、本浏览器设置过的密码和「复制邀请链接」。服务端只存密码的慢哈希；换了浏览器看不到原密码时设一个新的。换密码、暂时关闭加入都不换房间号，也不影响已入座的玩家。
+4. 玩家打开 `/play/` 用自己的账号登录，在「加入房间」填房间号和密码（或直接打开邀请链接）。「下一步」先核对房间号、密码和空位，错了留在表单上提示；已有席位的账号直接进入。核对通过后完成建卡并提交。角色通过规则检查即入座，不需要审核；每个账号在一个房间只有一个席位。
+5. 之后玩家登录即看到「我的房间」，任何设备都能进入；本浏览器上次所在的房间打开页面时直接进入。管理员账号不能在玩家页入座，玩家账号不能登录工作台。
 
-客户端的服务器地址在设置的连接页中，与房间号分开。房间号不是互联网服务器发现服务；成员必须连接同一服务。当前运行包只监听本机，远程多人部署仍需另行配置安全的 HTTPS 服务，不自动开放监听或防火墙。
+服务器地址就是打开网页的地址。房间号不是互联网服务器发现服务；成员必须连接同一服务。当前运行包只监听本机，远程多人部署仍需另行配置安全的 HTTPS 服务，不自动开放监听或防火墙。
 
 ## 草稿和恢复
 
@@ -17,30 +16,32 @@
 
 已发送的首次设定和房间设置走工作台既有 sessionStorage 原请求队列。确认成功只清除对应修订，之后刷新失败也不复活旧稿。房间密码属于敏感信息：后端只存慢哈希和随机盐，但尚待确认的完整原请求会保存在本机恢复记录中；不要公开或分享浏览器存储、客户端 profile 或连接文件。成功后密码框清空。
 
-Unity 建卡草稿按原本机所有者保存，重新打开编辑使旧采用失效；网页草稿与席位凭证保存在本机浏览器 localStorage，规则修订号变化时草稿重新开始。网页加入请求在发送前保存，结果未确认时只重试原请求。背景加点现在位于属性页，起源页仅选择背景及显示其授予内容；更换背景会清除旧加点，不能沿用无效采用。展示翻译不改变 canonical ID、能力来源或服务端规则。
+建卡草稿、玩家登录会话和上次所在房间保存在本机浏览器 localStorage，规则修订号变化时草稿重新开始。网页加入请求在发送前保存（记下是哪个账号的），结果未确认时只重试原请求。工作台记住的房间密码同样在本机 localStorage，属于敏感信息。背景加点现在位于属性页，起源页仅选择背景及显示其授予内容；更换背景会清除旧加点，不能沿用无效采用。展示翻译不改变 canonical ID、能力来源或服务端规则。
 
 ## HTTP 契约
 
-新端点不替换旧 `/campaigns`、`/campaigns/from-content` 或一次性邀请协议。旧战役不静默转换，旧席位与已接受回执保持。
-
 | 方法与路径 | 字段与结果 |
 |---|---|
-| `POST /api/v1/rooms` | 仅 `{name}`；201返回主持连接和无角色快照，`content.initialSetup=true` |
-| `POST /api/v1/campaigns/{id}/adventure/setup` | 主持：`{requestId,expectedVersion,adventure,prompt,methods}`；methods项为`{id,description,content}`；完整验证后同事务首次启用，返回ActionResponse |
-| `GET /api/v1/campaigns/{id}/room` | 主持：`{roomNumber,enabled,version}`；未启用过时号码为空；GET不初始化索引或密码 |
-| `POST /api/v1/campaigns/{id}/room` | 主持：`{requestId,expectedVersion,enabled,password}`；开启必须给合法新密码，关闭时password为空；返回ActionResponse，使用游戏版本 |
-| `POST /api/v1/rooms/join` | 无Bearer：`{roomNumber,password,requestId,accessToken,build}`；必须完整build及客户端独立随机64hex accessToken；返回CreatedCampaign，snapshot.id才是真实战役ID |
+| `GET /api/v1/accounts/rooms/setup` | 管理员：`{adventures,aiConfigured}` |
+| `POST /api/v1/accounts/rooms` | 管理员：`{name,libraryId,difficulty?}`（`easy` / `standard` / `hard`，缺省 `standard`）；201 返回 `{campaignId,roomNumber,password}`，密码只返回这一次 |
+| `POST /api/v1/accounts/campaigns` | 管理员：`{name}`，建空房，之后走首次设定 |
+| `POST /api/v1/accounts/campaigns/{id}/delete` | 管理员：删除房间，返回 `{ok:true}`。先删战役数据库（连同备份）与房间号，再删该 id 下的地图、主持记录、引用、工作区与存档；房间正在结算行动时 409 `room_busy`，不存在时 404。生成的立绘与图片资源按内容共享，不随房间删除 |
+| `POST /api/v1/campaigns/{id}/adventure/setup` | 主持：`{requestId,expectedVersion,adventure,prompt,methods}`；完整验证后同事务首次启用 |
+| `GET /api/v1/campaigns/{id}/room` | 主持：`{roomNumber,enabled,version}` |
+| `POST /api/v1/campaigns/{id}/difficulty` | 主持：`{requestId,expectedVersion,difficulty}`；对还没布阵的遭遇生效，见[遭遇强度](standard-combat.md#遭遇强度) |
+| `POST /api/v1/campaigns/{id}/room` | 主持：`{requestId,expectedVersion,enabled,password}`；开启必须给合法新密码，关闭时 password 为空 |
+| `POST /api/v1/rooms/check` | 玩家账号 Bearer：`{roomNumber,password}`；只读，返回 `{campaignId}`（已有席位）或 `{campaignId:null}`（可以建卡加入）；错误与加入相同 |
+| `POST /api/v1/rooms/join` | 玩家账号 Bearer：`{roomNumber,password,requestId,build}`；返回 `{snapshot}` |
+| `GET /api/v1/accounts/campaigns` | 管理员：全部房间，每项带 `roomNumber`（开过加入才有）与 `players`（在座角色名）；玩家：自己有席位的房间，每项带 `character`（该房间里的角色名）、`characterLevel` 与 `characterClass`（构筑写了职业才有），入口的房间卡据此显示职业图画和等级 |
 
-初次创建没有幂等凭证找回合同；未知创建结果不得自动再创建。首次设定使用 `InitialAdventureSetup` 标识，仅新 `/rooms` 创建的未开始房间有资格。授权后先查原回执，再检查版本和首次资格；剧本、原prompt、方法、profile、启用和清标识同事务提交。非法输入/非主持/旧房间没有半份设定；已有玩家席位与审核状态保持。旧内容激活不能旁路新房间的首次设定。
+账户会话访问战役：管理员是主持；玩家账号只能以自己在该房间的席位行动，没有席位为 403。不再有匿名建房接口。
 
-共享密码只授权新入房，不替代席位鉴权。目录 `rooms.sqlite` 是唯一号码到战役的索引，密码存于战役；首次写预留号可能先于战役提交，失败的孤立预留无访问权，重试复用原号，不分配给别人。旧房间索引丢失拒绝，不在GET修复。停服备份整个数据目录，不单独删索引。
+加入在战役事务内检查当前密码、归档、容量（无角色主持最多四个玩家）、接纳条件（不在战斗、没人倒地、没有待投掷）和完整 BuildEvaluator，任何拒绝均无半角色。已入座的玩家再次提交同一 requestId 返回原席位（不再校验密码，换密码后仍可确认）；同一 requestId 改了内容为 409 `idempotency_conflict`；已入座再用新 requestId 为 409 `already_joined`；被移出房间的账号再加入为 401。
 
-新加入在战役事务内检查当前密码、归档、容量、接纳地点和完整BuildEvaluator，任何拒绝均无半角色。无角色主持最多四个玩家；旧host玩家仍沿原总人数限制。接受回执绑定规范化requestId、原payload指纹和独立席位凭证，换密码/关闭后仍可确认；改payload返回409冲突，撤销席位仍拒绝。
-
-匿名加入正文上限64KiB，每网络peer每分钟20次、进程全局每分钟120次，不信任转发头；429带Retry-After，客户端保留原请求。不存在房间、未绑定的预留、错误密码和关闭的新加入均统一401 `room_access_denied`，不返回房间或角色资料。客户端只有此明确拒绝才允许清原错密请求重填；超时、429、5xx、坏成功响应仍保留原字节。`PendingJoinStore`旧无schema记录继续原邀请路径；新schemaVersion=2显式保存`rooms/join`，不能把8位房间号当战役UUID。
+核对与加入共用限流。加入正文上限 64KiB，每网络 peer 每分钟 20 次、进程全局每分钟 120 次，不信任转发头；429 带 Retry-After，客户端保留原请求。不存在的房间、错误密码和关闭的新加入统一为 401 `room_access_denied`，不返回房间或角色资料。客户端只有明确拒绝才清掉原请求；超时、429、5xx、登录过期仍保留原请求等重试。
 
 ## 实现与验证入口
 
-所有者：[RoomService](../server/DiceRealm.Server/Application/RoomService.cs)、[InitialAdventureService](../server/DiceRealm.Server/Application/InitialAdventureService.cs)、[RoomDirectory](../server/DiceRealm.Server/Infrastructure/RoomDirectory.cs)、工作台`room-settings.js`/`initial-adventure.js`、Unity`AdventureParty`/`PendingJoinStore`。
+所有者：[RoomService](../server/DiceRealm.Server/Application/RoomService.cs)、[InitialAdventureService](../server/DiceRealm.Server/Application/InitialAdventureService.cs)、[RoomDirectory](../server/DiceRealm.Server/Infrastructure/RoomDirectory.cs)、[AccountEndpoints](../server/DiceRealm.Server/Api/AccountEndpoints.cs)；工作台 `views.js`/`room-settings.js`/`room-invite.js`/`initial-adventure.js`；玩家页 `play/entrance.js`/`play/join.js`。
 
 自动回归：`RoomTests`、`InitialAdventureTests`、`room-settings.test.js`、`initial-adventure.test.js`、`RoomJoinSyncTests`、`FullCharacterBuilderTests`。测试使用本机供应商替身，不能作为在线语言或制图质量证明。AI按需地图的用途、未标定与恢复边界见[地图协议](maps.md)。

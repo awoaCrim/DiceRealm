@@ -11,9 +11,9 @@ public static class BoardArt
         // Call only after the viewer has passed CanView; explicit authored art always wins.
         string sourced = sourceKind == "enemy" ? rulesId switch
         {
-            StandardMonsters.GoblinWarriorId => "goblin",
-            "xmm:skeleton" => "skeleton",
-            "xmm:zombie" => "zombie",
+            "monster:xmm:goblin-warrior" => "goblin",
+            "monster:xmm:skeleton" => "skeleton",
+            "monster:xmm:zombie" => "zombie",
             _ => ""
         } : "";
         if (sourced.Length > 0) return sourced;

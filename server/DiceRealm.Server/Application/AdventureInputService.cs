@@ -18,15 +18,7 @@ public sealed partial class GameService
             if (c.Version != request.ExpectedVersion) throw new GameException("stale_version", "冒险状态已更新，请同步后重新表达这次行动。", 409);
             string text = request.Text.Trim();
             Resolution result;
-            if (InputContinuation.Resubmission(text) is { } submission)
-            {
-                RequireActive(c);
-                var review = c.PartyMembers.FirstOrDefault(m => m.Id == c.ActingActorId)?.Review;
-                result = CharacterReviews.Resubmit(c, new(request.RequestId, c.Version, review?.Revision ?? 0, submission));
-                c.Version++;
-                c.Events.Add(new(Guid.NewGuid().ToString(), c.Version, result.Kind, result.Summary, "", "system", DateTimeOffset.UtcNow, result, c.ActingActorId, ReviewActorId: c.ActingActorId));
-            }
-            else if (ContextualRolls.Current(c) is { } roll)
+            if (ContextualRolls.Current(c) is { } roll)
             {
                 string decision = InputContinuation.Cancel(text) ? "cancel" : InputContinuation.Roll(text) ? "roll"
                     : throw new GameException("input_roll_confirmation_required", "当前正在等待投掷。请输入“投掷”或“取消”；其他文字不会触发掷骰。");

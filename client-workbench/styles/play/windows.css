@@ -1,0 +1,40 @@
+/* 玩家页角色窗：本人可做的事（换装、休息、升级）。 */
+
+/* ── 可做的事 ── */
+.pco{display:grid;gap:32px}
+.pco-count{margin-left:8px;color:var(--text-3);font-style:normal;font-weight:400}
+.pco-count.is-short{color:var(--accent)}
+.pco-group{display:grid;gap:4px}
+.pco-group>h4{margin-bottom:8px;color:var(--bronze-lit);font-family:var(--story);font-size:var(--fs-sm);font-weight:700;letter-spacing:.08em}
+.pco-status{color:var(--ok);font-size:var(--fs-sm)}
+.pco-note{font-size:var(--fs-sm);color:var(--text-2)}
+.pco-row{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:56px;padding:8px 16px;margin:0 -16px;border-radius:var(--cut-2);corner-shape:bevel;transition:background .16s var(--ease)}
+.pco-row:hover,.pco-row:focus-within{background:var(--surface-2)}
+.pco-row-text{display:grid;gap:2px;min-width:0}
+.pco-row-text b{font-weight:500;overflow-wrap:anywhere}
+.pco-row-text span{font-size:var(--fs-sm);color:var(--text-2);overflow-wrap:anywhere}
+.workspace-dialog .pco-row>select{flex:none;width:auto;min-width:120px;height:40px;margin-left:auto}
+.pco-row>.btn{flex:none;opacity:0;transition:opacity .16s var(--ease),background .16s var(--ease),border-color .16s var(--ease)}
+.pco-row:hover>.btn,.pco-row:focus-within>.btn,.pco-row>.btn:focus-visible{opacity:1}
+.pco-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px}
+.pco-commit{position:sticky;bottom:0;z-index:1;align-items:center;justify-content:space-between;margin:0 -16px;padding:16px;border-top:1px solid var(--line);background:var(--surface);color:var(--text-2);font-size:var(--fs-sm)}
+.pco-options{display:flex;flex-wrap:wrap;gap:8px}
+.pco-option{height:40px;padding:0 16px;border:1px solid var(--bronze);border-radius:var(--cut-2);corner-shape:bevel;background:transparent;color:var(--text-2);font-size:var(--fs-sm);font-weight:500;transition:background .16s var(--ease),border-color .16s var(--ease),color .16s var(--ease)}
+.pco-option:hover:not(:disabled){background:var(--surface-2);color:var(--text)}
+.pco-option.is-on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.pco-option:disabled{opacity:.4}
+/* 成长：等级、经验进度条与离下一级还差多少。 */
+.pco-level{display:grid;gap:12px;max-width:480px}
+.pco-level-line{display:flex;align-items:baseline;justify-content:space-between;gap:16px}
+.pco-level-line b{font-size:var(--fs-2xl);font-weight:600;color:var(--text)}
+.pco-level-line span{font-size:var(--fs-sm);color:var(--text-2);font-variant-numeric:tabular-nums}
+.pco-xp{width:100%;height:6px;border:0;border-radius:3px;background:var(--surface-3,rgba(255,244,224,.08));overflow:hidden;appearance:none}
+.pco-xp::-webkit-progress-bar{background:rgba(255,244,224,.08);border-radius:3px}
+.pco-xp::-webkit-progress-value{background:var(--accent);border-radius:3px}
+.pco-xp::-moz-progress-bar{background:var(--accent);border-radius:3px}
+.pco-level small{font-size:var(--fs-sm);color:var(--text-3)}
+.pco-steps{display:flex;gap:8px;margin:0;padding:0;list-style:none}
+.pco-steps li{padding:0 12px;border-radius:var(--cut-2);corner-shape:bevel;background:var(--surface-2);color:var(--text-3);font-size:var(--fs-sm);line-height:28px;font-variant-numeric:tabular-nums}
+.pco-steps li.is-now{background:var(--accent-soft);color:var(--accent);font-weight:500}
+.sheet-tabs button.is-marked::before{content:'';position:absolute;right:6px;top:8px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.pco-level small.is-ready{color:var(--accent)}

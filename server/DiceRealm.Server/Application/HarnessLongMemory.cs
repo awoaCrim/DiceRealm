@@ -3,15 +3,8 @@ using DiceRealm.Server.Domain;
 
 namespace DiceRealm.Server.Application;
 
-public sealed record HarnessSemanticArgs(string Query, int Offset = 0, int Limit = 6);
-public sealed record HarnessDigestArgs(int Before = 0, int Limit = 8);
 public sealed record HarnessMemoryExcerpt(string IntentId, int OriginSequence, int ResultVersion, string Input,
     string Narrative, bool Corrected, HarnessMemoryStep[] Steps);
-public sealed record HarnessSemanticHit(double Score, string[] Concepts, HarnessMemoryExcerpt Entry);
-public sealed record HarnessSemanticResult(int Version, string Scope, string Algorithm, int TotalMatches,
-    HarnessSemanticHit[] Entries, int? NextOffset);
-public sealed record HarnessDigestResult(int Version, string Scope, string Method, int TotalEligible,
-    HarnessMemoryExcerpt[] Entries, int? NextBefore);
 public sealed record HarnessArchiveMemory(string Method, int TotalOlderActions, HarnessMemoryExcerpt[] Selected);
 
 // A bounded local semantic model, not a general neural embedding service. Concept features let
@@ -21,7 +14,6 @@ public sealed record HarnessArchiveMemory(string Method, int TotalOlderActions, 
 public static class HarnessLongMemory
 {
     public const string Algorithm = "local-concept-lexical-v1";
-    public const int MaximumBytes = 24576;
     private static readonly string[][] Concepts =
     [
         ["passphrase", "口令", "暗号", "通关密语", "密码", "password", "passphrase", "codeword"],
@@ -138,35 +130,6 @@ public static class HarnessLongMemory
         return new(intent.Id, intent.RootSequence, projection.ResultVersion, HarnessMemories.Clip(projection.Input, 160),
             HarnessMemories.Clip(projection.Narrative, 480), projection.Corrected,
             projection.Steps.TakeLast(2).Select(s => s with { Summary = HarnessMemories.Clip(s.Summary, 160) }).ToArray());
-    }
-    private static void Query(string? query, int offset, int limit)
-    {
-        if (query is null || query.Length > 240 || query.Any(char.IsControl) || offset < 0 || limit is < 1 or > 8)
-            throw new GameException("harness_invalid_payload", "记忆查询长度、游标或数量无效。");
-    }
-    public static HarnessSemanticResult Search(Campaign c, HarnessSemanticArgs args)
-    {
-        Query(args.Query, args.Offset, args.Limit);
-        var matches = Rank(c, args.Query.Trim(), HarnessMemories.Eligible(c)).OrderByDescending(m => m.Score)
-            .ThenByDescending(m => m.Intent.RootSequence).ThenBy(m => m.Intent.Id, StringComparer.Ordinal).ToArray();
-        if (args.Offset > matches.Length) throw new GameException("harness_invalid_payload", "记忆查询游标超出当前结果范围。");
-        var entries = matches.Skip(args.Offset).Take(args.Limit).Select(m => new HarnessSemanticHit(Math.Round(m.Score, 6), m.Concepts, Excerpt(c, m.Intent))).ToList();
-        HarnessSemanticResult Result() => new(c.Version, HarnessRecall.Scope, Algorithm, matches.Length, entries.ToArray(),
-            args.Offset + entries.Count < matches.Length ? args.Offset + entries.Count : null);
-        while (entries.Count > 1 && Encoding.UTF8.GetByteCount(HarnessJson.Serialize(Result())) > MaximumBytes) entries.RemoveAt(entries.Count - 1);
-        var result = Result(); HarnessJson.Bound(result, MaximumBytes); return result;
-    }
-    public static HarnessDigestResult Digest(Campaign c, HarnessDigestArgs args)
-    {
-        Query("", args.Before, args.Limit);
-        if (args.Before > c.Version) throw new GameException("harness_invalid_payload", "摘要游标超出当前版本。");
-        var eligible = HarnessMemories.Eligible(c).ToArray();
-        var page = eligible.Where(i => args.Before == 0 || i.RootSequence < args.Before).OrderByDescending(i => i.RootSequence).Take(args.Limit + 1).ToArray();
-        var entries = page.Take(args.Limit).Select(i => Excerpt(c, i)).ToList();
-        HarnessDigestResult Result() => new(c.Version, HarnessRecall.Scope, "source-extracts-v1", eligible.Length, entries.ToArray(),
-            page.Length > entries.Count ? entries[^1].OriginSequence : null);
-        while (entries.Count > 1 && Encoding.UTF8.GetByteCount(HarnessJson.Serialize(Result())) > MaximumBytes) entries.RemoveAt(entries.Count - 1);
-        var result = Result(); HarnessJson.Bound(result, MaximumBytes); return result;
     }
     public static HarnessMemory ForRun(Campaign c, string input)
     {

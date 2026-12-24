@@ -91,8 +91,7 @@ internal static class ResourceTests
         });
         var owner = await h.Create(); var s = owner.Snapshot; string id = s.Id; string path = $"/api/v1/campaigns/{id}/maps";
         var before = (await h.Http.GetFromJsonAsync<ResourceStatus>($"/api/v1/campaigns/{id}/resources"))!;
-        Check.Equal(0, before.MainScenes.Length); Check.True(!before.CanPreGenerate); Check.Equal(0, handler.Calls);
-        Check.Equal(HttpStatusCode.Gone, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/resources/pregenerate", new PreGenerateScenesRequest(["harbor"], true))).StatusCode);
+        Check.Equal(0, before.Usage.Single(x => x.Kind == "image").Total); Check.Equal(0, handler.Calls);
         async Task<MapAssetView> Add(string prompt, string edition = "player")
         {
             var draft = (await (await h.Http.PostAsJsonAsync(path, AssetTests.Create(AssetTests.Spec(prompt, edition: edition)))).Content.ReadFromJsonAsync<MapAssetView>())!;
@@ -110,9 +109,7 @@ internal static class ResourceTests
         Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync(path + "/" + first.Id + "/publish", new PublishMapRequest(Guid.NewGuid().ToString(), first.Version, true, false))).StatusCode);
         var published = (await (await h.Http.PostAsJsonAsync(path + "/" + first.Id + "/publish", new PublishMapRequest(Guid.NewGuid().ToString(), first.Version, true, true))).Content.ReadFromJsonAsync<MapAssetView>())!;
         s = (await h.Get(id))!; Check.Equal(1, s.Version); Check.Equal(1, s.VisitedScenes.Length); Check.Equal(0, s.Facts.Length); Check.Equal(1, s.Events.Length);
-        var invite = new InviteRequest(Guid.NewGuid().ToString(), s.Version, new string('c', 64));
-        await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/invitations", invite);
-        var guest = (await (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/join", new JoinCampaignRequest(Guid.NewGuid().ToString(), invite.InviteToken, new string('d', 64), "Guest", Build: FullCreationTests.Named("Guest")))).Content.ReadFromJsonAsync<CreatedCampaign>())!;
+        var guest = await h.Guest(owner, "Guest");
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
         Check.Equal(HttpStatusCode.Forbidden, (await h.Http.GetAsync($"/api/v1/campaigns/{id}/references")).StatusCode);
         var publicJson = await h.Http.GetStringAsync(path); Check.True(!publicJson.Contains("PRIVATE") && !publicJson.Contains("specification"));
@@ -120,11 +117,11 @@ internal static class ResourceTests
         Check.Equal(HttpStatusCode.NotFound, (await h.Http.GetAsync(path + "/" + gm.Id)).StatusCode);
         Check.Equal(HttpStatusCode.NotFound, (await h.Http.GetAsync(path + "/" + gm.Id + "/image")).StatusCode);
         Check.Equal(HttpStatusCode.NotFound, (await h.Http.GetAsync(path + "/" + cached.Id + "/image")).StatusCode);
-        Check.True((await h.Http.GetByteArrayAsync(published.ImageUrl)).SequenceEqual(AssetTests.Png));
+        Check.True(AssetTests.ServedMap(await h.Http.GetByteArrayAsync(published.ImageUrl)));
         Check.Equal(HttpStatusCode.Forbidden, (await h.Http.PostAsJsonAsync(path, AssetTests.Create())).StatusCode);
         Check.Equal(HttpStatusCode.Forbidden, (await h.Http.PostAsJsonAsync(path + "/" + quota.Id + "/generate", AssetTests.Generate(quota))).StatusCode);
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-        await h.Http.PostAsJsonAsync(path + "/" + first.Id + "/grid", new ConfigureMapGridRequest(Guid.NewGuid().ToString(), published.Version, new() { Type = "hex", Distance = 1, Units = "miles" }));
+        h.App.Services.GetRequiredService<MapCatalog>().ConfigureGrid(id, first.Id, new ConfigureMapGridRequest(Guid.NewGuid().ToString(), published.Version, new() { Type = "hex", Distance = 1, Units = "miles" }));
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
         Check.Equal(HttpStatusCode.NotFound, (await h.Http.GetAsync(published.ImageUrl)).StatusCode);
         var root = h.Root; await h.DisposeAsync();

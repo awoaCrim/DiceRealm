@@ -6,8 +6,11 @@ import {actionLabel} from '../src/rule-labels.js';
 
 test('engine prices read as the turn budget says them', ()=>{
   assert.equal(costText('1 Magic动作; 此来源无资源消耗'),'动作');
-  assert.equal(costText('先编辑分配；确认施放时才消耗1 Magic动作; Spell Slots (1st) ×1'),'分配好后施放：动作 · 法术位（一环） ×1');
+  assert.equal(costText('先编辑分配；确认施放时才消耗1 Magic动作; Spell Slots (1st) ×1'),'分配好后施放：动作 · 1 环法术位 ×1');
+  assert.equal(costText('1 Magic动作; Spell Slots (4th) ×1'),'动作 · 4 环法术位 ×1');
   assert.equal(costText('1 个 Attack 动作（逐次选择攻击目标）'),'动作');
+  assert.equal(costText('Attack 动作中的一次免费装备或收起；下一次攻击后可再换'),'攻击动作中的一次免费装备或收起 · 下一次攻击后可再换');
+  assert.equal(costText('1 个 Utilize 动作（穿脱盾牌）'),'动作（穿脱盾牌）');
   assert.equal(costText('1 个 Help 动作；DC10 Wisdom (Medicine)'),'动作 · DC10 感知 (医药)');
   assert.equal(costText('1 附赠动作 + Second Wind ×1'),'附赠动作 + 回气 ×1');
   assert.equal(costText('15 尺移动'),'15 尺移动');
@@ -28,14 +31,16 @@ test('a cast choice shows its price and effect, not the ruleset marker or the en
     note:'专注最多1分钟；每次针对自己的攻击掷骰减1d4。替换原专注。'}),['动作','专注最多1分钟；每次针对自己的攻击掷骰减1d4。']);
   // In a reaction "Shield" is the spell, not the armour; the engine's bilingual actions keep their Chinese.
   assert.equal(actionLabel('Shield / Arden（class:wizard）'),'护盾术 / Arden（法师）');
+  assert.equal(actionLabel('Shield'),'护盾术','a spell on oneself is its name alone');
+  assert.equal(actionLabel('Shield（class:wizard）'),'护盾术（法师）','the spell, not the armour, when only a source follows');
   assert.equal(actionLabel('Dodge / 闪避'),'闪避');
   assert.equal(actionLabel('Greatsword / 弯刀河匪'),'巨剑 / 弯刀河匪');
   assert.equal(actionLabel('维持专注 / CON豁免'),'维持专注 / 体质豁免');
   assert.equal(actionLabel('放弃Shield反应'),'放弃护盾术反应');
   // An equipment change names its slot and weapon in the label; the same line in English is not repeated.
   const equip=actionLabel('近战主手 → Greatsword');
-  assert.deepEqual(detailLines(equip,{targetLabel:'近战主手 → Greatsword',cost:'0 秒',range:'本人装备槽',note:'只修改指定槽位/组合/握持，不自动攻击。'}),
-    ['本人装备槽','只修改指定槽位/组合/握持，不自动攻击。']);
+  assert.deepEqual(detailLines(equip,{targetLabel:'近战主手 → Greatsword',cost:'0 秒',range:'自己',note:'只换装备，不攻击。'}),
+    ['自己','只换装备，不攻击。']);
 });
 
 test('a roll card says its target and price; other descriptions read in Chinese rule names', ()=>{

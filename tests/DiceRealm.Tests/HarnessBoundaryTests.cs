@@ -16,11 +16,7 @@ internal static class HarnessBoundaryTests
     internal static async Task<CreatedCampaign> Guest(Host h, CreatedCampaign owner)
     {
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-        var s = (await h.Get(owner.Snapshot.Id))!;
-        var invite = new InviteRequest(Id(), s.Version, Secret());
-        await Post<ActionResponse>(h, s.Id, "invitations", invite);
-        var guest = await Post<CreatedCampaign>(h, s.Id, "join", new JoinCampaignRequest(Id(), invite.InviteToken, Secret(), "Lyra", Build: FullCreationTests.Named("Lyra")));
-        return await h.ApproveGuest(owner, guest);
+        return await h.Guest(owner, "Lyra");
     }
     public static async Task PrivateProjectionAndSeatIsolation()
     {
@@ -81,14 +77,14 @@ internal static class HarnessBoundaryTests
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken); s = (await h.Get(id))!;
         await Post<ActionResponse>(h, id, "seats/revoke", new RevokeSeatRequest(Id(), s.Version, guest.Snapshot.Party.SelfActorId));
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
-        Check.Equal(HttpStatusCode.Unauthorized, (await h.Http.GetAsync($"/api/v1/campaigns/{id}/harness/runs/{same}")).StatusCode);
-        Check.Equal(HttpStatusCode.Unauthorized, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/harness/runs/{same}/resume", new HarnessResumeRequest(Id(), result.Version, "继续"))).StatusCode);
+        Check.Equal(HttpStatusCode.Forbidden, (await h.Http.GetAsync($"/api/v1/campaigns/{id}/harness/runs/{same}")).StatusCode);
+        Check.Equal(HttpStatusCode.Forbidden, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/harness/runs/{same}/resume", new HarnessResumeRequest(Id(), result.Version, "继续"))).StatusCode);
     }
     public static async Task StaleVersionAndMultiToolStop()
     {
         var dice = new SequenceDice();
-        var model = new Model((i, r) => i == 1 ? Tool("context_read") : new HarnessModelReply("",
-        [new("proposal", "actions_propose", HarnessJson.Element(new { candidateId = Candidate(r, TestContent.Document.Scenes.Single(s => s.Id == "harbor").Actions.Single(a => a.Kind == "investigate").Label) })),
+        var model = new Model((i, r) => i == 1 ? Tool("context_read") : i > 2 ? Text("照现在的样子接着讲。") : new HarnessModelReply("",
+        [new("proposal", "actions_propose", HarnessJson.Element(new { candidateId = Candidate(r, TestContent.Document.Scenes.Single(s => s.Id == "harbor").Actions.Single(a => a.Kind == "investigate").Label), before = "动静突然变了。" })),
             new("blocked", "world_record", HarnessJson.Element(new NarrativeHarnessArgs("不能抢跑。", [new("", "clue", "不能出现", "不能出现", "known", "")])))] , 10, 10));
         await using var h = await Host.Start(dice: dice, configure: Configure(model)); var owner = await Create(h); var id = owner.Snapshot.Id;
         var run = await Start(h, owner.Snapshot); run = await Settled(h, id, run.Id);
@@ -96,10 +92,11 @@ internal static class HarnessBoundaryTests
         var s = (await h.Get(id))!; Check.True(!s.WorldMemory!.Any(m => m.Name == "不能出现"));
         s = (await Post<ActionResponse>(h, id, "rolls/respond", new RollResponseRequest(Id(), s.Version, run.Wait!.Id, "roll"))).Snapshot;
         Check.Equal(1, dice.Count);
-        // A later unrelated action must not be hidden by refreshing the expected version.
+        // Something else the character did since does not leave the roll untold: it is told from the state of the day, never rolled again.
         s = (await h.Act(s, "observe")).Snapshot;
-        Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/harness/runs/{run.Id}/resume", new HarnessResumeRequest(Id(), s.Version))).StatusCode);
-        Check.Equal(2, model.Calls); Check.Equal(1, dice.Count);
+        await Post<HarnessRunView>(h, id, $"harness/runs/{run.Id}/resume", new HarnessResumeRequest(Id(), s.Version));
+        run = await Settled(h, id, run.Id); Check.True(run.Status == "completed", run.Status + "/" + run.Error);
+        Check.Equal(3, model.Calls); Check.Equal(1, dice.Count);
     }
     private sealed class FailAfterTool : IHarnessRuntime
     {
@@ -190,7 +187,7 @@ internal static class HarnessBoundaryTests
         await using var host = await Host.Start(configure: Configure(waiting)); var created = await Create(host);
         var pending = await Start(host, created.Snapshot); await Settled(host, created.Snapshot.Id, pending.Id);
         string path = Directory.GetFiles(Path.Combine(host.Root, "harness"), pending.Id + ".json", SearchOption.AllDirectories).Single();
-        string invalid = File.ReadAllText(path).Replace("\"schemaVersion\": 1", "\"schemaVersion\": 99"); File.WriteAllText(path, invalid);
+        string invalid = File.ReadAllText(path).Replace("\"schemaVersion\":1,", "\"schemaVersion\":99,"); File.WriteAllText(path, invalid);
         Check.Equal(HttpStatusCode.Conflict, (await host.Http.GetAsync($"/api/v1/campaigns/{created.Snapshot.Id}/harness/runs/{pending.Id}")).StatusCode);
         Check.Equal(invalid, File.ReadAllText(path)); Check.Equal(1, waiting.Calls);
     }

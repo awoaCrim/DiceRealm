@@ -20,7 +20,7 @@ internal static class EncounterPresentationTests
     {
         const string source = "ambush-source", secret = "PRIVATE_DISCOVERED_GOBLIN";
         const string story = "你在灌木后辨认出一名地精，它正握着短弓。";
-        string mapId = ""; bool recover = recoveryMode > 0;
+        string mapId = "", entityId = "", guestActor = ""; bool recover = recoveryMode > 0;
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var publicWritten = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -29,9 +29,9 @@ internal static class EncounterPresentationTests
         var model = new Model(async (call, request, ct) =>
         {
             if (call == 1) return Tool("encounter_prepare", new HarnessEncounterPrepare(mapId, source, secret,
-                "隔离测试DM采用方格战术标尺。", new(64, 0, 0),
-                [new("xmm:goblin-warrior", secret, "ranged", 5.5 / 12, 2.5 / 8, "three-quarters-cover", "伏兵在灌木后脱离视线。")],
-                [new(3, 2, "three-quarters-cover"), new(3, 3, "three-quarters-cover"), new(3, 4, "three-quarters-cover")]));
+                "隔离测试DM采用方格战术标尺。",
+                [new("monster:xmm:goblin-warrior", secret, "ranged", 5.5 / 12, 2.5 / 8, "three-quarters-cover", "伏兵在灌木后脱离视线。")],
+                []));
             if (call == 2) return Tool("check_request", new HarnessCheckArgs("wisdom", "Perception", "normal", source, secret, EncounterId: Encounter(request)));
             if (call == 3)
             {
@@ -49,7 +49,7 @@ internal static class EncounterPresentationTests
             }
             Check.Equal(deliveryCall + 1, call);
             publicWritten.TrySetResult(); await releasePublic.Task.WaitAsync(ct);
-            return Tool("world_record", new NarrativeHarnessArgs("树枝在风中摇摆。", [], Private: story));
+            return Tool("world_record", new NarrativeHarnessArgs("树枝在风中摇摆。", [], PrivateMessages: [new([guestActor], story, [entityId])]));
         });
         var dice = new SequenceDice(10, 20);
         var configure = Configure(model, extra: b =>
@@ -63,20 +63,20 @@ internal static class EncounterPresentationTests
             var game = h.App.Services.GetRequiredService<GameService>();
             var actors = new List<string>();
             foreach (var seat in new[] { owner, guest, peer }) actors.Add((await game.AuthorizeHarness(id, seat.AccessToken, default)).ActorId);
+            guestActor = actors[1];
             var map = SharedBoardTests.Install(h, id, png: SharedBoardTests.MapPng(768, 512)); mapId = map.Id;
             var auth = await game.AuthorizeHarness(id, owner.AccessToken, default);
             await game.HarnessTool(id, owner.AccessToken, auth.ActorId, Id(), "DM安排初始站位。", auth.Version, Id(), Id(),
                 new("token_spawn", HarnessJson.Element(new HarnessSpawnArgs(mapId, actors.Select((actor, i) =>
-                    new BoardSpawn("", "creature", new("player", actor), new("本人"), 1.5 / 12, (2.5 + i) / 8, actor)).ToArray())), "placement"),
-                [], default, auth.Profile, 40, contextAlreadyRead: true,
+                    new HarnessSpawn(1.5 / 12, (2.5 + i) / 8, actor)).ToArray())), "placement"),
+                [], default, auth.Profile, contextAlreadyRead: true,
                 suppliedBoardMap: new(map.Id, map.Title, map.Version, map.ContentHash, map.ImageUrl, map.Width, map.Height, map.Grid));
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
             // v41 froze an independent encounter grid; v42 uses the map's saved scale.
-            var run = await StartHistorical(h, id, new HarnessInputRequest(Id(), (await h.Get(id))!.Version, "我留在原地仔细观察灌木。 "), 41);
+            var run = await StartSeeded(h, id, new HarnessInputRequest(Id(), (await h.Get(id))!.Version, "我留在原地仔细观察灌木。 "));
             run = await Settled(h, id, run.Id, 3000);
             Check.True(run.Status == "waiting" && run.Wait?.Kind == "roll", run.Status + "/" + run.Error);
             Check.Equal(1, dice.Count); Check.Equal(2, model.Calls);
-            string entityId = "";
             await h.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, false, c =>
             { entityId = c.Board!.Entities.Single(e => e.Appearance.Name == secret).Id; return Task.FromResult(true); }, default);
             async Task AssertPresentation(bool presented)
@@ -124,7 +124,7 @@ internal static class EncounterPresentationTests
                 Check.Equal(recoveryMode == 1 ? "unknown" : "completed", run.Status); await AssertPresentation(false);
                 root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, dice: dice, configure: configure);
                 await AssertPresentation(false);
-                run = await StartHistorical(h, id, new HarnessInputRequest(Id(), (await h.Get(id))!.Version, "接着描述刚才已经发现的动静，不再搜寻。 "), 41);
+                run = await StartSeeded(h, id, new HarnessInputRequest(Id(), (await h.Get(id))!.Version, "接着描述刚才已经发现的动静，不再搜寻。 "));
             }
             await publicWritten.Task.WaitAsync(TimeSpan.FromSeconds(30));
             await AssertPresentation(false); // A public-only world_record does not release private discoveries.

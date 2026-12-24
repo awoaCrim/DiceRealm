@@ -56,17 +56,15 @@ internal static class HarnessPiIsolationTests
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(90)); // Real SDK cold import budget, not a product timeout change.
                 var runtime = (PiHarnessRuntime)host.App.Services.GetRequiredService<IHarnessRuntime>();
                 var ownedChild = ManagedChild(runtime);
-                int childId = ownedChild.Id;
 
-                // The campaign mutex rejects another seat before any provider request.
+                // Another seat's words are answered beside it, in a child of their own and with only that seat's context.
                 host.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
-                using (var response = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{campaign}/harness/runs",
-                    new HarnessInputRequest(Id(), current.Version, "不应调用模型的并发输入")))
-                    Check.Equal(HttpStatusCode.Conflict, response.StatusCode);
-                Check.Equal(1, model.Calls);
-                Check.True(!ownedChild.HasExited, "Rejected concurrent input killed the active child.");
-                Check.Equal(childId, ManagedChild(runtime).Id);
-                Check.Equal(current.Version, (await host.Get(campaign))!.Version);
+                var next = await Post<HarnessRunView>(host, campaign, "harness/runs", new HarnessInputRequest(Id(), current.Version, "另一席位的独立行动"));
+                next = await Settled(host, campaign, next.Id, maximumPolls: 3000);
+                Check.True(next.Status == "completed", next.Status + ":" + next.Error);
+                Check.Equal(2, model.Calls);
+                Check.True(!ownedChild.HasExited, "An answer beside the story killed the active child.");
+                Check.True(!HarnessJson.Serialize(model.Requests[1]).Contains(lateNarrative, StringComparison.Ordinal));
 
                 // Kill exactly the runtime-owned Process, not a name-matched process or our host.
                 ownedChild.Kill(entireProcessTree: true);
@@ -77,18 +75,8 @@ internal static class HarnessPiIsolationTests
                 Check.Equal("harness_model_unknown", first.Error);
                 Check.Equal(1, first.ModelAttempts);
                 Check.Equal(0, dice.Count);
-                Check.Equal(current.Version, (await host.Get(campaign))!.Version);
                 using (var health = await host.Http.GetAsync("/health")) Check.Equal(HttpStatusCode.OK, health.StatusCode);
 
-                // The next explicit command gets a fresh child and only the new seat's context.
-                host.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
-                var next = await Start(host, (await host.Get(campaign))!, "另一席位的独立行动");
-                next = await Settled(host, campaign, next.Id, maximumPolls: 3000);
-                Check.Equal("completed", next.Status);
-                Check.Equal(2, model.Calls);
-                Check.True(ManagedChild(runtime).Id != childId);
-                Check.True(!HarnessJson.Serialize(model.Requests[1]).Contains(privateInput, StringComparison.Ordinal));
-                Check.True(!HarnessJson.Serialize(model.Requests[1]).Contains(lateNarrative, StringComparison.Ordinal));
                 int settledVersion = (await host.Get(campaign))!.Version;
                 release.TrySetResult();
                 await lateReturned.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -160,18 +148,13 @@ internal static class HarnessPiIsolationTests
             await entered[0].Task.WaitAsync(TimeSpan.FromSeconds(90));
             var runtime = (PiHarnessRuntime)host.App.Services.GetRequiredService<IHarnessRuntime>();
             using var firstChild = Process.GetProcessById(ManagedChild(runtime).Id); // Independent handle survives runtime disposal.
-            host.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
-            using (var response = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{campaign}/harness/runs",
-                new HarnessInputRequest(Id(), current.Version, "并发行动必须被拒绝")))
-                Check.Equal(HttpStatusCode.Conflict, response.StatusCode);
-            host.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
+            var queued = await Post<HarnessRunView>(host, campaign, "harness/runs", new HarnessInputRequest(Id(), current.Version, "等主持空出来的另一行动"));
+            Check.Equal("queued", queued.Status);
             using (var response = await host.Http.PostAsync($"/api/v1/campaigns/{campaign}/harness/runs/{first.Id}/cancel", null))
                 Check.Equal(HttpStatusCode.OK, response.StatusCode);
             first = await Settled(host, campaign, first.Id, maximumPolls: 200);
             Check.Equal("unknown", first.Status); // A started supplier attempt cannot be called unspent.
             await firstChild.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
-            host.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
-            var queued = await Start(host, (await host.Get(campaign))!, "前次取消后本人明确提交的另一行动");
             queued = await Settled(host, campaign, queued.Id, maximumPolls: 3000);
             Check.Equal("completed", queued.Status);
             Check.Equal(2, model.Calls);
@@ -188,7 +171,7 @@ internal static class HarnessPiIsolationTests
             host.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
             using (var response = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{campaign}/harness/runs",
                 new HarnessInputRequest(Id(), current.Version, "停服前并发但不应外发的行动")))
-                Check.Equal(HttpStatusCode.Conflict, response.StatusCode);
+                Check.Equal(HttpStatusCode.Accepted, response.StatusCode);
             string root = host.Root;
             await host.DisposeAsync(); disposed = true;
             await stoppingChild.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));

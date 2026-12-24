@@ -39,7 +39,7 @@ internal static class HistorySemanticsAcceptance
                 services.GetRequiredService<AiConfigurationStore>(), services.GetRequiredService<IHttpClientFactory>(),
                 services.GetRequiredService<ProviderBudget>(), services.GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>())));
         });
-        using var response = await host.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new CreateHarnessCampaignRequest(
+        using var response = await host.Seed(Fixture.Harness, new CreateHarnessCampaignRequest(
             "新合成历史语义验收（非正式历史）", "Arden", TestContent.Document,
             new("history-recheck-synthetic", 1, prompt), [], Build: FullCreationTests.Named("Arden")));
         response.EnsureSuccessStatusCode();
@@ -62,8 +62,7 @@ internal static class HistorySemanticsAcceptance
             ToolContractVersion = HarnessTools.CurrentVersion, RulesCatalogVersion = context.RulesCatalogVersion };
         var capture = await InvokeInternal<Task<HarnessHistoryCapture>>(game, "ReadHarnessHistory", preparation, owner.AccessToken, CancellationToken.None, null);
         Write(output, "authoritative-capture-before.json", capture);
-        var selection = HarnessHistoryContexts.Build(before.Version, auth.ActorId, capture, Question, [],
-            toolContractVersion: preparation.ToolContractVersion);
+        var selection = HarnessHistoryContexts.Build(before.Version, auth.ActorId, capture, Question, []);;
         var manager = host.App.Services.GetRequiredService<HarnessHistoryManager>();
         foreach (var audience in selection.Audiences)
         {

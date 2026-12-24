@@ -20,7 +20,7 @@ internal static class AdvancementRestChoicePiTests
             {
                 using var json = JsonDocument.Parse(r.Messages.Last(m => m.Name == "context_read").Content);
                 var offered = json.RootElement.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
-                    .Single(c => c.GetProperty("category").GetString() == "rest-choice" && c.GetProperty("label").GetString()!.EndsWith("→ Acid Splash", StringComparison.Ordinal));
+                    .Single(c => c.GetProperty("category").GetString() == "rest-choice" && c.GetProperty("label").GetString()!.EndsWith("→ " + RuleNames.Text("Acid Splash"), StringComparison.Ordinal));
                 Check.True(!offered.TryGetProperty("character", out _), "Frozen commands are not writable model arguments");
                 return Tool("actions_propose", new { candidateId = offered.GetProperty("id").GetString() });
             }
@@ -35,14 +35,10 @@ internal static class AdvancementRestChoicePiTests
         try
         {
             var build = AdvancementRestChoiceTests.HighElfBuild();
-            var created = await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new CreateHarnessCampaignRequest("休息来源Pi隔离", build.Identity.Name, TestContent.Document, Preset, Build: build));
+            var created = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("休息来源Pi隔离", build.Identity.Name, TestContent.Document, Preset, Build: build));
             Check.True(created.IsSuccessStatusCode); var owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!;
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
             string id = owner.Snapshot.Id; var s = (await h.Rest(owner.Snapshot, "long")).Snapshot;
-            var old = await h.App.Services.GetRequiredService<GameService>().HarnessTool(id, owner.AccessToken, "player", Id(), "长休后更换高等精灵戏法 Acid Splash", s.Version, Id(), "old-read",
-                new("context_read", HarnessJson.Element(new { }), Id()), [], CancellationToken.None, new(Preset, HarnessJson.ProfileHash(Preset, []), []), toolContractVersion: 10);
-            using (var json = JsonDocument.Parse(old.Reply.Content))
-                Check.True(!json.RootElement.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray().Any(c => c.GetProperty("category").GetString() == "rest-choice"));
             string before = JsonSerializer.Serialize(s.Character);
             var input = new HarnessInputRequest(Id(), s.Version, "长休后把高等精灵来源戏法更换为 Acid Splash");
             var run = await Post<HarnessRunView>(h, id, "harness/runs", input); run = await Settled(h, id, run.Id, 3000);
@@ -62,7 +58,6 @@ internal static class AdvancementRestChoicePiTests
             Check.Equal(HarnessJson.Serialize(changed.Resolution), HarnessJson.Serialize(replay.Resolution));
             Check.True((await Post<HarnessRunView>(h, id, "harness/runs", input)).Replayed); Check.Equal(3, model.Calls); Check.Equal(0, dice.Count);
             Console.WriteLine("REST v11 actual Node/Pi/MCP: offered source -> own pending intent/zero effect -> restart/confirm -> resume -> restart receipt; 3 fake model calls, 0 actual provider calls.");
-            Check.Equal("70e2203d3e22fa6c040d1c5d29eab59369e1a901837edbf0acfa2b3d20550849", HarnessJson.Fingerprint(HarnessJson.Element(HarnessTools.ForVersion(11))));
         }
         finally { await h.DisposeAsync(); }
     }

@@ -36,7 +36,7 @@ async function roomUi(overrides={}){
   await renderRoomSettings(root,ctx);return {root,ctx,writes,input:root.querySelector('input'),form:root.querySelector('form')};
 }
 test('host with existing players still sees room number and can invite without a second confirmation',async()=>{
-  const f=await roomUi();assert.match(f.root.textContent,/12345678/);assert.match(f.root.textContent,/已有玩家.*1 人/);
+  const f=await roomUi();assert.match(f.root.textContent,/1234 5678/);assert.match(f.root.textContent,/既有玩家/);
   f.input.value='another-fixture-password';f.form.onsubmit({preventDefault(){}});await settle();
   assert.equal(f.writes.length,1);assert.equal(f.writes[0].endpoint,'room-config');
   assert.equal(f.writes[0].payload.expectedVersion,7);assert.equal(f.writes[0].payload.enabled,true);assert.equal(f.input.value,'');
@@ -45,7 +45,7 @@ test('host with existing players still sees room number and can invite without a
 test('confirmed room update clears password even if refresh fails; disable sends no password',async()=>{
   const f=await roomUi({refresh:async()=>{throw Error('offline');}});f.input.value='fixture-password';f.form.onsubmit({preventDefault(){}});await settle();
   assert.equal(f.input.value,'');assert.match(f.root.textContent,/设置已保存，但刷新失败/);
-  f.root.querySelectorAll('button').find(b=>b.textContent==='关闭新玩家加入').dispatchEvent('click');await settle();
+  f.root.querySelectorAll('button').find(b=>b.textContent==='关闭加入').dispatchEvent('click');await settle();
   assert.equal(f.writes.length,2);assert.equal(f.writes[1].payload.enabled,false);assert.equal(f.writes[1].payload.password,'');
 });
 test('guest, pending, stale version and archived opening never issue a new room write',async()=>{
@@ -63,4 +63,12 @@ test('disposed room read cannot update the view and an unknown write keeps only 
   assert.equal(captured.endpoint,'room-config');assert.equal(captured.payload.password,'fixture-password');
   assert.equal(f.root.querySelector('fieldset').disabled,true);const original=captured;
   f.form.onsubmit({preventDefault(){}});await settle();assert.equal(captured,original);
+});
+test('a password set here is remembered and shown with the invitation link',async()=>{
+  const map=new Map(),storage={getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v)};
+  const f=await roomUi({localStorage:storage,origin:'http://h',connection:()=>({campaignId:'c'})});
+  assert.equal(f.root.textContent.includes('复制邀请链接'),false);
+  f.input.value='fixture-password';f.form.onsubmit({preventDefault(){}});await settle();
+  assert.deepEqual(JSON.parse(map.get('dicerealm.workbench.rooms.v1')),{c:{roomNumber:'12345678',password:'fixture-password'}});
+  assert.match(f.root.textContent,/复制邀请链接/);assert.match(f.root.textContent,/fixture-password/);
 });

@@ -9,9 +9,12 @@ export function writeDraft(key,value){
   if(text.trim()==='')store.delete(scope);else store.set(scope,text);
   return text;
 }
+// A form's draft is one object kept as JSON text; anything unreadable counts as no draft.
+export function readDraftObject(key){
+  try{const value=JSON.parse(readDraft(key)||'null');return value&&typeof value==='object'?value:null;}catch{return null;}
+}
 export function clearDraft(key){return store.delete(normalize(key));}
 export function clearCampaignDrafts(campaignId){
   const prefix=normalize(campaignId)+'::';
   for(const key of [...store.keys()])if(key.startsWith(prefix))store.delete(key);
 }
-export function draftCount(){return store.size;}

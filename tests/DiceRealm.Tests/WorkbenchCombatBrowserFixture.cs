@@ -20,7 +20,7 @@ internal static class WorkbenchCombatBrowserFixture
     }
     private static async Task<CreatedCampaign> CreateNamed(Host h, string name, AdventureDocument document, string template = CharacterEngine.Fighter)
     {
-        var response = await h.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest(name, "Arden", Adventure: document,
+        var response = await h.Seed(Fixture.Campaign, new CreateCampaignRequest(name, "Arden", Adventure: document,
             Prompts: TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Arden", template)));
         Check.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!; Auth(h, owner.AccessToken); return owner;
@@ -43,7 +43,7 @@ internal static class WorkbenchCombatBrowserFixture
         var maps = h.App.Services.GetRequiredService<MapCatalog>(); var map = maps.Create(id, new(Id(), ImportedMapTests.Spec()));
         map = maps.Import(id, map.Id, new(Id(), map.Version), SharedBoardTests.MapPng(768, 512));
         map = maps.ConfigureScenes(id, map.Id, new(Id(), map.Version, ["causeway"]), ["causeway"]);
-        map = maps.ConfigureGrid(id, map.Id, new(Id(), map.Version, new() { Type = "square", CellPixels = 64, Distance = 5, Units = "feet", Uncalibrated = false }));
+        map = maps.ConfigureGrid(id, map.Id, new(Id(), map.Version, new() { Type = "square", CellPixels = 64, Distance = 5, Units = "feet", Uncalibrated = false }, "tactical"));
         map = maps.Publish(id, map.Id, new(Id(), map.Version, true, true));
         string encounter = document.Scenes.Single(s => s.Id == "causeway").Encounter!.Id;
         var spawn = await SharedBoardTests.BoardPost<BoardCommandResponse>(h, id, "board/commands", new BoardCommandRequest(Id(), board.Snapshot.Version, map.Id, "spawn", Spawns:
@@ -61,7 +61,7 @@ internal static class WorkbenchCombatBrowserFixture
         s = (await Post<ActionResponse>(h, shield.Snapshot.Id, "character/commands", new CharacterPlayRequest(Id(), shield.Snapshot.Version, "equip", "quarterstaff", 0))).Snapshot;
         s = (await h.Act(s, "combat.start")).Snapshot; dice.Set(20, 1); s = await WorkbenchCombatTests.Confirm(h, shield);
         dice.Set(11); s = (await h.Act(s, "combat.move", "0,2")).Snapshot;
-        Check.Equal("shield", s.Combat!.Standard!.Wait!.Kind);
+        Check.Equal("reaction", s.Combat!.Standard!.Wait!.Kind);
 
         var death = await CreateNamed(h, "倒地与死亡豁免", StandardCombatTests.Document());
         await Mutate(h, death, c => c.Character = c.Character.Required() with { HitPoints = 1 });

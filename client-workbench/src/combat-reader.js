@@ -1,24 +1,16 @@
-import {h,kv} from './dom.js';
-import {ruleName,buildName,abilityName,featureText,sizeName} from './rule-labels.js';
+import {h,kv,number,signed} from './dom.js';
+import {ruleName,buildName,abilityName,featureText,sizeName,resourceName} from './rule-labels.js';
 import {combatEntryCard,combatEntryText} from './combat-log.js';
 
-const number=value=>Number.isFinite(value)?String(value):'未记录';
-const signed=value=>Number.isFinite(value)?(value>=0?'+':'−')+Math.abs(value):'未记录';
 const available=value=>typeof value==='boolean'?(value?'可用':'已用'):'未记录';
-const yesNo=value=>typeof value==='boolean'?(value?'是':'否'):'未记录';
-const statusNames={active:'战斗中',victory:'战斗胜利',defeated:'战斗失败',retreated:'已撤退'};
+const statusNames={active:'战斗中',victory:'战斗胜利',defeated:'战斗失败',retreated:'已撤退',truce:'双方停手'};
 const teamNames={party:'队伍',player:'队伍',ally:'友方',enemy:'敌方',neutral:'中立'};
 const waitStates={pending:'待本人回应',confirmed:'已确认，等待同伴',stale:'等待已过期',blocked:'当前无法推进'};
 const waitNames={death:'死亡豁免',concentration:'专注豁免',shield:'护盾术回应',opportunity:'借机攻击回应'};
-const terrainNames={blocked:'障碍',difficult:'困难地形',normal:'平地',open:'平地'};
+const terrainNames={blocked:'障碍',difficult:'困难地形','half-cover':'半掩护','three-quarters-cover':'四分之三掩护',gap:'边缘外',fire:'火',topple:'杂物堆',normal:'平地',open:'平地'};
 const timeline=snapshot=>snapshot.timelineId||'';
 const contextKey=snapshot=>JSON.stringify([snapshot.id,timeline(snapshot)]);
 const combatKey=snapshot=>snapshot.combat?.id||'';
-const resourceName=name=>{
-  const slots=/^Spell Slots \((\d+)(?:st|nd|rd|th)\)$/.exec(name||'');
-  const hitDice=/^Hit Dice \((d\d+)\)$/.exec(name||'');
-  return slots?slots[1]+' 环法术位':hitDice?'生命骰（'+hitDice[1]+'）':featureText(name);
-};
 
 // TurnOrder is already authoritative. The final append only keeps units not yet
 // listed there visible; no initiative sorting or client-side tie breaking occurs.
@@ -30,9 +22,11 @@ export function orderedCombatUnits(combat){
   return result;
 }
 
+// Death says it all; "Dead" itself is the state line's word, not a condition.
 export function combatUnitConditions(unit,character=null,statistics=null){
-  return [...new Set([...(unit.standard?.conditions||[]),...(unit.boardBody?.conditions||[]),
-    ...(character?.conditions||[]),...(statistics?.conditions||[])])].map(ruleName);
+  if(unit.standard?.dead)return [];
+  return [...new Set([...(unit.standard?.conditions||[]),
+    ...(character?.conditions||[]),...(statistics?.conditions||[])])].filter(c=>c!=='Dead').map(ruleName);
 }
 
 function partyCharacter(snapshot,unit){
@@ -40,13 +34,12 @@ function partyCharacter(snapshot,unit){
     (snapshot.party?.selfActorId===unit.id?snapshot.character:null);
 }
 function temporaryHp(unit,statistics,character){
-  return unit.standard?.temporaryHitPoints??unit.boardBody?.temporaryHitPoints??statistics?.temporaryHitPoints??character?.temporaryHitPoints;
+  return unit.standard?.temporaryHitPoints??statistics?.temporaryHitPoints??character?.temporaryHitPoints;
 }
 function unitState(unit){
   const labels=[];
-  if(unit.standard?.dead)labels.push('已死亡');
-  else if(unit.standard?.stable)labels.push('已稳定');
-  if(unit.standard?.zeroHitPointUnconscious)labels.push('零生命昏迷');
+  if(unit.standard?.dead)return ['已死亡'];
+  if(unit.standard?.zeroHitPointUnconscious)labels.push(unit.standard.stable?'已稳定':'濒死');
   if(unit.withdrawn)labels.push('已离场');
   if(unit.dodging)labels.push('闪避中');
   if(unit.disengaging)labels.push('撤离中');
@@ -123,9 +116,9 @@ function unitList(combat,snapshot,selected,select){
         h('strong',{},unit.name||'未命名单位'),h('span.combat-team',{},teamNames[unit.team]||unit.team),
         current?h('span.combat-current',{},'当前行动者'):null),
         h('span.combat-unit-values',{},'先攻 '+number(unit.initiative)+' · HP '+number(unit.hitPoints)+' / '+number(unit.maxHitPoints)+
-          (Number.isFinite(temp)?' · 临时 HP '+temp:'')+' · AC '+number(unit.armorClass)),
+          (temp>0?' · 临时 HP '+temp:'')+' · AC '+number(unit.armorClass)),
         state.length||conditions.length?h('span.combat-unit-states',{},[...state,...conditions].join(' · ')):null,
-        h('span.combat-unit-budget',{},budgetText(unit))));
+        unit.standard?.dead?null:h('span.combat-unit-budget',{},budgetText(unit))));
     })),!units.length?h('p.muted',{},'尚未建立参战单位。'):null);
 }
 function section(title,...children){return h('section.combat-detail-section',{},h('h4',{},title),...children);}
@@ -137,9 +130,9 @@ function detailsUnit(combat,snapshot,unit,index,detail,detailStatus,retry){
     ['先攻',initiativeText(unit)],['生命 HP',number(unit.hitPoints)+' / '+number(unit.maxHitPoints)],['护甲 AC',number(unit.armorClass)],
     ['速度',number(unit.speed)+' 尺'],['剩余移动',number(unit.movementRemaining)+' 尺'],
     ['动作',available(unit.actionAvailable)],['附赠动作',available(unit.bonusActionAvailable)],['反应',available(unit.reactionAvailable)]];
-  if(Number.isFinite(temp))basics.splice(4,0,['临时生命',String(temp)]);
+  if(temp>0)basics.splice(4,0,['临时生命',String(temp)]);
   if(states.length)basics.push(['战斗状态',states.join('、')]);
-  basics.push(['异常状态',conditions.length?conditions.join('、'):'无已记录异常']);
+  if(conditions.length)basics.push(['异常状态',conditions.join('、')]);
   if(unit.surgeAction)basics.push(['额外动作','来自动作如潮']);
   if(unit.savageAttackerUsed)basics.push(['凶蛮打手','本回合已用']);
   if(unit.droppedWeaponId)basics.push(['掉落武器',buildName('equipment',unit.droppedWeaponId)]);
@@ -148,32 +141,31 @@ function detailsUnit(combat,snapshot,unit,index,detail,detailStatus,retry){
     retry?h('button.btn.btn-ghost',{type:'button','data-combat-focus':'retry-detail',onclick:retry},'重试读取单位资料'):null));
   if(detail?.summary)content.push(h('p.combat-prose',{},detail.summary));
   if(standard){
-    content.push(section('死亡豁免与本回合记录',kv([
-      ['死亡豁免',number(standard.deathSuccesses)+' 次成功 / '+number(standard.deathFailures)+' 次失败'],
-      ['已稳定',yesNo(standard.stable)],['已死亡',yesNo(standard.dead)],
-      ['零生命昏迷',yesNo(standard.zeroHitPointUnconscious)],['剩余攻击',number(standard.attacksRemaining)],
-      ['本回合疾走次数',number(standard.dashesThisTurn)],['已用动作如潮',yesNo(standard.actionSurgeUsed)],
-      ['护盾术生效',yesNo(standard.shieldActive)],['反应受抑制',yesNo(standard.reactionsSuppressed)],
-      ...(Number.isFinite(combat.standard?.turnSerial)&&Number.isFinite(standard.slotSpentTurn)
-        ?[['本行动轮已耗法术位',yesNo(standard.slotSpentTurn>0&&standard.slotSpentTurn===combat.standard.turnSerial)]]:[])
-    ])));
+    // Only what is in effect: an empty death-save track or an unused surge is no fact worth a row.
+    const turn=[
+      standard.zeroHitPointUnconscious&&!standard.dead?['死亡豁免',number(standard.deathSuccesses)+' 成功 / '+number(standard.deathFailures)+' 失败']:null,
+      standard.attacksRemaining>0?['剩余攻击',number(standard.attacksRemaining)]:null,
+      standard.dashesThisTurn>0?['本回合疾走',number(standard.dashesThisTurn)+' 次']:null,
+      standard.actionSurgeUsed?['动作如潮','已用']:null,
+      Number.isFinite(combat.standard?.turnSerial)&&standard.slotSpentTurn>0&&standard.slotSpentTurn===combat.standard.turnSerial?['法术位','本回合已耗']:null
+    ].filter(Boolean);
+    if(turn.length)content.push(section('本回合',kv(turn)));
     if(standard.masteryEffects?.length)content.push(section('武器精通效果',...standard.masteryEffects.map(effect=>h('p',{},
       ruleName(effect.kind)+(effect.sourceId?' · 来源 '+nameFor(combat,snapshot,effect.sourceId):'')+
       (Number.isFinite(effect.turnEndsRemaining)?' · 剩余 '+effect.turnEndsRemaining+' 次回合结束':'')))));
+    if(standard.holds?.length)content.push(section('持续效果',...standard.holds.map(hold=>h('p',{},
+      hold.label+(hold.conditions?.length?' · '+hold.conditions.map(ruleName).join('、'):'')+(hold.sourceId?' · 来源 '+nameFor(combat,snapshot,hold.sourceId):'')))));
     if(standard.droppedItems?.length)content.push(section('掉落物',...standard.droppedItems.map(item=>h('p',{},
       buildName('equipment',item.id)+` · 格位 (${number(item.x)}, ${number(item.y)})`))));
   }
   const supplementary=stats||character;
   if(supplementary){
     const concentration=stats?.concentration??character?.concentration;
-    content.push(section('专注',concentration?h('div',{},
-      h('p',{},buildName('spell',concentration.spellId)),
-      Number.isFinite(concentration.expiresAtSeconds)&&Number.isFinite(snapshot.elapsedSeconds)
-        ?h('p.small.muted',{},'剩余 '+Math.max(0,concentration.expiresAtSeconds-snapshot.elapsedSeconds)+' 秒'):null)
-      :h('p.muted',{},'无已记录专注。')));
+    if(concentration)content.push(section('专注',h('p',{},buildName('spell',concentration.spellId)+
+      (Number.isFinite(concentration.expiresAtSeconds)&&Number.isFinite(snapshot.elapsedSeconds)
+        ?' · 剩余 '+Math.max(0,concentration.expiresAtSeconds-snapshot.elapsedSeconds)+' 秒':''))));
     const resources=stats?.resources??character?.resources;
-    content.push(section('资源',resources?.length?kv(resources.map(resource=>[resourceName(resource.name),number(resource.current)+' / '+number(resource.maximum)]))
-      :h('p.muted',{},resources?'未记录资源池。':'未提供资源资料。')));
+    if(resources?.length)content.push(section('资源',kv(resources.map(resource=>[resourceName(resource.name),number(resource.current)+' / '+number(resource.maximum)]))));
     const effects=stats?.effects??character?.effects;
     if(effects?.length)content.push(section('持续效果',...effects.map(effect=>h('p.combat-prose',{},
       ruleName(effect.name||effect.id)+(effect.description?' · '+effect.description:'')+
@@ -181,7 +173,7 @@ function detailsUnit(combat,snapshot,unit,index,detail,detailStatus,retry){
     if(character?.exhaustion>0)content.push(section('力竭',h('p',{},character.exhaustion+' 级')));
     const casting=stats?.spellcasting??character?.spellcasting;
     if(casting){
-      content.push(h('details.combat-extra',{'data-combat-fold':'spells'},h('summary',{'data-combat-focus':'fold-spells'},'已记录法术'),
+      content.push(h('section.combat-extra',{},h('h4',{},'法术'),
         kv([...(casting.ability&&casting.ability!=='multiple'?[['施法属性',abilityName(casting.ability)],['法术攻击',signed(casting.attackBonus)],['豁免 DC',number(casting.saveDc)]]:[])]),
         ...(casting.spells||[]).map(spell=>h('p',{},buildName('spell',spell.id,spell.name||spell.id)+
           (Number.isFinite(spell.level)?' · '+(spell.level===0?'戏法':spell.level+' 环'):'')+
@@ -191,8 +183,8 @@ function detailsUnit(combat,snapshot,unit,index,detail,detailStatus,retry){
       ['抗性',stats?.resistances?.map(ruleName).join('、')],['免疫',stats?.immunities?.map(ruleName).join('、')],
       ['易伤',stats?.vulnerabilities?.map(ruleName).join('、')],['感官',stats?.senses?.map(ruleName).join('、')]]
       .filter(pair=>pair[1]);
-    if(traits.length||stats?.features?.length||stats?.actions?.length)content.push(h('details.combat-extra',{'data-combat-fold':'traits'},
-      h('summary',{'data-combat-focus':'fold-traits'},'单位特征与行动资料'),kv(traits),
+    if(traits.length||stats?.features?.length||stats?.actions?.length)content.push(h('section.combat-extra',{},
+      h('h4',{},'特征与行动'),kv(traits),
       ...(stats?.features||[]).map(text=>h('p.combat-prose',{},featureText(text))),
       ...(stats?.actions||[]).map(text=>h('p.combat-prose',{},text))));
   }else if(!unit.boardEntityId)content.push(h('p.muted',{},'该单位没有额外的角色或棋盘资料。'));
@@ -215,13 +207,11 @@ function waitsBlock(combat,waits,snapshot,loading,error){
 // Rebuilding changed facts must not steal the tab, selected row, scroll or focus.
 function preserveReading(root,draw){
   const offsets=new Map([...root.querySelectorAll('[data-combat-scroll]')].map(node=>[node.dataset.combatScroll,[node.scrollTop,node.scrollLeft]]));
-  const folds=new Map([...root.querySelectorAll('[data-combat-fold]')].map(node=>[node.dataset.combatFold,node.open]));
   const active=document.activeElement,key=root.contains(active)?active?.dataset?.combatFocus:null;
   draw();
   for(const node of root.querySelectorAll('[data-combat-scroll]')){
     const offset=offsets.get(node.dataset.combatScroll);if(offset){node.scrollTop=offset[0];node.scrollLeft=offset[1];}
   }
-  for(const node of root.querySelectorAll('[data-combat-fold]'))if(folds.has(node.dataset.combatFold))node.open=folds.get(node.dataset.combatFold);
   if(key)[...root.querySelectorAll('[data-combat-focus]')].find(node=>node.dataset.combatFocus===key)?.focus({preventScroll:true});
 }
 
@@ -245,17 +235,20 @@ export function createCombatReader(owner,ctx,{dialogs}={}){
   function drawStrip(){
     if(!host()){element.hidden=true;closeWindow();return;}
     const data=currentOverview(),fight=combat(),waits=data?.waits||[];
-    element.hidden=!fight&&!waits.length&&!error;
+    // The host window shows a fight only while it runs; a finished one is read in the story window's fight tab.
+    element.hidden=fight?.status!=='active'&&!waits.length&&!error;
     openButton.hidden=!fight&&!waits.length;
     retryButton.hidden=!error;retryButton.disabled=busy;
-    title.textContent=fight?.title|| (waits.length?'开战等待':'战况读取失败');
-    const actor=fight?.status==='active'?nameFor(fight,ctx.snapshot,fight.activeActorId):'';
+    // A running fight reads as its round and whose turn it is; the encounter's name is in the window.
+    const active=fight?.status==='active';
+    title.textContent=active?'':fight?.title||(waits.length?'开战等待':'战况读取失败');title.hidden=!title.textContent;
+    const actor=active?nameFor(fight,ctx.snapshot,fight.activeActorId):'';
     const firstWait=waits[0];
-    const waiting=firstWait?[firstWait.actorName,waitStates[firstWait.state],firstWait.label].filter(Boolean).join(' · ')
+    const waiting=firstWait?(firstWait.actorName===actor?'':firstWait.actorName+' ')+(firstWait.label||waitStates[firstWait.state]||'')
       +(waits.length>1?'（共 '+waits.length+' 项）':''):standardWaitText(fight,ctx.snapshot);
     summary.textContent=fight?[
-      statusNames[fight.status]||fight.status,'第 '+number(fight.round)+' 回合',
-      actor&&fight.activeActorId?'当前：'+actor:'',waiting
+      active?'':statusNames[fight.status]||fight.status,'第 '+number(fight.round)+' 回合',
+      actor&&fight.activeActorId?'轮到'+actor:'',waiting
     ].filter(Boolean).join(' · '):waiting;
     notice.textContent=error||((fight||waits.length)?syncText():'');
     if(data&&!fight&&!waits.length&&!error)closeWindow();
@@ -387,7 +380,7 @@ export function createCombatReader(owner,ctx,{dialogs}={}){
     if(!host())return;
     if(!combat()&&!currentOverview()?.waits.length)return;
     dialogs.open({title:'战况与战报',wide:true,
-      returnFocus:()=>element.hidden?owner.querySelector('.story-head button'):openButton,render:dialog=>{
+      returnFocus:()=>element.hidden?null:openButton,render:dialog=>{
       const heading=h('p.combat-window-heading'),waits=h('div'),battlePanel=h('div.combat-battle-panel');
       const logList=h('div.combat-log-list',{'data-combat-scroll':'logs','aria-label':'选择近期战报'});
       const logDetail=h('div.combat-log-reading',{'data-combat-scroll':'log-detail','data-combat-focus':'log-detail',tabindex:0,'aria-label':'所选战报详情'}),logNote=h('p.small.muted');

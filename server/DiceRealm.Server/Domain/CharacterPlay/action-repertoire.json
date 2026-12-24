@@ -1,0 +1,280 @@
+[
+ {
+  "id": "attack",
+  "economy": "action",
+  "name": "攻击",
+  "note": "用武器或徒手打击进行攻击。"
+ },
+ {
+  "id": "dash",
+  "economy": "action",
+  "name": "疾走",
+  "note": "本回合额外获得等同于速度的移动距离。"
+ },
+ {
+  "id": "disengage",
+  "economy": "action",
+  "name": "撤离",
+  "note": "本回合你的移动不会引发借机攻击。"
+ },
+ {
+  "id": "dodge",
+  "economy": "action",
+  "name": "闪避",
+  "note": "直到你的下回合开始，攻击你的检定具有劣势，你的敏捷豁免具有优势；失能或速度为 0 时失效。"
+ },
+ {
+  "id": "help",
+  "economy": "action",
+  "name": "协助",
+  "note": "协助盟友的一次属性检定；或分散你 5 尺内一名敌人，使盟友对它的下一次攻击具有优势。"
+ },
+ {
+  "id": "hide",
+  "economy": "action",
+  "name": "躲藏",
+  "note": "在被遮蔽或掩护时进行 DC 15 敏捷（隐匿）检定，成功则获得隐形状态。"
+ },
+ {
+  "id": "influence",
+  "economy": "action",
+  "name": "影响",
+  "note": "以魅力（欺瞒、威吓、表演、游说）或感知（驯兽）检定改变一个生物的态度。"
+ },
+ {
+  "id": "magic",
+  "economy": "action",
+  "name": "魔法",
+  "note": "施展一个施法时间为 1 动作的法术，或使用魔法物品、魔法特性。"
+ },
+ {
+  "id": "ready",
+  "economy": "action",
+  "name": "准备",
+  "note": "选定一个触发条件和一个动作；触发时用反应执行它。"
+ },
+ {
+  "id": "search",
+  "economy": "action",
+  "name": "搜索",
+  "note": "以感知（洞悉、医药、察觉、求生）检定发现不明显的事物。"
+ },
+ {
+  "id": "study",
+  "economy": "action",
+  "name": "研究",
+  "note": "以智力（奥秘、历史、调查、自然、宗教）检定回忆或分析信息。"
+ },
+ {
+  "id": "utilize",
+  "economy": "action",
+  "name": "使用",
+  "note": "使用一件非魔法物品。"
+ },
+ {
+  "id": "opportunity-attack",
+  "economy": "reaction",
+  "name": "借机攻击",
+  "note": "一个你能看见的敌人离开你的触及范围时，用反应对它进行一次近战攻击。"
+ },
+ {
+  "id": "second-wind",
+  "economy": "bonus",
+  "name": "回气",
+  "note": "恢复 1d10 + 战士等级的生命值。",
+  "classId": "fighter",
+  "level": 1,
+  "resource": "Second Wind"
+ },
+ {
+  "id": "action-surge",
+  "economy": "free",
+  "name": "动作如潮",
+  "note": "本回合额外获得一个动作（不能用于魔法动作）；每回合一次。",
+  "classId": "fighter",
+  "level": 2,
+  "resource": "Action Surge"
+ },
+ {
+  "id": "indomitable",
+  "economy": "free",
+  "name": "不屈",
+  "note": "豁免失败时重掷，加上战士等级。",
+  "classId": "fighter",
+  "level": 9,
+  "resource": "Indomitable"
+ },
+ {
+  "id": "rage",
+  "economy": "bonus",
+  "name": "狂暴",
+  "note": "钝击、穿刺、挥砍伤害减半；力量攻击伤害增加；力量检定与豁免优势；不能施法或专注。",
+  "classId": "barbarian",
+  "level": 1,
+  "resource": "Rage"
+ },
+ {
+  "id": "reckless-attack",
+  "economy": "free",
+  "name": "鲁莽攻击",
+  "note": "本回合首次攻击前宣告：力量攻击具有优势，针对你的攻击也具有优势，直到你的下回合开始。",
+  "classId": "barbarian",
+  "level": 2
+ },
+ {
+  "id": "sneak-attack",
+  "economy": "free",
+  "name": "偷袭",
+  "note": "每回合一次：以灵巧或远程武器攻击，具有优势或目标旁有盟友时，命中造成额外伤害。",
+  "classId": "rogue",
+  "level": 1
+ },
+ {
+  "id": "cunning-action",
+  "economy": "bonus",
+  "name": "灵巧动作",
+  "note": "以附赠动作疾走、撤离或躲藏。",
+  "classId": "rogue",
+  "level": 2
+ },
+ {
+  "id": "steady-aim",
+  "economy": "bonus",
+  "name": "稳定瞄准",
+  "note": "本回合尚未移动时：下一次攻击具有优势，速度变为 0 至回合结束。",
+  "classId": "rogue",
+  "level": 3
+ },
+ {
+  "id": "uncanny-dodge",
+  "economy": "reaction",
+  "name": "直觉闪避",
+  "note": "被看得见的攻击者命中时，伤害减半。",
+  "classId": "rogue",
+  "level": 5
+ },
+ {
+  "id": "martial-arts",
+  "economy": "bonus",
+  "name": "武艺",
+  "note": "以附赠动作进行一次徒手打击。",
+  "classId": "monk",
+  "level": 1
+ },
+ {
+  "id": "flurry-of-blows",
+  "economy": "bonus",
+  "name": "疾风连击",
+  "note": "以附赠动作进行两次徒手打击（10 级起三次）。",
+  "classId": "monk",
+  "level": 2,
+  "resource": "Focus Points"
+ },
+ {
+  "id": "patient-defense",
+  "economy": "bonus",
+  "name": "坚韧防御",
+  "note": "以附赠动作撤离；花 1 气还可同时闪避。",
+  "classId": "monk",
+  "level": 2
+ },
+ {
+  "id": "step-of-the-wind",
+  "economy": "bonus",
+  "name": "疾风步",
+  "note": "以附赠动作疾走；花 1 气还可同时撤离并跳得更远。",
+  "classId": "monk",
+  "level": 2
+ },
+ {
+  "id": "deflect-attacks",
+  "economy": "reaction",
+  "name": "拨挡攻击",
+  "note": "被攻击命中时减少伤害；减到 0 时可花 1 气将攻击反弹。",
+  "classId": "monk",
+  "level": 3
+ },
+ {
+  "id": "lay-on-hands",
+  "economy": "bonus",
+  "name": "圣疗",
+  "note": "触碰一个生物，从治疗池中取点数恢复生命，或花 5 点解除中毒。",
+  "classId": "paladin",
+  "level": 1,
+  "resource": "Lay on Hands"
+ },
+ {
+  "id": "channel-divinity-paladin",
+  "economy": "action",
+  "name": "引导神力",
+  "note": "使用一种引导神力选项（魔法动作）。",
+  "classId": "paladin",
+  "level": 3,
+  "resource": "Channel Divinity"
+ },
+ {
+  "id": "channel-divinity-cleric",
+  "economy": "action",
+  "name": "引导神力",
+  "note": "使用一种引导神力选项（魔法动作），如神圣火花、驱散亡灵、维持生命（生命领域）。",
+  "classId": "cleric",
+  "level": 2,
+  "resource": "Channel Divinity"
+ },
+ {
+  "id": "bardic-inspiration",
+  "economy": "bonus",
+  "name": "诗人激励",
+  "note": "给 60 尺内一名能听见你的生物一颗激励骰，可加到之后的 d20 检定上。",
+  "classId": "bard",
+  "level": 1,
+  "resource": "Bardic Inspiration"
+ },
+ {
+  "id": "innate-sorcery",
+  "economy": "bonus",
+  "name": "先天术法",
+  "note": "1 分钟内术士法术豁免 DC +1，术士法术攻击具有优势。",
+  "classId": "sorcerer",
+  "level": 1,
+  "resource": "Innate Sorcery"
+ },
+ {
+  "id": "wild-shape",
+  "economy": "bonus",
+  "name": "荒野形态",
+  "note": "以附赠动作变为已知的野兽形态。",
+  "classId": "druid",
+  "level": 2,
+  "resource": "Wild Shape",
+  "chat": true
+ },
+ {
+  "id": "heroic-inspiration",
+  "economy": "free",
+  "name": "英雄激励",
+  "note": "掷完一个 d20 后重掷，必须使用新结果。",
+  "resource": "Heroic Inspiration"
+ },
+ {
+  "id": "healing-hands",
+  "economy": "action",
+  "name": "治愈之手",
+  "note": "魔法动作：触碰一个生物，恢复若干 d4（等于熟练加值）生命值。",
+  "resource": "Healing Hands"
+ },
+ {
+  "id": "adrenaline-rush",
+  "economy": "bonus",
+  "name": "肾上腺激涌",
+  "note": "以附赠动作疾走，并获得等同熟练加值的临时生命值。",
+  "resource": "Adrenaline Rush"
+ },
+ {
+  "id": "breath-weapon",
+  "economy": "action",
+  "name": "龙息",
+  "note": "攻击动作中替换一次攻击：15 尺锥形或 30 尺线形，目标进行敏捷豁免。",
+  "resource": "Breath Weapon"
+ }
+]

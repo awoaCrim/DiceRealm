@@ -2,10 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installDom,settle} from './dom-shim.mjs';
 import {describeRequest,describeResponse} from '../src/request-body.js';
-import {splitPrompt,joinPrompt,splitPromptRaw} from '../src/prompt-sections.js';
+import {splitPromptRaw} from '../src/prompt-sections.js';
 installDom();
 const {storyMessages,createStoryFeed,rollText}=await import('../src/story.js');
-const {renderPromptEditor}=await import('../src/prompt-editor.js');
 const {requestLogCard,outcomeLabel}=await import('../src/request-log.js');
 
 test('a Gemini request is split into system prompt, turns, tools and parameters',()=>{
@@ -68,16 +67,6 @@ test('system preview and both wire readers use exact original slices, without sy
   assert.equal(openai[0].items.map(i=>i.text).join(''),'# A\n一# B\r\n二');
   assert.equal(openai[1].items[0].text,'不入system');
 });
-test('prompt sections round-trip byte for byte and keep headings on their own line',()=>{
-  for(const text of ['','只有开头','# A\n正文\n\n# B\n第二段\n','开头\n# A\nx','# A','# A\n','# A\n\n# B'])
-    assert.equal(joinPrompt(splitPrompt(text)),text,JSON.stringify(text));
-  const sections=splitPrompt('开头\n# 主持原则\n- 规则\n# 文风\n- 白描\n');
-  assert.deepEqual(sections.map(s=>s.title),[null,'主持原则','文风']);
-  sections[1].body='- 改过的规则';sections.push({title:'新段落',body:'内容',hasBreak:true});
-  assert.equal(joinPrompt(sections),'开头\n# 主持原则\n- 改过的规则\n# 文风\n- 白描\n# 新段落\n内容');
-  assert.equal(splitPrompt('a\r\n# B\r\nc')[1].body,'c','CRLF is normalized');
-});
-
 const entry=(sequence,extra={})=>({sequence,version:sequence,actorId:'p1',createdAt:'2026-10-05T12:00:00Z',kind:'harness',status:'completed',
   origin:{input:'我看看码头',actorName:'xxk'},narrative:'咸湿的风扑面而来。\n\n远处灯塔黑着。',...extra});
 test('combat continuations keep one player input and a separate tail reply',async()=>{
@@ -95,7 +84,7 @@ test('combat continuations keep one player input and a separate tail reply',asyn
   feed.dispose?.();
 });
 test('equipment controls do not become conversation but explicit input and other actions still do',()=>{
-  for(const kind of ['character.equip','character.loadout','character.wear','character.unpack','equipment.equip','equipment.armor']){
+  for(const kind of ['character.equip','character.loadout','character.wear','character.unpack','equipment.equip']){
     const saved=entry(3,{kind,origin:{input:'  ',label:'equip · shortsword',actorName:'xxk'},initialResult:{summary:'经过 0 秒。未自动攻击。'},narrative:'经过 0 秒。未自动攻击。'});
     const before=JSON.stringify(saved);
     assert.deepEqual(storyMessages(saved,{}),[]);assert.equal(JSON.stringify(saved),before,'audit data is not mutated');
@@ -122,7 +111,7 @@ test('one activity entry becomes player line, roll, DM narration, private note a
   box.append(...storyMessages(entry(3,{status:'awaiting_ruling',privateText:'你注意到木板下有绿光。',
     initialResult:{check:{ability:'wisdom',skill:'Perception',rolls:[12],modifier:3,total:15,dc:13,success:true,hasDc:true}}}),{party:{selfActorId:'p1',members:[]}}));
   const text=box.textContent;
-  for(const part of ['xxk','我看看码头','察觉检定','d20 12 + 3 = 15','DC 13','咸湿的风扑面而来。','远处灯塔黑着。','仅你和主持可见','你注意到木板下有绿光。','等待裁定'])
+  for(const part of ['xxk','我看看码头','察觉检定','d20 12 + 3 = 15','DC 13','咸湿的风扑面而来。','远处灯塔黑着。','你私下得知','你注意到木板下有绿光。','等待裁定'])
     assert.ok(text.includes(part),part);
   const privateLine=box.querySelector('.msg-private');
   assert.equal(privateLine.querySelector('p').children[0].classList.contains('secret-tag'),true,'the visibility tag opens the private paragraph instead of boxing it');
@@ -219,12 +208,12 @@ test('resolved text responses offer optional story changes in history, never a f
   const ctx={snapshot:{party:{isHost:true}},read:async()=>({nextAfter:1,hasMore:false,entries:[entry(1,{ruling})]})};
   const feed=createStoryFeed(ctx,{isDisposed:()=>false,openStory:r=>opened.push(r)});
   await feed.loadLatest(1);
-  const button=feed.element.querySelectorAll('button').find(b=>b.textContent==='追加剧情变化（可选）');
+  const button=feed.element.querySelectorAll('button').find(b=>b.textContent==='追加剧情变化');
   assert.ok(button);assert.equal(opened.length,0);
   button.dispatchEvent({type:'click'});assert.deepEqual(opened,[ruling]);
   ruling.outcome='check';ruling.effectsRequestId='already-settled-effect';
   const applied=createStoryFeed(ctx,{isDisposed:()=>false,openStory:r=>opened.push(r)});await applied.loadLatest(1);
-  assert.match(applied.element.textContent,/追加剧情变化（可选）/,'character effects do not close optional story changes');
+  assert.match(applied.element.textContent,/追加剧情变化/,'character effects do not close optional story changes');
   ctx.snapshot.party.isHost=false;
   const guest=createStoryFeed(ctx,{isDisposed:()=>false,openStory:()=>assert.fail('guest')});
   await guest.loadLatest(1);assert.doesNotMatch(guest.element.textContent,/追加剧情变化/);
@@ -232,41 +221,6 @@ test('resolved text responses offer optional story changes in history, never a f
 
 const settingsView=(version,prompt)=>({settingsVersion:version,activeRevision:1,latestRevision:version,matchesActive:true,
   draft:{contentId:'primary',contentVersion:1,prompt,methods:[],fingerprint:'f'},active:{contentId:'primary',contentVersion:1,prompt,methods:[],fingerprint:'f'}});
-test('prompt editor edits a section and saves through draft, publish and activate in order',async()=>{
-  const calls=[];let view=settingsView(1,'# 主持原则\n- 规则\n# 文风\n- 白描');
-  const connection={settings:async()=>view,confirmed:()=>{},
-    settingsDraft:async p=>{calls.push(['draft',p]);return {settings:{...view,settingsVersion:2},replayed:false};},
-    settingsPublish:async p=>{calls.push(['publish',p]);return {settings:{...view,settingsVersion:3,latestRevision:2},replayed:false};},
-    settingsActivate:async p=>{calls.push(['activate',p]);view=settingsView(4,'# 主持原则\n- 新规则\n# 文风\n- 白描');return {settings:view,replayed:false};}};
-  const mount=document.createElement('div');
-  await renderPromptEditor(mount,{contentSettingsConnection:()=>connection},{isDisposed:()=>false});
-  const save=mount.querySelectorAll('button').find(b=>b.textContent==='保存并应用');
-  assert.equal(save.disabled,true,'nothing to save before an edit');
-  const body=mount.querySelectorAll('textarea')[0];body.value='- 新规则';body.dispatchEvent({type:'input'});
-  assert.equal(save.disabled,false);
-  save.dispatchEvent({type:'click'});await settle();
-  assert.deepEqual(calls.map(c=>c[0]),['draft','publish','activate']);
-  assert.equal(calls[0][1].prompt,'# 主持原则\n- 新规则\n# 文风\n- 白描');
-  assert.equal(calls[0][1].expectedSettingsVersion,1);assert.equal(calls[0][1].contentVersion,2,'a changed prompt gets a new content version');
-  assert.equal(calls[1][1].expectedSettingsVersion,2);
-  assert.equal(calls[2][1].expectedSettingsVersion,3);assert.equal(calls[2][1].revision,2,'activates the revision just published');
-  assert.ok(mount.textContent.includes('已保存并生效'));assert.equal(save.disabled,true);
-});
-test('prompt directory edits one section at a time without dropping the other sections or methods',async()=>{
-  const prompt='开场原文\n# 原则\n守住规则\n# 文风\n描述环境';
-  const view=settingsView(1,prompt);view.active.methods=[{id:'reference',description:'按需参考',content:'不自动注入'}];view.draft.methods=view.active.methods;
-  const mount=document.createElement('div');await renderPromptEditor(mount,{contentSettingsConnection:()=>({settings:async()=>view})},{isDisposed:()=>false});
-  const choose=async index=>{mount.querySelectorAll('.outline-section-item')[index].dispatchEvent({type:'click'});await settle();};
-  assert.equal(mount.querySelector('.prompt-editor').querySelectorAll('textarea').length,1);
-  await choose(1);let body=mount.querySelector('.prompt-editor').querySelector('textarea');assert.equal(body.value,'守住规则\n');
-  body.value='修改后的规则\n';body.dispatchEvent({type:'input'});
-  await choose(2);assert.equal(mount.querySelector('.prompt-editor').querySelector('textarea').value,'描述环境');
-  await choose(1);assert.equal(mount.querySelector('.prompt-editor').querySelector('textarea').value,'修改后的规则\n');
-  mount.querySelectorAll('button').find(b=>b.textContent==='切换为全文编辑').dispatchEvent({type:'click'});
-  assert.equal(mount.querySelector('.prompt-raw').value,'开场原文\n# 原则\n修改后的规则\n# 文风\n描述环境');
-  assert.equal(mount.querySelector('.method-list').querySelector('textarea').value,'不自动注入');
-});
-
 test('request log lists newest first, filters failures and opens one request in detail',async()=>{
   const requests=[{id:2,startedAt:'2026-10-05T15:00:51Z',client:'GeminiHarnessModel',campaignId:'c',runId:'r',input:'这是哪里',attempt:4,method:'POST',url:'https://p/v1beta?key=***',
     status:null,error:'请求被取消（单次超时或本轮结束）',durationMs:180000,requestBytes:10,responseBytes:0,finished:true},
@@ -295,6 +249,5 @@ test('request log lists newest first, filters failures and opens one request in 
   assert.equal(dialog.querySelectorAll('.req-section').length,0);
   assert.equal(outcomeLabel({...requests[1],finished:false}),'进行中…');
   assert.equal(outcomeLabel(requests[1]),'HTTP 200');
-  assert.ok(mount.textContent.includes('HTTP 成功不等于行动已保存'));
   mount.dispatchEvent({type:'dispose'});
 });

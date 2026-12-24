@@ -24,23 +24,18 @@ internal static class PlayerActionsBrowserFixture
             { b.Configuration[prefix + ":ApiKey"] = ""; b.Configuration[prefix + ":Model"] = ""; }
         });
         var doc = TestContent.Document with { Items = [..TestContent.Document.Items,
-            new("qa-potion", "治疗药水", NaturalActions.HealingPotion),
             ..Enumerable.Range(1, 36).Select(i => new ContentItem("qa-item-" + i, "旅途纪念物 " + i + " · Journey keepsake"))] };
-        var response = await h.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("[隔离验证] 玩家直结算与队伍休整", "埃兰 · Arden", CharacterEngine.Fighter, doc, TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("埃兰 · Arden")));
+        var response = await h.Seed(Fixture.Campaign, new CreateCampaignRequest("[隔离验证] 玩家直结算与队伍休整", "埃兰 · Arden", CharacterEngine.Fighter, doc, TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("埃兰 · Arden")));
         Check.Equal(HttpStatusCode.Created, response.StatusCode);
         var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-        string id = owner.Snapshot.Id, invitation = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        response = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/invitations", new InviteRequest(Guid.NewGuid().ToString(), owner.Snapshot.Version, invitation));
-        Check.Equal(HttpStatusCode.OK, response.StatusCode);
-        response = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/join", new JoinCampaignRequest(Guid.NewGuid().ToString(), invitation, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)), "莉雅 · Lyra", CharacterEngine.Fighter, Build: FullCreationTests.Named("莉雅 · Lyra", CharacterEngine.Wizard)));
-        Check.Equal(HttpStatusCode.OK, response.StatusCode);
-        var guest = await h.ApproveGuest(owner, (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!);
+        string id = owner.Snapshot.Id;
+        var guest = await h.Guest(owner, FullCreationTests.Named("莉雅 · Lyra", CharacterEngine.Wizard));
         // Seed this newly created temporary campaign only. Subsequent QA uses production APIs.
         await h.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, true, c =>
         {
             c.Character = PlayResources.Ensure(c.Character.Required()) with { HitPoints = 1,
-                Inventory = [..c.Character.Inventory, new("qa-potion", "治疗药水", 3, false), ..Enumerable.Range(1, 36).Select(i => new Item("qa-item-" + i, "旅途纪念物 " + i + " · Journey keepsake", i, false))] };
+                Inventory = [..c.Character.Inventory, new("qa-potion", "治疗药水", 3, false, Magic: new("恢复 2d4+2 HP。", Potion: new(2, 4, 2))), ..Enumerable.Range(1, 36).Select(i => new Item("qa-item-" + i, "旅途纪念物 " + i + " · Journey keepsake", i, false))] };
             var ch = c.PartyMembers.Single(m => m.Id == guest.Snapshot.Party!.SelfActorId).Character;
             PartyEngine.SetCharacter(c, guest.Snapshot.Party!.SelfActorId, PlayResources.Ensure(ch) with { HitPoints = 1 });
             return Task.FromResult(true);

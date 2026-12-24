@@ -17,10 +17,7 @@ internal static class ContinuityBoundaryTests
     public static async Task PermissionsAndHistory()
     {
         await using var h = await Host.Start(); var owner = await h.Create(); var s = owner.Snapshot; string path = $"/api/v1/campaigns/{s.Id}";
-        var invite = new InviteRequest(Guid.NewGuid().ToString(), s.Version, new string('a', 64));
-        s = (await Commit(h, path + "/invitations", invite)).Snapshot;
-        var join = await h.Http.PostAsJsonAsync(path + "/join", new JoinCampaignRequest(Guid.NewGuid().ToString(), invite.InviteToken, new string('b', 64), "伙伴", Build: FullCreationTests.Named("伙伴")));
-        var guest = await h.ApproveGuest(owner, (await join.Content.ReadFromJsonAsync<CreatedCampaign>())!);
+        var guest = await h.Guest(owner, "伙伴");
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
         s = (await h.Act(guest.Snapshot, "natural", text: "向队长报告看到的航路标记")).Snapshot;
         int sequence = s.Version; string rid = s.PendingRulings.Last().Id; var request = Story(s, rid);
@@ -41,7 +38,7 @@ internal static class ContinuityBoundaryTests
         var activity = (await h.Http.GetFromJsonAsync<ActivityEntry>(path + "/activity/" + sequence))!;
         Check.Equal("completed", activity.Status); Check.Equal("伙伴", activity.Origin!.ActorName); Check.Equal(s.Version, activity.Version);
         var guestReadback = (await h.Get(s.Id))!;
-        Check.True(guestReadback.Facts.Contains("safe-route"));
+        Check.Equal(0, guestReadback.Facts.Length); // The marks are the server's; a player reads the story they made.
         Check.True(activity.Ruling!.Story!.Changes.Any(x => x.Kind == "route" && x.Key == "causeway")); // Host alone moves the party; all seats read its consequence.
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
         s = (await h.Act(s, "natural", text: "暂缓处理的码头问题")).Snapshot; string old = s.PendingRulings.Last().Id;
@@ -65,7 +62,7 @@ internal static class ContinuityBoundaryTests
         var doc = TestContent.Document; var harbor = doc.Scenes.First();
         var costAction = new ContentAction { Id = "test-cost", Kind = "script.cost", Label = "支付一枚金币并取得线索", Always = [new("item", "gold-piece", -1)], Success = new("线索已取得", [new("fact", "keeper-instructions"), new("item", "gold-piece", 2)]) };
         doc = doc with { Scenes = doc.Scenes.Select(x => x.Id == harbor.Id ? x with { Actions = [..x.Actions, costAction] } : x).ToArray() };
-        var creation = await h.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("成本与结果", "Arden", Adventure: doc, Prompts: TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Arden")));
+        var creation = await h.Seed(Fixture.Campaign, new CreateCampaignRequest("成本与结果", "Arden", Adventure: doc, Prompts: TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Arden")));
         Check.Equal(HttpStatusCode.Created, creation.StatusCode); var owner = (await creation.Content.ReadFromJsonAsync<CreatedCampaign>())!;
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken); var s = owner.Snapshot; string path = $"/api/v1/campaigns/{s.Id}";
         s = (await h.Act(s, "natural", text: "寻找航路")).Snapshot; string rid = s.PendingRulings.Last().Id;

@@ -27,7 +27,10 @@ public sealed record HarnessRunView(string Id, string Status, int Version, Harne
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     bool Opening = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    bool FirstCombatInput = false);
+    bool FirstCombatInput = false,
+    // In a fight, only the telling of what is settled is left: nothing the player waits on.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool Telling = false);
 public sealed record HarnessRunBinding(string PresetId, int PresetVersion, string ProfileHash, string[] SkillIds);
 public sealed record HarnessProgressStep(int Number, string Kind, string Status, string Tool, int? Version, string WaitKind);
 public sealed record HarnessActiveRuns(HarnessRunView[] Runs)
@@ -35,8 +38,18 @@ public sealed record HarnessActiveRuns(HarnessRunView[] Runs)
     // Other seats whose action the host is processing right now. Only the player's adventure
     // board carries it; the harness endpoint's shape is unchanged.
     [System.Text.Json.Serialization.JsonIgnore] public string[] OthersActing { get; init; } = [];
+    // What the host has asked other seats and still waits to hear.
+    [System.Text.Json.Serialization.JsonIgnore] public AdventureQuestion[] OthersAsked { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore] public AdventureWord[] Words { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore] public AdventureSeat[] Seats { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore] public string[] Writing { get; init; } = [];
+    // The host is writing down a turn of the fight that has passed.
+    [System.Text.Json.Serialization.JsonIgnore] public bool Telling { get; init; }
+    // This seat's most recent action, finished or not: a page that remembers an older one lets it go.
+    [System.Text.Json.Serialization.JsonIgnore] public string? Latest { get; init; }
 }
-public sealed record HarnessAuthorization(string ActorId, int Version, HarnessProfile Profile, bool OfflineTrial, bool OpeningNeeded = false, string? TimelineId = null);
+public sealed record HarnessAuthorization(string ActorId, int Version, HarnessProfile Profile, bool OfflineTrial, bool OpeningNeeded = false, string? TimelineId = null,
+    string[]? Party = null);
 public sealed record HarnessToolDescriptor(string Name, string Description, JsonElement InputSchema);
 public sealed record HarnessLimits(int MaxModelCalls = 16, int MaxToolCalls = 32, int MaxOutputCharacters = 8192, int MaxContextBytes = 131072, bool ProviderDefaultOutput = false);
 public sealed record HarnessExecution(string ExecutionId, string SystemPrompt, string[] Turns, HarnessToolDescriptor[] Tools, HarnessLimits Limits,
@@ -54,9 +67,19 @@ public sealed record HarnessChatMessage(string Role, string Content, HarnessTool
 }
 public sealed record HarnessModelRequest(string System, HarnessChatMessage[] Messages, HarnessToolDescriptor[] Tools, int MaxTokens)
 {
+    // v63: the server's standing rules, sent as a second system part after the adventure's
+    // own prompt. Set by the parent's frame projection, never accepted from Node.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Rules { get; init; } = "";
     // Selected by the parent from the frozen Run contract, never accepted from Node.
     [System.Text.Json.Serialization.JsonIgnore]
     public string? ContextPolicy { get; init; }
+    // A combat-session frame: the provider uses the combat thinking level.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Combat { get; init; }
+    // A small errand of the server's own (reading a picture) says how much thought it is worth; otherwise the settings do.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? Thinking { get; init; }
     // Parent-owned history, never accepted from or sent to the Node wire/HTTP clients.
     [System.Text.Json.Serialization.JsonIgnore]
     public HarnessModelExchange[] ProviderHistory { get; init; } = [];
@@ -101,9 +124,10 @@ public sealed record HarnessToolOutcome(int Version, HarnessToolReply Reply, Har
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     string? DelegatedSessionId = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    bool? ContinueCombat = null);
+    bool? ContinueCombat = null); // Only old journals carry ContinueCombat; no fight waits for a telling any more.
 public sealed record HarnessCompletion(bool Stopped, string Text, int ModelCalls, int ToolCalls);
-public sealed record HarnessContinuation(int Version, string Text, HarnessWait? Wait = null, bool Cancelled = false);
+// Settled: a fight's words are carried out with this answer, and nothing is left to ask the model.
+public sealed record HarnessContinuation(int Version, string Text, HarnessWait? Wait = null, bool Cancelled = false, bool Settled = false);
 
 public interface IHarnessRuntime
 {
@@ -151,7 +175,14 @@ public static class HarnessJson
     {
         Validate(value);
         try { return value.Deserialize<T>(Options) ?? throw new JsonException(); }
-        catch (JsonException) { throw new GameException("harness_invalid_payload", "运行器或工具参数不符合合同。"); }
+        catch (JsonException error)
+        {
+            // Which field it was, or whoever sent it can only guess: the names in quotes, without the program's own types.
+            var fields = System.Text.RegularExpressions.Regex.Matches(error.Message, "'([A-Za-z]+)'").Select(m => m.Groups[1].Value).Distinct().ToArray();
+            string where = error.Path is { Length: > 1 } path ? path + " " : "", what = fields.Length == 0 ? "" :
+                (error.Message.Contains("missing required", StringComparison.Ordinal) ? "缺少 " : "不认得 ") + string.Join("、", fields);
+            throw new GameException("harness_invalid_payload", "运行器或工具参数不符合合同" + (where + what is { Length: > 0 } detail ? "：" + detail.TrimEnd() : "") + "。");
+        }
     }
     public static void Validate(JsonElement value)
     {
@@ -174,6 +205,8 @@ public static class HarnessJson
             JsonValueKind.Object => new JsonObject(x.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal)
                 .Select(p => new KeyValuePair<string, JsonNode?>(p.Name, Sort(p.Value)))),
             JsonValueKind.Array => new JsonArray(x.EnumerateArray().Select(Sort).ToArray()),
+            // A number is its value: the TypeScript runtime echoes 0.70833333333333337 back as 0.7083333333333334.
+            JsonValueKind.Number when x.TryGetDouble(out double number) => JsonValue.Create(number),
             _ => JsonNode.Parse(x.GetRawText())
         };
         return JsonFiles.Hash(Sort(value)?.ToJsonString() ?? "null");

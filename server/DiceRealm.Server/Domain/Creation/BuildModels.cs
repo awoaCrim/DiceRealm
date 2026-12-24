@@ -66,7 +66,8 @@ public sealed record BuildBackground(string Id, string Name, string[] Abilities,
     string SpellClass, BuildTools Tools, BuildEquipmentPlan[] Equipment);
 public sealed record BuildFeat(string Id, string Name, string Category, bool Repeatable, BuildTools Tools);
 public sealed record BuildLanguage(string Id, string Name, string Kind);
-public sealed record BuildSpell(string Id, string Name, int Level, string[] Classes, string School);
+public sealed record BuildSpell(string Id, string Name, int Level, string[] Classes, string School, string Casting = "", string Range = "",
+    string Duration = "", string Components = "", bool Concentration = false, bool Ritual = false, string Summary = "");
 public sealed record BuildEquipment(string Id, string Name, string Kind, int? Price, int ArmorClass, int Strength,
     bool StealthDisadvantage, string WeaponCategory, string Damage, string[] Properties, string[] Mastery, string VersatileDamage = "",
     decimal? WeightPounds = null)

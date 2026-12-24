@@ -10,18 +10,20 @@ const {createCard}=await import('../src/play/card.js');
 function setup(){
   const host=document.createElement('div'),calls=[];
   const card=createCard(host,{onRoll:()=>calls.push('roll'),onCancelRoll:()=>calls.push('cancel-roll'),onChoose:id=>calls.push('choose:'+id),
-    onRuling:()=>calls.push('ruling'),onCancelIntent:()=>calls.push('cancel-intent'),onSelect:id=>calls.push('select:'+id)});
+    onCancelIntent:()=>calls.push('cancel-intent'),onSelect:id=>calls.push('select:'+id)});
   return {host,card,calls};
 }
 // The shim keeps h()'s disabled as an attribute; a browser reflects it to the property.
 const disabled=el=>el.disabled||el.getAttribute('disabled')!==null;
-const roll={id:'r',label:'行动检定',description:'门框碎石松动',preview:{ability:'strength',skill:'Athletics',testKind:'ability',modifier:5,mode:'normal',hasDc:true,dc:15}};
+const roll={id:'r',label:'行动检定',description:'门框碎石松动',d20:true,preview:{ability:'strength',skill:'Athletics',testKind:'ability',modifier:5,mode:'normal',hasDc:true,dc:15}};
 
 test('the roll card asks for consent and closing it is not cancelling',()=>{
   const {host,card,calls}=setup();
   card.show({kind:'roll',roll,ready:true,busy:false,note:''});
   assert.doesNotMatch(host.textContent,/null|undefined/,'absent parts leave no text behind');
-  assert.match(host.textContent,/难度15/);assert.match(host.textContent,/加值\+5/);
+  assert.match(host.textContent,/难度15/);assert.match(host.textContent,/d20\+5/);
+  assert.match(host.textContent,/骰出 ≥ 10 成功/,'the face the die must show: DC less the modifier');
+  assert.equal(host.querySelector('.pl-card-title').textContent,'运动检定');assert.doesNotMatch(host.textContent,/行动检定/);
   assert.equal(card.space(),true);assert.deepEqual(calls,['roll'],'Space rolls while consent is open');
   card.show({kind:'roll',roll,ready:false,busy:false,note:'情况已变化'});
   assert.equal(disabled(host.querySelector('.pl-roll-btn')),true);assert.match(host.textContent,/情况已变化/);
@@ -30,13 +32,29 @@ test('the roll card asks for consent and closing it is not cancelling',()=>{
   card.hide();assert.equal(card.view,null);assert.equal(calls.length,2,'closing sends nothing');
 });
 
-test('a recorded result is shown at once for a replay and Space closes it',()=>{
+test('the roll card names each term of the modifier',()=>{
   const {host,card}=setup();
-  card.show({kind:'result',live:false,check:{ability:'strength',skill:'Athletics',testKind:'ability',rolls:[14],selected:14,modifier:5,total:19,hasDc:true,dc:15,success:true,mode:'normal'}});
-  assert.match(host.querySelector('.pl-kicker').textContent,/成功/);
-  assert.equal(host.querySelector('.pl-eq').children.at(-1).textContent,'19');
-  assert.equal(host.querySelector('.pl-stamp').classList.contains('is-on'),true);
-  assert.equal(card.space(),true);assert.equal(card.view,null);
+  const parts=[{kind:'ability',value:3},{kind:'proficiency',value:2}];
+  card.show({kind:'roll',roll:{...roll,preview:{...roll.preview,parts}},ready:true,busy:false,note:''});
+  assert.equal(host.querySelector('.pl-formula').textContent,'d20+3力量+2熟练=+5加值');
+});
+
+test('a proposal is held for teammates at the table, not for one who has left',()=>{
+  const host=document.createElement('div'),calls=[],gone=new Set();
+  const card=createCard(host,{onAnswer:yes=>calls.push(yes),onCancelIntent(){}});
+  const show=()=>card.show({kind:'intent',who:id=>id,away:id=>gone.has(id),canChoose:true,busy:false,
+    intent:{id:'i',options:[{label:'前往小径'}],consent:[{actorId:'铁锋',answer:''},{actorId:'岚音',answer:'yes'}]}});
+  show();assert.equal(host.querySelector('.pl-option'),null);assert.match(host.textContent,/铁锋 还没表态/);
+  gone.add('铁锋');show();assert.match(host.textContent,/铁锋 不在桌前/);
+  host.querySelector('.pl-option').dispatchEvent('click');assert.deepEqual(calls,[true]);
+});
+
+test('the die is named d20 only when the seat rolls one',()=>{
+  const {host,card}=setup();
+  card.show({kind:'roll',roll,ready:true,busy:false,note:''});
+  assert.equal(host.querySelector('.pl-die-label').textContent,'d20');
+  card.show({kind:'roll',roll:{id:'s',label:'神圣火花（光耀） / 张顺',description:'目标：张顺'},ready:true,busy:false,note:''});
+  assert.equal(host.querySelector('.pl-die-label'),null,'Divine Spark rolls a d8 and the foe saves');
 });
 
 test('the choice card offers only available options and hands the choice back',()=>{
@@ -47,8 +65,40 @@ test('the choice card offers only available options and hands the choice back',(
   assert.equal(disabled(pick),false);assert.equal(disabled(blocked),true);assert.match(blocked.textContent,/法术位不足/);
   pick.dispatchEvent('click');
   card.show({kind:'intent',intent,canChoose:false,busy:false,note:'情况已变化'});
-  const [cancel,ruling]=host.querySelectorAll('.pl-card-link');
-  assert.equal(disabled(ruling),true,'only cancel is left once the choice is stale');
-  cancel.dispatchEvent('click');
+  assert.ok(host.querySelectorAll('.pl-option').every(disabled),'only cancel is left once the choice is stale');
+  const links=host.querySelectorAll('.pl-card-link');assert.equal(links.length,1);links[0].dispatchEvent('click');
   assert.deepEqual(calls,['choose:a','cancel-intent']);
+});
+
+test('what the player spends is chosen on the roll card and sent with the roll',()=>{
+  const host=document.createElement('div'),sent=[];
+  const card=createCard(host,{onRoll:use=>sent.push(use),onCancelRoll(){},onChoose(){},onCancelIntent(){},onSelect(){}});
+  const aids=[{id:'luck',label:'幸运点 · 优势',onFailure:false},{id:'heroic',label:'英雄激励 · 失败时重掷',onFailure:true}];
+  card.show({kind:'roll',roll:{...roll,aids},ready:true,busy:false,note:''});
+  const chips=host.querySelectorAll('.pl-aid');
+  assert.deepEqual(chips.map(c=>c.textContent),['幸运点 · 优势','英雄激励 · 失败时重掷']);
+  chips[1].dispatchEvent({type:'click',currentTarget:chips[1]});
+  assert.equal(chips[1].getAttribute('aria-pressed'),'true');
+  // A refresh redraws the card; the choice stays with the same roll.
+  card.show({kind:'roll',roll:{...roll,aids},ready:true,busy:false,note:''});
+  assert.equal(host.querySelectorAll('.pl-aid')[1].getAttribute('aria-pressed'),'true');
+  host.querySelector('.pl-roll-btn').dispatchEvent('click');
+  assert.deepEqual(sent,[['heroic']]);
+  // A new roll starts with nothing chosen.
+  card.show({kind:'roll',roll:{...roll,id:'r2',aids},ready:true,busy:false,note:''});
+  assert.equal(card.space(),true);assert.deepEqual(sent.at(-1),[]);
+});
+
+test('a choice shows the picture of the spell or weapon it uses and keeps its full wording on hover',async()=>{
+  const {loadArt}=await import('../src/play/art.js');
+  await loadArt(async()=>({ok:true,json:async()=>({spell:['fire-bolt'],equipment:['longsword']})}));
+  const {host,card}=setup();
+  card.show({kind:'actions',title:'施法',busy:false,options:[
+    {kind:'combat.cast',target:'a',label:'火焰箭 / 河匪',subject:'fire-bolt',available:true,details:{targetLabel:'河匪',cost:'1 Magic动作；戏法',range:'120尺',note:'远程法术攻击'}},
+    {kind:'combat.attack',target:'b',label:'长剑 / 河匪',subject:'longsword',available:true,details:{targetLabel:'河匪',cost:'1 个动作',range:'5尺',note:'近战'}}]});
+  const options=host.querySelectorAll('.pl-option');
+  assert.equal(options[0].querySelector('img').getAttribute('src'),'/art/spell/fire-bolt.png');
+  assert.equal(options[1].querySelector('img').getAttribute('src'),'/art/equipment/longsword.png');
+  assert.equal([...options[0].querySelector('.pl-option-text').children].filter(n=>n.tagName==='SPAN').length,1,'one line on the card');
+  assert.match(options[0].getAttribute('title'),/120/);
 });

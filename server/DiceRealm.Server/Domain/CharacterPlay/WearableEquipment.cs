@@ -16,7 +16,6 @@ public static class WearableEquipment
         string reason = CharacterPlayEngine.Block(c);
         if (reason != "") return reason;
         if (Unable(c.ActingCharacter)) return "当前角色无法自行穿戴或专注同调。";
-        if (focusedRest && !ContentRuntime.SafeRest(c)) return "此地点尚不允许安全专注短休。";
         var actors = focusedRest ? PartyEngine.Characters(c).Select(p => p.Id).ToHashSet(StringComparer.Ordinal)
             : new HashSet<string>(StringComparer.Ordinal) { c.ActingActorId };
         if (c.PendingRolls.Any(r => r.Status == "pending" && actors.Contains(r.ActorId)) ||
@@ -31,21 +30,24 @@ public static class WearableEquipment
         !ch.Conditions.Contains("Dead") && (!d.RequiresAttunement || Attuned(ch, item));
     public static bool Effective(Character ch, Item item)
     {
+        if (item.Magic is not null) return MagicItems.Active(ch, item);
         var d = WearableCatalog.For(item);
         return d is { Supported: true } && Ready(ch, item, d) &&
             (d.Id != "bracers-of-defense" || !BuildRuntime.Armored(ch) && !EquipmentLoadout.Shield(ch));
     }
     public static bool Has(Character ch, string id) => ch.Inventory.Any(i => WearableCatalog.For(i)?.Id == id && Effective(ch, i));
-    public static int SaveBonus(Character ch) => (Has(ch, "cloak-of-protection") ? 1 : 0) + (Has(ch, "ring-of-protection") ? 1 : 0);
+    public static int SaveBonus(Character ch) => (Has(ch, "cloak-of-protection") ? 1 : 0) + (Has(ch, "ring-of-protection") ? 1 : 0) + MagicItems.SaveBonus(ch);
     public static int SkillBonus(Character ch, string ability, string skill) => ability == "dexterity" && skill == "Sleight of Hand" && Has(ch, "gloves-of-thievery") ? 5 : 0;
     public static bool Advantage(Character ch, string ability, string skill) => ability == "dexterity" && skill == "Stealth" && Has(ch, "boots-of-elvenkind");
     public static ArmorClassCalculation ArmorClass(Character ch, ArmorClassCalculation basis)
     {
-        var sources = ch.Inventory.Where(i => Effective(ch, i)).GroupBy(i => i.RulesId).Select(g => g.First())
+        var sources = ch.Inventory.Where(i => i.Magic is null && Effective(ch, i)).GroupBy(i => i.RulesId).Select(g => g.First())
             .Select(i => (Item: i, Bonus: WearableCatalog.For(i)!.Id switch
             { "cloak-of-protection" or "ring-of-protection" => 1, "bracers-of-defense" => 2, _ => 0 }))
             .Where(x => x.Bonus > 0).ToArray();
-        return new(basis.Value + sources.Sum(s => s.Bonus), [..basis.Sources, ..sources.Select(s => s.Item.Name + " +" + s.Bonus)]);
+        var magic = MagicItems.ArmorBonuses(ch);
+        return new(basis.Value + sources.Sum(s => s.Bonus) + magic.Sum(m => m.Bonus),
+            [..basis.Sources, ..sources.Select(s => s.Item.Name + " +" + s.Bonus), ..magic.Select(m => m.Name + " +" + m.Bonus)]);
     }
     private static string WearReason(Character ch, Item item, WearableDefinition d, string block)
     {
@@ -80,13 +82,13 @@ public static class WearableEquipment
         foreach (var i in ch.Inventory.Where(i => i.Quantity > 0 && WearableCatalog.For(i) is not null))
         {
             var d = WearableCatalog.For(i)!; bool attuned = Attuned(ch, i), effective = Effective(ch, i);
-            string status = (i.Equipped ? "已穿戴" : "未穿戴") + (d.Slot == "clothing" ? " · 普通衣物" :
+            string status = (d.Slot == "" ? "随身" : i.Equipped ? "已穿戴" : "未穿戴") + (d.Slot == "clothing" ? " · 普通衣物" :
                 (d.RequiresAttunement ? attuned ? " · 已同调" : " · 未同调" : " · 无需同调") + (effective ? " · 效果生效" : " · 效果未生效"));
             string notice = i.Quantity != 1 ? "旧堆叠未迁移；不是可完整穿戴的独立实物。" : d.Notice;
             if (d.Id == "bracers-of-defense" && i.Equipped && attuned && !effective) notice += "当前穿甲或实际持盾，护腕AC加值不生效。";
             items.Add(new(i.Id, d.RulesId, Slot(i, d), i.Name, i.Equipped, d.RequiresAttunement, attuned, effective, status, notice));
             string reason = WearReason(ch, i, d, wearBlock);
-            options.Add(new((i.Equipped ? "unwear:" : "wear:") + i.Id, (i.Equipped ? "卸下 " : "穿戴 ") + i.Name,
+            if (d.Slot != "") options.Add(new((i.Equipped ? "unwear:" : "wear:") + i.Id, (i.Equipped ? "卸下 " : "穿戴 ") + i.Name,
                 Slot(i, d), i.Equipped ? "" : i.Id, 0, reason == "", reason));
             if (!d.RequiresAttunement) continue;
             reason = AttunementReason(ch, i, d, restBlock);
@@ -97,7 +99,7 @@ public static class WearableEquipment
         {
             // The retained bond is authority, not a fabricated inventory item. This bounded
             // catalog has no cursed items; ending the bond does not require physical contact.
-            if (WearableCatalog.ByRulesId(a.RulesId) is not { RequiresAttunement: true } d) continue;
+            if ((WearableCatalog.ByRulesId(a.RulesId) ?? MagicItems.Retained(c, a.RulesId)) is not { RequiresAttunement: true } d) continue;
             items.Add(new(a.ItemId, a.RulesId, d.Slot, d.Name, false, true, true, false, "不在库存 · 仍同调",
                 "实物不在当前库存，效果未生效；可通过另一次本人专注短休结束同调。" + d.Notice));
             attunement.Add(new("unattune:" + a.ItemId, "结束同调 " + d.Name, d.Slot, a.ItemId, 3600, restBlock == "", restBlock));
@@ -146,7 +148,7 @@ public static class WearableEquipment
     { PlayState = ch.PlayState with { Attunements = null } };
     public static Character Project(Campaign c, Character ch)
     {
-        var armor = BuildRuntime.ArmorClassCalculation(ch, (ch.Effects ?? []).Any(e => e.Id == "mage-armor" && e.ExpiresAtSeconds > c.ElapsedSeconds));
+        var armor = BuildRuntime.ArmorClassCalculation(ch, BuildRuntime.SpellArmor(ch with { Effects = (ch.Effects ?? []).Where(e => e.ExpiresAtSeconds > c.ElapsedSeconds).ToArray() }));
         var wornArmor = BuildRuntime.Equipped(ch).FirstOrDefault(e => e.Kind is "LA" or "MA" or "HA");
         var l = EquipmentLoadout.Read(ch);
         string Names(IEnumerable<string> ids) => string.Join("、", ids.Where(id => id != "").Distinct().Select(id => ch.Inventory.FirstOrDefault(i => i.Id == id)?.Name ?? id));

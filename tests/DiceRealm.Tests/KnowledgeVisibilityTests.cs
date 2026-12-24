@@ -20,13 +20,13 @@ internal static class KnowledgeVisibilityTests
         new { recipientIds = recipients, text, discoveryIds = discoveries };
     internal static object Story(string narrative, params object[] messages) =>
         new { narrative, memory = Array.Empty<object>(), privateMessages = messages };
-    internal static async Task<HarnessToolOutcome> Record(Host h, CreatedCampaign seat, object payload, string input = "PRIVATE_ACTION_INPUT", string? intent = null, int contract = 43)
+    internal static async Task<HarnessToolOutcome> Record(Host h, CreatedCampaign seat, object payload, string input = "PRIVATE_ACTION_INPUT", string? intent = null)
     {
         var game = h.App.Services.GetRequiredService<GameService>();
         var auth = await game.AuthorizeHarness(seat.Snapshot.Id, seat.AccessToken, default);
         return await game.HarnessTool(seat.Snapshot.Id, seat.AccessToken, auth.ActorId, intent ?? Id(), input,
             auth.Version, Id(), Id(), new("world_record", HarnessJson.Element(payload), "delivery"), [], default,
-            auth.Profile, contract, contextAlreadyRead: true);
+            auth.Profile, contextAlreadyRead: true);
     }
     private static IEnumerable<JsonElement> Parts(JsonElement node)
     {
@@ -60,7 +60,7 @@ internal static class KnowledgeVisibilityTests
         var h = await Host.Start(configure: Configure(model));
         try
         {
-            var created = await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new { name = "Four player privacy", adventure = TestContent.Document, preset = Preset });
+            var created = await h.Seed(Fixture.Harness, new { name = "Four player privacy", adventure = TestContent.Document, preset = Preset });
             Check.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
             var owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!;
             var a = await HarnessBoundaryTests.Guest(h, owner);
@@ -113,7 +113,7 @@ internal static class KnowledgeVisibilityTests
             }
             await Verify();
             var empty = await Record(h, a, Story(""), "无新公开变化");
-            Check.Equal("", empty.CompletedNarrative);
+            Check.True(empty.CompletedNarrative is null && empty.Reply.Content.Contains("narrative_required")); // nothing said to anyone is no answer
             await Verify();
             // A public phenomenon and one character's interpretation remain separate.
             await Record(h, a, Story("PUBLIC_VISIBLE_BADGE", Message([actorB], "B_RECOGNIZES_ITS_MEANING")), "看见守卫的披风");
@@ -233,11 +233,9 @@ internal static class KnowledgeVisibilityTests
             Check.True(knownSnapshot.Entries.Any(e => e.Text.Contains(own)) && !HarnessJson.Serialize(knownSnapshot).Contains(other));
             var game = h.App.Services.GetRequiredService<GameService>(); var auth = await game.AuthorizeHarness(id, b.AccessToken, default);
             var hostAuth = await game.AuthorizeHarness(id, owner.AccessToken, default);
-            var hostFrame = HarnessJson.Element(await game.ReadHarnessExecution(id, owner.AccessToken, hostAuth.ActorId, Id(), "信件", hostAuth.Version, default, 43));
+            var hostFrame = HarnessJson.Element(await game.ReadHarnessExecution(id, owner.AccessToken, hostAuth.ActorId, Id(), "信件", hostAuth.Version, default));
             Check.True(!hostFrame.GetProperty("knownInformation").GetRawText().Contains(own) && !hostFrame.GetProperty("knownInformation").GetRawText().Contains(other), "Host model must not inherit moderator read privileges");
-            var old = await game.ReadHarnessExecution(id, b.AccessToken, actorB, Id(), "legacy", auth.Version, default, 42);
-            Check.True(!HarnessJson.Serialize(old).Contains("knownInformation"));
-            var peer = await game.ReadHarnessExecution(id, c.AccessToken, actorC, Id(), "信件", auth.Version, default, 43);
+            var peer = await game.ReadHarnessExecution(id, c.AccessToken, actorC, Id(), "信件", auth.Version, default);
             string current = HarnessJson.Serialize(peer); Check.True(current.Contains(other) && !current.Contains(own));
             string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, configure: configure);
             Auth(h, a.AccessToken); Check.True((await Post<HarnessRunView>(h, id, "harness/runs", firstRequest)).Replayed);
@@ -310,7 +308,7 @@ internal static class KnowledgeVisibilityTests
         var h = await Host.Start(configure: configure);
         try
         {
-            var response = await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new { name = "Private root continuation", adventure = TestContent.Document, preset = Preset });
+            var response = await h.Seed(Fixture.Harness, new { name = "Private root continuation", adventure = TestContent.Document, preset = Preset });
             Check.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
             var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
             var a = await HarnessBoundaryTests.Guest(h, owner); var b = await HarnessBoundaryTests.Guest(h, owner);
@@ -332,8 +330,8 @@ internal static class KnowledgeVisibilityTests
             var auth = await game.AuthorizeHarness(id, a.AccessToken, default);
             await game.HarnessTool(id, a.AccessToken, auth.ActorId, intentId, input, auth.Version, Id(), Id(),
                 new("token_spawn", HarnessJson.Element(new HarnessSpawnArgs(map.Id,
-                    [new BoardSpawn("", "creature", new("player", auth.ActorId), new("公开出现的角色"), 0.25, 0.25, auth.ActorId)])), "placement"),
-                [], default, auth.Profile, 43, contextAlreadyRead: true,
+                    [new HarnessSpawn(0.25, 0.25, auth.ActorId)])), "placement"),
+                [], default, auth.Profile, contextAlreadyRead: true,
                 suppliedBoardMap: new(map.Id, map.Title, map.Version, map.ContentHash, map.ImageUrl, map.Width, map.Height, map.Grid));
             async Task Verify()
             {
@@ -388,24 +386,23 @@ internal static class KnowledgeVisibilityTests
             var owner = await Create(h); var b = await HarnessBoundaryTests.Guest(h, owner);
             var c = await HarnessBoundaryTests.Guest(h, owner); var peer = await HarnessBoundaryTests.Guest(h, owner);
             string id = owner.Snapshot.Id, actorB = b.Snapshot.Party!.SelfActorId, actorC = c.Snapshot.Party!.SelfActorId;
-            var map = SharedBoardTests.Install(h, id, png: SharedBoardTests.MapPng(768, 512)) with { CurrentScene = true };
+            var map = SharedBoardTests.InstallTactical(h, id, png: SharedBoardTests.MapPng(768, 512)) with { CurrentScene = true };
             var game = h.App.Services.GetRequiredService<GameService>(); var store = h.App.Services.GetRequiredService<CampaignStore>();
             var auth = await game.AuthorizeHarness(id, owner.AccessToken, default);
             await game.HarnessTool(id, owner.AccessToken, auth.ActorId, Id(), "隔离布置", auth.Version, Id(), Id(),
                 new("token_spawn", HarnessJson.Element(new HarnessSpawnArgs(map.Id,
-                new[] { owner, b, c, peer }.Select((seat, index) => new BoardSpawn("", "creature", new("player", seat.Snapshot.Party!.SelfActorId),
-                    new("测试角色"), 1.5 / 12, (index + 1.5) / 8, seat.Snapshot.Party.SelfActorId)).ToArray())), "placement"),
-                [], default, auth.Profile, 40, contextAlreadyRead: true,
+                new[] { owner, b, c, peer }.Select((seat, index) => new HarnessSpawn(1.5 / 12, (index + 1.5) / 8, seat.Snapshot.Party!.SelfActorId)).ToArray())), "placement"),
+                [], default, auth.Profile, contextAlreadyRead: true,
                 suppliedBoardMap: new(map.Id, map.Title, map.Version, map.ContentHash, map.ImageUrl, map.Width, map.Height, map.Grid));
             string first = "", second = "", encounter = "";
             await store.Access(id, owner.AccessToken, true, campaign =>
             {
                 var placements = new[] {
-                    new EncounterPlacement("xmm:goblin-warrior", "FIRST_HIDDEN_POSITION", "ranged", new(5.5 / 12, 2.5 / 8), "three-quarters-cover", "隔离掩护依据"),
-                    new EncounterPlacement("xmm:goblin-warrior", "SECOND_HIDDEN_POSITION", "ranged", new(5.5 / 12, 4.5 / 8), "three-quarters-cover", "隔离掩护依据") };
-                var setup = RuntimeEncounters.Prepare(campaign, map, new() { Type = "square", CellPixels = 64, Distance = 5, Units = "feet" },
+                    TestMonsters.Place("monster:xmm:goblin-warrior", "FIRST_HIDDEN_POSITION", "ranged", new(5.5 / 12, 2.5 / 8), "three-quarters-cover", "隔离掩护依据"),
+                    TestMonsters.Place("monster:xmm:goblin-warrior", "SECOND_HIDDEN_POSITION", "ranged", new(5.5 / 12, 4.5 / 8), "three-quarters-cover", "隔离掩护依据") };
+                var setup = RuntimeEncounters.Prepare(campaign, map, MapScale.TacticalGrid(map),
                     "隔离发现", campaign.SceneId, "隔离测试来源", "测试DM战术标尺", placements,
-                    Enumerable.Range(0, 8).Select(y => new BattleCell(3, y, "three-quarters-cover")).ToArray(), namingVersion: 40);
+                    Enumerable.Range(0, 8).Select(y => new BattleCell(3, y, "three-quarters-cover")).ToArray());
                 setup = RuntimeEncounters.Establish(campaign, map, setup, placements, new RulesEngine(dice)); encounter = setup.Definition.Id;
                 first = setup.Concealment![0].EntityId; second = setup.Concealment[1].EntityId;
                 return Task.FromResult(0);

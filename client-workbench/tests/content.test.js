@@ -14,18 +14,3 @@ test('content preview preserves user text, rejects malformed documents and never
   assert.throws(()=>parseImport('x'.repeat(maximumImportBytes+1),'adventure'),/1 MiB/);
   assert.deepEqual(parseImport(JSON.stringify({...adventure,sourceText:'literal { "key": 1, "key": 2 } in text'}),'adventure').sourceText,'literal { "key": 1, "key": 2 } in text');
 });
-test('content commands retain exact document with version and idempotency keys',()=>{
-  for(const endpoint of ['content/adventure','content/prompts']){
-    assert.ok(versioned.has(endpoint));
-    assert.deepEqual(prepare(endpoint,{requestId:'r',expectedVersion:4,document:prompts,hp:999}),{requestId:'r',expectedVersion:4,document:prompts});
-    assert.equal(requestPath(endpoint,{campaignId:'c'}),'/api/v1/campaigns/c/'+endpoint);
-  }
-  assert.deepEqual(prepare('content/activate',{requestId:'r',expectedVersion:5,document:adventure}),{requestId:'r',expectedVersion:5});
-});
-test('blank campaign creation sends no default scenario or prompt and no bearer',async()=>{
-  let sent;
-  const api=createApi({fetchImpl:async(url,init)=>{sent={url,init};return new Response(JSON.stringify({accessToken:'a'.repeat(64),snapshot:{id:'campaign',content:{status:'draft'}}}));}});
-  await api.request('create',null,{name:'Host',characterName:'Player',templateId:'human-fighter-soldier-2024',adventure:'do not send'});
-  assert.equal(sent.url,'/api/v1/rooms');assert.equal(sent.init.headers.Authorization,undefined);
-  assert.equal(JSON.parse(sent.init.body).adventure,undefined);assert.equal(JSON.parse(sent.init.body).prompts,undefined);
-});

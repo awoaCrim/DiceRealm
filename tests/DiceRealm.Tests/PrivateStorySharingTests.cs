@@ -30,7 +30,7 @@ internal static class PrivateStorySharingTests
         {
             var auth = await game.AuthorizeHarness(id, a.AccessToken, default);
             await game.HarnessTool(id, a.AccessToken, auth.ActorId, runId, "原行动", auth.Version, Id(), Id(),
-                new("world_record", HarnessJson.Element(new NarrativeHarnessArgs("公共回应。", [], text)), "call"), [], default, auth.Profile, 16, contextAlreadyRead: true);
+                new("world_record", HarnessJson.Element(new NarrativeHarnessArgs("公共回应。", [], text)), "call"), [], default, auth.Profile, contextAlreadyRead: true);
         }
         await Record("你认得门口的人。SHARE_ONLY_THIS");
         await Record("你还知道另一个秘密。DO_NOT_SHARE");
@@ -98,7 +98,7 @@ internal static class PrivateStorySharingTests
         {
             var auth = await game.AuthorizeHarness(id, a.AccessToken, default);
             await game.HarnessTool(id, a.AccessToken, auth.ActorId, intent, "原行动", auth.Version, Id(), Id(),
-                new("world_record", HarnessJson.Element(new NarrativeHarnessArgs("公共正文。", [], text)), "call"), [], default, auth.Profile, 16, contextAlreadyRead: true);
+                new("world_record", HarnessJson.Element(new NarrativeHarnessArgs("公共正文。", [], text)), "call"), [], default, auth.Profile, contextAlreadyRead: true);
         }
         Auth(h, a.AccessToken); var parts = (await h.Http.GetFromJsonAsync<ActivityPage>($"/api/v1/campaigns/{id}/activity"))!.Entries.SelectMany(e => e.PrivateParts ?? []).ToArray();
         await Share(h, id, new(Id(), parts[0].Source));
@@ -112,10 +112,8 @@ internal static class PrivateStorySharingTests
         var frame = saved.Steps.Single(s => s.Kind == "model").ExecutionFrame!;
         Check.Equal(1, frame.SharedStories!.Total); Check.True(!HarnessJson.Serialize(frame).Contains("PRIVATE_TWO"));
         var authB = await game.AuthorizeHarness(id, b.AccessToken, default);
-        var next = await game.ReadHarnessExecution(id, b.AccessToken, authB.ActorId, Id(), "看公开消息", authB.Version, default, 38);
+        var next = await game.ReadHarnessExecution(id, b.AccessToken, authB.ActorId, Id(), "看公开消息", authB.Version, default);
         Check.Equal(2, next.SharedStories!.Total); Check.Equal("PRIVATE_TWO", next.SharedStories.Entries.Last().Text);
-        var old = await game.ReadHarnessExecution(id, b.AccessToken, authB.ActorId, Id(), "旧合同", authB.Version, default, 37);
-        Check.True(old.SharedStories is null && old.NarrativeContract is null && old.Opening is null);
         var foreign = await HarnessTests.Create(h);
         Auth(h, foreign.AccessToken);
         Check.Equal(HttpStatusCode.Unauthorized, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/adventure/story/share", new SharePrivateStoryRequest(Id(), parts[0].Source))).StatusCode);

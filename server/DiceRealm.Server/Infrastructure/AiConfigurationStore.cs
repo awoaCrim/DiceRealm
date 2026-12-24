@@ -8,34 +8,39 @@ using Microsoft.Data.Sqlite;
 
 namespace DiceRealm.Server.Infrastructure;
 
-public sealed record AiProviderEdit(bool Enabled, string Provider, string BaseUrl, string Model, string KeyAction, string ApiKey = "", bool EndpointIsComplete = false);
-public sealed record AiImageEdit(bool Enabled, string Endpoint, string EditsEndpoint, string Model, string KeyAction,
+// Main and image are required; the helper is used once it is complete.
+public sealed record AiProviderEdit(string Provider, string BaseUrl, string Model, string KeyAction, string ApiKey = "", bool EndpointIsComplete = false);
+public sealed record AiImageEdit(string Endpoint, string EditsEndpoint, string Model, string KeyAction,
     string ApiKey = "", bool AllowReferenceUpload = false, bool SendResponseFormat = true);
-public sealed record AiSettingsEdit(string RequestId, long ExpectedVersion, AiProviderEdit Main, AiProviderEdit Helper,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AiImageEdit? Image = null);
-public sealed record AiProviderView(bool Enabled, string Provider, string BaseUrl, string Model, bool HasApiKey, bool EndpointIsComplete = false);
-public sealed record AiImageView(bool Enabled, string Endpoint, string EditsEndpoint, string Model, bool HasApiKey,
+// ThinkingLevel is the DM model's reasoning effort in exploration, CombatThinkingLevel inside a fight
+// (off, minimal, low, medium, high), HelperThinkingLevel the helper's; an absent one keeps the saved value.
+public sealed record AiSettingsEdit(string RequestId, long ExpectedVersion, AiProviderEdit Main, AiProviderEdit Helper, AiImageEdit Image,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ThinkingLevel = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CombatThinkingLevel = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HelperThinkingLevel = null);
+public sealed record AiProviderView(string Provider, string BaseUrl, string Model, bool HasApiKey, bool EndpointIsComplete = false);
+public sealed record AiImageView(string Endpoint, string EditsEndpoint, string Model, bool HasApiKey,
     bool AllowReferenceUpload, bool SendResponseFormat);
-public sealed record AiSettingsView(long Version, AiProviderView Main, AiProviderView Helper,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AiImageView? Image = null);
+public sealed record AiSettingsView(long Version, AiProviderView Main, AiProviderView Helper, AiImageView Image, string ThinkingLevel = "low", string CombatThinkingLevel = "low", string HelperThinkingLevel = "low");
 
 // This private object must never be returned, logged, or used as a browser persistence DTO.
-internal sealed record AiProviderProfile(bool Enabled, string Provider, string BaseUrl, string Model, string ApiKey, bool EndpointIsComplete = false)
+internal sealed record AiProviderProfile(string Provider, string BaseUrl, string Model, string ApiKey, bool EndpointIsComplete = false)
 {
-    internal AiProviderView View() => new(Enabled, Provider, SafeAddress(BaseUrl) ? BaseUrl : "", Model, ApiKey.Length > 0, EndpointIsComplete);
+    [JsonIgnore] internal bool Enabled => Model.Length > 0 && ApiKey.Length > 0;
+    internal AiProviderView View() => new(Provider, SafeAddress(BaseUrl) ? BaseUrl : "", Model, ApiKey.Length > 0, EndpointIsComplete);
     internal static bool SafeAddress(string value) => Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
         uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0 &&
         (uri.Scheme == "https" || uri.Scheme == "http" && uri.IsLoopback);
 }
-internal sealed record AiImageProfile(bool Enabled, string Endpoint, string EditsEndpoint, string Model, string ApiKey,
+internal sealed record AiImageProfile(string Endpoint, string EditsEndpoint, string Model, string ApiKey,
     bool AllowReferenceUpload, bool SendResponseFormat)
 {
-    internal AiImageView View() => new(Enabled, AiProviderProfile.SafeAddress(Endpoint) ? Endpoint : "",
+    [JsonIgnore] internal bool Enabled => Endpoint.Length > 0 && Model.Length > 0 && ApiKey.Length > 0;
+    internal AiImageView View() => new(AiProviderProfile.SafeAddress(Endpoint) ? Endpoint : "",
         AiProviderProfile.SafeAddress(EditsEndpoint) ? EditsEndpoint : "", Model, ApiKey.Length > 0, AllowReferenceUpload, SendResponseFormat);
     internal string CacheIdentity => OpenAiImages.Identity(Endpoint, EditsEndpoint, Model, SendResponseFormat);
 }
-internal sealed record AiConfiguration(long Version, AiProviderProfile Main, AiProviderProfile Helper,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AiImageProfile? Image = null);
+internal sealed record AiConfiguration(long Version, AiProviderProfile Main, AiProviderProfile Helper, AiImageProfile Image, string ThinkingLevel = "low", string CombatThinkingLevel = "low", string HelperThinkingLevel = "low");
 
 // Independent operator settings, not a campaign command or a mutable IConfiguration overlay.
 // State and idempotency receipts commit together. Existing receipts are never pruned.
@@ -44,12 +49,10 @@ public sealed class AiConfigurationStore
     private readonly object gate = new();
     private readonly string path;
     private readonly IConfiguration bootstrap;
-    private readonly AiImageProfile initialImage;
     private AiConfiguration current;
     public AiConfigurationStore(DataDirectory directory, IConfiguration configuration)
     {
         bootstrap = configuration;
-        initialImage = InitialImage(configuration);
         string root = Path.Combine(directory.Root, "operator");
         Directory.CreateDirectory(root);
         Protect(root);
@@ -71,19 +74,20 @@ public sealed class AiConfigurationStore
         var saved = read.ExecuteScalar() as string;
         if (saved is null && string.IsNullOrWhiteSpace(bootstrap["TextAi:ApiKey"]) != string.IsNullOrWhiteSpace(bootstrap["TextAi:Model"]))
             throw new InvalidOperationException("TextAi requires both ApiKey and Model; remove both for offline mode.");
-        current = saved is null ? new(0, Initial("HarnessAi", true), Initial("TextAi", false)) :
+        current = saved is null ? new(0, Initial("HarnessAi", true), Initial("TextAi", false), InitialImage(bootstrap), bootstrap["HarnessAi:ThinkingLevel"] ?? "low", bootstrap["HarnessAi:CombatThinkingLevel"] ?? "low", bootstrap["TextAi:ThinkingLevel"] ?? "low") :
             JsonSerializer.Deserialize<AiConfiguration>(saved, JsonFiles.Options) ?? throw new InvalidDataException("Invalid AI settings.");
-        if (current.Version < 0 || saved is not null && current.Version == 0 || current.Main is null || current.Helper is null) throw new InvalidDataException("Invalid AI settings.");
+        if (current.Version < 0 || saved is not null && current.Version == 0 || current.Main is null || current.Helper is null || current.Image is null || !ThinkingLevels.Contains(current.ThinkingLevel) || !ThinkingLevels.Contains(current.CombatThinkingLevel) || !ThinkingLevels.Contains(current.HelperThinkingLevel))
+            throw new InvalidDataException("Invalid AI settings.");
         if (saved is not null)
         {
             try
             {
-                foreach (var profile in new[] { current.Main, current.Helper })
-                    Validate(new(profile.Enabled, profile.Provider, profile.BaseUrl, profile.Model,
-                        string.IsNullOrEmpty(profile.ApiKey) ? "clear" : "replace", profile.ApiKey, profile.EndpointIsComplete), profile);
-                if (current.Image is { } image)
-                    Validate(new AiImageEdit(image.Enabled, image.Endpoint, image.EditsEndpoint, image.Model,
-                        string.IsNullOrEmpty(image.ApiKey) ? "clear" : "replace", image.ApiKey, image.AllowReferenceUpload, image.SendResponseFormat), image);
+                foreach (var (profile, required) in new[] { (current.Main, true), (current.Helper, false) })
+                    Validate(new(profile.Provider, profile.BaseUrl, profile.Model,
+                        string.IsNullOrEmpty(profile.ApiKey) ? "clear" : "replace", profile.ApiKey, profile.EndpointIsComplete), profile, required);
+                var image = current.Image;
+                Validate(new AiImageEdit(image.Endpoint, image.EditsEndpoint, image.Model,
+                    string.IsNullOrEmpty(image.ApiKey) ? "clear" : "replace", image.ApiKey, image.AllowReferenceUpload, image.SendResponseFormat), image);
             }
             catch (GameException) { throw new InvalidDataException("Invalid saved AI settings."); }
         }
@@ -104,19 +108,18 @@ public sealed class AiConfigurationStore
     private AiProviderProfile Initial(string prefix, bool main)
     {
         string endpoint = bootstrap[prefix + ":Endpoint"] ?? (main ? "" : "https://api.openai.com/v1/chat/completions");
-        string provider = endpoint == "gemini" ? "gemini" : "openai-chat";
+        string provider = HarnessProviderSettings.Named(endpoint) ? endpoint : "openai-chat";
         string address = bootstrap[prefix + ":BaseUrl"] ?? "";
         bool complete = false;
         if (address.Length == 0 && endpoint.EndsWith("/chat/completions", StringComparison.Ordinal)) address = endpoint[..^17];
         else if (address.Length == 0 && AiProviderProfile.SafeAddress(endpoint)) { address = endpoint; complete = true; }
         string model = bootstrap[prefix + ":Model"] ?? "", key = bootstrap[prefix + ":ApiKey"] ?? "";
-        return new(model.Length > 0 && key.Length > 0 && (!main || endpoint.Length > 0), provider, address, model, key, complete);
+        return new(provider, address, model, key, complete);
     }
     private static AiImageProfile InitialImage(IConfiguration configuration)
     {
         string model = configuration["ImageAi:Model"] ?? "", key = configuration["ImageAi:ApiKey"] ?? "";
-        return new(!string.IsNullOrWhiteSpace(model) && !string.IsNullOrWhiteSpace(key),
-            configuration["ImageAi:Endpoint"] ?? "https://api.openai.com/v1/images/generations",
+        return new(configuration["ImageAi:Endpoint"] ?? "https://api.openai.com/v1/images/generations",
             configuration["ImageAi:EditsEndpoint"] ?? "", model, key,
             configuration.GetValue<bool>("ImageAi:AllowReferenceUpload"), configuration.GetValue("ImageAi:SendResponseFormat", true));
     }
@@ -127,14 +130,15 @@ public sealed class AiConfigurationStore
     }
     internal AiConfiguration Capture() { lock (gate) return current; }
     public AiSettingsView Read() { lock (gate) return View(current); }
-    private AiSettingsView View(AiConfiguration value) => new(value.Version, value.Main.View(), value.Helper.View(), (value.Image ?? initialImage).View());
-    internal AiImageProfile CaptureImage() { lock (gate) return current.Image ?? initialImage; }
+    private AiSettingsView View(AiConfiguration value) => new(value.Version, value.Main.View(), value.Helper.View(), value.Image.View(), value.ThinkingLevel, value.CombatThinkingLevel, value.HelperThinkingLevel);
+    internal static readonly string[] ThinkingLevels = ["off", "minimal", "low", "medium", "high"];
+    internal AiImageProfile CaptureImage() { lock (gate) return current.Image; }
     internal static IConfiguration ImageConfiguration(AiImageProfile profile) => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
     {
         ["ImageAi:Endpoint"] = profile.Endpoint,
         ["ImageAi:EditsEndpoint"] = profile.EditsEndpoint,
-        ["ImageAi:Model"] = profile.Enabled ? profile.Model : "",
-        ["ImageAi:ApiKey"] = profile.Enabled ? profile.ApiKey : "",
+        ["ImageAi:Model"] = profile.Model,
+        ["ImageAi:ApiKey"] = profile.ApiKey,
         ["ImageAi:AllowReferenceUpload"] = profile.AllowReferenceUpload.ToString(),
         ["ImageAi:SendResponseFormat"] = profile.SendResponseFormat.ToString()
     }).Build();
@@ -147,8 +151,9 @@ public sealed class AiConfigurationStore
         var values = bootstrap.AsEnumerable().ToDictionary(pair => pair.Key, pair => pair.Value);
         values[prefix + ":Endpoint"] = profile.EndpointIsComplete ? profile.BaseUrl : profile.Provider;
         values[prefix + ":BaseUrl"] = profile.EndpointIsComplete ? "" : profile.BaseUrl;
-        values[prefix + ":Model"] = profile.Enabled ? profile.Model : "";
-        values[prefix + ":ApiKey"] = profile.Enabled ? profile.ApiKey : "";
+        values[prefix + ":Model"] = profile.Model;
+        values[prefix + ":ApiKey"] = profile.ApiKey;
+        values["HarnessAi:ThinkingLevel"] = snapshot.ThinkingLevel; values["HarnessAi:CombatThinkingLevel"] = snapshot.CombatThinkingLevel; values["TextAi:ThinkingLevel"] = snapshot.HelperThinkingLevel;
         return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
     }
     public AiSettingsView Save(AiSettingsEdit request)
@@ -169,8 +174,10 @@ public sealed class AiConfigurationStore
                 }
             }
             if (request.ExpectedVersion != current.Version) throw new GameException("ai_settings_stale", "AI 配置已更新，请重新读取后再保存。", 409);
-            var next = new AiConfiguration(checked(current.Version + 1), Validate(request.Main, current.Main), Validate(request.Helper, current.Helper),
-                request.Image is null ? current.Image : Validate(request.Image, current.Image ?? initialImage));
+            if (new[] { request.ThinkingLevel, request.CombatThinkingLevel, request.HelperThinkingLevel }.Any(level => level is not null && !ThinkingLevels.Contains(level))) throw new GameException("invalid_ai_settings", "思考等级只能是 off、minimal、low、medium 或 high。");
+            var next = new AiConfiguration(checked(current.Version + 1), Validate(request.Main, current.Main, true), Validate(request.Helper, current.Helper, false),
+                Validate(request.Image, current.Image), request.ThinkingLevel ?? current.ThinkingLevel,
+                request.CombatThinkingLevel ?? current.CombatThinkingLevel, request.HelperThinkingLevel ?? current.HelperThinkingLevel);
             var result = View(next);
             using var command = db.CreateCommand(); command.Transaction = transaction;
             command.CommandText = "INSERT INTO settings(id,json) VALUES(1,$state) ON CONFLICT(id) DO UPDATE SET json=$state; INSERT INTO receipts(id,fingerprint,json) VALUES($id,$hash,$result)";
@@ -200,7 +207,7 @@ public sealed class AiConfigurationStore
                 }
             }
             if (request.ExpectedVersion != current.Version) throw new GameException("ai_settings_stale", "AI 配置已更新，请重新读取后再测试。", 409);
-            if (!(request.Role == "main" ? current.Main : current.Helper).Enabled) throw new GameException("ai_provider_disabled", "该模型尚未启用。");
+            if (!(request.Role == "main" ? current.Main : current.Helper).Enabled) throw new GameException("ai_provider_disabled", "该模型尚未配置。");
             var result = new AiProbeResult(id, current.Version, request.Role, "unknown", "尚未取得最终测试结果；读取原回执不会再次调用模型。");
             using var command = db.CreateCommand(); command.Transaction = transaction;
             command.CommandText = "INSERT INTO probes(id,fingerprint,json) VALUES($id,$hash,$result)";
@@ -233,9 +240,9 @@ public sealed class AiConfigurationStore
     }
     internal static string RequestId(string id) => Guid.TryParseExact(id, "D", out var value) ? value.ToString() :
         throw new GameException("invalid_request_id", "请求编号必须为 UUID。");
-    private static AiImageProfile Validate(AiImageEdit edit, AiImageProfile old)
+    private static AiImageProfile Validate(AiImageEdit? edit, AiImageProfile old)
     {
-        if (edit.Endpoint is null || edit.Endpoint.Length > 2048 || edit.EditsEndpoint is null || edit.EditsEndpoint.Length > 2048 ||
+        if (edit is null || edit.Endpoint is null || edit.Endpoint.Length > 2048 || edit.EditsEndpoint is null || edit.EditsEndpoint.Length > 2048 ||
             edit.Model is null || edit.Model.Length > 256 || edit.Model.Any(char.IsControl) || edit.ApiKey is null || edit.ApiKey.Length > 8192 ||
             edit.ApiKey.Any(c => c <= ' ' || c >= '\u007f') || edit.KeyAction is not ("keep" or "replace" or "clear") ||
             edit.KeyAction != "replace" && edit.ApiKey.Length > 0 || edit.KeyAction == "replace" && edit.ApiKey.Length == 0)
@@ -243,13 +250,13 @@ public sealed class AiConfigurationStore
         string endpoint = edit.Endpoint.Trim(), editsEndpoint = edit.EditsEndpoint.Trim(), model = edit.Model.Trim();
         string key = edit.KeyAction == "keep" ? old.ApiKey : edit.KeyAction == "clear" ? "" : edit.ApiKey;
         if (endpoint.Length > 0 && !AiProviderProfile.SafeAddress(endpoint) || editsEndpoint.Length > 0 && !AiProviderProfile.SafeAddress(editsEndpoint) ||
-            edit.Enabled && (endpoint.Length == 0 || model.Length == 0 || key.Length == 0))
-            throw new GameException("invalid_ai_settings", "启用图片生成需要完整生成接口、模型与 API Key；接口只允许 HTTPS 或本机 HTTP，不能含凭证、查询或片段。");
-        return new(edit.Enabled, endpoint, editsEndpoint, model, key, edit.AllowReferenceUpload, edit.SendResponseFormat);
+            endpoint.Length == 0 || model.Length == 0 || key.Length == 0)
+            throw new GameException("invalid_ai_settings", "图片服务需要完整生成接口、模型与 API Key；接口只允许 HTTPS 或本机 HTTP，不能含凭证、查询或片段。");
+        return new(endpoint, editsEndpoint, model, key, edit.AllowReferenceUpload, edit.SendResponseFormat);
     }
-    private static AiProviderProfile Validate(AiProviderEdit? edit, AiProviderProfile old)
+    private static AiProviderProfile Validate(AiProviderEdit? edit, AiProviderProfile old, bool required)
     {
-        if (edit is null || edit.Provider is not ("openai-chat" or "gemini") ||
+        if (edit is null || !HarnessProviderSettings.Named(edit.Provider) ||
             edit.EndpointIsComplete && edit.Provider != "openai-chat" || edit.BaseUrl is null || edit.BaseUrl.Length > 2048 || edit.Model is null || edit.Model.Length > 256 ||
             edit.Model.Any(char.IsControl) || edit.ApiKey is null || edit.ApiKey.Length > 8192 ||
             edit.ApiKey.Any(c => c <= ' ' || c >= '\u007f') || edit.KeyAction is not ("keep" or "replace" or "clear") ||
@@ -257,10 +264,10 @@ public sealed class AiConfigurationStore
             throw new GameException("invalid_ai_settings", "AI 配置字段、协议或密钥操作无效。");
         string key = edit.KeyAction == "keep" ? old.ApiKey : edit.KeyAction == "clear" ? "" : edit.ApiKey;
         string address = edit.BaseUrl.TrimEnd('/'), model = edit.Model.Trim();
-        if ((address.Length > 0 && !AiProviderProfile.SafeAddress(address)) || edit.Enabled && (address.Length == 0 || model.Length == 0 || key.Length == 0))
-            throw new GameException("invalid_ai_settings", "启用时需要 Base URL、模型与 API Key；地址只允许 HTTPS 或本机 HTTP，不能含凭证、查询或片段。");
+        if ((address.Length > 0 && !AiProviderProfile.SafeAddress(address)) || required && (address.Length == 0 || model.Length == 0 || key.Length == 0))
+            throw new GameException("invalid_ai_settings", "主模型需要 Base URL、模型与 API Key；地址只允许 HTTPS 或本机 HTTP，不能含凭证、查询或片段。");
         if (edit.Provider == "gemini" && model.Length > 0 && (!char.IsAsciiLetterOrDigit(model[0]) || model.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-'))))
             throw new GameException("invalid_ai_settings", "Gemini 模型标识无效。");
-        return new(edit.Enabled, edit.Provider, address, model, key, edit.EndpointIsComplete);
+        return new(edit.Provider, address, model, key, edit.EndpointIsComplete);
     }
 }

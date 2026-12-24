@@ -1,16 +1,19 @@
 namespace DiceRealm.Server.Domain;
 
 public sealed record PartyRestRequest(string RequestId, int ExpectedVersion, string Kind);
+public sealed record PartyTravelRequest(string RequestId, int ExpectedVersion, string Target);
+public sealed record PartySkipRequest(string RequestId, string ActorId);
 public sealed record PartyRestOption(string Kind, string Label, long Seconds, bool Available, string Reason);
 public sealed record PartyRestView(int Version, PartyRestOption[] Options, string[] Participants);
 
-// DM-owned team time; personal dice/source choices stay on the original player's command path.
+// Host-owned team time (the AI host's party_rest or the DM workbench); personal dice/source choices stay on the
+// original player's command path.
 public static class PartyRest
 {
     public static bool IsInitiation(string kind) => kind is "rest.short" or "rest.long" or "rest.wait";
     public static void RequirePlayerAction(string kind)
     {
-        if (IsInitiation(kind)) throw new GameException("rest_host_required", "休整由 DM 在主持工作台发起；玩家可在休整后选择自己的生命骰和恢复方式。", 409);
+        if (IsInitiation(kind)) throw new GameException("rest_host_required", "休整由主持安排：在剧情里提出休息即可；休整后各人再选择自己的生命骰和恢复方式。", 409);
     }
     private static bool Recovering(Campaign c, string actor) => c.Combat?.Units.Any(u => u.Id == actor && u.RecoveryRestRequired) == true
         || actor == PartyEngine.HostId && c.Combat?.RecoveryRestRequired == true;
@@ -20,38 +23,83 @@ public static class PartyRest
         PartyEngine.RequireHost(c);
         return new(c.Version, new[] { "short", "long", "wait" }.Select(kind => new PartyRestOption(kind,
             kind == "short" ? "全队短休" : kind == "long" ? "全队长休" : "度过长休间隔",
-            kind == "short" ? 3600 : kind == "long" ? 28800 : WaitSeconds(c), Block(c, kind) == "", Block(c, kind))).ToArray(),
+            kind == "short" ? 3600 : kind == "long" ? 28800 : WaitSeconds(c), Block(c, kind, comeRound: true) == "", Block(c, kind, comeRound: true))).ToArray(),
             PartyEngine.Characters(c).Select(p => p.Character.Name).ToArray());
     }
-    private static string Block(Campaign c, string kind)
+    public static void Require(Campaign c, string kind, string until = "")
     {
+        if (kind is not ("short" or "long" or "wait")) throw new GameException("invalid_rest", "请选择短休、长休或等待。", 400);
+        _ = Seconds(c, kind, until);
+        if (Block(c, kind, comeRound: true, until: until) is { Length: > 0 } reason) throw new GameException("rest_unavailable", reason, 409);
+    }
+    // Who lies stable at 0 HP. Before the party rests it waits for them to come round (1d4 hours each, 1 HP), as a stable creature does; then the rest begins and gives them its benefits like anyone.
+    private static string[] Stable(Campaign c) => PartyEngine.Characters(c)
+        .Where(p => !GameLifecycle.Dead(c, p.Id) && p.Character.HitPoints <= 0 && p.Character.Dying?.Stable == true).Select(p => p.Id).ToArray();
+    public static string Label(Campaign c, string kind, string until = "") => (kind == "short" ? "全队短休" : kind == "long" ? "全队长休" : until.Length > 0 ? "全队等待" : "等到可以长休") +
+        (until.Length > 0 ? "到 " + until + "（" + Span(Seconds(c, kind, until)) + "）" : kind == "short" ? " 1 小时" : kind == "long" ? " 8 小时" : "");
+    public static string Span(long seconds)
+    {
+        long minutes = Math.Max(1, (seconds + 59) / 60);
+        return minutes < 60 ? minutes + " 分钟" : minutes / 60 + " 小时" + (minutes % 60 > 0 ? " " + minutes % 60 + " 分钟" : "");
+    }
+    // "long 06:00": what the party agreed to, kept as one word on the waiting proposal.
+    public static string Target(string kind, string until) => until.Length > 0 ? kind + " " + until : kind;
+    public static (string Kind, string Until) Read(string target) => target.Split(' ') is [var kind, var until] ? (kind, until) : (target, "");
+
+    // How long it takes. Resting until a time of day waits first and sleeps last, so the rest ends as that hour strikes;
+    // when the hour comes before the rest can be over, the rest is what decides.
+    private static long Seconds(Campaign c, string kind, string until)
+    {
+        long least = kind == "short" ? 3600 : kind == "long" ? 28800 : until.Length > 0 ? 60 : WaitSeconds(c);
+        if (until.Length == 0) return least;
+        if (!TimeOnly.TryParseExact(until, "HH:mm", out var hour)) throw new GameException("invalid_rest", "until 写 24 小时制的时刻，例如 06:00；不定时刻就留空。", 400);
+        if (WorldClock.Minute(c) is not { } now) throw new GameException("invalid_rest", "这个剧本没有记时刻，until 留空。", 409);
+        return Math.Max(least, ((hour.Hour * 60 + hour.Minute - now + 1440) % 1440 is var wait and > 0 ? wait : 1440) * 60L - c.ElapsedSeconds % 60);
+    }
+    // `agreed`: the party's own waiting proposal to rest, which is what is being carried out.
+    private static string Block(Campaign c, string kind, string agreed = "", bool comeRound = false, string until = "")
+    {
+        var stable = comeRound && kind is "short" or "long" ? Stable(c).ToHashSet(StringComparer.Ordinal) : [];
         if (GameLifecycle.GameOver(c)) return "游戏已结束，请由 DM 读档或重开。";
         if (c.Archived) return "战役已归档。";
         if (!ContentRuntime.Ready(c)) return "请先启用冒险内容。";
         if (CombatEngine.InCombat(c)) return "请先结束战斗。";
         var people = PartyEngine.Characters(c).Where(p => !GameLifecycle.Dead(c, p.Id)).ToArray();
         if (people.Length == 0) return "尚无审核通过的玩家角色，请先邀请玩家在客户端建卡加入。";
-        var actors = people.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
-        if (c.PendingRolls.Any(r => actors.Contains(r.ActorId) && r.Status == "pending")
-            || c.PendingIntents.Any(i => actors.Contains(i.ActorId) && i.Status == "pending"))
-            return "队伍中仍有人等待确认行动或投掷，请由本人先完成或放弃。";
-        if (!ContentRuntime.SafeRest(c) && !(kind == "short" && people.Any(p => Recovering(c, p.Id))))
-            return "此地点尚不允许安全休整。";
-        if (people.Any(p => p.Character.HitPoints <= 0 || p.Character.Exhaustion >= 6))
+        var busy = people.Where(p => c.PendingRolls.Any(r => r.ActorId == p.Id && r.Status == "pending")
+            || c.PendingIntents.Any(i => i.ActorId == p.Id && i.Status == "pending" && i.Id != agreed)).Select(p => p.Character.Name).ToArray();
+        if (busy.Length > 0) return string.Join("、", busy) + "还有一次行动或投掷等着本人确认，完成或放弃之后才能休息。";
+        if (people.Any(p => p.Character.HitPoints <= 0 && !stable.Contains(p.Id) || p.Character.Exhaustion >= 6))
             return "有角色无法通过普通休整恢复，请先处理濒死或其他特殊状态。";
-        if (people.Any(p => p.Character.Conditions.Contains("Unconscious") && !(kind == "short" && Recovering(c, p.Id))))
+        if (people.Any(p => p.Character.Conditions.Contains("Unconscious") && !stable.Contains(p.Id) && !(kind == "short" && Recovering(c, p.Id))))
             return "有角色尚未脱离昏迷；请先处理其恢复条件。";
-        if (kind == "long" && WaitSeconds(c) > 0) return "队伍的长休间隔尚未结束，还需 " + WaitSeconds(c) + " 秒。";
-        if (kind == "wait" && WaitSeconds(c) == 0) return "已经可以开始长休，无需额外度过间隔。";
+        // A rest until an hour sleeps last: the day between long rests has to be over when the sleep begins, not now.
+        if (kind == "long" && WaitSeconds(c) > Seconds(c, kind, until) - 28800) return "离上次长休还不够久，还要等约 " + Math.Max(1, (WaitSeconds(c) + 59) / 60) + " 分钟。";
+        if (kind == "wait" && until.Length == 0 && WaitSeconds(c) == 0) return "已经可以开始长休，无需额外度过间隔。";
         return "";
     }
-    public static Resolution Apply(Campaign c, string kind)
+    public static Resolution Apply(Campaign c, string kind, RulesEngine rules)
     {
         PartyEngine.RequireHost(c);
-        if (kind is not ("short" or "long" or "wait")) throw new GameException("invalid_rest", "请选择短休、长休或度过长休间隔。", 400);
-        var reason = Block(c, kind);
+        return Rest(c, kind, rules);
+    }
+    // The AI host rests the party from any seat's run; the rules and checks are the same as the DM's.
+    public static Resolution Rest(Campaign c, string kind, RulesEngine rules, string agreed = "", string until = "")
+    {
+        if (kind is not ("short" or "long" or "wait")) throw new GameException("invalid_rest", "请选择短休、长休或等待。", 400);
+        long seconds = Seconds(c, kind, until), began = c.ElapsedSeconds;
+        var reason = Block(c, kind, agreed, comeRound: true, until: until);
         if (reason != "") throw new GameException("rest_unavailable", reason, 409);
-        long seconds = kind == "short" ? 3600 : kind == "long" ? 28800 : WaitSeconds(c);
+        string woke = "";
+        if (kind is "short" or "long" && Stable(c) is { Length: > 0 } down)
+        {
+            var left = down.ToDictionary(actor => actor, actor => ExplorationDying.Left(c, actor, rules));
+            CharacterEngine.Advance(c, left.Values.Max());
+            foreach (var actor in down) PartyEngine.SetCharacter(c, actor, ExplorationDying.Wake(PartyEngine.Characters(c).Single(p => p.Id == actor).Character));
+            woke = string.Join("，", down.Select(actor => PartyEngine.Characters(c).Single(p => p.Id == actor).Character.Name + "约 " + ExplorationDying.Hours(left[actor]) + " 小时后苏醒")) + "；";
+        }
+        // Waiting for someone to come round is part of the time until then.
+        if (woke.Length > 0) seconds = kind is "short" or "long" ? Math.Max(kind == "short" ? 3600 : 28800, seconds - (until.Length > 0 ? c.ElapsedSeconds - began : 0)) : seconds;
         var actors = PartyEngine.Characters(c).Where(p => !GameLifecycle.Dead(c, p.Id)).Select(p => p.Id).ToArray();
         CharacterEngine.Advance(c, seconds); // A single shared clock advance, never once per seat.
         string owner = c.ActingActorId;
@@ -72,18 +120,18 @@ public static class PartyRest
                     }
                 }
                 else if (kind == "long")
-                    ch = PlayResources.LongRest(ch) with { HitPoints = ch.MaxHitPoints, NextLongRestAtSeconds = c.ElapsedSeconds + 16 * 3600,
+                    ch = PlayResources.LongRest(ch) with { HitPoints = ch.MaxHitPoints + ch.DrainedHitPoints, NextLongRestAtSeconds = c.ElapsedSeconds + 16 * 3600,
                         ShortRestDiceAvailable = false };
                 else ch = ch with { ShortRestDiceAvailable = false, PlayState = ch.PlayState! with { PreparationOpen = false } };
-                c.ActingCharacter = ch;
+                c.ActingCharacter = ch with { Conditions = ch.Conditions.Where(s => s != "Prone").ToArray() }; // nobody rises from a rest still lying there
                 c.ActingPendingAbilityCheck = null;
             }
         }
         finally { c.ActingActorId = owner; }
         CharacterEngine.Sync(c);
-        string summary = kind == "short" ? "DM 发起的全队短休已完成，共经过 1 小时。已按来源恢复短休资源；没有自动治疗或消耗生命骰。每位玩家可自行选择生命骰和奥术回想。"
-            : kind == "long" ? "DM 发起的全队长休已完成，共经过 8 小时。已恢复各成员生命与长休资源；准备法术和来源调整由各成员自行选择。"
-            : "DM 让全队在安全地点度过 " + seconds / 60 + " 分钟长休间隔；未恢复生命或资源。";
+        string summary = woke + (kind == "short" ? "全队短休了 " + Span(seconds) + "，短休能力已恢复。没有自动治疗或消耗生命骰；每位玩家可自行选择生命骰和奥术回想。"
+            : kind == "long" ? (seconds > 28800 ? "全队歇了 " + Span(seconds) + "，其中长休 8 小时" : "全队长休了 8 小时") + "，生命和长休能力都已恢复。准备法术和来源调整由各成员自行选择。"
+            : "全队等了 " + Span(seconds) + (WaitSeconds(c) == 0 ? "，现在可以长休了" : "") + "。没有恢复生命或资源。") + (WorldClock.Text(c) is { } clock ? "现在是" + clock + "。" : "");
         return new("resolved", "party.rest." + kind, summary, null, actors.Select(a => "character:" + PartyEngine.CharacterFor(c, a).Id).ToArray());
     }
 }

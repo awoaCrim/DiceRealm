@@ -4,20 +4,20 @@
 
 ## 战役与本人行动
 
-使用 Bearer 席位凭证；工作台创建 `POST /api/v1/campaigns/from-content` 发送 `name,adventure,prompt,methods`，不发送角色字段，返回无玩家角色的主持连接（character=null、party.isHost=true）。需要使用者自己的剧本和提示词，没有默认故事。服务端显式characterName+完整build仍保留协议兼容并重验，但工作台没有建卡入口，不接受预设/简化creation新建玩家。创建**没有 requestId**：响应未知不可自动重复创建；收到凭证但本机保存失败，先明确导出已收到的私有连接文件。旧战役不会自动转换。Unity 现在可通过本人连接接入业务冒险；只有服务端明确确认是旧战役时才使用原输入链。
+使用 Bearer 账户会话；房间由管理员建立（见[房间加入](room-onboarding.md)），没有默认故事，旧战役不会自动转换。玩家页只有服务端明确确认是旧战役时才使用原输入链。
 
 下表路径均以 `/api/v1/campaigns/{id}` 为前缀；`sessionId` 标识一条本人行动，不应作为产品界面中的运行管理入口。
 
 | 方法与路径 | 业务含义 |
 |---|---|
-| `GET /adventure` | `{sessions:[AdventureSessionView]}`，只读本人未结束行动；本人仍需入场时也返回近期原开场运行（含失败），用于恢复而非自动重发。可能多条，读取和选择均不执行模型。另有可选 `othersActing:[actorId]`：主持此刻正在处理的其他座位行动（不含本人），只为让玩家页显示「主持正在回应 X…」；没有时不出现，`/harness/runs` 的形状不变 |
+| `GET /adventure` | `{sessions:[AdventureSessionView]}`，只读本人未结束行动；本人仍需入场时也返回近期原开场运行（含失败），用于恢复而非自动重发。可能多条，读取和选择均不执行模型。另有可选 `words`、`writing`、`othersAsked`、`telling`、`seats`（见[同桌的话](harness-runtime.md#同桌的话2026-12-23)）和 `othersActing:[actorId]`：主持此刻正在处理的其他座位行动（不含本人），只为让玩家页显示「主持正在回应 X…」；可选 `othersAsked:[actorId]`：行动停在主持提问上、等本人回答的其他座位（只给座位，不给问题原文），玩家页显示「X 正在回答主持的问题」。没有时不出现，`/harness/runs` 的形状不变 |
 | `POST /adventure/actions` | `{requestId,expectedVersion,text}`，开始本人行动，接受后返回行动视图 |
 | `GET /adventure/sessions/{sessionId}` | 读取已知行动，不生成或恢复 |
 | `POST /adventure/sessions/{sessionId}/continue` | 同一请求形状，提交回答或接续原行动，不代替新的同意 |
 | `POST /adventure/sessions/{sessionId}/stop` | **无正文**，停止后续生成，不撤销领域效果 |
 | `GET /adventure/memory` | 本人近期已公开行动的有界只读摘要，不是当前角色数值或完整历史 |
 
-`AdventureSessionView` 为 `sessionId,phase,question,confirmation,outcome,notice,actionText,replayed,actionId`；`confirmation` 可空，否则为 `{kind,waitId,prompt}`。阶段为 `working / needsAnswer / needsConfirmation / ready / unconfirmed / stopping / stopped / failed / done`。可选 `opening:true` 表示入场生成，其 `actionText/actionId` 为空，不伪造玩家发言或行动根。`needsAnswer` 可由本人明确回答、`ready` 可在安全前提下明确续接；Unity 在领域确认已有精确权威结果后自动发送接续命令，新的选择或投掷仍需本人同意。`unconfirmed`（含 started 但没有可靠回执的模型步骤）禁止补发。本人来源选择、放弃与投掷同意仍走领域端点 `/intents/respond`、`/rolls/respond`，用当前本人快照的精确等待 ID 和已展示版本；继续、停止、刷新均不自动同意或掷骰。取消后若仍有待确认领域请求，须在本人确认入口另行明确放弃；已提交效果、可能产生的费用不会回滚。请求发送前保留完整原端点、ID、版本和正文；丢响应原样重试，不换 ID/版本；GET 不执行模型。服务器仍逐次鉴权，主持不能旁读其他席位私有行动。
+`AdventureSessionView` 为 `sessionId,phase,question,confirmation,outcome,notice,actionText,replayed,actionId`；`confirmation` 可空，否则为 `{kind,waitId,prompt}`。阶段为 `working / needsAnswer / needsConfirmation / ready / unconfirmed / stopping / stopped / failed / done`。可选 `opening:true` 表示入场生成，其 `actionText/actionId` 为空，不伪造玩家发言或行动根。`needsAnswer` 可由本人明确回答、`ready` 可在安全前提下明确续接；玩家页在领域确认已有精确权威结果后自动发送接续命令，新的选择或投掷仍需本人同意。`unconfirmed`（含 started 但没有可靠回执的模型步骤）禁止补发。本人来源选择、放弃与投掷同意仍走领域端点 `/intents/respond`、`/rolls/respond`，用当前本人快照的精确等待 ID 和已展示版本；继续、停止、刷新均不自动同意或掷骰。取消后若仍有待确认领域请求，须在本人确认入口另行明确放弃；已提交效果、可能产生的费用不会回滚。请求发送前保留完整原端点、ID、版本和正文；丢响应原样重试，不换 ID/版本；GET 不执行模型。服务器仍逐次鉴权，主持不能旁读其他席位私有行动。
 
 战斗代理首条交接继承父行动输入，用于执行与审计，不是玩家再次发言。服务端按持久`CombatFirstInput`将该条业务`actionText`和主持progress.input投影为空；原Run.Input不改。等待/重启/冷读一致，后续独立请求即使文字相同也正常展示，不能靠正文去重。
 
@@ -29,7 +29,7 @@
 
 快照 `opening` 独立保存共同正文/原序号、本人是否仍需入场及有权阅读的 `privateParts`，不依赖最近100条事件。公共部分交代共享背景、现场可见关系、公开言行与可回应局面；个人部分仅补已成立的来此原因、关系、已知信息和实际处境，无差异可为空。不编造动机、承诺、发现或反应，不免费揭露秘密，不把同队当作相识或信任。两部分描述同一时刻；后来加入以当前事实为准，已异地角色不能借公共叙事获知异地秘密。生成期排除工作情境中的主持专用证据。规则与边界见 [HarnessOpenings](../server/DiceRealm.Server/Application/AdventureOpeningService.cs)。
 
-GET、刷新与重启均不生成。Unity 完成能力发现并进入可行动界面后自动发送一次明确的开场 POST，不自动提交草稿为行动；已知原运行先恢复。自动提交每连接范围只尝试一次，版本冲突或其他席位忙碌的明确拒绝也不在逐帧更新中连续重发，使用现有“重试开场”入口恢复。丢响应只重试原端点/ID/版本；原请求重放不再次调度。失败或结果未知不自动换 ID 再生成，须先读取原运行及已保存开场，必要的新生成由玩家明确发起。v39有图未摆位的提交返回 `opening_placement_required` 供模型修正；重复/越权首放为 `opening_placement_unavailable`。`opening_completed` 拒绝重复入场，`opening_context_changed` 拒绝首次现场已变化或战斗中的开场；最终自由文本不能绕过 `opening_commit`。实现：[HarnessRunService](../server/DiceRealm.Server/Application/HarnessRunService.cs)、Unity 入场。
+GET、刷新与重启均不生成。玩家页完成能力发现并进入可行动界面后自动发送一次明确的开场 POST，不自动提交草稿为行动；开场生成期间输入框可用，玩家点「发送」后写下的第一个行动排在开场之后，开场保存后按输入框当时的文字自动发出一次（只在本页内存中排队，刷新后草稿仍在、需重新发送）；已知原运行先恢复。自动提交每连接范围只尝试一次，版本冲突或其他席位忙碌的明确拒绝也不在逐帧更新中连续重发，使用现有“重试开场”入口恢复。丢响应只重试原端点/ID/版本；原请求重放不再次调度。失败或结果未知不自动换 ID 再生成，须先读取原运行及已保存开场，必要的新生成由玩家明确发起。v39有图未摆位的提交返回 `opening_placement_required` 供模型修正；重复/越权首放为 `opening_placement_unavailable`。`opening_completed` 拒绝重复入场，`opening_context_changed` 拒绝首次现场已变化或战斗中的开场；最终自由文本不能绕过 `opening_commit`。实现：[HarnessRunService](../server/DiceRealm.Server/Application/HarnessRunService.cs)。
 
 ## 私人剧情：按实际知情者交付与主动转述
 
@@ -52,6 +52,19 @@ quick与text并存为400 `invalid_story_text`；未配置辅助模型/离线试�
 
 快照 `sharedStories` 仅带最近100条，完整分享历史由专用GET分页。已发布文字不可撤回，后续修改源私文不抹去旧公开版本；角色说法不自动成为机械事实。新v43模型槽位从原存储读取当前角色已知的相关消息正文，包含开场、普通事件及裁定，主持身份没有跨角色旁路；不另上传私人行动流水。旧0..42运行及已冻结帧不回填。v38已公开分享和本人开场的原合同仍见[工作区与记忆](harness-workspace.md#入场与主动公开上下文工具契约38)。
 
+## 队友之间与主持入座（2026-12-23）
+
+这些都直接由服务端结算，不调用模型，不打断主持正在办的事。
+
+| 方法与路径（战役前缀） | 合同 |
+|---|---|
+| `POST /party/hand` | `{requestId,operation,itemId?,quantity?,cp?,to?,from?,on?}`，operation 为 `give`（给队友）、`take`（拿共用的）、`share`（设为共用）、`split`（平分金币）、`help`（协助：队友下一次检定有优势）。战斗中只能在自己的回合、且对方在触及范围内。时间线记一条 `party.hand` |
+| `POST /party/signal` | 手势 `wait/agree/hold/first`，或地图标记 `look/danger` 带位置。只在内存，6 秒消失 |
+| `POST /party/skip` | 主持跳过正在等的人：代他结束回合、代掷、替他同意全队提议或取消等他选的那一步；没有在等他时 409 `nothing_to_skip` |
+| `POST /accounts/player-session` | 管理员从玩家页登录时换一个只能入座的会话；主持会话本身不能入座 |
+
+`POST /adventure/story/share` 可带 `to`：只说给一名队友听，正文只有两人看得到，不进公开的转述记录。
+
 ## 主持执行进度只读
 
 1. **范围**：`GET /api/v1/campaigns/{id}/adventure/progress` 仅本战役主持；无参数观察已批准且未撤销玩家的近期步骤，成对传 `actorId,actionId` 精确读取某轮历史（允许本战役已撤销席位）。不改变原始Run/本人行动端点权限。
@@ -64,21 +77,19 @@ quick与text并存为400 `invalid_story_text`；未配置辅助模型/离线试�
 
 剧情首次进入在异步渲染完成且主视图已挂载后滚到feed底部；DOM未挂载时scrollHeight为零，不能把提前赋值当成功。字体加载后仅尚未交互时补定位，后续轮询和加载旧页保留阅读锚点。
 
-## Unity 玩家端
+## 玩家页
 
-初次游玩须使用主持的邀请，在 Unity 完整建卡并采用后加入，主持批准后行动。已有真实玩家席位可导入**本人私有连接文件**继续游玩；新无角色主持连接只能用于工作台，Unity会拒绝导入且不覆盖当前玩家。内容创建、设定和主持管理仍在工作台。Unity 不增加执行引擎选择或运行管理页。
+初次游玩须使用主持设置的房间号与共享密码，在玩家页完整建卡并加入，主持批准后行动。内容创建、设定和主持管理仍在工作台。玩家页不增加执行引擎选择或运行管理页。
 
 - 主输入发送新行动；需要补充时按钮改为“回答”。正文按群聊呈现各玩家发言、DM回应、真实检定、私密内容与等待状态，仅真实待回答、待本人确认或中断恢复时提供辅助入口；working/stopping不再显示“查看进行中的行动”及同义入口，选择本身不执行。
 - 主界面直接打开本人投掷/来源确认；投掷也可在主输入精确输入“投掷”或“取消”，不把“好”等含糊文字当同意。收到同一等待的已保存结果后自动接续本次叙事，DM 的对应裁定 resolved 后亦如此，不再要求“核对结果并继续”。新的选择/投掷仍停下等待本人同意；停止只阻止后续生成，残留等待只能另行明确放弃。菜单保留本次行动、停止和中断恢复；缺失结果或中断不能假装自动完成。自动接续沿用唯一 pending，丢回复只能原样重试，不在轮询中生成新请求。
-- `unconfirmed` 不提供继续/停止，也不允许按相同原文补发。可只读同步或提出另一项新行动；客户端不能判定未知结果等于未执行。
+- `unconfirmed` 不提供继续/停止，服务端也不补发。`notice` 告诉玩家主持中途断线、已经发生的事都在；玩家再说一句（可以是原话）就是一次新行动，主持按当时的局面接着演。
 - 能力发现使用 authenticated `GET /adventure`，仅 `409 harness_campaign_required` 选择旧链。401、404、5xx、网络错误和损坏响应都保留状态、禁止猜测降级。同一游戏版本也读取行动进度，GET 不触发模型。
-- 业务命令与旧领域命令共用唯一待确认文件，发送前保存原端点/正文；stop 保存空正文并实际无正文发送。本机恢复 ID 不进入 stop 请求。启动后只恢复原请求，重试不刷新它的版本或新建 ID。
-- Unity 草稿与最后行动位置按服务地址/战役/席位持久保存；这不同于浏览器普通行动仅在当前标签页保存。成功回执先保存行动位置，再清 pending；只有原文本和修订号同时匹配才清草稿。坏文件保留并阻止覆盖，晚响应不清较新草稿。
 - `AdventureSessionView.actionId` 与 `ActivityEntry.actionId` 是同一意图身份，仅非空且精确相等才合并live与历史；旧服务/旧记录缺失时兼容但不按输入文本猜关联，不借别人的骰点。首次最近50事件范围，显式加载更早；新版本重读已加载范围以更新旧根。失败保留正文与草稿，读取重试不提交命令。`ActivityEntry.steps` 保留每一步的检定、消耗变化和战斗记录；有steps时不再重复兼容字段initialResult。Harness来源或多步记录尚无narrative时，不以initialResult.summary填充DM气泡；首次snapshot回退同样遵守。机械摘要仍在冒险日志，等待/失败仍有状态，旧非Harness直接行动保留摘要兼容。
 
 获得提示只来自已保存活动的 `steps[].origin.changes` 中正整数inventory增加（无steps才兼容entry.origin），显示实际收件人、目录译名与差额；稳定activity/step/actor/item消息身份防轮询或最终正文重复。有steps时不同时显示外层兼容changes。不解析叙事或初次背包快照发提示，不在UI发物；服务端结算见[契约18](harness-runtime.md#剧情获得物品契约18)。
 
-实现入口：AdventureBusiness、本机恢复。使用最新客户端源码和支持业务 API 的服务端；旧发布包不会因此自动更新。尚未提供 discovery 的旧服务可能返回无业务错误码的404，此时新客户端不会自动发送旧链。旧战役兼容指支持 discovery 的服务明确识别旧战役，不等于任意旧服务器版本兼容。
+尚未提供 discovery 的旧服务可能返回无业务错误码的404，此时玩家页不会自动发送旧链。旧战役兼容指支持 discovery 的服务明确识别旧战役，不等于任意旧服务器版本兼容。
 
 ## 内容准备 · 冒险设定
 

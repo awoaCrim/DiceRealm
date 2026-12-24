@@ -3,21 +3,35 @@
 // time. An unconfirmed request is only ever retried as-is (docs/adventure-sessions.md).
 import {createApi,newUuid} from '../api.js';
 import {createPendingStore} from '../pending.js';
-import {createStoryFeed} from '../story.js';
+import {createStoryFeed,fightStatus,isEventMessage} from '../story.js';
 import {createDialogHost} from '../workspace-dialog.js';
 import {renderWorld} from '../world.js';
 import {createCharacterWindow} from './character.js';
-import {createResubmit} from './resubmit.js';
+import {openReport,fightBest} from './report.js';
 import {createScreen} from './screen.js';
 import {createCard} from './card.js';
+import {memberLines} from './member-card.js';
+import {actorLabel} from '../tasking.js';
 import {createMapPane} from './map.js';
-import {combatView,respondModel,reviewEntries,offeredChoices,createCombatBar} from './combat.js';
+import {createBackdrop} from './backdrop.js';
+import {combatView,respondModel,reviewEntries,offeredChoices,createCombatBar,unusedTurn,spellCard,groupPick,aimedCard} from './combat.js';
 import * as turn from './turn.js';
+import {maybeSelf,selfCommand} from './self-command.js';
 import {showEntrance} from './entrance.js';
-import {rememberSeat,currentSeat,leaveSeat} from './join.js';
-import {bookModel,chapterModel,partyModel,goalModel,noticeModel} from './model.js';
+import {loadArt,art,hasArt} from './art.js';
+import {createRulebook} from './rulebook.js';
+import {roomSession,lastRoom,rememberRoom,leaveRoom} from './join.js';
+import {account as signedIn,logout,invitation} from './account.js';
+import {installSounds,storySound,beckon,play as sound} from './sfx.js';
+import {createTips} from './tips.js';
+import {bookModel,chapterModel,partyModel,goalModel,noticeModel,examplesModel,seatsModel} from './model.js';
+import {createAlerts,attention,news} from './alerts.js';
+import {createHands,WORDS} from './hands.js';
+import {createHostControls} from './host.js';
 
-const POLL_MS=2500;
+const TEAM_ROLL_WAIT=30000,RETRY_MS=2500,WRITING_MS=3000,QUEUED='入场写好后自动发出。';
+// Offered outside a fight beside the composer; the button says what it does, so a click does it.
+const QUICK=new Set(['rest.recover','character.death_save','character.recover_stable']);
 // What the character window says after the server settled one of its commands.
 const CHARACTER_DONE={equip:'装备已更新。',loadout:'装备已更新。',wear:'装备已更新。',unpack:'套装内容已放入背包。',
   attunement:'同调已更新。',prepare:'准备清单已更新。','rest-choice':'休息选择已记录。'};
@@ -32,118 +46,291 @@ async function start(connection){
   try{
     pending=await createPendingStore({storage,session:connection});
     snapshot=await api.request('snapshot',connection);
-    rememberSeat(storage,origin,connection,[snapshot.character?.name,snapshot.name].filter(Boolean).join(' · '));
+    rememberRoom(storage,connection.accountId,connection.campaignId);
   }catch(error){
-    showConnect((error.status===401||error.status===404?'这个席位已无法访问：':'暂时无法连接：')+error.message);
+    if(error.status===401){logout(storage);showConnect('登录已过期，请重新登录。');return;}
+    // A room gone, left or no longer readable is forgotten; one not reached right now is tried again on refresh.
+    if(error.status===404||error.status===403||error.code==='unsupported_save')leaveRoom(storage);
+    showConnect(error.status===404?'这个房间已经不在了。可以加入别的房间。':error.status===403?'你已不在这个房间的队伍里。可以向房主要新的邀请。':error.code==='unsupported_save'?error.message:'暂时连不上这个房间。稍后刷新页面再试。');
     return;
   }
   play(connection,pending,snapshot);
 }
 
 function play(connection,pending,first){
-  let snapshot=first,alive=true,mode='unknown',ready=false,session=null,active=[],adventureNotice='正在读取本人行动…',othersActing=[];
+  let movedOn='';
+  let snapshot=first,alive=true,mode='unknown',ready=false,session=null,active=[],adventureNotice='正在读取本人行动…',othersActing=[],othersAsked=[],seats=[],hostTelling=false;
+  // words: everything said at the table that is not on record yet; writing: teammates putting something into words now.
+  // saying: this seat's own words on their way to the server.
+  let words=[],writing=[],saying=null;
+  const me=()=>snapshot.party?.selfActorId||'';
   let readGeneration=0,sending=false,status='',offline=false,refreshing=null,library=null;
   // targeting: 'attack' or 'missile' (Magic Missile allocation, one missile per click on the map).
-  let openingAttempted=false,openingError='',autoAttempt='',sentText=null,targeting=null,picking=null,returnedFailure='';
+  // queued: the first action written while the entrance is generated, sent once it is saved.
+  let heldFor='',heldUntil=0,openingAttempted=false,openingWaits=false,openingError='',autoAttempt='',sentText=null,targeting=null,picking=null,returnedFailure='',queued=false,writingAt=0;
   const seenRolls=new Set(),seenIntents=new Set(),seenWaits=new Set();
-  const draftKey='dicerealm.play.draft.'+pending.scope,stateKey='dicerealm.play.adventure.'+pending.scope;
+  const who=id=>actorLabel(snapshot,id);
+  // A teammate's party move or rest this seat has not answered yet.
+  const openAsk=()=>{const ask=snapshot?.partyAsk,me=snapshot?.party?.selfActorId;return ask?.consent?.some(v=>v.actorId===me&&v.answer==='')?{...ask,self:me}:null;};
+  // The DM may ask again under the same intent with new choices (the shield after the armour): a new question.
+  const intentKey=intent=>intent.id+'|'+(intent.options||[]).map(o=>o.label).join('|');
+  let answeredIntent='';
+  const draftKey='dicerealm.play.draft.'+pending.scope,stateKey='dicerealm.play.adventure.'+pending.scope,returnedKey='dicerealm.play.returned.'+pending.scope;
   const timeline=()=>snapshot.timelineId??'';
-  const ctx={get snapshot(){return snapshot;},read:(endpoint,payload)=>api.request(endpoint,connection,payload),
+  const ctx={get snapshot(){return snapshot;},read:(endpoint,payload)=>api.request(endpoint,connection,payload,{timelineId:timeline()}),
     hasPending:()=>!!pendingRecord(),sharedAcknowledgements:new Set()};
 
-  function newFeed(){return createStoryFeed(ctx,{isDisposed:()=>!alive,player:true});}
+  // New lines sound; a closed window they arrived in shows a dot on its toolbar button.
+  function fresh(nodes){
+    storySound(nodes);
+    const lucky=nodes.flatMap(n=>n.matches?.('[data-natural]')?[n]:[...n.querySelectorAll?.('[data-natural]')||[]]).at(-1);
+    if(lucky)screen.drama(Number(lucky.dataset.natural),lucky.dataset.who);
+    alerts.show(nodes.filter(n=>n.classList.contains('msg-loot')).map(n=>({sign:'star',title:'收获',text:n.fullText||n.textContent,tone:'good',to:'items'})));
+    if(nodes.some(isEventMessage))screen.windows.mark('events');
+    if(nodes.some(node=>!isEventMessage(node)))screen.windows.mark('story');
+  }
+  // The first page of the story has been read (until then the story window shows its skeleton).
+  let feedLoaded=false;
+  function newFeed(){return createStoryFeed(ctx,{isDisposed:()=>!alive,onFresh:fresh,onOpenFight:id=>showFight(id),onTakeBack:takeBack,onTell:tellMate,player:true,onLoaded:()=>{if(!feedLoaded){feedLoaded=true;render();}}});}
+  // The fight on show in the story column. A fight that starts opens its tab; when it ends the story returns.
+  let fightShown=null,fightFollowed=null;
+  // While the map plays a fight's new records back, the turn's choices wait for it to finish.
+  // replayUnits: the battle's units as the board shows them during playback (the party window follows).
+  let replaying=false,replayActive=null,replayUnits=null,replayRound=0;
+  function showFight(id){fightShown=id;feed.setFight(id);render();}
+  function followFight(shown){
+    const active=shown.combat?.status==='active'&&(shown.fights||[]).some(f=>f.id===shown.combat.id)?shown.combat.id:null;
+    if(active!==fightFollowed){fightFollowed=active;fightShown=active;feed.setFight(active);}
+  }
   let feed=newFeed();
-  const bar=createCombatBar({onGroup:pickGroup});
-  const screen=createScreen({feed:feed.element,combat:bar.element,onSend:submit,onDraft:saveDraft,onNotice:noticeAction,
-    onCharacter:section=>character.show(section),onJournal:openJournal,onMap:openMap,
-    onQuick:option=>review(option.kind==='rest.recover'?'起身':'短休之后',[option]),
-    onResubmit:()=>{const review=turn.ownReview(snapshot);if(review?.status==='returned')resubmit.open(snapshot,review);},onDisconnect:disconnect});
+  // What the player set aside for their own next roll (snapshot.rollAids), sent with the action.
+  const armed=new Set();
+  const bar=createCombatBar({onGroup:pickGroup,onAid:id=>{armed.has(id)?armed.delete(id):armed.add(id);render();}});
+  const hostControls=createHostControls({api,connection,snapshot:()=>snapshot,seats:()=>seats,timeline,dialogs:{open:view=>dialogs.open(view),close:()=>dialogs.close()},
+    refresh:async()=>{await refreshing;if(alive)await refresh().catch(()=>{});},report:error=>alerts.show([{sign:'star',title:error.message,tone:'bad'}])});
+  const rulebook=createRulebook({auth:()=>({campaignId:connection.campaignId,accessToken:connection.accessToken,timelineId:timeline()})});
+  const screen=createScreen({rulebook,feed:feed.element,events:feed.events,combat:bar.element,onSend:submit,onDraft:saveDraft,onNotice:noticeAction,
+    onCharacter:()=>toggleDetail('character',()=>character.show()),onMember:id=>openMember(id),onJournal:()=>toggleDetail('journal',openJournal),onMap:openMap,
+    onQuick:act,onHost:hostControls,onWord:word=>signal({kind:'word',word}),onHelp:(to,on)=>void hand({operation:'help',to,on}),onDrop:dropOnMate,onTab:id=>showFight(id),onDisconnect:disconnect,face:id=>map.face(id),portrait:id=>map.portrait(id),onDraw:drawPortrait,onReport:()=>report(),
+    details:[{id:'character',title:'角色',open:()=>character.show()},{id:'journal',title:'手记',open:()=>openJournal()},{id:'report',title:'战报',open:()=>report()}]});
+  const report=(fight='')=>openReport(read('report'),ctx.read,snapshot,{fight,face:id=>map.portrait(id)});
+  // A fight that has ended is worth a card: a plate names its best hand, and the report opens on it.
+  let watched='';
+  async function tellFight(){
+    const fights=snapshot.fights||[],on=fights.find(f=>f.status==='active');
+    if(on)watched=on.id;
+    const over=fights.find(f=>f.id===watched&&f.through&&f.status!=='active');
+    if(!over||replaying)return;
+    watched='';
+    const best=await fightBest(ctx.read,snapshot,over).catch(()=>null);
+    if(best&&alive)alerts.show([{sign:'star',title:'战斗高光',text:'MVP '+best.name+' · '+best.damage+' 点伤害',tone:'good',to:'report:'+over.id}]);
+  }
+  // What is read in detail has one place at the table; the same button closes it again.
+  function read(id){return {open:view=>screen.detail.open({...view,id})};}
+  function toggleDetail(id,open){if(screen.detail.at===id)screen.detail.close();else open();}
+  const backdrop=createBackdrop(ctx.read,{onChange:screen.pictured});screen.map.prepend(backdrop.element);
   const dialogs=createDialogHost(screen.element);
-  const resubmit=createResubmit({dialogs,read:ctx.read,send:payload=>void command('character/resubmit',payload)});
-  const character=createCharacterWindow({dialogs,read:ctx.read,snapshot:()=>snapshot,busy:()=>sending||!!pendingRecord(),status:()=>status,
+  let catalog=null;
+  api.request('build-catalog',null).then(value=>{catalog=value;render();}).catch(()=>{});
+  // A character command's result is the window's to show; once it closes, the story has it.
+  let windowStatus='';
+  const hands=createHands({snapshot:()=>snapshot,send:payload=>void hand(payload),portrait:id=>map.portrait(id)});
+  const character=createCharacterWindow({hands,onClose:()=>{if(windowStatus&&status===windowStatus){status='';render();}windowStatus='';},dialogs:read('character'),rulebook,catalog:()=>catalog,read:ctx.read,snapshot:()=>snapshot,busy:()=>sending||!!pendingRecord(),status:()=>status,portrait:()=>map.portrait(snapshot.party?.selfActorId),
     send:(endpoint,payload)=>{if(snapshot.character)void command(endpoint,endpoint==='character-command'?{...payload,characterId:snapshot.character.id}:payload);}});
-  const card=createCard(screen.map,{
-    onRoll:()=>respondRoll('roll'),onCancelRoll:()=>respondRoll('cancel'),
-    onChoose:optionId=>respondIntent('choose',optionId),onRuling:()=>respondIntent('ruling'),onCancelIntent:()=>respondIntent('cancel'),
-    onSelect:selectSession,onAction:choose});
-  const map=createMapPane(screen.mapSlot,{read:ctx.read,onMove:act,onTarget:(id,options)=>targeting==='missile'?allocate(options[0]):aim(options),onPick:pickCentre,
-    onTravel:option=>review('前往',[option])});
+  const card=createCard(screen.cardSlot,{
+    onRoll:use=>respondRoll('roll',use),onCancelRoll:()=>respondRoll('cancel'),
+    onChoose:optionId=>respondIntent('choose',optionId),onCancelIntent:()=>respondIntent('cancel'),onAnswer:answerAsk,
+    onSelect:selectSession,onAction:choose,
+    onShow:()=>{if(!fighting())screen.windows.toggle('story',true);render();},onHide:()=>render()});
+  const fighting=()=>snapshot?.combat?.status==='active';
+  // The map lies in its own window; opened big (M) that window has the whole screen.
+  // A battle is framed above the action bar whether or not it is one's turn: hidden, its last height holds.
+  let barRoom=172;
+  const map=createMapPane(screen.mapSlot,{read:ctx.read,placesSlot:screen.placesSlot,zoomSlot:screen.zoomSlot,table:screen.table,onSay:say,members:()=>snapshot?.party?.members||[],people:()=>snapshot?.world?.npcs||[],onFaces:()=>render(),onNatural:(face,id)=>{const u=snapshot.combat?.units?.find(x=>x.id===id);screen.drama(face,u?.name||who(id),u?.team==='enemy');},onPing:at=>signal({kind:'ping',...at}),onPlaying:(on,active,through,units,round)=>{replaying=on;replayActive=active||null;replayRound=on?round||0:0;ctx.replayThrough=on?through:null;replayUnits=on?units:null;render();feed.refreshShared();},hold:()=>card.landing,onMapless:screen.mapless,inset:()=>bar.element.hidden?barRoom:(barRoom=bar.element.offsetHeight+24),onMove:option=>/借机攻击/.test(option.details?.note||'')?review('移动',[{...option,label:'移动',details:{...option.details,targetLabel:''}}]):act(option),onTarget:(id,options)=>targeting==='missile'?allocate(options[0]):aim(options,picking?.aim?picking.label:'选择攻击方式'),onPick:pickCentre});
+  // A first game's guide: what to type, the map, and a fight's attack and end of turn.
+  const tips=createTips(storage,{onDone:()=>render()});screen.element.append(tips.element);
+  const alerts=createAlerts({onOpen:to=>to.startsWith('report:')?report(to.slice(7)):to==='journal'?openJournal():to==='items'?character.show('items'):to==='character'?character.show('overview'):screen.windows.toggle('events',true),onBack:payload=>void hand(payload)});
+  screen.element.append(alerts.element);
   root.replaceChildren(screen.element);
   screen.input.value=storage.getItem(draftKey)||'';
   feed.mounted();void feed.loadLatest(snapshot.version,{live:false});
   document.addEventListener('keydown',onKey);
 
+  // What teammates do among themselves goes past the host and past whatever else is under way (hands.js). One request is
+  // asked again as it was when no answer came.
+  async function hand(payload){
+    const request={...payload,requestId:newUuid()};
+    for(let again=true;;again=false){
+      try{await api.request('party/hand',connection,request,{timelineId:timeline()});break;}
+      catch(error){if(error.unconfirmed&&again)continue;if(alive)alerts.show([{sign:'gift',title:error.message,tone:'bad'}]);break;}
+    }
+    await refreshing;if(alive)await refresh().catch(()=>{});
+  }
+  async function tellMate(source,to){
+    try{await api.request('story-tell',connection,{requestId:newUuid(),source,to},{timelineId:timeline()});}
+    catch(error){if(alive)alerts.show([{sign:'person',title:error.message,tone:'bad'}]);}
+    await refreshing;if(alive)await refresh().catch(()=>{});
+  }
+  function dropOnMate(itemId,to,entry,pop){
+    const item=snapshot.character?.inventory?.find(i=>i.id===itemId),mate=hands.mates().find(m=>m.id===to);if(!item||!mate)return;
+    if(item.quantity>1)pop.menuAt(entry,hands.forDrop(item,mate));else hands.give(item,to);
+  }
+  // Signs across the table: each is shown once, for a few seconds, and nothing keeps it.
+  const signs=new Set(),spoken=new Map();
+  const signal=payload=>void api.request('party/signal',connection,payload,{timelineId:timeline()}).catch(error=>{if(alive)alerts.show([{sign:'person',title:error.message,tone:'bad'}]);});
+  function showSigns(list){
+    for(const s of list){
+      if(signs.has(s.id))continue;signs.add(s.id);
+      if(s.kind==='ping')map.ping(s,names([s.actorId]));
+      else{
+        spoken.set(s.actorId,{id:s.id,text:WORDS[s.word]||''});map.said(s.actorId,WORDS[s.word]||'');
+        setTimeout(()=>{if(spoken.get(s.actorId)?.id===s.id){spoken.delete(s.actorId);if(alive)render();}},5000);
+      }
+      beckon();
+    }
+  }
+
   function pendingRecord(){
     try{return pending.read();}
     catch(error){status=error.message;return {endpoint:'',payloadJson:'{}',corrupt:true};}
   }
+  // Words put in the input for the player to send or change (a place button, an example).
+  function say(text){screen.input.value=text;saveDraft(text);screen.input.dispatchEvent(new Event('input'));screen.input.focus();}
   function saveDraft(text){
     try{storage.setItem(draftKey,text);}catch{/* The text stays in the input. */}
+    tellWriting(!!text.trim());
     // A message about the last attempt is stale once the player writes again.
-    if(status&&!sending){status='';render();}
+    if(status&&!sending&&status!==QUEUED){status='';render();}
   }
   const turnState=()=>({snapshot,mode,ready,session,active});
   const recovery=()=>turn.canContinue(session,snapshot)&&(!turn.canAutoContinue(session,snapshot)||autoAttempt===turn.autoContinueKey(session,snapshot)&&!sending&&!pendingRecord());
 
-  // Teammates whose action the host is on now (from the adventure board), by name.
-  function othersNote(){
-    if(!othersActing.length)return '';
-    const names=othersActing.map(id=>snapshot.party?.members?.find(m=>m.id===id)?.character?.name).filter(Boolean);
-    return '主持正在回应'+(names.length?names.join('、'):'其他行动')+'…';
+  // Teammates whose action the host is on now, and those answering its question (from the adventure board), by name.
+  const names=ids=>ids.map(id=>snapshot.party?.members?.find(m=>m.id===id)?.character?.name).filter(Boolean).join('、');
+  const joined=()=>othersActing.length>0&&words.some(w=>w.actorId===me()&&w.state==='heard');
+  // Said once when the table comes to wait on this seat; what changed is told once the map has played it.
+  let told=first;
+  function tellNews(){
+    if(replaying)return;
+    alerts.show(news(told,snapshot));told=snapshot;void tellFight();
+  }
+  // The table sees who is putting something into words; it is said again while the writing goes on, and taken back when it stops.
+  function tellWriting(on){
+    if(mode!=='business'||!ready||on===!!writingAt&&(!on||Date.now()-writingAt<WRITING_MS))return;
+    writingAt=on?Date.now():0;
+    void api.request('adventure-writing',connection,{writing:on},{timelineId:timeline()}).catch(()=>{});
+  }
+  function drawWords(){
+    const mine=saying&&!words.some(w=>w.id===saying.id)?[saying]:[];
+    feed.setWords([...words,...mine].map(w=>({...w,own:w.actorId===me()})),snapshot.version);
+  }
+  // Words the host has not got to yet can be taken back; they return to the box.
+  function takeBack(word){
+    if(sending||pendingRecord())return;
+    feed.takenBack(word.id);
+    if(!screen.input.value.trim()){screen.input.value=word.text;saveDraft(word.text);screen.input.dispatchEvent(new Event('input'));}
+    void command('adventure-stop',{sessionId:word.id});
   }
   function render(){
+    void backdrop.show(snapshot.sceneArt);
     if(!alive)return;
-    const t=turnState(),record=pendingRecord(),closed=mode==='legacy'?'这个战役使用旧的行动方式，网页暂不支持，请用 Unity 客户端继续。':turn.lifecycleNotice(snapshot);
-    const opening=turn.openingNeeded(snapshot),sendable=opening?turn.canStartOpening(t):turn.canSend(t);
-    const sessionNote=['failed','unconfirmed','stopped'].includes(session?.phase)
+    // A fight that has just ended is still on at the table until the map has played its last blows.
+    const ending=snapshot.combat?.status!=='active'&&map.unseen(snapshot.combat);
+    const shown=ending||replayUnits&&snapshot.combat?{...snapshot,combat:{...snapshot.combat,...(ending?{status:'active'}:{}),units:replayUnits||snapshot.combat.units}}:snapshot;
+    followFight(shown);
+    const t=turnState(),record=pendingRecord(),closed=mode==='unset'?'主持还没有选剧本。':ending?'':turn.lifecycleNotice(snapshot,!!hostControls);
+    // While the entrance is being written, the first action can be written and queued behind it.
+    const opening=turn.openingNeeded(snapshot),entering=opening&&(sending||openingWaits||!turn.canStartOpening(t)&&session?.opening===true&&turn.blocksInput(session.phase));
+    const sendable=entering?!queued:opening?turn.canStartOpening(t):turn.canSend(t);
+    // Unconscious, the character says and does nothing; its quick actions and roll cards still work.
+    const out=(snapshot.character?.conditions||[]).includes('Unconscious');
+    const sessionNote=session?.sessionId!==movedOn&&['failed','unconfirmed','stopped'].includes(session?.phase)
       ?session.notice||session.outcome||(session.phase==='failed'?'主持没能处理这次行动，原话已放回输入框，可以再发一次。':''):'';
-    // What this seat just sent stays readable while the host works on it (the record comes later).
-    feed.setOwnAction(session?.actionId&&session.actionText&&!['failed','stopped','blocked'].includes(session.phase)
-      ?{actorId:snapshot.party?.selfActorId||'',actionId:session.actionId,input:session.actionText}:null);
+    drawWords();
+    feed.setTelling({actionId:session?.actionId&&turn.blocksInput(session.phase)?session.actionId:'',actors:othersActing});
     screen.update({
-      book:bookModel(snapshot),chapter:chapterModel(snapshot),party:partyModel(snapshot),goal:goalModel(snapshot),
-      thinking:sending||['working','stopping'].includes(session?.phase),others:othersNote(),
-      ask:session?.phase==='needsAnswer'?session.question||'':'',
+      book:bookModel(snapshot),chapter:{...chapterModel(shown),telling:!!(session?.actionId&&turn.blocksInput(session.phase))||othersActing.length>0,...(replayRound&&shown.combat?.status==='active'?{round:replayRound}:{})},party:partyModel(shown).map(m=>replaying&&shown.combat?.status==='active'?{...m,current:m.id===replayActive}:m).map(m=>spoken.has(m.id)?{...m,said:spoken.get(m.id).text}:m),goal:goalModel(snapshot),
+      fights:{current:fightShown,list:[...(snapshot.fights||[])].reverse().map(f=>({id:f.id,label:f.title+' · '+fightStatus(ending&&f.id===snapshot.combat.id?{status:'active'}:f)}))},
+      thinking:sending||['working','stopping'].includes(session?.phase)||joined(),who:seatsModel(seats,{names:id=>names([id]),words,telling:hostTelling,fight:fighting()||!!closed}),writing:writing.length?(names(writing)||'队友')+'正在输入':'',loading:!feedLoaded,stage:sending?'understand':session?.stage||'',
+      // Until the seat's first own action: three things it could say, when it could say them now.
+      examples:!tips.seen('acted')&&!opening&&!out&&turn.canSend(t)&&!sending&&!record&&snapshot.combat?.status!=='active'&&session?.phase!=='needsAnswer'?examplesModel(snapshot):[],
+      ask:session?.phase==='needsAnswer'?session.question||'':'',asked:othersAsked.map(q=>({name:names([q.actorId])||'队友',question:q.question})),
       status:offline?'连接中断，正在重试…':status||adventureNotice||sessionNote||'',
-      notice:noticeModel(t,{pending:!!record,sending,recovery:recovery()}),busy:sending,
-      composer:{closed,quick:snapshot.combat?.status==='active'?[]:offeredChoices(snapshot,a=>a.kind.startsWith('rest.')),resubmit:turn.ownReview(snapshot)?.status==='returned'&&!sending&&!record,editable:!sending&&!opening,canSend:!sending&&!record&&sendable,needsText:!opening,
-        word:opening?'开场':session?.phase==='needsAnswer'?'回答':'发送',
-        placeholder:opening?'入场开场由主持生成，点「开场」开始':turn.canConfirmRoll(session,snapshot)&&snapshot.pendingRoll.available!==false?'输入“投掷”或“取消”':session?.phase==='needsAnswer'?'回答主持的问题（队友也会看到回答）':'写下你想做的事'}
+      notice:shownNotice(noticeModel(t,{pending:!!record,sending,recovery:recovery()})),busy:sending,
+      composer:{closed,over:!ending&&turn.partyLost(snapshot),quick:shown.combat?.status==='active'||snapshot.pendingRoll?[]:offeredChoices(snapshot,a=>a.kind.startsWith('rest.')||QUICK.has(a.kind)),editable:(entering||!opening)&&!out,canSend:(entering||!sending&&!record)&&sendable&&!out,needsText:!opening||entering,
+        word:opening&&!entering?'开场':session?.phase==='needsAnswer'?'回答':'发送',
+        placeholder:out?'昏迷中':opening&&!entering?'':turn.canConfirmRoll(session,snapshot)&&snapshot.pendingRoll.available!==false?'':session?.phase==='needsAnswer'?'回答主持'
+          :'写下你想做的事'}
     });
-    // Combat buttons wait while anything else is open: a request, a roll or choice, or the host's narration.
-    const view=combatView(snapshot),held=sending||!!record||!!snapshot.pendingRoll||!!snapshot.pendingIntent
-      ||!turn.lifecycleAllowsActions(snapshot)||active.some(s=>s.phase==='working');
+    // Combat buttons wait while anything else is open: a request, a roll or choice, or words the host has yet to settle.
+    const view=combatView(snapshot),held=replaying||sending||!!record||!!snapshot.pendingRoll||!!snapshot.pendingIntent
+      ||!turn.lifecycleAllowsActions(snapshot)||active.some(s=>s.phase==='working'&&!turn.telling(s));
     const wait=respondModel(snapshot),missiles=missileTargets(wait);
     // Missile allocation outlives each click's request; once nothing is left to place (or the wait
     // ends) it hands back to the response card, which then offers the cast.
     if(targeting==='missile'){if(!missiles.size&&!held){targeting=null;const next=respondCard();if(next)card.show(next);}}
     else if(!view?.mine||held){targeting=null;picking=null;}
     // Re-read the centres from the current list; a spell that is no longer offered ends the picking.
+    else if(picking?.whole)picking=groupPick(view.groups.find(g=>g.kind===picking.kind));
     else if(picking)picking=reviewEntries(view.groups.find(g=>g.kind===picking.kind)?.options||[]).find(e=>e.pick&&e.label===picking.label)||null;
-    const aiming=targeting==='attack'?{hint:'选择攻击目标 · Esc 取消',verb:'攻击',targets:view.attacks,foes:true}
+    // A spell aimed at one creature is picked like an attack: its targets are the creatures the server offers.
+    const aimed=picking?.aim?new Map():null;
+    for(const o of picking?.aim?picking.options:[])aimed.set(o.aim,[...(aimed.get(o.aim)||[]),o]);
+    const aiming=aimed?{hint:'选择「'+picking.label.replace(/（[^（]*）$/,'')+'」的目标 · Esc 取消',verb:picking.whole?picking.label:'施放',targets:aimed,foes:false}
+      :targeting==='attack'?{hint:'选择攻击目标 · Esc 取消',verb:'攻击',targets:view.attacks,foes:true}
       :targeting==='missile'?{hint:(wait?.why.split(/[；。]/)[0]||'Magic Missile')+' · 点击目标分配一枚 · Esc 回到卡片',verb:'分配一枚飞弹',targets:missiles,foes:false}:null;
-    bar.update(view,{busy:held,targeting:targeting==='attack',picking:!!picking});map.combat(view,{busy:held,targeting:aiming,picking});
-    map.travel(new Map(offeredChoices(snapshot,a=>a.kind==='travel').map(o=>[o.target,o])),held,snapshot.map);
+    const aids=snapshot.rollAids||[];
+    for(const id of armed)if(!aids.some(a=>a.id===id))armed.delete(id);
+    bar.update(view,{busy:held,targeting:targeting==='attack',picking:!!picking,aids,armed});
+    map.combat(view,{busy:held,targeting:aiming,picking:picking?.aim?null:picking,
+      ended:snapshot.combat?.status&&snapshot.combat.status!=='active'?snapshot.combat:null});
+    // After the map has taken the new records: whoever falls in them is not announced before the blow is seen.
+    tellNews();alerts.wait(!ready||replaying||sending||record?null:attention(t,{ask:openAsk()}));
+    // Where the party can go is shown; going there is the host's, from the story.
+    map.travel(new Map(offeredChoices(snapshot,a=>a.kind==='travel').map(o=>[o.target,o])),snapshot.map);
     character.update();
+    map.sky(snapshot.scene);
+    tips.update(card.view||document.querySelector('dialog[open]')?[]:[
+      ['say',screen.input.closest('.pl-composer'),'在这里写下你的角色想做什么，就像对主持说话，按回车发送。',1,'start'],
+      ['map',screen.isMapless||!screen.windows.state('map').open||snapshot.combat?.status==='active'?null:screen.map,'这是地图：拖动平移，滚轮缩放，悬停地点看介绍。想去哪里，在输入框里说。',2],
+      ['attack',bar.element.querySelector('.pl-slot[aria-label="攻击"]'),'轮到你了：点「攻击」再点敌人，也可以直接点地图上的敌人。够不着时先在地图上点一格走过去。',0],
+      // Only once the action is spent, when ending the turn is what is left to do.
+      ['end',snapshot.combat?.status==='active'&&!unusedTurn(combatView(snapshot)).length?bar.element.querySelector('.pl-act.is-end:not([aria-disabled="true"])'):null,'这一回合做完了，点「结束回合」交给下一位。',3]]);
   }
-  function openMap(open=!screen.mapOpen){screen.openMap(open);map.reframe(open);}
+  function openMap(open=!screen.mapOpen){if(open&&screen.isMapless)return;screen.openMap(open);map.reframe();}
+  // Ask for one's own portrait (declined when joining, or failed); the party window shows it when drawn.
+  async function drawPortrait({portraitId,failureId}){
+    try{await api.request('character-portrait',connection,{actorId:snapshot.party.selfActorId,requestId:newUuid(),expectedPortraitId:portraitId,retryFailureId:failureId},{timelineId:timeline()});status='角色像正在画，好了会自动换上。';}
+    catch(error){status=error.message;}
+    await refresh().catch(()=>{});render();
+  }
+  // A party member's portrait opens one's own character window; of a teammate, what anyone at the table can see.
+  function openMember(id){
+    if(id===snapshot.party?.selfActorId)return character.show('overview');
+    const seen=partyModel(snapshot).find(m=>m.id===id);if(!seen)return;
+    read('member').open({title:seen.name,render:({body})=>body.replaceChildren(h('div.pl-seen',{},h('div.pl-seen-face',{},map.portrait(id)?.cloneNode(true)||(hasArt('class',seen.classId)?art('class',seen.classId):null)),
+      h('div.pl-seen-text',{},...memberLines(seen).slice(1))))});
+  }
   // The seat's quests, people, places and clues: the workbench world record, read-only for a player.
   function openJournal(){
     const world={get snapshot(){return snapshot;},read:ctx.read,scope:pending.scope,hasPending:()=>!!pendingRecord(),
       refresh:()=>refresh(),report:error=>{status=error.message;render();}};
-    dialogs.open({title:'冒险手记',wide:true,render:({body})=>renderWorld(body,world,{head:false})});
+    read('journal').open({title:'手记',render:({body})=>renderWorld(body,world)});
   }
 
   // GET only. A same-version snapshot can still carry newer action progress, so actions are always re-read.
+  // The three reads go out together (one round trip online) and are applied in order.
   function refresh(){
     refreshing??=(async()=>{
       try{
+        const settle=read=>read.then(value=>({value}),error=>({error}));
+        const adventure=settle(api.request('adventure',connection)),maps=settle(api.request('maps',connection));
         const value=await api.request('snapshot',connection);
         if(!alive)return;
         offline=false;
         if(JSON.stringify(value)!==JSON.stringify(snapshot))apply(value);
-        await readAdventure();
-        await readMaps();
+        await readAdventure(await adventure);
+        readMaps(await maps);
         afterRead();
       }finally{refreshing=null;}
     })();
@@ -151,34 +338,54 @@ function play(connection,pending,first){
   }
   function apply(value){
     const rewound=(value.timelineId??'')!==timeline()||value.version<snapshot.version;
-    snapshot=value;
+    const fighting=active=>active?.combat?.status==='active';
+    if(!rewound&&!fighting(snapshot)&&fighting(value))sound('draw');
+    snapshot=value;if(rewound)told=value;
     if(rewound){
       // A load or restart replaces history: rebuild the feed rather than appending to the old one.
-      const old=feed.element;old.dispatchEvent(new Event('dispose'));
-      feed=newFeed();old.replaceWith(feed.element);feed.mounted();session=null;
+      const old=feed.element,oldEvents=feed.events;old.dispatchEvent(new Event('dispose'));
+      feed=newFeed();old.replaceWith(feed.element);oldEvents.replaceWith(feed.events);feed.mounted();session=null;fightShown=fightFollowed=null;
       void feed.loadLatest(snapshot.version,{live:false});
     }else void feed.loadLatest(snapshot.version);
     render();
   }
-  async function readAdventure(){
-    if(mode==='legacy')return;
+  async function readAdventure(read){
     const generation=++readGeneration,current=()=>alive&&generation===readGeneration;
     try{
       let board;
-      try{board=await api.request('adventure',connection);}
+      try{if(read.error)throw read.error;board=read.value;}
       catch(error){
-        // Only this explicit answer marks an old campaign; a network failure never does.
-        if(error.status===409&&error.code==='harness_campaign_required'){if(current()){mode='legacy';ready=true;session=null;active=[];adventureNotice='';}return;}
+        // A room whose host has not enabled an adventure yet; the next update asks again.
+        if(error.status===409&&error.code==='harness_campaign_required'){if(current()){mode='unset';ready=true;session=null;active=[];adventureNotice='';}return;}
         throw error;
       }
       if(!current())return;
       const list=board.sessions,saved=readJson(stateKey);
       const id=session?.sessionId??(saved?.timelineId===timeline()?saved.sessionId:'');
       let selected=list.find(s=>s.sessionId===id)||null,note='';
-      if(!selected&&id){
+      // An ended action this page remembers is old news once the seat has acted since (from another page or device).
+      const passed=!selected&&id&&board.latest&&board.latest!==id;
+      if(passed)storage.removeItem(stateKey);
+      // Words put back from a failed action go once the seat has acted since, unless the player changed them.
+      const returned=readJson(returnedKey);
+      if(returned&&board.latest&&board.latest!==returned.sessionId){
+        if(screen.input.value===returned.text){screen.input.value='';saveDraft('');}
+        storage.removeItem(returnedKey);
+      }
+      const said=board.words||[],waiting=!selected&&said.some(w=>w.id===id);
+      if(!selected&&id&&!passed&&!waiting){
         try{selected=await api.request('adventure-session',connection,{sessionId:id});}
-        catch(error){if(error.status!==404)throw error;note='先前行动暂不可读；不会重新发送原意图。';}
+        // Words taken up together with a teammate's have no action of their own.
+        catch(error){if(error.status!==404)throw error;storage.removeItem(stateKey);}
         if(!current())return;
+      }
+      // A run that failed took the player's words with it; they go back into an empty box once.
+      if(selected?.phase==='failed'&&selected.actionText&&returnedFailure!==selected.sessionId){
+        returnedFailure=selected.sessionId;
+        if(!screen.input.value.trim()){
+          screen.input.value=selected.actionText;saveDraft(selected.actionText);
+          storage.setItem(returnedKey,JSON.stringify({sessionId:selected.sessionId,text:selected.actionText}));
+        }
       }
       if(turn.needsBattleParent(selected,list)){
         const parent=list.find(s=>s.sessionId===selected.parentSessionId)||await api.request('adventure-session',connection,{sessionId:selected.parentSessionId});
@@ -187,25 +394,24 @@ function play(connection,pending,first){
       }
       selected=turn.selectBattleInput(selected,list);
       if(!selected&&list.length===1)selected=list[0];
+      // What this seat said meanwhile is under way: that is the action to follow now.
+      if(selected&&turn.isTerminal(selected.phase)){const next=list.filter(s=>turn.blocksInput(s.phase));if(next.length===1)selected=next[0];}
       if(!selected&&!list.length&&!note)note=turn.openingNeeded(snapshot)
         ?openingAttempted&&openingError?'开场没有生成：'+openingError+' 可点「开场」再试一次。':''
-        :turn.canAct(snapshot)?'写下你想做的事，开始下一步行动。':'';
+        :'';
       if(selected?.opening&&selected.phase==='unconfirmed'&&turn.openingNeeded(snapshot))
         note='原开场的生成结果未确认，没有已保存的入场补充。可以稍后再读取；点「开场」会发起新的生成。';
       if(selected&&saved?.sessionId!==selected.sessionId)storage.setItem(stateKey,JSON.stringify({timelineId:timeline(),sessionId:selected.sessionId}));
-      mode='business';ready=true;session=selected;active=list;adventureNotice=note;othersActing=board.othersActing||[];
-      // A run that failed took the player's words with it; they go back into an empty box once.
-      if(selected?.phase==='failed'&&selected.actionText&&returnedFailure!==selected.sessionId){
-        returnedFailure=selected.sessionId;
-        if(!screen.input.value.trim()){screen.input.value=selected.actionText;saveDraft(selected.actionText);}
-      }
+      mode='business';ready=true;session=selected;active=list;adventureNotice=note;othersActing=board.othersActing||[];othersAsked=board.othersAsked||[];seats=board.seats||[];
+      words=said;writing=board.writing||[];hostTelling=board.telling===true;showSigns(board.signals||[]);
     }catch{
       if(!current())return;
-      ready=false;othersActing=[];adventureNotice='暂时无法读取本人行动，稍后会自动重试。当前结果与草稿已保留。';
+      ready=false;othersActing=[];othersAsked=[];seats=[];writing=[];hostTelling=false;adventureNotice='暂时连不上，稍后自动重试。';
     }
   }
-  async function readMaps(){
-    try{library=await api.request('maps',connection);}catch{return;}
+  function readMaps(read){
+    if(read.error)return;
+    library=read.value;
     if(alive)void map.update(library);
   }
   // After every read: start the opening once, continue after an exact saved result once, offer consent.
@@ -213,21 +419,26 @@ function play(connection,pending,first){
     if(!alive)return;
     const t=turnState(),record=pendingRecord();
     if(!sending&&!record&&!openingAttempted&&!session&&turn.canStartOpening(t)){
-      openingAttempted=true;void command('adventure-opening',{});
-    }else if(!sending&&!record&&mode==='business'&&ready&&turn.canAct(snapshot)&&!snapshot.archived&&turn.canAutoContinue(session,snapshot)){
+      openingAttempted=true;openingWaits=false;void command('adventure-opening',{});
+    }else if(queued&&!sending&&!record&&!turn.openingNeeded(snapshot)){
+      queued=false;if(status===QUEUED)status='';
+      if(turn.canSend(t)&&turn.normalizeText(screen.input.value))submit(screen.input.value);
+    }else if(!sending&&!record&&mode==='business'&&ready&&turn.lifecycleAllowsActions(snapshot)&&!snapshot.archived&&turn.canAutoContinue(session,snapshot)){
       const key=turn.autoContinueKey(session,snapshot);
-      if(autoAttempt!==key){autoAttempt=key;void command('adventure-continue',{sessionId:session.sessionId});}
+      const holding=autoAttempt!==key&&turn.teamStillRolls(session,snapshot,seats);
+      if(holding&&heldFor!==key){heldFor=key;heldUntil=Date.now()+TEAM_ROLL_WAIT;setTimeout(()=>{if(alive)afterRead();},TEAM_ROLL_WAIT);}
+      if(autoAttempt!==key&&(!holding||Date.now()>=heldUntil)){autoAttempt=key;void command('adventure-continue',{sessionId:session.sessionId});}
     }
     syncCard();render();
   }
   function rollCard(){
     const roll=snapshot.pendingRoll,stale=!roll.available||roll.version!==snapshot.version;
-    return {kind:'roll',roll,ready:!stale&&turn.canConfirmRoll(session,snapshot),busy:sending||!!pendingRecord(),note:stale?roll.reason||'投掷条件已变化，可以明确放弃后重新描述。':''};
+    return {kind:'roll',roll,ready:!stale&&turn.canConfirmRoll(session,snapshot),busy:sending||!!pendingRecord(),note:stale?roll.reason||'情况变了，这次投掷只能取消。':''};
   }
   function intentCard(){
     const intent=snapshot.pendingIntent,stale=!intent.available||intent.version!==snapshot.version;
-    return {kind:'intent',intent,canChoose:!stale&&turn.lifecycleAllowsActions(snapshot)&&turn.matchesConfirmation(session,snapshot,'intent',intent.id),
-      busy:sending||!!pendingRecord(),note:stale?intent.reason||'情况已变化，可以放弃后重新描述。':''};
+    return {kind:'intent',intent,who,away:id=>snapshot.party?.members?.find(m=>m.id===id)?.online===false,canChoose:!stale&&turn.lifecycleAllowsActions(snapshot)&&turn.matchesConfirmation(session,snapshot,'intent',intent.id),
+      busy:sending||!!pendingRecord(),note:stale?intent.reason||'情况变了，可以放弃后重新说。':''};
   }
   // The battle's wait for this seat; a roll or choice in progress comes first.
   function respondCard(){
@@ -250,9 +461,11 @@ function play(connection,pending,first){
   // them. A response card stays open through several edits (missile allocation) until the wait ends,
   // and follows the battle into the next wait for this seat (Shield passed, then a concentration save).
   function syncCard(){
+    card.mount(fighting()?screen.cardDock:screen.cardSlot);
     const view=card.view,roll=snapshot.pendingRoll,intent=snapshot.pendingIntent,wait=respondModel(snapshot);
     if(view?.kind==='roll')roll?.id===view.roll.id?card.show(rollCard()):card.hide();
     else if(view?.kind==='intent')intent?.id===view.intent.id?card.show(intentCard()):card.hide();
+    else if(view?.kind==='ask')openAsk()?.intentId===view.ask.intentId?card.show(askCard()):card.hide();
     else if(view?.kind==='sessions'&&session)card.hide();
     else if(view?.kind==='actions'&&view.respond){
       // While the narration of an edit runs the server lists no choices: keep the card, paused.
@@ -262,95 +475,169 @@ function play(connection,pending,first){
         seenWaits.add(wait.key);
         card.show({...view,key:wait.key,title:wait.title,why:wait.why,options:wait.options.length||!same?respondOptions(wait):view.options,busy,version:snapshot.version});
       }
-    }else if(view?.kind==='actions'&&view.version!==snapshot.version)card.hide();
+    }else if(['actions','spell'].includes(view?.kind)&&view.version!==snapshot.version)card.hide();
     if(card.view)return;
     if(roll&&turn.canConfirmRoll(session,snapshot)&&!seenRolls.has(roll.id)){
       // A death save comes as a roll with its wait; cancelling the roll must not pop the wait up again.
       seenRolls.add(roll.id);if(wait)seenWaits.add(wait.key);card.show(rollCard());
-    }else if(intent&&turn.matchesConfirmation(session,snapshot,'intent',intent.id)&&!seenIntents.has(intent.id)){seenIntents.add(intent.id);card.show(intentCard());}
+    }else if(intent&&turn.matchesConfirmation(session,snapshot,'intent',intent.id)&&!seenIntents.has(intentKey(intent))){seenIntents.add(intentKey(intent));card.show(intentCard());}
+    else if(openAsk())card.show(askCard());
     else if(wait&&!seenWaits.has(wait.key)){const next=respondCard();if(next){seenWaits.add(wait.key);card.show(next);}}
   }
 
   // Freeze identity and version once, keep the request durable, then send it.
-  async function command(endpoint,payload,text=null){
+  async function command(endpoint,payload,text=null,resent=false){
     if(pendingRecord()){status='上一请求尚未确认，请先点「重试」。';render();return;}
     const frozen=endpoint==='adventure-stop'?payload:{...payload,requestId:newUuid(),expectedVersion:snapshot.version};
     if(endpoint==='adventure-continue'&&frozen.text===undefined)frozen.text='';
     pending.capture(endpoint,frozen,{timelineId:timeline()});
     sentText=text;
-    await send();
+    if(text!==null&&frozen.requestId){
+      // Said is said: the words stand in the story at once and the box is free for the next.
+      saying={id:frozen.requestId,actorId:me(),actionId:frozen.requestId,text,state:'heard'};
+      if(turn.normalizeText(screen.input.value)===text){screen.input.value='';saveDraft('');}
+      writingAt=0;
+    }
+    await send(resent);
   }
-  async function send(){
+  async function send(resent=false){
     const record=pendingRecord();
     if(!record||record.corrupt||sending)return;
     const payload=JSON.parse(record.payloadJson);
-    sending=true;status='正在确认本次行动…';render();
+    let again=false;
+    sending=true;status=sentText!==null?'':'正在确认本次行动…';render();
     try{
       const data=await api.request(record.endpoint,connection,payload,{timelineId:record.timelineId??''});
       if(!alive)return;
-      pending.complete();status='';
-      if(sentText!=null&&turn.normalizeText(screen.input.value)===sentText){screen.input.value='';saveDraft('');}
-      sentText=null;
-      if(record.endpoint.startsWith('adventure-')){
-        session=data;mode='business';ready=true;adventureNotice='';
+      pending.complete();status='';sentText=null;
+      // Acting on by hand, what became of the last words is behind the player.
+      if(['actions/propose','character-command'].includes(record.endpoint)&&session&&turn.isTerminal(session.phase))movedOn=session.sessionId;
+      const tookBack=record.endpoint==='adventure-stop'&&words.some(w=>w.id===data.sessionId);
+      if(record.endpoint.startsWith('adventure-')&&!tookBack){
+        // Words that wait for the host stand at the table; the action this seat already has under way stays the one shown.
+        if(data.phase!=='queued')session=data;
+        else if(session&&turn.isTerminal(session.phase))session=null;
+        mode='business';ready=true;adventureNotice='';
         if(record.endpoint==='adventure-opening')openingError='';
-        storage.setItem(stateKey,JSON.stringify({timelineId:timeline(),sessionId:data.sessionId}));
+        if(!session||session.sessionId===data.sessionId)storage.setItem(stateKey,JSON.stringify({timelineId:timeline(),sessionId:data.sessionId}));
       }
       if(record.endpoint==='rolls/respond'){
-        const check=data.resolution?.check;
-        if(payload.decision==='roll'&&check)card.show({kind:'result',check,live:!data.replayed});else card.hide();
+        // The die this seat threw: its own check (a death or concentration save), else the save its spell
+        // forced (the target's die, the verdict read from the caster's side), else its own first attack.
+        const log=data.resolution?.combatLog||[],me=snapshot.party?.selfActorId;
+        const own=log.find(e=>e.check&&e.actorId===me)?.check,hit=log.find(e=>e.attack&&e.actorId===me)?.attack;
+        const save=!own&&!hit?log.find(e=>e.check?.testKind==='save'&&e.actorId!==me)?.check:null;
+        const check=data.resolution?.check||own||(save&&{...save,against:true})||(hit&&{ability:'',skill:'Attack',testKind:'attack',rolls:hit.rolls,selected:hit.selected,
+          modifier:hit.modifier,total:hit.total,dc:hit.armorClass,hasDc:true,success:hit.hit,mode:hit.mode,damage:hit.damage,graze:hit.graze});
+        // The die lands on the card for a moment, then the result stays as a roll line in the events; its sound says how it went.
+        const answered=card.view?.kind==='roll'&&card.view.roll.id===payload.rollId;
+        if(answered)payload.decision==='roll'&&!data.replayed?card.land(check):card.hide();if(payload.decision==='roll'&&check&&!data.replayed)sound(!check.hasDc?'dice':check.success===true?'success':check.success===false?'failure':'dice');
       }
-      if(record.endpoint==='intents/respond')card.hide();
-      if(record.endpoint==='character-command'){status=CHARACTER_DONE[payload.operation]||data.resolution?.summary||'已完成。';character.settled(true);}
+      // A next question the answer led to may already be on the card: only the answered one closes.
+      if(record.endpoint==='intents/respond'&&card.view?.kind==='intent'&&card.view.intent.id===payload.intentId&&intentKey(card.view.intent)===answeredIntent)card.hide();
+      if(record.endpoint==='character-command'){status=windowStatus=CHARACTER_DONE[payload.operation]||data.resolution?.summary||'已完成。';character.settled(true);}
       if(record.endpoint==='character/advancement/apply'){status='已升到 '+data.snapshot.character.level+' 级。';character.settled(true);}
       if(data.replayed)status='已恢复原请求的结果，没有重复执行。';
-      await refresh().catch(()=>{status='行动已记录，但最新进度暂不可读。请稍候，不要重发。';});
+      await refresh().catch(()=>{status='行动已送到，正在等最新进度。';});
+      saying=null;
     }catch(error){
       if(!alive)return;
       if(error.unconfirmed||error.status===401){
-        status='结果尚未确认，已保留原请求。检查连接后点「重试」，不要重新描述同一行动。';
+        status='没收到回应。检查网络后点「重试」。';
       }else{
         // An explicit rejection settles the original request; the draft stays for the player to decide.
-        // A host busy with a teammate's action is not resent by itself: that action may change the
-        // scene, so the player reads its answer first and sends, or rewrites, the kept draft.
-        pending.complete();sentText=null;
+        // Words that were not taken go back into the box, unless something else is being written there.
+        if(sentText!==null&&!screen.input.value.trim()){screen.input.value=sentText;saveDraft(sentText);}
+        if(saying)feed.takenBack(saying.id);
+        pending.complete();sentText=null;saying=null;
+        // The story was written up between the click and the server: the same choice is made again at once, while it stands.
+        if(error.code==='stale_version'&&!resent&&['actions/propose','rolls/respond'].includes(record.endpoint)){await refresh().catch(()=>{});again=stands(record.endpoint,payload);return;}
+        // An automatic continue the host was too busy for is tried again shortly, without a word to the player.
+        if(record.endpoint==='adventure-continue'&&error.code==='harness_busy'){setTimeout(()=>{autoAttempt='';if(alive)afterRead();},3000);status='';await refresh().catch(()=>{});return;}
+        // Somebody else's entrance is being written: this seat's own comes right after it.
+        if(record.endpoint==='adventure-opening'&&error.code==='harness_busy'){openingWaits=true;setTimeout(()=>{openingAttempted=false;if(alive)afterRead();},3000);status='';await refresh().catch(()=>{});return;}
         if(record.endpoint==='adventure-opening')openingError=error.message;
         if(['character-command','character/advancement/apply'].includes(record.endpoint))character.settled(false);
-        status=error.code==='harness_busy'?'主持正在回应其他行动（通常是队友的），这次没有发出，草稿保留；看到回应后再发送。'
-          :error.code==='campaign_timeline_changed'?'全队进度已被读档或重开，原请求没有执行。':error.message+' 原请求已明确拒绝，草稿保留。';
+        status=error.code==='campaign_timeline_changed'?'主持读档或重开了，这句没有执行。':error.message;
         await refresh().catch(()=>{});
       }
-    }finally{sending=false;afterRead();}
+    }finally{
+      sending=false;
+      if(again){const {requestId,expectedVersion,...rest}=payload;void command(record.endpoint,rest,null,true);}
+      else afterRead();
+    }
+  }
+  // Whether the same choice is still there to be made in the present state.
+  function stands(endpoint,payload){
+    if(!alive)return false;
+    if(endpoint==='rolls/respond')return snapshot.pendingRoll?.id===payload.rollId&&snapshot.pendingRoll.available!==false;
+    return [...(snapshot.availableActions||[]),...(snapshot.actionOptions||[])].some(o=>o.kind===payload.kind&&(o.target??'')===(payload.target??'')&&o.available!==false);
   }
 
-  function submit(text){
+  // One's own hands at work need no host: done like the same button on the character sheet, else said to the host as ever.
+  async function byHand(text){
+    let payload=null;
+    try{payload=selfCommand(text,await ctx.read('character/sheet'));}catch{/* The host hears it. */}
+    if(!alive)return;
+    if(!payload)return submit(text,true);
+    if(sending||pendingRecord())return;
+    screen.input.value='';saveDraft('');
+    void command('character-command',{...payload,characterId:snapshot.character.id});
+  }
+  function submit(text,asked=false){
+    if(turn.openingNeeded(snapshot)&&(sending||openingWaits||session?.opening===true&&turn.blocksInput(session.phase))){
+      if(turn.normalizeText(text)){queued=true;status=QUEUED;render();}
+      return;
+    }
     if(sending)return;
+    if(!asked&&!fighting()&&session?.phase!=='needsAnswer'&&!snapshot.pendingRoll&&!snapshot.pendingIntent&&maybeSelf(text)){void byHand(text);return;}
     const request=turn.composerRequest(turnState(),text);
     if(request instanceof Error){status=request.message;render();return;}
     if(request.endpoint==='adventure-opening')openingAttempted=true;
+    if(request.endpoint==='adventure-act'){tips.done('say');tips.done('acted');}
     void command(request.endpoint,request.payload,request.endpoint==='adventure-opening'?null:turn.normalizeText(text));
   }
-  function respondRoll(decision){
+  function respondRoll(decision,use=[]){
     const roll=snapshot.pendingRoll;if(!roll||sending)return;
-    void command('rolls/respond',{rollId:roll.id,decision});
+    void command('rolls/respond',{rollId:roll.id,decision,...(use.length?{use}:{})});
   }
+  function askCard(){return {kind:'ask',ask:openAsk(),who,busy:sending||!!pendingRecord()};}
+  // A teammate's proposal, or this seat's own once nobody left to answer is at the table.
+  function answerAsk(agree){const own=snapshot?.pendingIntent,id=openAsk()?.intentId||(own?.consent?own.id:'');if(id&&!sending)void command('intents/answer',{intentId:id,agree});}
   function respondIntent(decision,optionId=''){
     const intent=snapshot.pendingIntent;if(!intent||sending)return;
+    answeredIntent=intentKey(intent);
     void command('intents/respond',{intentId:intent.id,decision,optionId,text:''});
   }
   // Combat choices are sent as their kind/target only; the server prices, rolls and resolves them.
   function act(option){
     if(!option?.available||sending)return;
     targeting=null;picking=null;
-    if(card.view?.kind==='actions')card.view.respond?card.show({...card.view,busy:true}):card.hide();
-    void command('actions/propose',{kind:option.kind,target:option.target});
+    if(option.kind==='combat.attack')tips.done('attack');if(option.kind==='combat.end_turn')tips.done('end');
+    if(['actions','spell'].includes(card.view?.kind))card.view.respond?card.show({...card.view,busy:true}):card.hide();
+    const use=[...armed];
+    // A Luck Point goes with one roll; the others wait for a roll that fails.
+    for(const aid of snapshot.rollAids||[])if(!aid.onFailure&&['combat.attack','combat.cast','combat.react'].includes(option.kind))armed.delete(aid.id);
+    void command('actions/propose',{kind:option.kind,target:option.target,...(use.length?{use}:{})});
   }
   function review(title,options){card.show({kind:'actions',title,options,busy:sending||!!pendingRecord(),version:snapshot.version});}
   function pickGroup(group){
-    picking=null;
-    if(group.kind==='combat.attack'){targeting=targeting==='attack'?null:'attack';render();}
+    const again=picking?.whole&&picking.kind===group.kind;picking=null;
+    if(group.kind==='combat.attack'){tips.done('attack');targeting=targeting==='attack'?null:'attack';render();}
+    // Ending the turn with an action or bonus action still usable asks once.
+    else if(group.kind==='combat.end_turn'&&unusedTurn(combatView(snapshot)).length)
+      card.show({kind:'actions',title:'结束回合？',ask:'还有'+unusedTurn(combatView(snapshot)).join('和')+'没用。',options:[{...group.options[0],label:'结束回合',details:null}],busy:sending||!!pendingRecord(),version:snapshot.version});
     else if(group.direct)act(group.options[0]);
-    else{targeting=null;render();review(group.name,reviewEntries(group.options));}
+    else if(groupPick(group)){targeting=null;card.hide();picking=again?null:groupPick(group);render();}
+    else{
+      targeting=null;
+      // A spell aimed at a creature or placed on the map goes straight to the map; the card comes after the pick.
+      const entries=reviewEntries(group.options);
+      if(group.spell&&entries.length===1&&entries[0].pick&&entries[0].available){choose(entries[0]);return;}
+      // A spell's own choices read as one spell: what pays for it, then where it lands.
+      if(group.spell&&!entries.some(e=>e.pick)){render();showSpell(group.name,entries);return;}
+      render();review(group.name,entries);
+    }
   }
   // A spell listed once for many centres is placed on the map; the chosen centre's card names
   // everyone it reaches (the server's consent card names only the centre).
@@ -365,20 +652,29 @@ function play(connection,pending,first){
   function allocate(option){
     if(option?.available&&!sending)void command('actions/propose',{kind:option.kind,target:option.target});
   }
-  function pickCentre(option){
-    const title=picking?.label||option.label;
-    picking=null;render();review(title,[option]);
+  // Every choice at the picked place: a spell's card then asks which slot pays.
+  function pickCentre(options){
+    const title=picking?.label||options[0].label;
+    picking=null;render();
+    if(options.length>1&&options[0].kind==='combat.cast')showSpell(title.replace(/（[^（]*）$/,''),options);else review(title,options);
   }
-  function aim(options){
+  function aim(options,title){
     const open=options.filter(o=>o.available);
-    if(open.length===1)act(open[0]);else review('选择攻击方式',options);
+    if(open.length===1)act(open[0]);
+    else{picking=null;render();if(options[0]?.kind==='combat.cast')showSpell(title.replace(/（[^（]*）$/,''),options);else{const one=aimedCard(title,options);review(one.title,one.options);}}
   }
+  function showSpell(name,options){card.show({...spellCard(name,options),busy:sending||!!pendingRecord(),version:snapshot.version});}
   async function selectSession(id){
     try{
       const value=await api.request('adventure-session',connection,{sessionId:id});
       if(!alive)return;
       session=value;storage.setItem(stateKey,JSON.stringify({timelineId:timeline(),sessionId:id}));card.hide();afterRead();
     }catch(error){status=error.message;render();}
+  }
+  // The bar points at a card; while that card is open it has nothing to add.
+  function shownNotice(notice){
+    const open=card.view?.kind,act=notice?.act;
+    return open&&(act===open||act==='respond'&&open==='actions')?null:notice;
   }
   function noticeAction(){
     const notice=noticeModel(turnState(),{pending:!!pendingRecord(),sending,recovery:recovery()});
@@ -390,49 +686,67 @@ function play(connection,pending,first){
       case 'continue':void command('adventure-continue',{sessionId:session.sessionId});break;
       case 'stop':void command('adventure-stop',{sessionId:session.sessionId});break;
       case 'respond':{const next=respondCard();if(next)card.show(next);break;}
+      case 'cover':{const cover=(snapshot.availableActions||[]).find(a=>a.kind==='combat.cover'&&a.available!==false);if(cover)act({...cover,available:true});break;}
     }
   }
   function onKey(event){
-    // An open window (character, journal) or the rebuild page owns the keyboard; the native dialog closes itself on Esc.
+    // An open dialog or the rebuild page owns the keyboard; the native dialog closes itself on Esc.
     if(document.querySelector('dialog[open],.pl-rebuild'))return;
     const typing=event.target instanceof HTMLInputElement||event.target instanceof HTMLTextAreaElement;
-    if(event.key===' '&&!typing&&!(event.target instanceof HTMLButtonElement)&&(card.space()||feed.finishReveal()))event.preventDefault();
+    if(event.key===' '&&!typing&&!(event.target instanceof HTMLButtonElement)&&(card.space()||feed.finishReveal()||!card.view&&bar.endTurn()))event.preventDefault();
     else if(event.key==='Escape'&&card.view)card.hide();
     else if(event.key==='Escape'&&(targeting||picking)){
       const back=targeting==='missile';targeting=null;picking=null;render();
       const next=back?respondCard():null;if(next)card.show(next);
     }
+    else if(event.key==='Escape'&&screen.detail.at)screen.detail.close();
     else if(event.key==='Escape'&&screen.mapOpen)openMap(false);
     else if(!typing&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
       const key=event.key.toLowerCase();
-      if(key==='c'||key==='i'){event.preventDefault();character.show(key==='i'?'inventory':'overview');}
-      else if(key==='j'){event.preventDefault();openJournal();}
+      if(key==='c'||key==='i'){event.preventDefault();key==='i'?character.show('inventory'):toggleDetail('character',()=>character.show());}
+      else if(key==='j'){event.preventDefault();toggleDetail('journal',openJournal);}
       else if(key==='m'){event.preventDefault();openMap();}
+      else if(/^[1-9]$/.test(key)&&!card.view&&bar.press(Number(key)))event.preventDefault();
     }
   }
   function disconnect(){
-    alive=false;document.removeEventListener('keydown',onKey);screen.element.dispatchEvent(new Event('dispose'));
-    feed.element.dispatchEvent(new Event('dispose'));map.dispose();
-    leaveSeat(storage);showConnect();
+    alive=false;document.removeEventListener('keydown',onKey);screen.element.dispatchEvent(new Event('dispose'));tips.element.dispatchEvent(new Event('dispose'));
+    feed.element.dispatchEvent(new Event('dispose'));map.dispose();alerts.dispose();
+    leaveRoom(storage);showConnect();
   }
 
   render();
   void (async()=>{
-    try{await refresh();}catch{offline=true;render();}
+    // The server answers as soon as anything in the room changes; then everything is read once.
     // A request left unconfirmed by an earlier visit waits for an explicit retry.
+    let seen=0;
     while(alive){
-      await sleep(POLL_MS);
-      if(!alive||sending)continue;
-      try{await refresh();}
-      catch(error){
+      try{
+        const next=(await api.request('changes',connection,{seen})).seen;
+        // After a failed read the room is read again even without a new change.
+        if(!alive||next===seen&&!offline)continue;
+        // Writes come in bursts (state, run, map); one short pause reads them together.
+        await sleep(120);
+        while(alive&&sending)await sleep(100);
+        if(alive)await refresh();
+        // Only a change that was read counts as seen; a failed read is tried again.
+        seen=next;
+      }catch(error){
         if(!alive)continue;
-        if(error.status===401){status='当前席位凭证已失效或已被撤销。已保留原请求与草稿，可以返回入口。';offline=false;}
+        if(error.status===401){status='登录已过期。已保留原请求与草稿，返回入口重新登录后继续。';offline=false;}
+        else if(error.status===403){status='你已不在这个房间里。可以返回入口。';offline=false;}
         else offline=true;
-        render();
+        // Whatever went wrong, the page goes on listening for the room.
+        console.error(error);
+        try{render();}catch(failed){console.error(failed);}
+        await sleep(RETRY_MS);
       }
     }
   })();
 }
 
-const saved=currentSeat(storage,origin);
-if(saved)void start(saved);else showConnect();
+// Signed in and last playing a room on this browser: straight back into it, unless this visit is an
+// invitation to a room, which the entrance opens.
+installSounds();
+const account=signedIn(storage),room=account&&!invitation(location)?lastRoom(storage,account.user.id):'';
+loadArt().then(()=>{if(room)void start(roomSession(origin,account,room));else showConnect();});

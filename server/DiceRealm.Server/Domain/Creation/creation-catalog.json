@@ -608,7 +608,10 @@
       "skillCount": 2,
       "armor": [],
       "weapons": [
-        "simple"
+        "simple",
+        "hand-crossbow",
+        "scimitar",
+        "shortsword"
       ],
       "tools": {
         "fixed": [],
@@ -925,7 +928,12 @@
         "light"
       ],
       "weapons": [
-        "simple"
+        "simple",
+        "hand-crossbow",
+        "rapier",
+        "scimitar",
+        "shortsword",
+        "whip"
       ],
       "tools": {
         "fixed": [

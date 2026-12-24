@@ -14,7 +14,7 @@
 {"requestId":"UUID","expectedVersion":7,"kind":"natural","target":"","text":"我想使用自己的能力调查这里"}
 ```
 
-只允许 `kind=natural`、空 target。text 为非空、最长 1000 字符且不含控制字符。Unity 会先规范空白。命令保存自然意图根事件 `intent.request`；即使模型只提议一个操作，也需玩家确认，不直接执行。
+只允许 `kind=natural`、空 target。text 为非空、最长 1000 字符且不含控制字符。命令保存自然意图根事件 `intent.request`；即使模型只提议一个操作，也需玩家确认，不直接执行。
 
 `POST intents/respond` 接收：
 
@@ -88,14 +88,10 @@ player_text, clarifications, player_context, candidates, output_contract
 
 ## 玩家、主持与恢复
 
-旧辅助澄清窗口保留原话、问题、已保存的补充、候选来源与成本。旧入口一个候选仍需明确确认，不再套第二层 ActionPreview；需要掷骰时保留实际投掷确认。无候选时收起列表，六个候选可滚动读取。关闭 / Esc 只隐藏窗口；轮询不重开、不清除未发送补充。**主输入接续等待态不要求弹出窗口**：问题与选择在正文可读，可直接输入，窗口只作可选辅助。隔离 Unity 新实现路径及验证边界见 [新协议](input-driven-adventure.md)。
-
-若当前席位也是主持，其未处理请求旁提供“回应待处理行动”入口，打开已有工作台连接帮助，网页不携带凭证。工作台在原行动上下文中以纯文本呈现问题/答案与已付消耗，不增加另一套玩家意图表单。
-
-新 `actions/interpret` / `intents/respond` 进入既有 PendingActionStore；读取不完整、未知端点、ID/版本不一致或指纹不符的本地未确认文件时，保留原文件并进入 Blocked，禁止新请求覆盖，也不允许发送损坏记录。晚返回请求只能影响捕获的原会话/待确认 store。旧无 fingerprint 的合法记录仍可恢复。
+工作台在原行动上下文中以纯文本呈现问题/答案与已付消耗，不增加另一套玩家意图表单。
 
 ## 源码与回归
 
 - [理解服务](../server/DiceRealm.Server/Application/ActionUnderstandingService.cs)、[候选与投影](../server/DiceRealm.Server/Domain/ActionUnderstanding.cs)、[有限上下文](../server/DiceRealm.Server/Application/IntentContext.cs)、[供应商适配](../server/DiceRealm.Server/Infrastructure/OpenAiText.cs)。
-- [后端 HTTP/隐私/重启回归](../tests/DiceRealm.Tests/ActionUnderstandingTests.cs)、Unity 面板与 DTO 回归、晚完成请求隔离。
+- [后端 HTTP/隐私/重启回归](../tests/DiceRealm.Tests/ActionUnderstandingTests.cs)。
 - [工作台投影测试](../client-workbench/tests/activity.test.js)、[纯文本渲染测试](../client-workbench/tests/activity-render.test.js)。

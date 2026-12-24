@@ -47,6 +47,13 @@ internal static class AdvancementTests
             {
                 var before = JsonSerializer.Serialize(c);
                 string sub = level == 3 ? (classId == "fighter" ? "fighter:champion" : "wizard:evoker") : "";
+                if (classId == "fighter" && level == 4)
+                {
+                    // A fourth mastery keeps the three already known chosen; only the new one is left to pick.
+                    var masteries = AdvancementEngine.Evaluate(c, new() { ClassId = "fighter" }, 20).Groups.Single(g => g.Key == "masteries");
+                    Equal(4, masteries.Count); Equal(3, masteries.Selected.Length); Check.True(!masteries.Complete, "One mastery is still to pick");
+                    Check.True(masteries.Selected.SequenceEqual(c.Advancement!.Classes.Single(k => k.ClassId == "fighter").Masteries!), "Known masteries stay chosen");
+                }
                 var draft = Complete(c, subclass: sub);
                 var preview = AdvancementEngine.Evaluate(c, draft, 20);
                 Equal(before, JsonSerializer.Serialize(c), "Preview must not change the source character");

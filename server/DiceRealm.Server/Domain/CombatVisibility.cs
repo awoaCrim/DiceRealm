@@ -56,7 +56,7 @@ public static class CombatVisibility
         {
             Id = b.Id,
             DefinitionId = b.DefinitionId,
-            Title = b.Title,
+            Title = ContentRuntime.FindEncounter(c, b.DefinitionId) is { } fight ? Revealed.Fight(c, fight) : b.Title,
             Status = b.Status,
             Width = b.Width,
             Height = b.Height,
@@ -65,7 +65,7 @@ public static class CombatVisibility
             ActiveActorId = hidden.Contains(b.ActiveActorId) ? "" : b.ActiveActorId,
             TurnOrder = b.TurnOrder.Where(id => !hidden.Contains(id)).ToArray(),
             Cells = b.Cells.Select(cell => cell with { }).ToArray(),
-            Units = b.Units.Where(u => !hidden.Contains(u.Id)).Select(u => Copy(u, hidden)).ToArray(),
+            Units = b.Units.Where(u => !hidden.Contains(u.Id)).Select(u => u.Team != "party" ? Armed(c, Copy(u, hidden)) : Reaching(c, Copy(u, hidden))).ToArray(),
             Log = ProjectLog(c, b.Log, publicOnly).ToList(),
             LogSequence = b.LogSequence,
             RecoveryRestRequired = b.RecoveryRestRequired,
@@ -75,7 +75,9 @@ public static class CombatVisibility
             {
                 SchemaVersion = standard.SchemaVersion,
                 TurnSerial = standard.TurnSerial,
-                Wait = ProjectWait(standard.Wait, hidden)
+                Wait = ProjectWait(standard.Wait, hidden),
+                // Ground anyone can see: Entangle's vines.
+                Zones = standard.Zones.Select(z => z with { Cells = z.Cells.Select(xy => xy.ToArray()).ToArray() }).ToArray()
             } : null
         };
     }
@@ -90,6 +92,23 @@ public static class CombatVisibility
             TargetId = hiddenTarget ? "" : wait.TargetId,
             Description = "等待当前战斗回应。"
         } : wait with { };
+    }
+
+    // The token shows the weapon the enemy's stat block leads with (its first melee attack, else its first).
+    private static CombatUnit Armed(Campaign c, CombatUnit unit)
+    {
+        MonsterAttack[] attacks;
+        try { attacks = BoardCombat.EnemyProfile(c, unit).Stats?.Attacks ?? []; } catch (GameException) { return unit; }
+        var lead = attacks.FirstOrDefault(a => a.Melee) ?? attacks.FirstOrDefault();
+        if (lead is not null) unit.Weapon = lead.Name.Trim().ToLowerInvariant().Replace(' ', '-');
+        return unit;
+    }
+
+    private static CombatUnit Reaching(Campaign c, CombatUnit unit)
+    {
+        if (c.Combat?.Units.FirstOrDefault(x => x.Id == unit.Id) is { } live)
+            try { unit.Strike = StandardCombatEngine.Strike(c, live); } catch (GameException) { }
+        return unit;
     }
 
     private static CombatUnit Copy(CombatUnit u, HashSet<string> hidden) => new()
@@ -119,17 +138,13 @@ public static class CombatVisibility
         DroppedWeaponId = u.DroppedWeaponId,
         BoardEntityId = u.BoardEntityId,
         BoardPosition = u.BoardPosition is { } position ? position with { Origin = position.Origin with { } } : null,
-        BoardBody = u.BoardBody is { } body ? new()
-        {
-            TemporaryHitPoints = body.TemporaryHitPoints,
-            Conditions = body.Conditions.ToArray()
-        } : null,
         Standard = u.Standard is { } standard ? new()
         {
             DeathSuccesses = standard.DeathSuccesses,
             DeathFailures = standard.DeathFailures,
             Stable = standard.Stable,
             Dead = standard.Dead,
+            Yielded = standard.Yielded, // everyone at the table sees who has laid down arms
             ZeroHitPointUnconscious = standard.ZeroHitPointUnconscious,
             TemporaryHitPoints = standard.TemporaryHitPoints,
             Conditions = standard.Conditions.ToArray(),
@@ -138,9 +153,12 @@ public static class CombatVisibility
             DashesThisTurn = standard.DashesThisTurn,
             ActionSurgeUsed = standard.ActionSurgeUsed,
             SlotSpentTurn = standard.SlotSpentTurn,
-            ShieldActive = standard.ShieldActive,
-            ReactionsSuppressed = standard.ReactionsSuppressed,
-            MasteryEffects = standard.MasteryEffects.Where(e => !hidden.Contains(e.SourceId)).Select(e => e with { }).ToArray()
+            WeaponSwitched = standard.WeaponSwitched,
+            BeamsRemaining = standard.BeamsRemaining,
+            RageTurnEnds = standard.RageTurnEnds,
+            Turn = standard.Turn,
+            MasteryEffects = standard.MasteryEffects.Where(e => !hidden.Contains(e.SourceId)).Select(e => e with { }).ToArray(),
+            Holds = standard.Holds.Where(h => !hidden.Contains(h.SourceId)).Select(h => h with { Conditions = h.Conditions.ToArray() }).ToArray()
         } : null
     };
 

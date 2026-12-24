@@ -1,16 +1,16 @@
 # 协作席位与 DM 裁定
 
-工作台创建没有玩家角色的主持席位，最多四个独立玩家角色通过房号加入；旧战役已有的队长玩家保持不变。世界地点、章节、任务与事件是共享状态；角色的生命、装备、法术位、成长与回合预算分别保存。现有单人战役的原角色和凭证继续作为队长席位使用。**新加入席位需先由 DM 审核**，旧存档无审核字段按 legacy approved 保持可用；角色审核、主输入和纠错新字段以 [输入驱动冒险协议](input-driven-adventure.md) 为准。
+工作台创建没有玩家角色的主持席位，最多四个独立玩家角色通过房号加入；旧战役已有的队长玩家保持不变。世界地点、章节、任务与事件是共享状态；角色的生命、装备、法术位、成长与回合预算分别保存。现有单人战役的原角色和凭证继续作为队长席位使用。玩家用管理员开的账号登录、凭房号加入，角色合规即入座，不再经过审核（2026-12-05 起）；主输入和纠错字段以 [输入驱动冒险协议](input-driven-adventure.md) 为准。
 
 ---
 
-### 在 Unity 中加入队伍
+### 加入队伍
 
-创建房间只需房间名，得到 8 位数字房间号。主持在工作台「联机与房间」页设置共享加入密码（`#/room`），把游戏服务端地址、房间号和密码私下交给其他玩家，不要发送自己的访问凭证。队伍不在战斗中、没有人倒地时，在任何地点都可以加入，后来者由入场句介绍到当前场景（2026-11-22 起；此前冒险开始后须回到剧本标记的安全休息地点，实玩中队伍离开驿站后朋友就进不了房间）。批准另要求没有待投掷；归档与席位容量限制不变。
+管理员在工作台创建房间（见[房间加入](room-onboarding.md)），得到 8 位数字房间号和共享密码，在「房间 › 邀请」页（`#/room`）复制邀请链接交给玩家。队伍不在战斗中、没有人倒地时，在任何地点都可以加入，后来者由入场句介绍到当前场景（2026-11-22 起；此前冒险开始后须回到剧本标记的安全休息地点，实玩中队伍离开驿站后朋友就进不了房间）。加入还要求没有待投掷；归档与席位容量限制不变。
 
-队员在 Unity 战役大厅使用同一服务端地址，填写 8 位房间号和共享密码，完成完整一级建卡并在复核页采用；不再提供 Fighter / Wizard 预设。加入会创建独立的一级角色，不会复制队长的任务物品或已领取奖励；新席位先为 `pending`，规则建卡成功不等于 DM 已批准，可阅读资料但暂不能参与行动。主持在工作台审核批准或退回；退回后本人补充说明/按需重新建卡再提交。加入响应丢失时使用「恢复原加入请求」；客户端保存原请求和新席位凭证，服务端返回同一个席位。一次性邀请（`/invitations`）是旧版入口，已有未用邀请仍可加入，新流程不再使用。
+队员在玩家页填写 8 位房间号和共享密码，完成完整一级建卡并在复核页采用；不再提供 Fighter / Wizard 预设。加入会创建独立的一级角色，不会复制队长的任务物品或已领取奖励，加入后即可行动。每个玩家账号在一个房间只有一个席位。加入响应丢失时在入口点「重试」；客户端保存原请求，服务端返回同一个席位。一次性邀请与匿名建战役接口已于 2026-12-05 删除；旧存档里的邀请记录只保留数据，不能再用来加入。
 
-Unity 不再提供独立「同行伙伴」页面，队伍头像与聊天头像仍可打开对应同伴的只读角色资料（各自 HP/AC、资源及已有规则说明）。单人和多人的空闲客户端都约每 2.5 秒读取共享版本，工作台裁定也会同步；发送行动、保留待确认请求或切换存档时，不应用旧轮询响应。本机存档列表可以保存同一战役的不同席位，切换前先验证所选凭证。
+玩家页空闲时约每 2.5 秒读取共享版本，工作台裁定也会同步；发送行动或保留待确认请求时，不应用旧轮询响应。
 
 默认服务只监听本机。两台机器连接需要部署者提供 HTTPS 服务入口与网络配置；目前没有公开部署，也没有把单进程服务器包装成公网账户系统。
 
@@ -73,22 +73,19 @@ Unity 不再提供独立「同行伙伴」页面，队伍头像与聊天头像�
 
 实现见 [PartyService](../server/DiceRealm.Server/Application/PartyService.cs)、[PartyEngine](../server/DiceRealm.Server/Domain/PartyEngine.cs) 和 [RulingEngine](../server/DiceRealm.Server/Domain/RulingEngine.cs)。这些管理命令绕过 AI，与版本、事件和幂等凭据一同提交。
 
-- `POST /api/v1/rooms`：创建房间，`{name}`。
-- `POST /api/v1/rooms/join`：无需席位令牌，`{roomNumber,password,requestId,accessToken,build}`；限流，完整构筑按服务端目录检查，访问令牌由加入客户端提前生成并持久保存。
-- `POST /api/v1/campaigns/{id}/invitations`（旧版）：队长令牌，`{requestId,expectedVersion,inviteToken}`。
-- `POST /api/v1/campaigns/{id}/join`（旧版邀请加入）：无需已有席位令牌，`{requestId,inviteToken,accessToken,characterName,build}`，完整构筑按服务端目录再次检查。两份 capability 必须是独立随机 32 字节的 64 位十六进制字符串；访问令牌由加入客户端提前生成并持久保存。
+- `POST /api/v1/accounts/rooms`：管理员创建房间，见[房间加入](room-onboarding.md)。
+- `POST /api/v1/rooms/join`：玩家账号 Bearer，`{roomNumber,password,requestId,build}`；限流，完整构筑按服务端目录检查。
 - `POST /api/v1/campaigns/{id}/seats/revoke`：队长令牌，`{requestId,expectedVersion,actorId}`。
-- `POST /api/v1/campaigns/{id}/invitations/revoke`：队长令牌，`{requestId,expectedVersion,inviteId}`。
 - `POST /api/v1/campaigns/{id}/rulings/respond`：当前工作台使用的按需投掷入口；旧 `/rulings/resolve` 保留已发请求兼容。队长令牌，`{requestId,expectedVersion,rulingId,outcome,rationale,ruleSource,ability,skill,dc,mode}`。无检定时 `ability/skill` 为空、`dc=0`、`mode=normal`。
 
 加入返回 `CreatedCampaign`；其他命令返回 `ActionResponse`。快照 `character` 是当前认证席位的角色，新无角色主持为 null（同时 `party.isHost=true`），`party` 包含 `selfActorId,isHost,members,invitations,canInvite`。成员包含 `id,role,revoked,character`，邀请摘要没有凭证或哈希。`GameEvent.actorId` 记录行动者，待裁定记录额外保存提交人和处理人。
 
-服务器只持久化 capability 哈希。普通行动与管理命令的幂等键按席位隔离；同一 UUID 不会重放另一位玩家的行动。Unity 待确认文件也按服务端、战役和 capability 派生键隔离，只有已认证队长能接管旧单人客户端的待确认文件。管理命令保存原 endpoint 与 JSON，不能把裁定重试错发到普通行动路由。
+服务器只持久化 capability 哈希。普通行动与管理命令的幂等键按席位隔离；同一 UUID 不会重放另一位玩家的行动。管理命令保存原 endpoint 与 JSON，不能把裁定重试错发到普通行动路由。
 
 ---
 
 ### 测试
 
-[PartyTests](../tests/DiceRealm.Tests/PartyTests.cs) 覆盖独立角色、并发加入、撤销、资源隔离、个人回合、多人撤退/击倒、共享时钟、跨席位重试和重启；[RulingTests](../tests/DiceRealm.Tests/RulingTests.cs) 覆盖原角色属性、权限、参数/上下文拒绝、无状态补丁、并发重放和重启；PartyUiTests 覆盖 Unity 队伍/裁定/加入回调与席位隔离。
+[PartyTests](../tests/DiceRealm.Tests/PartyTests.cs) 覆盖独立角色、并发加入、撤销、资源隔离、个人回合、多人撤退/击倒、共享时钟、跨席位重试和重启；[RulingTests](../tests/DiceRealm.Tests/RulingTests.cs) 覆盖原角色属性、权限、参数/上下文拒绝、无状态补丁、并发重放和重启。
 
-前端职责和连接安全见 [玩家端与主持工作台](frontend-separation.md)。旧的 Unity DM 表单已移除。
+前端职责和连接安全见 [玩家页与主持工作台](frontend-separation.md)。

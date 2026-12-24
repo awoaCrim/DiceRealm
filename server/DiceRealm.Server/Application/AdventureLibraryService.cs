@@ -21,7 +21,7 @@ public sealed partial class GameService
     public Task<ActionResponse> ActivateLibrary(string id, string token, ActivateLibraryRequest request, CancellationToken ct) =>
         ChangeContent(id, token, "library", request.RequestId, request.ExpectedVersion, request, c =>
         {
-            if (!AssetCatalog.IsHash(request.Hash)) throw new GameException("invalid_input", "需要当前剧本包的版本标识。");
+            if (!JsonFiles.IsHash(request.Hash)) throw new GameException("invalid_input", "需要当前剧本包的版本标识。");
             // All bytes and references are checked before any map write. The normal campaign
             // receipt is checked by ChangeContent first, so completed retries need no package files.
             var package = adventureLibrary.Load(request.LibraryId, request.Hash, images: true);
@@ -54,6 +54,8 @@ public sealed partial class GameService
                     image.Definition.Specification.Edition == "player" && !map.Published)
                     throw new GameException("library_map_unavailable", "已安装的原图缺失、损坏或已撤下，本次首次设定未提交；请恢复原图后重试。", 409);
             }
+            // The party starts here without travelling, so a fight waiting at the start gets its map now.
+            PrepareEncounterMap(c);
             return $"已启用《{package.Entry.Name}》，载入 {package.Images.Length} 张原图。队员与审核状态保持不变。";
         }, ct);
 }

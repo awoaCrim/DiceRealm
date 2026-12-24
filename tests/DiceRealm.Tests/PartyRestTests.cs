@@ -20,23 +20,46 @@ internal static class PartyRestTests
         c.PartyMembers.Add(new() { Id = "guest", TokenHash = "fixture", Character = PlayResources.Ensure(CharacterEngine.Create("Lyra", CharacterEngine.Wizard)) with { HitPoints = 1 } });
         return c;
     }
+    // "Sleep till dawn" ends at dawn: the party waits first and sleeps last, and never sleeps less than the rest needs.
+    public static Task RestUntilAnHour()
+    {
+        Campaign At(int minute) { var x = Team(); x.Adventure = x.Adventure! with { Clock = minute }; return x; }
+        var c = At(780);
+        var slept = PartyRest.Rest(c, "long", new RulesEngine(new SequenceDice(2)), until: "06:00");
+        Check.Equal(17 * 3600L, c.ElapsedSeconds); Check.Equal(360, WorldClock.Minute(c)); Check.True(slept.Summary.Contains("第 2 天 06:00"), slept.Summary);
+        foreach (var (_, ch) in PartyEngine.Characters(c)) Check.Equal(ch.MaxHitPoints, ch.HitPoints);
+        var late = At(120); PartyRest.Rest(late, "long", new RulesEngine(new SequenceDice(2)), until: "06:00"); Check.Equal(28800L, late.ElapsedSeconds);
+        // Said in the morning after a long rest: the sleep that night is far enough from the last one, a rest right now is not.
+        var again = At(360); foreach (var (id, ch) in PartyEngine.Characters(again).ToArray()) PartyEngine.SetCharacter(again, id, ch with { NextLongRestAtSeconds = 16 * 3600 });
+        Check.Throws<GameException>(() => PartyRest.Require(again, "long")); Check.Throws<GameException>(() => PartyRest.Require(again, "long", "20:00"));
+        PartyRest.Require(again, "long", "06:00"); PartyRest.Rest(again, "long", new RulesEngine(new SequenceDice(2)), until: "06:00"); Check.Equal(24 * 3600L, again.ElapsedSeconds);
+        var wait = At(780); PartyRest.Rest(wait, "wait", new RulesEngine(new SequenceDice(2)), until: "21:00");
+        Check.Equal(8 * 3600L, wait.ElapsedSeconds); Check.Equal(2, wait.Character.Required().HitPoints);
+        Check.Equal(("long", "06:00"), PartyRest.Read(PartyRest.Target("long", "06:00"))); Check.Equal(("wait", ""), PartyRest.Read(PartyRest.Target("wait", "")));
+        var bad = At(780); string before = State(bad);
+        Check.Throws<GameException>(() => PartyRest.Require(bad, "long", "天亮")); Check.Throws<GameException>(() => PartyRest.Require(Team(), "long", "06:00"));
+        Check.Equal(before, State(bad));
+        return Task.CompletedTask;
+    }
     public static Task TeamClockEligibilityAndRecovery()
     {
         var c = Team(); string before = State(c);
         var view = PartyRest.View(c); Check.Equal(before, State(c)); Check.Equal(2, view.Participants.Length);
         Check.True(view.Options.Single(o => o.Kind == "short").Available);
-        PartyRest.Apply(c, "short"); Check.Equal(3600L, c.ElapsedSeconds);
+        PartyRest.Apply(c, "short", new RulesEngine(new SequenceDice(2))); Check.Equal(3600L, c.ElapsedSeconds);
         foreach (var (_, ch) in PartyEngine.Characters(c)) Check.True(ch.ShortRestDiceAvailable);
         Check.Equal(2, c.Character.Required().HitPoints); Check.Equal(1, c.PartyMembers[0].Character.Required().HitPoints);
-        PartyRest.Apply(c, "long"); Check.Equal(32400L, c.ElapsedSeconds);
+        PartyRest.Apply(c, "long", new RulesEngine(new SequenceDice(2))); Check.Equal(32400L, c.ElapsedSeconds);
         foreach (var (_, ch) in PartyEngine.Characters(c))
         { Check.Equal(ch.MaxHitPoints, ch.HitPoints); Check.True(ch.PlayState!.PreparationOpen); Check.True(!ch.ShortRestDiceAvailable); Check.Equal(90000L, ch.NextLongRestAtSeconds); }
-        before = State(c); Check.Throws<GameException>(() => PartyRest.Apply(c, "long")); Check.Equal(before, State(c));
+        before = State(c); Check.Throws<GameException>(() => PartyRest.Apply(c, "long", new RulesEngine(new SequenceDice(2)))); Check.Equal(before, State(c));
         c.Character = c.Character with { HitPoints = 1 };
-        PartyRest.Apply(c, "wait"); Check.Equal(90000L, c.ElapsedSeconds); Check.Equal(1, c.Character.HitPoints);
-        Check.Throws<GameException>(() => PartyRest.Apply(c, "wait"));
+        PartyRest.Apply(c, "wait", new RulesEngine(new SequenceDice(2))); Check.Equal(90000L, c.ElapsedSeconds); Check.Equal(1, c.Character.HitPoints);
+        Check.Throws<GameException>(() => PartyRest.Apply(c, "wait", new RulesEngine(new SequenceDice(2))));
         // Every rejection is checked before the shared clock or any character can change.
-        Action<Campaign>[] blockers = [x => x.Archived = true, x => x.SceneId = "causeway", x => x.Character = x.Character.Required() with { HitPoints = 0 },
+        // A place the script does not call safe is not a blocker (any place will do).
+        var away = Team(); away.SceneId = "causeway"; Check.True(PartyRest.View(away).Options.Single(o => o.Kind == "short").Available);
+        Action<Campaign>[] blockers = [x => x.Archived = true, x => x.Character = x.Character.Required() with { HitPoints = 0 },
             x => x.PartyMembers[0].Character = x.PartyMembers[0].Character with { Exhaustion = 6 },
             x => x.PartyMembers[0].Character = x.PartyMembers[0].Character with { Conditions = ["Unconscious"] },
             x => x.PendingRolls.Add(new() { Id = Id(), ActorId = "guest", Label = "waiting", Description = "waiting" }),
@@ -46,20 +69,20 @@ internal static class PartyRestTests
         {
             c = Team(); block(c); before = State(c);
             Check.True(!PartyRest.View(c).Options.Single(o => o.Kind == "short").Available);
-            Check.Throws<GameException>(() => PartyRest.Apply(c, "short")); Check.Equal(before, State(c));
+            Check.Throws<GameException>(() => PartyRest.Apply(c, "short", new RulesEngine(new SequenceDice(2)))); Check.Equal(before, State(c));
         }
         c = Team(); c.ActingActorId = "guest"; before = State(c);
-        Check.Throws<GameException>(() => PartyRest.View(c)); Check.Throws<GameException>(() => PartyRest.Apply(c, "short")); Check.Equal(before, State(c));
+        Check.Throws<GameException>(() => PartyRest.View(c)); Check.Throws<GameException>(() => PartyRest.Apply(c, "short", new RulesEngine(new SequenceDice(2)))); Check.Equal(before, State(c));
         c = Team(); c.PartyMembers[0].Revoked = true;
-        var excluded = c.PartyMembers[0].Character; PartyRest.Apply(c, "long");
+        var excluded = c.PartyMembers[0].Character; PartyRest.Apply(c, "long", new RulesEngine(new SequenceDice(2)));
         Check.Equal(excluded.HitPoints, c.PartyMembers[0].Character.HitPoints); Check.True(!c.PartyMembers[0].Character.PlayState!.PreparationOpen);
-        // Nonlethal recovery retains the original rest-at-encounter exception and prone state.
+        // Nonlethal recovery retains the original rest-at-encounter exception; nobody rises from a rest still lying there.
         c = TestContent.Campaign("causeway"); var combat = new CombatEngine(new SequenceDice(1)); combat.Resolve(c, "combat.start", "");
         c.Combat!.Status = "defeat"; c.Combat.RecoveryRestRequired = true;
         PartyEngine.Unit(c)!.RecoveryRestRequired = true;
         c.Character = c.Character.Required() with { HitPoints = 1, Conditions = ["Unconscious", "Prone"] };
-        PartyRest.Apply(c, "short"); Check.Equal(1, c.Character.HitPoints); Check.True(!PartyEngine.NeedsRecovery(c));
-        Check.True(!c.Character.Conditions.Contains("Unconscious") && c.Character.Conditions.Contains("Prone"));
+        PartyRest.Apply(c, "short", new RulesEngine(new SequenceDice(2))); Check.Equal(1, c.Character.HitPoints); Check.True(!PartyEngine.NeedsRecovery(c));
+        Check.True(!c.Character.Conditions.Contains("Unconscious") && !c.Character.Conditions.Contains("Prone"));
         Check.True(Adventure.Choices(c).Any(a => a.Kind == "rest.hit_die"));
         return Task.CompletedTask;
     }
@@ -71,12 +94,7 @@ internal static class PartyRestTests
     }
     private static async Task<CreatedCampaign> Guest(Host h, CreatedCampaign owner)
     {
-        var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        await Post(h, owner.Snapshot.Id, "invitations", new InviteRequest(Id(), owner.Snapshot.Version, token));
-        var joined = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{owner.Snapshot.Id}/join",
-            new JoinCampaignRequest(Id(), token, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)), "Lyra", CharacterEngine.Fighter, Build: FullCreationTests.Named("Lyra", CharacterEngine.Wizard)));
-        Check.Equal(HttpStatusCode.OK, joined.StatusCode);
-        return await h.ApproveGuest(owner, (await joined.Content.ReadFromJsonAsync<CreatedCampaign>())!);
+        return await h.Guest(owner, FullCreationTests.Named("Lyra", CharacterEngine.Wizard));
     }
     public static async Task HttpOwnChoicesAndRestart()
     {
@@ -121,7 +139,7 @@ internal static class PartyRestTests
             Auth(h, guest.AccessToken); s = (await h.Get(id))!; Check.True(s.Character.Required().ShortRestDiceAvailable);
             // The host's rest reaches every seat's story, with the time it took.
             var story = (await h.Http.GetFromJsonAsync<ActivityPage>($"/api/v1/campaigns/{id}/activity"))!;
-            Check.True(story.Entries.Any(e => e.Kind == "party.rest.short" && e.InitialResult!.Summary.Contains("共经过 1 小时")), "party rest in the guest's activity");
+            Check.True(story.Entries.Any(e => e.Kind == "party.rest.short" && e.InitialResult!.Summary.Contains("短休了 1 小时")), "party rest in the guest's activity");
             s = (await h.Act(s, "rest.arcane", "arcane")).Snapshot;
             Check.Equal(3600L, s.ElapsedSeconds); Check.Equal(1, CharacterEngine.Value(s.Character.Required(), "Spell Slots (1st)"));
             Check.Equal(0, CharacterEngine.Value(s.Character, "Arcane Recovery")); Check.Equal(1, dice.Count);
@@ -172,7 +190,7 @@ internal static class PartyRestTests
                 Action = new ActionRequest(Id(), c.Version, "rest.short", "hit_die"), Intent = new Intent("rest.short", "hit_die") });
             return Task.FromResult(true);
         });
-        var old = (await h.Get(id))!; Check.True(!old.PendingRoll!.Available && old.PendingRoll.Reason.Contains("主持人"));
+        var old = (await h.Get(id))!; Check.True(!old.PendingRoll!.Available && old.PendingRoll.Reason.Contains("主持"));
         var rejected = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/rolls/respond", new RollResponseRequest(Id(), old.Version, rollId, "roll"));
         Check.Equal(HttpStatusCode.Conflict, rejected.StatusCode); Check.Equal(0, dice.Count); Check.Equal(old.Version, (await h.Get(id))!.Version);
         var cancelled = await Post(h, id, "rolls/respond", new RollResponseRequest(Id(), old.Version, rollId, "cancel"));

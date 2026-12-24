@@ -15,12 +15,13 @@ internal static class DmPositionTests
         var model = new Model((call, request) =>
         {
             var frame = HarnessExecutionProtocolTests.Frame(request);
-            Check.True(frame.GetProperty("opening").GetProperty("instruction").GetString()!.Contains("DM-chosen"));
+            Check.Equal(HarnessRuleBook.Opening, frame.GetProperty("opening").GetProperty("instruction").GetString());
+            Check.True(!frame.GetProperty("context").GetProperty("intent").TryGetProperty("candidates", out _), "nothing is chosen in an opening");
             Check.True(request.Tools.Any(t => t.Name == "token_spawn"));
             Check.True(!request.Tools.Any(t => t.Name == "token_move"));
             if (call is 1 or 4) return Tool("opening_commit", new OpeningNarrativeArgs("Arden站在门边，光线落在脚下。", "你想起了来时收到的口信。"));
             if (call == 2) Check.True(request.Messages.Last(m => m.Role == "tool").Content.Contains("opening_placement_required"));
-            return Tool("token_spawn", new HarnessSpawnArgs(mapId, [new("", "creature", new("player", "player"), new("ignored"), .21, .34, "player")]));
+            return Tool("token_spawn", new HarnessSpawnArgs(mapId, [new(.21, .34, "player")]));
         });
         var dice = new SequenceDice();
         var h = await Host.Start(dice: dice, configure: Configure(model));
@@ -55,14 +56,14 @@ internal static class DmPositionTests
         var model = new Model((call, request) =>
         {
             var frame = HarnessExecutionProtocolTests.Frame(request);
-            Check.True(frame.GetProperty("narrativeContract").GetString()!.Contains("不含骰点、DC"));
+            Check.True(request.Rules.Contains("不写骰点、DC"));
             if (call == 1)
             {
                 var sources = frame.GetProperty("board").GetProperty("sources");
                 Check.True(sources.EnumerateArray().Any(s => s.GetProperty("id").GetString() == guestActor));
                 return Tool("token_spawn", new HarnessSpawnArgs(mapId,
-                    [new("", "creature", new("player", "player"), new("owner"), .2, .3, "player"),
-                     new("", "creature", new("player", guestActor), new("guest"), .4, .3, guestActor)]));
+                    [new(.2, .3, "player"),
+                     new(.4, .3, guestActor)]));
             }
             guestEntity = frame.GetProperty("board").GetProperty("state").GetProperty("tokens").EnumerateArray()
                 .Single(t => t.GetProperty("actorId").GetString() == guestActor).GetProperty("id").GetString()!;
@@ -101,16 +102,6 @@ internal static class DmPositionTests
         using var crossSeat = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/board/commands", ownMove with
         { RequestId = Id(), ExpectedVersion = moved.Board.Version, EntityId = board.Tokens.Single(t => t.ActorId == "player").Id });
         Check.Equal(HttpStatusCode.Forbidden, crossSeat.StatusCode);
-        var game = h.App.Services.GetRequiredService<GameService>();
-        var auth = await game.AuthorizeHarness(id, guest.AccessToken, default);
-        try
-        {
-            await game.HarnessTool(id, guest.AccessToken, guestActor, Id(), "old", auth.Version, Id(), Id(),
-                new("token_move", HarnessJson.Element(new { mapId, entityId = board.Tokens.Single(t => t.ActorId == "player").Id, destination = new { x = .9, y = .9 } }), "old"),
-                [], default, auth.Profile, 38, contextAlreadyRead: true, suppliedBoardMap: board.Map);
-            throw new Exception("v38 unexpectedly gained cross-player authority");
-        }
-        catch (GameException e) { Check.Equal("forbidden", e.Code); }
         Check.Equal(moved.Board.Version, (await h.Get(id))!.Version);
     }
 }

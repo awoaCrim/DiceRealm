@@ -6,6 +6,8 @@ public static class AdvancementCatalog
 {
     private static readonly Lazy<AdvancementCatalogData> Data = new(Load);
     public static AdvancementCatalogData Get() => Data.Value;
+    private static readonly Lazy<Dictionary<string, AdvancementSpellData>> Spells = new(() => Data.Value.Spells.ToDictionary(s => s.Id));
+    public static AdvancementSpellData Spell(string id) => Spells.Value[id];
     private static AdvancementCatalogData Load()
     {
         using var stream = typeof(AdvancementCatalog).Assembly.GetManifestResourceStream("DiceRealm.Advancement.catalog.json")

@@ -1,6 +1,7 @@
 import {h,fmtTime} from './dom.js';
 import {requestDetail,outcomeLabel} from './request-log.js';
 import {progressLabel} from './story-progress.js';
+import {stepSummary} from './story-step-summary.js';
 
 const parse=value=>{try{return JSON.parse(value);}catch{return value;}};
 function valueBlock(title,value){
@@ -54,6 +55,8 @@ export function renderTraceReader(body,{ctx,run,selected=1,isDisposed,label}){
       if(isDisposed()||own!==generation)return;
       if(detail.runId!==run.id||detail.actorId!==run.actorId||detail.actionId!==run.actionId||detail.number!==step.number)throw new Error('详情不属于此执行步骤。');
       if(detail.status==='done')cache.set(key,detail);
+      // Once read, the step's entry in the list says what it did, not just that it finished.
+      const note=button?.querySelector('.small'),said=detail.status==='done'?stepSummary(step,detail,label(step)).text:'';if(note&&said&&said!==label(step))note.textContent=said;
       reader.replaceChildren(h('div.trace-reading-head',{},h('h3',{},`${step.number}. ${label({...step,tool:detail.tool})}`),
         h('button.btn.btn-ghost',{type:'button',onclick:()=>readStep(step,button,true)},'刷新')),stepBody(detail));
       reader.scrollTop=0;

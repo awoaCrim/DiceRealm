@@ -30,7 +30,7 @@ internal static class HarnessCombatRecall
 
     internal static CombatHistoryPage Page(string session, string scope, int through, int after, int limit, IReadOnlyList<CombatHistoryItem> items)
     {
-        if (after > items.Count) throw new GameException("harness_invalid_payload", "历史游标超出此范围。");
+        if (after > items.Count) throw new GameException("harness_invalid_payload", "after 只填上一页返回的 nextAfter，第一页填 0。");
         var entries = new List<(CombatHistoryItem Item, int Index)>();
         int next = after;
         while (next < items.Count && entries.Count < limit)
@@ -66,7 +66,7 @@ internal static class HarnessCombatRecall
             {
                 using var json = JsonDocument.Parse(run.Turns[turn]);
                 if (!json.RootElement.TryGetProperty("playerAnswer", out var answer)) continue;
-                int answeredVersion = run.TurnVersions?[turn] ?? run.Steps.FirstOrDefault(s => s.Kind == "model" && s.Id.StartsWith(turn + ":", StringComparison.Ordinal))?.ExecutionFrame?.Version ?? 0;
+                int answeredVersion = run.TurnVersions?[turn] ?? 0;
                 if (answeredVersion == 0 || answeredVersion > through) continue;
                 var question = run.Steps.LastOrDefault(s => s.Id.StartsWith((turn - 1) + ":", StringComparison.Ordinal) &&
                     s.Status == "done" && s.ToolRequest?.Name == "ask_player" && s.Outcome?.Wait?.Kind == "player");
@@ -96,7 +96,7 @@ internal static class HarnessCombatRecall
 public sealed partial class GameService
 {
     internal Task<HarnessToolOutcome> ReadCombatHistory(string id, string token, string actor, int version, string runId,
-        string? childSessionId, CombatRunAuthority? authority, CombatHistoryReadArgs args, HarnessRunStore runs, CancellationToken ct, int toolContractVersion = 36) =>
+        string? childSessionId, CombatRunAuthority? authority, CombatHistoryReadArgs args, HarnessRunStore runs, CancellationToken ct) =>
         AccessHarness(id, token, false, c =>
         {
             HarnessContext(c, actor, version);
@@ -106,7 +106,7 @@ public sealed partial class GameService
                 throw new GameException("harness_invalid_payload", "战斗历史查询参数不符合合同。");
             if (args.Scope == "sessions")
             {
-                if (childSessionId is not null) throw HarnessJson.Conflict("combat_session_owned");
+                if (childSessionId is not null) throw new GameException("harness_invalid_payload", "战斗主持只查本场战斗（scope=events 等，填本场 sessionId）；scope=sessions 列的是已结束的旧战斗，供探索主持使用。");
                 int listingThrough = args.Through == 0 ? c.Version : args.Through;
                 if (listingThrough < 1 || listingThrough > c.Version) throw new GameException("harness_invalid_payload", "战斗历史范围无效。");
                 var sessions = (c.CombatAgentSessions ?? []).Where(s => s.ReturnConsumed && s.Members.Contains(actor) && s.Return!.Version <= listingThrough)
@@ -125,7 +125,7 @@ public sealed partial class GameService
             if (args.Scope == "inputs")
                 items = HarnessCombatRecall.Inputs(session, actor, through, child ? runId : null,
                     i => runs.Read(c.Id, actor, i.RunId), intent => c.PendingIntents.Any(i => i.Id == intent && i.Published && !i.PrivateRoot),
-                    modelReportedNotes: toolContractVersion >= 45);
+                    modelReportedNotes: true);
             else if (args.Scope is "events" or "discoveries")
             {
                 int cursor = session.Handoff.SourceAfter;
@@ -151,10 +151,9 @@ public sealed partial class GameService
                         if (args.Scope == "events" && narrative.Length > 0 && narrative != summary)
                             HarnessCombatRecall.Text(items, source, e.ActorId, audience, "narrative", narrative, e.Sequence);
                         if (e.ActorId == actor)
-                            HarnessCombatRecall.Text(items, source, actor, readable || toolContractVersion >= 43 && !e.HostOnly && e.ReviewActorId.Length == 0 ? "actor" : "unavailable", "private_discovery", e.PrivateText, e.Sequence);
-                        if (toolContractVersion >= 43)
-                            foreach (var part in PrivateStories.Parts(c, e, actorOnly: true).Where(p => p.Source.PartId is not null))
-                                HarnessCombatRecall.Text(items, source + ":part:" + part.Source.PartId, actor, "actor", "private_discovery", part.Text, e.Sequence);
+                            HarnessCombatRecall.Text(items, source, actor, readable || !e.HostOnly && e.ReviewActorId.Length == 0 ? "actor" : "unavailable", "private_discovery", e.PrivateText, e.Sequence);
+                        foreach (var part in PrivateStories.Parts(c, e, actorOnly: true).Where(p => p.Source.PartId is not null))
+                            HarnessCombatRecall.Text(items, source + ":part:" + part.Source.PartId, actor, "actor", "private_discovery", part.Text, e.Sequence);
                     }
                     cursor = events[^1].Sequence;
                 }
@@ -174,7 +173,8 @@ public sealed partial class GameService
                 }
             else
                 foreach (var npc in StoryEngine.Snapshot(c).Npcs.Where(n => n.SceneId == session.SceneId))
-                    HarnessCombatRecall.Text(items, "npc:" + npc.Id, "", "public", "known_person", npc.Name + "\n" + npc.Summary, c.Version);
+                    HarnessCombatRecall.Text(items, "npc:" + npc.Id, "", "public", "known_person",
+                        npc.PublicName + (npc.KnownAs is null ? "" : "（secretName：" + npc.Name + "，队伍还不知道）") + "\n" + npc.Summary, c.Version);
             var page = HarnessCombatRecall.Page(session.Id, args.Scope, through, args.After, args.Limit, items);
             return Task.FromResult(ToolOutcome(c, page));
         }, ct, authority);

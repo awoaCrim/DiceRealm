@@ -19,7 +19,9 @@ public sealed class AccountStore
     private readonly object gate = new();
 
     private sealed record StoredUser(string Id, string Username, bool Disabled, string Salt, string PasswordHash);
-    private sealed record StoredSession(string TokenHash, string UserId, DateTimeOffset ExpiresAt);
+    // Seat: the admin's own second sign-in, as a player: it takes a seat and has no host rights.
+    private sealed record StoredSession(string TokenHash, string UserId, DateTimeOffset ExpiresAt,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Seat = false);
     private sealed class Document
     {
         public int SchemaVersion { get; init; } = 1;
@@ -70,9 +72,26 @@ public sealed class AccountStore
         }
     }
 
+    // Whoever runs the rooms can sit at the table too: a session of the same account that is a player's.
+    public AccountLoginResponse PlayerSession(string token)
+    {
+        lock (gate)
+        {
+            var document = Read();
+            Admin(document, token);
+            var user = Authenticated(document, token);
+            string seat = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+            var session = new StoredSession(JsonFiles.Hash(seat), user.Id, DateTimeOffset.UtcNow.AddDays(30), Seat: true);
+            document.Sessions.RemoveAll(s => s.ExpiresAt <= DateTimeOffset.UtcNow);
+            document.Sessions.Add(session);
+            JsonFiles.Write(path, document);
+            return new(seat, View(user, session));
+        }
+    }
+
     public AccountUser Require(string token)
     {
-        lock (gate) return View(Authenticated(Read(), token));
+        lock (gate) { var document = Read(); return View(Authenticated(document, token), FindSession(document, token)); }
     }
     public AccountUser RequireAdmin(string token)
     {
@@ -92,7 +111,7 @@ public sealed class AccountStore
             var document = Read();
             var session = document.Sessions.FirstOrDefault(s => s.TokenHash == hash && s.ExpiresAt > DateTimeOffset.UtcNow);
             var user = session is null ? null : document.Users.Single(u => u.Id == session.UserId);
-            return user is null || user.Disabled ? null : View(user);
+            return user is null || user.Disabled ? null : View(user, session);
         }
     }
     internal byte[] RoomFingerprintKey(string userId, string campaignId)
@@ -202,9 +221,10 @@ public sealed class AccountStore
         ? document.Sessions.FirstOrDefault(s => s.TokenHash == JsonFiles.Hash(token) && s.ExpiresAt > DateTimeOffset.UtcNow) : null;
     private static void Admin(Document document, string token)
     {
-        if (Authenticated(document, token).Id != AdminId) throw Forbidden();
+        if (Authenticated(document, token).Id != AdminId || FindSession(document, token)!.Seat) throw Forbidden();
     }
-    private static AccountUser View(StoredUser user) => new(user.Id, user.Username, user.Id == AdminId, user.Disabled);
+    private static AccountUser View(StoredUser user) => View(user, null);
+    private static AccountUser View(StoredUser user, StoredSession? session) => new(user.Id, user.Username, user.Id == AdminId && session?.Seat != true, user.Disabled);
     private static string Username(string value)
     {
         if (value is null) throw new GameException("invalid_username", "请填写用户名。");

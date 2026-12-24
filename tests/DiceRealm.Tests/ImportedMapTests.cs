@@ -12,7 +12,7 @@ internal static class ImportedMapTests
 {
     internal static MapSpecification Spec(string edition = "player", string style = "PUBLIC_STYLE") => new()
     {
-        Title = edition + " original", Kind = "dungeon", Edition = edition, Width = 1, Height = 1,
+        Title = edition + " original", Kind = "dungeon", Edition = edition, Purpose = "settlement", Width = 1, Height = 1,
         Grid = new() { Type = "none", Uncalibrated = true },
         ImportSource = new() { SourceUrl = "https://example.invalid/original.png", VisualStyle = style }
     };
@@ -62,7 +62,7 @@ internal static class ImportedMapTests
             Check.Equal(1, publicMaps.Maps.Length); Check.Equal("ready", publicMaps.Status!.Status);
             Check.True(publicMaps.Maps[0].Specification is null && publicMaps.Maps[0].ImportSource!.VisualStyle == "PUBLIC_STYLE");
             Check.Equal(HttpStatusCode.NotFound, (await h.Http.GetAsync($"/api/v1/campaigns/{id}/maps/{gm.Id}/image")).StatusCode);
-            Check.True((await h.Http.GetByteArrayAsync(map.ImageUrl)).SequenceEqual(AssetTests.Png));
+            Check.True(AssetTests.ServedMap(await h.Http.GetByteArrayAsync(map.ImageUrl)));
             Check.Equal(before, (await h.Get(id))!.Version); Check.Equal(0, images.Calls);
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
             Check.Equal(HttpStatusCode.OK, (await Import(h, id, map.Id, request, AssetTests.Png)).StatusCode);
@@ -86,7 +86,7 @@ internal static class ImportedMapTests
             if (call == 1)
             {
                 Check.Equal("missing", map.GetProperty("status").GetString());
-                return Tool("map_request", new { kind = "dungeon" });
+                return Tool("map_request", new { kind = "dungeon", purpose = "settlement" });
             }
             return Text("当前新区域地图已申请；这是扩展示意，不是原著地图。");
         });
@@ -114,14 +114,14 @@ internal static class ImportedMapTests
             Install("player", "PUBLIC_FALLBACK_REGION", true, "region");
             Install("player", "OTHER_ADVENTURE_STYLE", true, sameAdventure: false);
             var original = Install("player", "PUBLIC_DUNGEON_INK_PARCHMENT", true);
-            // Existing original associated to a scene is reused even by old map_request contracts.
+            // Existing original associated to a scene is reused.
             var associated = maps.ConfigureScenes(id, original.Id, new(Id(), original.Version, ["beacon"]), ["harbor", "beacon"]);
-            var spec = new MapSpecification { Title = "public new area", Prompt = "PUBLIC_CURRENT", Edition = "player", Grid = new() { Uncalibrated = true } };
+            var spec = new MapSpecification { Title = "public new area", Prompt = "PUBLIC_CURRENT", Edition = "player", Purpose = "settlement", Grid = new() { Uncalibrated = true } };
             string command = Id(), fingerprint = Id();
             var reuse = AutomaticMapTests.CatalogCall<AutomaticMapResponse>(maps, "RequestAutomatic", id, "beacon", 1, PartyEngine.HostId, command, fingerprint, spec);
             Check.Equal(original.Id, reuse.Map.Id); Check.Equal("ready", reuse.Map.Status); Check.Equal(0, images.Calls);
             var request = new HarnessInputRequest(Id(), owner.Snapshot.Version, "探索眼前未有原图的区域");
-            var run = await StartHistorical(h, id, request, 41); // Frozen kind-only map request and style provenance.
+            var run = await StartSeeded(h, id, request); // Frozen kind-only map request and style provenance.
             run = await Settled(h, id, run.Id, 3000); Check.True(run.Status == "completed", run.Status + "/" + run.Error);
             await AssetTests.Until(() => Task.FromResult(images.Calls == 1));
             Check.True(images.Job!.Specification.Prompt.Contains("PUBLIC_DUNGEON_INK_PARCHMENT"));

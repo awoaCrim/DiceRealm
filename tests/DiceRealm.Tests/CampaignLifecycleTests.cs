@@ -64,7 +64,7 @@ internal static class CampaignLifecycleTests
     public static async Task EmptyDownedStableAndActualDeath()
     {
         await using var h = await Host.Start(configure: Configure(new Model((_, _) => throw new Exception("Projection must not call AI"))));
-        var response = await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new { name = "空房", adventure = TestContent.Document, preset = Preset });
+        var response = await h.Seed(Fixture.Harness, new { name = "空房", adventure = TestContent.Document, preset = Preset });
         Check.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         var dm = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!; Auth(h, dm.AccessToken);
         Check.Equal("active", (await Get(h, dm.Snapshot.Id)).GetProperty("lifecycle").GetProperty("status").GetString());
@@ -81,7 +81,8 @@ internal static class CampaignLifecycleTests
         foreach (bool dead in new[] { false, true })
         {
             var c = StandardCombatTests.Campaign(hp: 1);
-            var engine = new CombatEngine(dead ? new SequenceDice(20, 1, 15, 4, 1, 1) : new SequenceDice(20, 1, 15, 4, 10, 10, 10, 2));
+            // Between saves the foe swings at the fallen player (advantage: two d20s); natural 1s miss.
+            var engine = new CombatEngine(dead ? new SequenceDice(20, 1, 15, 4, 1, 1, 1, 1) : new SequenceDice(20, 1, 15, 4, 10, 1, 1, 10, 1, 1, 10, 2));
             engine.Resolve(c, "combat.start", ""); engine.Resolve(c, "combat.end_turn", "");
             engine.Resolve(c, "combat.death_save", ""); engine.Resolve(c, "combat.death_save", "");
             if (!dead) engine.Resolve(c, "combat.death_save", "");

@@ -18,7 +18,6 @@ async function fixture(scope='setup-'+(++counter)){
 function fill(f,name,text){const el=input(f.root,name);el.value=text;el.dispatchEvent('input');}
 function confirm(){const dialog=document.body.querySelector('dialog');assert.ok(dialog);button(dialog,'确认启用').dispatchEvent('click');}
 test('new creation uses explicit room endpoint and setup is frozen host-only, with no draft metadata on wire',()=>{
-  assert.equal(requestPath('create',session),'/api/v1/rooms');
   assert.equal(requestPath('initial-adventure',session),'/api/v1/campaigns/campaign/adventure/setup');
   assert.equal(versioned.has('initial-adventure'),true);assert.equal(seatMutations.has('initial-adventure'),false);
   const raw='  原提示词\r\n';assert.deepEqual(prepare('initial-adventure',{requestId:'r',expectedVersion:2,adventure:{},prompt:raw,methods:[],setupDraftRevision:9}),{requestId:'r',expectedVersion:2,adventure:{},prompt:raw,methods:[]});

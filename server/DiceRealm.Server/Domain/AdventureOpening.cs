@@ -69,8 +69,12 @@ public static class AdventureOpenings
                 !Guid.TryParseExact(e.EventId, "D", out _) || string.IsNullOrEmpty(e.ActorId) || e.PrivateText is null || e.PrivateText.Length > 1024))
             throw new GameException("invalid_opening", "开场记录损坏；原存档保留。", 409);
     }
+    // A seat has entered once it has its entry, or once the story already has it: drawn into a fight
+    // a teammate started, or acting since the shared opening. An entry then would come too late.
     public static bool Needed(Campaign c) => c.Opening is { } opening && PartyEngine.HasCharacter(c) &&
-        !opening.Entries.Any(e => e.ActorId == c.ActingActorId);
+        !opening.Entries.Any(e => e.ActorId == c.ActingActorId) &&
+        !(CombatEngine.InCombat(c) && c.Combat!.Units.Any(u => u.Id == c.ActingActorId)) &&
+        !(opening.PublicSequence > 0 && c.Events.Any(e => e.ActorId == c.ActingActorId && e.Sequence > opening.PublicSequence));
     public static AdventureOpeningView? View(Campaign c, IEnumerable<GameEvent>? events = null)
     {
         if (c.Opening is not { } opening) return null;

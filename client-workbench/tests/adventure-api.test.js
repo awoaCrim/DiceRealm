@@ -1,51 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {prepare,requestPath,createApi,validAdventureSession,validAdventureSettings,adventurePhases,confirmationKinds} from '../src/api.js';
+import {prepare,requestPath,createApi,validAdventureSession,adventurePhases,confirmationKinds} from '../src/api.js';
 
 const session={campaignId:'campaign-1',accessToken:'token'};
 const sessionView=(over={})=>({sessionId:'11111111-1111-4111-8111-111111111111',phase:'needsAnswer',question:'你要做什么？',confirmation:null,outcome:'',notice:'',actionText:'我推开门',replayed:false,...over});
-const result=(over={})=>({settings:{settingsVersion:4,activeRevision:1,latestRevision:2,
-  draft:{contentId:'primary',contentVersion:2,prompt:'原文',methods:[],fingerprint:'d2'},
-  active:{contentId:'primary',contentVersion:1,prompt:'原文',methods:[],fingerprint:'a1'},matchesActive:false},replayed:false,...over});
 
 test('normal product requests use neutral business paths and never the kernel routes',()=>{
-  assert.equal(requestPath('campaign-from-content',session),'/api/v1/campaigns/from-content');
   assert.equal(requestPath('adventure',session),'/api/v1/campaigns/campaign-1/adventure');
   assert.equal(requestPath('adventure-session',session,{sessionId:'s1'}),'/api/v1/campaigns/campaign-1/adventure/sessions/s1');
   assert.equal(requestPath('adventure-act',session),'/api/v1/campaigns/campaign-1/adventure/actions');
   assert.equal(requestPath('adventure-continue',session,{sessionId:'s1'}),'/api/v1/campaigns/campaign-1/adventure/sessions/s1/continue');
   assert.equal(requestPath('adventure-stop',session,{sessionId:'s1'}),'/api/v1/campaigns/campaign-1/adventure/sessions/s1/stop');
-  assert.equal(requestPath('adventure-memory',session),'/api/v1/campaigns/campaign-1/adventure/memory');
-  assert.equal(requestPath('settings',session),'/api/v1/campaigns/campaign-1/adventure/settings');
-  assert.equal(requestPath('settings-draft',session),'/api/v1/campaigns/campaign-1/adventure/settings/draft');
-  assert.equal(requestPath('settings-publish',session),'/api/v1/campaigns/campaign-1/adventure/settings/publish');
-  assert.equal(requestPath('settings-activate',session),'/api/v1/campaigns/campaign-1/adventure/settings/activate');
-  assert.equal(requestPath('settings-revision',session,{revision:3}),'/api/v1/campaigns/campaign-1/adventure/settings/history/3');
-  // 旧工作区/运行端点保留，只供应存旧 pending 原样重放。
-  assert.equal(requestPath('workspace-draft',session),'/api/v1/campaigns/campaign-1/harness/workspace/draft');
-  assert.equal(requestPath('harness-run',session),'/api/v1/campaigns/campaign-1/harness/runs');
 });
 
 test('business serialization keeps raw user text and drops local bookkeeping',()=>{
   const adventure={formatVersion:1,id:'adv',version:'1',name:'我的剧本',startSceneId:'s1',sourceText:'原文',scenes:[{id:'s1',actions:[]}]};
-  const created=prepare('campaign-from-content',{name:'战役',characterName:'角色',adventure,prompt:'  原文\n第二行  ',
-    methods:[{id:'m1',description:'d',content:' c '}],localScope:'nope',templateId:'human-fighter-wizard-2024'});
-  assert.equal(created.prompt,'  原文\n第二行  ');
-  assert.deepEqual(created.methods,[{id:'m1',description:'d',content:' c '}]);
-  assert.equal(created.adventure,adventure);
-  assert.equal(created.localScope,undefined);
-  assert.deepEqual(Object.keys(created).sort(),['adventure','methods','name','prompt']);
-
   assert.deepEqual(prepare('adventure-act',{requestId:'r1',expectedVersion:9,text:'行动',runId:'ignored',sessionId:'ignored'}),
     {requestId:'r1',expectedVersion:9,text:'行动'});
   assert.deepEqual(prepare('adventure-continue',{requestId:'r2',expectedVersion:9,text:'',sessionId:'s1'}),{requestId:'r2',expectedVersion:9,text:''});
   // 停止必须无 body。
   assert.equal(prepare('adventure-stop',{sessionId:'s1'}),undefined);
-  // 内容身份随草稿冻结并显式发送。
-  assert.deepEqual(prepare('settings-draft',{requestId:'d1',expectedSettingsVersion:7,contentId:'primary',contentVersion:2,prompt:'p',methods:[{id:'m',description:'d',content:'c'}],localRevision:3}),
-    {requestId:'d1',expectedSettingsVersion:7,contentId:'primary',contentVersion:2,prompt:'p',methods:[{id:'m',description:'d',content:'c'}]});
-  assert.deepEqual(prepare('settings-publish',{requestId:'p1',expectedSettingsVersion:8}),{requestId:'p1',expectedSettingsVersion:8});
-  assert.deepEqual(prepare('settings-activate',{requestId:'a1',expectedSettingsVersion:8,revision:2}),{requestId:'a1',expectedSettingsVersion:8,revision:2});
 });
 
 test('stop POSTs with bearer auth and no body while business writes send their exact bodies',async()=>{
@@ -70,7 +44,7 @@ test('an incomplete or mismatched success body stays unconfirmed instead of bein
   assert.equal((await ok.request('adventure-act',session,{requestId:sessionView().sessionId,expectedVersion:1,text:'x'})).phase,'needsAnswer');
 });
 
-test('business session and settings validators reject invented shapes',()=>{
+test('business session validators reject invented shapes',()=>{
   assert.equal(validAdventureSession(sessionView()),true);
   assert.equal(validAdventureSession(sessionView({phase:'needsConfirmation'})),false); // 缺精确确认事项
   assert.equal(validAdventureSession(sessionView({phase:'needsConfirmation',confirmation:{kind:'intent',waitId:'i1',prompt:'?'}})),true);
@@ -85,9 +59,6 @@ test('business session and settings validators reject invented shapes',()=>{
   assert.equal(validAdventureSession({id:"r1",status:"completed",modelAttempts:1,toolSteps:0}),false); // 内核运行形状不是业务行动视图
   assert.equal(adventurePhases.has('unconfirmed'),true);
   assert.equal(confirmationKinds.has('roll'),true);
-  assert.equal(validAdventureSettings(result().settings),true);
-  assert.equal(validAdventureSettings({...result().settings,activeRevision:0}),false);
-  assert.equal(validAdventureSettings({...result().settings,matchesActive:'yes'}),false);
 });
 
 // 已知内核专用错误码 → 中性业务指引：只按 code 匹配，保留 code/status/unconfirmed 与终态语义，
@@ -109,7 +80,7 @@ test('known internal kernel errors are neutralized without changing code, status
 
   // invalid_harness_profile 原文含预设/Skill 概念，必须换成只讲提示词与工作方法说明的指引。
   const badProfile=failing({code:'invalid_harness_profile',message:'需要有版本的原始预设和有界只读 Skill 内容。不会加载本机文件或默认提示词。'},400);
-  await assert.rejects(badProfile.request('settings-draft',session,{requestId:'d1',expectedSettingsVersion:1,contentId:'primary',contentVersion:1,prompt:'p',methods:[]}),error=>{
+  await assert.rejects(badProfile.request('initial-adventure',session,{requestId:'d1',expectedVersion:1,adventure:{},prompt:'p',methods:[]}),error=>{
     assert.equal(error.code,'invalid_harness_profile');
     assert.equal(error.status,400);
     assert.doesNotMatch(error.message,/预设|Skill|Harness/);
@@ -126,9 +97,9 @@ test('known internal kernel errors are neutralized without changing code, status
     assert.doesNotMatch(error.message,/运行|工作区|Harness/);
     return true;
   });
-  // 旧工作区错误码保持 code 可用（设定页仍按 code 给专门文案），显示文案本身不泄漏内核概念。
+  // 工作区错误码保持 code 可用，显示文案本身不泄漏内核概念。
   const workspaceError=failing({code:'workspace_stale_version',message:'运行无法继续。请查看已保存的结果；不会自动重试、重掷或替换版本。'},409);
-  await assert.rejects(workspaceError.request('settings-publish',session,{requestId:'p1',expectedSettingsVersion:2}),error=>{
+  await assert.rejects(workspaceError.request('adventure-act',session,action),error=>{
     assert.equal(error.code,'workspace_stale_version');
     assert.equal(error.status,409);
     assert.doesNotMatch(error.message,/运行|工作区|Harness/);
@@ -137,11 +108,11 @@ test('known internal kernel errors are neutralized without changing code, status
 });
 
 test('context errors explain the cause without suggesting resending the action',async()=>{
-  for(const [code,reason] of [['harness_transport_limit','传输容量'],['harness_context_budget_unknown','无法确认'],['harness_context_preparation_failed','上下文整理'],['harness_context_limit','上下文容量']]){
+  for(const [code,reason] of [['harness_transport_limit','资料太大'],['harness_context_budget_unknown','模型配置'],['harness_context_preparation_failed','正在整理'],['harness_context_limit','能读的长度']]){
     const api=createApi({fetchImpl:async()=>new Response(JSON.stringify({code,message:'PRIVATE'}),{status:409,headers:{'content-type':'application/json'}})});
     await assert.rejects(api.request('adventure-act',session,{requestId:'r1',expectedVersion:1,text:'继续'}),error=>{
       assert.equal(error.code,code);assert.equal(error.unconfirmed,false);
-      assert.ok(error.message.includes(reason));assert.match(error.message,/已保存/);
+      assert.ok(error.message.includes(reason));assert.match(error.message,/保存着/);
       assert.doesNotMatch(error.message,/PRIVATE|换句话|重新发送/);return true;
     });
   }
@@ -186,6 +157,12 @@ test('the adventure board may name teammates the host is working on, as seat ids
   const board=body=>createApi({fetchImpl:async()=>new Response(JSON.stringify(body),{status:200,headers:{'content-type':'application/json'}})});
   assert.deepEqual((await board({sessions:[],othersActing:['actor-2']}).request('adventure',session)).othersActing,['actor-2']);
   assert.equal((await board({sessions:[]}).request('adventure',session)).othersActing,undefined);
+  // The whole table reads what is asked, what is said and who is writing.
+  const word={id:'w1',actorId:'actor-2',actionId:'a1',text:'我断后！',state:'waiting'};
+  const table={sessions:[],othersAsked:[{actorId:'actor-3',question:'走哪条路？'}],words:[word,{...word,id:'w2',state:'turn'},{...word,id:'w3',state:'heard'}],writing:['actor-2'],telling:true};
+  assert.deepEqual(await board(table).request('adventure',session),table);
+  for(const wrong of [{othersAsked:['actor-3']},{words:[{...word,state:'lost'}]},{words:[{...word,text:''}]},{writing:'actor-2'},{telling:'yes'}])
+    await assert.rejects(board({sessions:[],...wrong}).request('adventure',session));
   for(const othersActing of [['',1],'actor-2',[{id:'actor-2'}]])
     await assert.rejects(board({sessions:[],othersActing}).request('adventure',session));
 });

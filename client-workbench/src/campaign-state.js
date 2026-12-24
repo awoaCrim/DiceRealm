@@ -15,6 +15,6 @@ export function actionBlockReason(snapshot){
   return '';
 }
 export function abandoningCommand(endpoint,payload={}){
-  return ['adventure-stop','harness-cancel'].includes(endpoint)
+  return endpoint==='adventure-stop'
     ||['intents/respond','rolls/respond'].includes(endpoint)&&payload.decision==='cancel';
 }

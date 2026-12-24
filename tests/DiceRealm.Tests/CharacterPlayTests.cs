@@ -47,7 +47,7 @@ internal static class CharacterPlayTests
         engine.Resolve(c,Cmd("equip","longbow")); Check.Equal(18,c.Character.ArmorClass); Check.Equal(612L,c.ElapsedSeconds);
         engine.Resolve(c,Cmd("equip","shield",0));
         Check.Equal(1,c.Character.Inventory.Count(i=>i.Equipped&&PlayCatalog.Equipment(i.Id)?.WeaponCategory is {Length:>0}));
-        Check.Equal(build,JsonSerializer.Serialize(c.Character.Build));Check.True(!BuildRuntime.CanAutomateCombat(c.Character));
+        Check.Equal(build,JsonSerializer.Serialize(c.Character.Build));
         engine.Resolve(c,Cmd("consume","plate-armor"));Check.Equal(12,c.Character.ArmorClass);Check.True(!c.Character.Inventory.Any(i=>i.Id=="plate-armor"));
         var wizard=Campaign("wizard");CharacterAdjustments.Apply(wizard,Adjust(wizard,new CharacterAdjustment("inventory","leather-armor",1)));
         Check.Throws<GameException>(()=>engine.Resolve(wizard,Cmd("equip","leather-armor")));
@@ -93,9 +93,7 @@ internal static class CharacterPlayTests
     {
         var dice=new SequenceDice(17);var h=await Host.Start(dice:dice,broken:new BrokenText());var owner=await h.Create();var id=owner.Snapshot.Id;
         string path=$"/api/v1/campaigns/{id}";
-        var invite=new InviteRequest(Guid.NewGuid().ToString(),1,new string('a',64));await h.Http.PostAsJsonAsync(path+"/invitations",invite);
-        var build=FullCreationTests.Complete("cleric","elf","sage");var joined=await h.Http.PostAsJsonAsync(path+"/join",new JoinCampaignRequest(Guid.NewGuid().ToString(),invite.InviteToken,new string('b',64),build.Identity.Name,Build:build));
-        Check.Equal(HttpStatusCode.OK,joined.StatusCode);var guest=await h.ApproveGuest(owner,(await joined.Content.ReadFromJsonAsync<CreatedCampaign>())!);h.Http.DefaultRequestHeaders.Authorization=new("Bearer",guest.AccessToken);
+        var guest=await h.Guest(owner,FullCreationTests.Complete("cleric","elf","sage"));h.Http.DefaultRequestHeaders.Authorization=new("Bearer",guest.AccessToken);
         var s=guest.Snapshot;var sheet=(await h.Http.GetFromJsonAsync<CharacterSheetView>(path+"/character/sheet"))!;Check.Equal(s.Character.Required().Id,sheet.Character.Required().Id);
         var req=Cmd("check","save:wisdom") with {ExpectedVersion=s.Version};
         var responses=await Task.WhenAll(h.Http.PostAsJsonAsync(path+"/character/commands",req),h.Http.PostAsJsonAsync(path+"/character/commands",req));

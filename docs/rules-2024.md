@@ -46,17 +46,17 @@ verify_combat_rules.py 通过真实 stdio MCP 核对 Fighter、Greatsword、Aler
 | Second Wind、短休 | XPHB pp.91、373 | 附赠动作 1d10+等级，短休恢复一次资源，选用生命骰+CON |
 | 2024 非致命击倒 | XPHB p.28；Unconscious 条目 | 保留 1 HP、Unconscious/Prone/掉落武器，开始短休；醒来不自动起身 |
 
-实现见 [CombatEngine](../server/DiceRealm.Server/Domain/CombatEngine.cs)，行为和 HTTP 回归见 [CombatTests](../tests/DiceRealm.Tests/CombatTests.cs)。NPC 数值、棋盘、一次性挑战、安全维修位和撤退后不追击都是原创场景规则，不能推广为所有战斗的 D&D 默认行为。
+实现见 [CombatEngine](../server/DiceRealm.Server/Domain/CombatEngine.cs)，行为和 HTTP 回归见 CombatTests。NPC 数值、棋盘、一次性挑战、安全维修位和撤退后不追击都是原创场景规则，不能推广为所有战斗的 D&D 默认行为。
 
 ---
 
 ### 角色预设与受限建卡
 
-以下描述旧预设与兼容 `creation` 接口。当前 Unity 已使用 [完整一级建卡流程](full-character-creation.md)，其更广的取得目录不扩大既有自动战斗的规则承诺。
+以下描述旧预设与兼容 `creation` 接口。当前玩家页已使用 [完整一级建卡流程](full-character-creation.md)，其更广的取得目录不扩大既有自动战斗的规则承诺。
 
 模板 `human-fighter-soldier-2024` 与 `human-wizard-soldier-2024` 均可创建，名字可输入，派生数值不可由客户端提交。原预设保留；新增标准数组、背景加值、技能与受支持起始装备选项，范围见 [受限建卡](characters-and-growth.md#受限建卡)。以下先说明 Fighter，Wizard 与等级 2 见 [角色、法术与成长](characters-and-growth.md)。基础属性采用标准数组，分配为 STR 15、DEX 13、CON 14、INT 10、WIS 12、CHA 8；Soldier 分配 STR +2、CON +1，最终为 17/13/15/10/12/8。
 
-背景熟练为 Athletics、Intimidation，职业选择 Perception、Survival，Human 额外选择 Investigation。Origin feat 为 Soldier 的 Savage Attacker 和 Human 选择的 Alert。Fighting Style 选择 Great Weapon Fighting。本次固定遭遇已自动处理 Alert 先攻加值、Great Weapon Fighting、Savage Attacker 和 Greatsword 的 Graze。其他武器专精仍不自动执行；Human Resourceful 已在长休时授予 Heroic Inspiration，消耗它重掷尚需裁定。
+背景熟练为 Athletics、Intimidation，职业选择 Perception、Survival，Human 额外选择 Investigation。Origin feat 为 Soldier 的 Savage Attacker 和 Human 选择的 Alert。Fighting Style 选择 Great Weapon Fighting。本次固定遭遇已自动处理 Alert 先攻加值、Great Weapon Fighting、Savage Attacker 和 Greatsword 的 Graze。其他武器专精仍不自动执行；Human Resourceful 已在长休时授予 Heroic Inspiration；探索检定与豁免、战斗中本人的攻击与豁免失败时，可在投掷卡上用它重掷。
 
 装备采用 Fighter 选项 A，加 Soldier 选项 B：Chain Mail、Greatsword、Flail、8 Javelins、Dungeoneer's Pack，总计 54 GP。Chain Mail 显示 AC 16，没有选择 Defense 或盾牌加值。种族体型选择 Medium，语言和工具选择记录在模板说明中；暂不展开背包组合物品、负重、价格或技能以外的熟练行为。
 
@@ -114,9 +114,7 @@ verify_creation_rules.py 用真实 stdio MCP 查询 Human、Fighter、Wizard、S
 
 ### 角色规则速查目录的维护
 
-Unity 角色窗/建卡的中文名称与规则说明来自只读目录 character-rules.zh-CN.json，由 法术译名与材料表 和 规则速查源文件 生成（固定来源修订同上，不用 2014 数据填补缺项）：
-
-同一脚本还生成工作台的 [rule-names-generated.js](../client-workbench/src/rule-names-generated.js)，主持审核角色时看到的中文名与 Unity 一致。
+工作台与玩家页的中文名称来自 [rule-names-generated.js](../client-workbench/src/rule-names-generated.js)，由 法术译名与材料表 和 规则速查源文件 生成（固定来源修订同上，不用 2014 数据填补缺项）：
 
 ```bash
 python scripts/build_character_reference.py          # 重新生成

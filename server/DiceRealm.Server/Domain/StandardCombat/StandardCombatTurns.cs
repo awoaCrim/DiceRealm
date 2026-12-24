@@ -5,10 +5,14 @@ public sealed partial class StandardCombatEngine
     private void Start(Campaign c, int namingVersion)
     {
         var definition = ContentRuntime.AvailableEncounter(c)!;
+        EncounterFit.Freeze(c, definition.Id);
         var preparation = BoardCombat.Prepare(c, definition, c.BoardMapContext);
-        ContentRuntime.Apply(c, definition.OnStart);
+        // Taking up a fight the party fled or lost does not open it a second time.
+        bool again = ContentRuntime.Unfinished(c, definition.Id);
+        if (!again) ContentRuntime.Apply(c, definition.OnStart);
         if (preparation is not null) preparation = BoardCombat.Prepare(c, definition, c.BoardMapContext);
-        c.AttemptedEncounters.Add(definition.Id);
+        if (!c.AttemptedEncounters.Contains(definition.Id)) c.AttemptedEncounters.Add(definition.Id);
+        c.SettledEncounters.Remove(definition.Id);
         var enemyDefinitions = preparation is null ? NpcNames.EncounterInstances(c, definition.Enemies, namingVersion) : definition.Enemies;
         var players = preparation is not null ? Array.Empty<CombatUnit>() : PartyEngine.Characters(c).Where(p => !GameLifecycle.Dead(c, p.Id)).Select((entry, index) =>
         {
@@ -17,7 +21,7 @@ public sealed partial class StandardCombatEngine
             {
                 Id = entry.Id, Team = "party", Name = ch.Name, X = 1, Y = new[] { 2, 1, 3, 4 }[index], HitPoints = ch.HitPoints,
                 MaxHitPoints = ch.MaxHitPoints, ArmorClass = ch.ArmorClass, Speed = BuildRuntime.Speed(ch), InitiativeRoll = Roll(20),
-                InitiativeModifier = (ch.BuildMechanics?.InitiativeBonus ?? CharacterEngine.Ability(ch, "dexterity") + ch.ProficiencyBonus) - 2 * ch.Exhaustion,
+                InitiativeModifier = BoardCombat.InitiativeModifier(ch),
                 Standard = new() { Conditions = ch.Conditions.ToArray(), TemporaryHitPoints = ch.TemporaryHitPoints }
             };
             unit.Initiative = unit.InitiativeRoll + unit.InitiativeModifier;
@@ -36,13 +40,57 @@ public sealed partial class StandardCombatEngine
         var units = preparation?.Units ?? players.Concat(enemies).ToArray();
         var runtime = c.RuntimeEncounters?.SingleOrDefault(e => e.Definition.Id == definition.Id);
         var initiativeChecks = new Dictionary<string, DiceCheck>();
-        var groups = new Dictionary<string, int>();
-        if (preparation is not null)
-            foreach (var unit in units)
+        // An authored ambush springs: each hidden enemy's Stealth against each member's passive Perception
+        // (XPHB p.372). One who noticed none is surprised: Disadvantage on Initiative, no surprise round.
+        var ambush = new List<(string Actor, string Text, DiceCheck? Check)>();
+        var ambushed = new HashSet<string>();
+        if (runtime is null && definition.Hidden && !again && units.Any(u => u.Team == "party"))
+        {
+            int lowest = int.MaxValue;
+            foreach (var u in units.Where(u => u.Team == "enemy"))
             {
-                bool surprised = runtime?.SurprisedActors?.Contains(unit.Id) == true;
+                int die = Roll(20), modifier = StandardMonsters.Skill(BoardCombat.EnemyProfile(c, definition, u), "stealth", "dexterity");
+                lowest = Math.Min(lowest, die + modifier);
+                ambush.Add((u.Id, $"{u.Name} 隐匿 d20 [{die}] {modifier:+0;-0;+0} = {die + modifier}。",
+                    new("dexterity", "Stealth", [die], die, modifier, die + modifier, 0, false, "normal", HasDc: false)));
+            }
+            foreach (var u in units.Where(u => u.Team == "party"))
+            {
+                int passive = RulesEngine.PassivePerception(PartyEngine.CharacterFor(c, u.Id));
+                bool searched = SearchedHere(c, u.Id), warned = !searched && WarnedHere(c, u.Id), surprised = passive < lowest && !searched && !warned;
+                if (surprised) ambushed.Add(u.Id);
+                ambush.Add((u.Id, $"{u.Name} 被动察觉 {passive}：" + (!surprised ? passive >= lowest ? "察觉到了埋伏。" : searched ? "先前搜索时已有警觉。" : "已得到队友示警。" : "没有察觉埋伏，遭到突袭。"), null));
+            }
+        }
+        // The party springs it after creeping up unseen (a Stealth check here that passed, not given away
+        // since): every member's Stealth meets each enemy's passive Perception (XPHB p.370). A member who did
+        // not roll here rolls now, armor's Disadvantage and all. An enemy who noticed none of them is surprised.
+        if (!definition.Hidden && !again && runtime?.SurprisedActors is not { Length: > 0 } && CreptHere(c) is { } crept && units.Any(u => u.Team == "party"))
+        {
+            int lowest = int.MaxValue;
+            foreach (var u in units.Where(u => u.Team == "party"))
+            {
+                bool own = crept.TryGetValue(u.Id, out var check);
+                if (!own) check = new RulesEngine(dice).SheetTest(PartyEngine.CharacterFor(c, u.Id), new("stealth", "Stealth", "dexterity", "Stealth", 0, false), "normal");
+                lowest = Math.Min(lowest, check!.Total);
+                ambush.Add((u.Id, $"{u.Name} 隐匿 {RollText(check)}" + (own ? "（先前潜行）。" : "。"), own ? null : check));
+            }
+            foreach (var u in units.Where(u => u.Team == "enemy"))
+            {
+                var profile = BoardCombat.EnemyProfile(c, definition, u);
+                int passive = profile.Stats?.PassivePerception ?? 10 + StandardMonsters.Skill(profile, "perception", "wisdom");
+                bool surprised = passive < lowest;
+                if (surprised) ambushed.Add(u.Id);
+                ambush.Add((u.Id, $"{u.Name} 被动察觉 {passive}：" + (surprised ? "没有察觉来袭，遭到突袭。" : "察觉到了来袭。"), null));
+            }
+        }
+        var groups = new Dictionary<string, int>();
+        foreach (var unit in units)
+            {
+                bool surprised = runtime?.SurprisedActors?.Contains(unit.Id) == true || ambushed.Contains(unit.Id);
+                if (preparation is null && !surprised) continue;
                 int[] rolls;
-                if (runtime is not null && Enemy(unit))
+                if (runtime is not null && Enemy(unit) && !surprised)
                 {
                     string group = c.Board!.Entities.Single(e => e.Id == unit.BoardEntityId).Source.RulesId + ":" + unit.InitiativeModifier;
                     if (!groups.TryGetValue(group, out int shared)) groups[group] = shared = Roll(20);
@@ -51,93 +99,195 @@ public sealed partial class StandardCombatEngine
                 else rolls = surprised ? [Roll(20), Roll(20)] : [Roll(20)];
                 unit.InitiativeRoll = rolls.Min();
                 unit.Initiative = unit.InitiativeRoll + unit.InitiativeModifier;
-                if (runtime is not null) initiativeChecks[unit.Id] = new("dexterity", "Initiative", rolls, unit.InitiativeRoll, unit.InitiativeModifier,
+                if (runtime is not null || surprised) initiativeChecks[unit.Id] = new("dexterity", "Initiative", rolls, unit.InitiativeRoll, unit.InitiativeModifier,
                     unit.Initiative, 0, false, surprised ? "disadvantage" : "normal", HasDc: false);
             }
+        // The party brings what its spells still lend (Bless cast before the fight, Mage Armor...).
+        foreach (var u in units.Where(u => u.Team == "party"))
+        {
+            var ch = PartyEngine.CharacterFor(c, u.Id);
+            u.Standard!.Holds = ExplorationSpells.Bring(c, ch);
+            // A character dying (or stable) outside the fight keeps its death saves in it.
+            if (ch.Dying is { } saves) { u.Standard.DeathSuccesses = saves.Successes; u.Standard.DeathFailures = saves.Failures; u.Standard.Stable = saves.Stable; }
+        }
         var b = c.Combat = new()
         {
-            Id = Guid.NewGuid().ToString(), DefinitionId = definition.Id, Title = definition.Title, Cells = preparation is null || runtime is not null ? definition.Cells : [],
+            Id = Guid.NewGuid().ToString(), DefinitionId = definition.Id, Title = definition.Title, Cells = preparation?.Cells ?? definition.Cells,
             Units = units, ActiveActorId = "", TurnOrder = units.OrderByDescending(u => u.Initiative).Select(u => u.Id).ToArray(), Standard = new(),
             BoardLayout = preparation?.Layout, Width = preparation?.Layout.Width ?? 7, Height = preparation?.Layout.Height ?? 5
         };
+        Measure(c);
         var session = CombatAgentSessions.Current(c);
-        bool narrated = session is not null && (session.ToolContractVersion >= 49 || session.Inputs.Any(i => i.ToolContractVersion >= 49));
+        bool narrated = session is not null;
         c.StandardCombatFlow = new() { NarratedThrough = narrated ? 0 : null };
+        foreach (var (actor, text, check) in ambush) Add(c, check is null ? "perception" : "stealth", actor, text, check: check);
         foreach (var u in units)
         {
-            initiativeChecks.TryGetValue(u.Id, out var check);
+            // Every initiative is recorded as a check: the roller's own is the result of their roll.
+            if (!initiativeChecks.TryGetValue(u.Id, out var check))
+                check = new("dexterity", "Initiative", [u.InitiativeRoll], u.InitiativeRoll, u.InitiativeModifier, u.Initiative, 0, false, "normal", HasDc: false);
             string detail = check is null ? u.InitiativeRoll.ToString() : string.Join(",", check.Rolls);
-            Add(c, "initiative", u.Id, $"{u.Name} 先攻 d20 [{detail}] {u.InitiativeModifier:+0;-0;0} = {u.Initiative}；" +
-                (check?.Mode == "disadvantage" ? "惊讶：先攻劣势（2024，无惊讶轮）。" : "") + "同分队伍加入顺序优先（本场政策）。", check: check);
+            Add(c, "initiative", u.Id, $"{u.Name}{(u.Team == "enemy" ? "（敌方）" : "")} 先攻 d20 [{detail}] {u.InitiativeModifier:+0;-0;+0} = {u.Initiative}" +
+                (check?.Mode == "disadvantage" ? "；惊讶：先攻劣势（2024，无惊讶轮）。" : "。"), check: check);
         }
-        Add(c, "scenario", "system", "显式标准2024致命遭遇。地形按格心射线计算掩护，反应和死亡豁免由对应玩家确认；未实现能力不从叙事猜测执行。");
         b.ActiveActorId = b.TurnOrder[0]; BeginTurn(c, Unit(c, b.ActiveActorId)); Continue(c);
+    }
+    // A Perception check this member made and passed since the party came to this place: the host
+    // judged the search, and what it told stays true when the ambush springs.
+    private static bool SearchedHere(Campaign c, string actorId) => HereSince(c).Any(e => e.ActorId == actorId && Spotted(e));
+    // A teammate who spotted it and then acted again before it sprang had the chance to warn the rest.
+    private static bool WarnedHere(Campaign c, string actorId)
+    {
+        var here = HereSince(c).Reverse().ToArray();
+        return here.Select((e, i) => (e, i)).Any(x => x.e.ActorId != actorId && Spotted(x.e) && here.Skip(x.i + 1).Any(later => later.ActorId == x.e.ActorId));
+    }
+    // The party's Stealth checks here, newest per member, while still unseen: a failed one, words with
+    // someone (a social check) or a fight here since gives them away. None when nobody crept, unless the host says that
+    // nobody had noticed them: then all of them roll now.
+    private static Dictionary<string, DiceCheck>? CreptHere(Campaign c)
+    {
+        var own = new Dictionary<string, DiceCheck>();
+        foreach (var e in HereSince(c))
+        {
+            if (e.Kind.StartsWith("combat", StringComparison.Ordinal)) break;
+            if (e.Resolution?.Check is not { HasDc: true } k) continue;
+            if (k.Skill is "Persuasion" or "Deception" or "Intimidation" or "Performance") break;
+            if (k.Skill != "Stealth") continue;
+            // Whoever was heard, and has not crept again since, gives the whole party away: teammates who rolled the same check later do not hide it.
+            if (!k.Success) { if (!own.ContainsKey(e.ActorId)) return null; break; }
+            own.TryAdd(e.ActorId, k);
+        }
+        return own.Count > 0 || CombatAgentSessions.Current(c)?.Handoff.Unseen == true ? own : null;
+    }
+    // "d20 [18] +1 +4 = 23": the die, the roller's modifier and any bonus dice (Bless, Guidance) that count.
+    private static string RollText(DiceCheck k) => $"d20 [{string.Join(",", k.Rolls)}] {k.Modifier:+0;-0;+0}" +
+        (k.BonusRolls is { Length: > 0 } bonus ? " " + string.Join(" ", bonus.Select(d => d.ToString("+0;-0"))) : "") + $" = {k.Total}";
+    private static bool Spotted(GameEvent e) => e.Resolution?.Check is { Skill: "Perception", Success: true, HasDc: true };
+    // This place's events since the party came here, newest first.
+    private static IEnumerable<GameEvent> HereSince(Campaign c)
+    {
+        for (int i = c.Events.Count - 1; i >= 0; i--)
+        {
+            var e = c.Events[i];
+            if (e.Origin is { SceneId.Length: > 0 } origin && origin.SceneId != c.SceneId) yield break;
+            yield return e;
+        }
     }
     private void BeginTurn(Campaign c, CombatUnit u)
     {
         var b = Board(c);
         b.Standard!.TurnSerial++;
-        foreach (var unit in b.Units) unit.SavageAttackerUsed = false; // Once per turn, not once per own turn.
+        foreach (var unit in b.Units) { unit.SavageAttackerUsed = false; SetTurn(unit, t => t with { Sneak = false }); } // Once per turn, not once per own turn.
+        Body(u).Turn = null; Body(u).Readied = false;
         u.MovementRemaining = Speed(c, u); u.ActionAvailable = u.BonusActionAvailable = u.ReactionAvailable = true;
         u.Dodging = u.Disengaging = u.SavageAttackerUsed = u.SurgeAction = false;
-        Body(u).ActionSurgeUsed = false; Body(u).AttacksRemaining = 0; Body(u).DashesThisTurn = 0; Body(u).ShieldActive = false; Body(u).ReactionsSuppressed = false;
+        Body(u).ActionSurgeUsed = false; Body(u).AttacksRemaining = 0; Body(u).DashesThisTurn = 0;
+        Body(u).WeaponSwitched = false; Body(u).BeamsRemaining = 0; Body(u).BeamSource = null; Body(u).BeamStruck = null; Body(u).Leap = null;
         Add(c, "turn", u.Id, $"第{b.Round}轮 · {u.Name}的回合。", displayText: $"第{b.Round}轮，轮到{u.Name}行动。");
-        if (!Enemy(u) && Dying(u))
+        HoldsTurnStart(c, u); ZonesTurnStart(c, u);
+        if (!Npc(u) && Dying(u))
         {
-            b.Standard.Wait = new("death", u.Id, u.Id, "此角色0HP且尚未稳定；等待本人确认死亡豁免。");
+            b.Standard.Wait = new("death", u.Id, u.Id, u.Name + "倒地昏迷，要进行死亡豁免。");
             Add(c, "death_wait", u.Id, "0HP开始回合：等待本人死亡豁免，尚未掷骰。", displayText: u.Name + "倒地昏迷，等待死亡豁免。");
         }
-        else if (Enemy(u)) PlanNpc(c, u);
+        else
+        {
+            AuraTurnStart(c, u);
+            // Survivor's Heroic Rally: a Bloodied Champion of level 18 with at least 1 Hit Point regains some.
+            if (!Npc(u) && u.HitPoints > 0 && Bloodied(u) && PartyEngine.CharacterFor(c, u.Id) is var hero && Subclass(hero, "fighter:champion", 18))
+            {
+                int healed = Heal(c, u, 5 + CharacterEngine.Ability(hero, "constitution"));
+                if (healed > 0) Add(c, "heal", u.Id, $"英勇重振：浴血状态开始回合，恢复{healed}HP。", displayText: $"{u.Name}咬牙挺直了身子。");
+            }
+            if (Npc(u)) PlanNpc(c, u);
+        }
+    }
+    // A spell that must be kept each turn (Crown of Madness) ends when a later turn of its caster passes without it.
+    private static void MaintainTurnEnd(Campaign c, CombatUnit u)
+    {
+        if (Npc(u) || ConcentrationEffects.Current(c, PartyEngine.CharacterFor(c, u.Id)) is not { } held || Card(held.SpellId) is not { Maintain: not "" } card || Turn(u).Maintained) return;
+        var b = Board(c);
+        if (Holds(b).Any(x => x.Hold.SourceId == u.Id && x.Hold.Action == card.Id && x.Hold.Since == b.Standard!.TurnSerial)) return;
+        EndConcentration(c, u);
     }
     private static bool Finish(Campaign c)
     {
         var b = Board(c);
         if (b.Status != "active") return true;
         if (b.Standard!.Wait is not null || c.StandardCombatFlow!.Steps.Count > 0) return false;
-        var party = b.Units.Where(u => !Enemy(u)).ToArray();
-        bool livingEnemies = b.Units.Any(u => Enemy(u) && !u.Withdrawn && !Body(u).Dead);
+        var party = b.Units.Where(u => !Npc(u)).ToArray();
+        // A banished foe is still in the fight.
+        bool livingEnemies = b.Units.Any(u => CombatGeometry.Hostile(u) && (!u.Withdrawn || Body(u).Holds.Any(h => h.Mods?.Banished == true)) && !Body(u).Dead);
         // A fallen player's required saves do not disappear when the last opponent falls.
         if (party.Any(Dying)) return false;
-        bool livingParty = party.Any(u => !u.Withdrawn && !Body(u).Dead && u.HitPoints > 0);
+        bool livingParty = party.Any(u => (!u.Withdrawn || Body(u).Ethereal) && !Body(u).Dead && u.HitPoints > 0);
         string status;
         if (!livingEnemies) status = "victory";
         else if (livingParty) return false;
         else status = party.All(u => u.Withdrawn) ? "retreated" : "defeated";
-        b.Status = status; b.ActiveActorId = ""; b.Standard!.Wait = null; c.StandardCombatFlow!.Steps.Clear();
+        Close(c, status);
         if (status == "victory")
         {
-            var outcome = Definition(c).Victory;
-            ContentRuntime.Apply(c, outcome.Effects);
-            Add(c, status, "system", outcome.Text, displayText: "战斗结束，队伍获胜。");
+            var definition = Definition(c);
+            c.SettledEncounters.Add(definition.Id); c.ReopenedEncounters?.Remove(definition.Id);
+            ContentRuntime.Apply(c, definition.Victory.Effects);
+            string earned = string.Concat(ExperienceAwards.Won(c, definition));
+            Add(c, status, "system", definition.Victory.Text + earned, displayText: "战斗结束，队伍获胜。" + earned);
         }
         else Add(c, status, "system", status == "retreated" ? "全队已撤退。" : "队伍已全部死亡或稳定倒地；此模式不自动复活/回血。稳定者可明确等待恢复。",
             displayText: status == "retreated" ? "全队撤离，战斗结束。" : "队伍失去战斗力，战斗结束。");
         return true;
     }
-    private void Continue(Campaign c, bool coalesceIdleTurns = false)
+    private static void Close(Campaign c, string status)
+    {
+        var b = Board(c);
+        // Whoever is on the Ethereal Plane (Blink) comes back as the fight ends.
+        foreach (var u in b.Units.Where(u => Body(u).Ethereal)) Reappear(c, u);
+        b.Status = status; b.ActiveActorId = ""; b.Standard!.Wait = null; c.StandardCombatFlow!.Steps.Clear();
+        EndHolds(c);
+        // The fight is over: whoever is conscious gets back up, which costs nothing now.
+        foreach (var u in b.Units.Where(u => !Npc(u) && u.HitPoints > 0 && !Body(u).Dead)) RemoveCondition(c, u, "Prone");
+        // And whoever lives has back what they dropped or threw. Foes who take it from them say so (PartyGear).
+        foreach (var u in b.Units.Where(u => !Npc(u) && !Body(u).Dead && Body(u).DroppedItems.Length > 0))
+            PartyEngine.SetCharacter(c, u.Id, EquipmentLoadout.Recover(PartyEngine.CharacterFor(c, u.Id), Body(u).DroppedItems));
+        CharacterEngine.Sync(c);
+        if (status != "victory") Rejoin(c);
+    }
+    private void Continue(Campaign c)
     {
         var b = Board(c); var steps = c.StandardCombatFlow!.Steps;
         int iterations = 0;
-        while (b.Status == "active" && b.Standard!.Wait is null && steps.Count > 0)
+        Sweep(c);
+        // Killed outright on their own turn (an opportunity attack as they moved): no one is left to end it, so it ends.
+        bool Over() => steps.Count == 0 && b.Units.Any(u => u.Id == b.ActiveActorId && !Npc(u) && Body(u).Dead);
+        while (b.Status == "active" && b.Standard!.Wait is null && (steps.Count > 0 || Over()))
         {
+            if (steps.Count == 0) Queue(c, new() { Kind = "advance", ActorId = b.ActiveActorId });
+            Sweep(c);
             if (++iterations > 256) throw new GameException("combat_flow_limit", "本次战斗推进超过安全上限，未提交；请检查遭遇。", 409);
             var step = steps[0]; var actor = Unit(c, step.ActorId);
             if (step.Kind == "advance")
             {
-                // A unit's movement, attack and immediate consequences form one story beat.
-                // Do not begin the next unit until this beat has been narrated.
-                if (NarrationPending(c) && !(coalesceIdleTurns && Enemy(actor) &&
-                    b.Log.Where(e => e.Sequence > c.StandardCombatFlow!.NarratedThrough).All(e => e.Kind == "turn"))) return;
+                // Turns run on to the next player's decision and are narrated together, whatever the host has told so far.
                 steps.RemoveAt(0);
                 if (Finish(c)) return;
-                actor.Disengaging = false; MasteryTurnEnd(b, actor.Id);
+                actor.Disengaging = false; Crowded(c, actor); MasteryTurnEnd(b, actor.Id); FeatureTurnEnd(c, actor); MaintainTurnEnd(c, actor); HoldsTurnEnd(c, actor); ZonesTurnEnd(c, actor); Scorched(c, actor, "还在"); ZonesExpire(c, actor); DuelTurnEnd(c, actor);
                 int next = (Array.IndexOf(b.TurnOrder, b.ActiveActorId) + 1) % b.TurnOrder.Length;
                 if (next == 0) { b.Round++; CharacterEngine.Advance(c, 6); }
                 b.ActiveActorId = b.TurnOrder[next];
                 var unit = Unit(c, b.ActiveActorId);
                 MasteryTurnStart(b, unit.Id);
-                // Stable unconscious and dead/withdrawn units do not get fake actions or saves.
-                if (unit.Withdrawn || Body(unit).Dead || unit.HitPoints == 0 && Body(unit).Stable)
+                if (Body(unit).Ethereal)
+                {
+                    Reappear(c, unit);
+                    Add(c, "spell_effect", unit.Id, $"{unit.Name}从以太位面回到({unit.X},{unit.Y})。", displayText: $"{unit.Name}重新出现了。");
+                }
+                // An enemy that has had enough gives up as its turn begins, as its adventure says it does.
+                if (Enemy(unit) && !unit.Withdrawn && !Body(unit).Dead && !Body(unit).Yielded && unit.HitPoints > 0 &&
+                    YieldProfile(c, unit) is { } yield && unit.HitPoints <= yield.HitPoints)
+                    Surrender(c, unit, yield.Effects, $"{unit.Name}放下武器，投降了。");
+                // Stable unconscious, dead, withdrawn and surrendered units do not get fake actions or saves.
+                if (unit.Withdrawn || Body(unit).Dead || Body(unit).Yielded || unit.HitPoints == 0 && Body(unit).Stable)
                     steps.Insert(0, new() { Kind = "advance", ActorId = unit.Id });
                 else BeginTurn(c, unit);
                 continue;
@@ -145,16 +295,39 @@ public sealed partial class StandardCombatEngine
             if (step.Kind == "concentration")
             {
                 if (ConcentrationEffects.Current(c, PartyEngine.CharacterFor(c, actor.Id)) is null) { steps.RemoveAt(0); continue; }
-                b.Standard!.Wait = new("concentration", actor.Id, actor.Id, $"受伤后等待本人确认DC{step.SaveDc} Constitution专注豁免，或主动结束专注。");
+                if (!SaveIsAnswered(c, actor)) { ConcentrationSave(c, actor); if (Finish(c)) return; continue; }
+                b.Standard!.Wait = new("concentration", actor.Id, actor.Id, $"受了伤，要过DC{step.SaveDc} Constitution豁免才能保持专注，也可以放弃专注。");
                 Add(c, "concentration_wait", actor.Id, b.Standard.Wait.Description, displayText: actor.Name + "受伤后等待专注豁免。"); return;
             }
             if (step.Kind == "missile-shield")
             {
                 var target = Unit(c, step.TargetId);
-                if (Body(target).ShieldActive || step.Reacted.Contains(target.Id) || CastOptions(c, target, true).Length == 0) { steps.RemoveAt(0); continue; }
-                b.Standard!.Wait = new("shield", target.Id, actor.Id, "被Magic Missile选为目标；飞弹尚未掷伤害/命中。可用Shield阻挡，或明确放弃。所有目标响应后才一起结算。");
+                if (step.Reacted.Contains(target.Id) || CastOptions(c, target, "hit", actor.Id).Length == 0) { steps.RemoveAt(0); continue; }
+                b.Standard!.Wait = new("reaction", target.Id, actor.Id, $"{actor.Name}的魔法飞弹射向你。");
                 Add(c, "reaction_wait", target.Id, b.Standard.Wait.Description, target: actor.Id,
-                    displayText: target.Name + "被魔法飞弹锁定，等待护盾反应。"); return;
+                    displayText: target.Name + "被魔法飞弹锁定，等待反应。"); return;
+            }
+            if (step.Kind == "missed")
+            {
+                var target = Unit(c, step.TargetId);
+                if (Reactions(c, target, "missed", actor.Id).Length == 0) { steps.RemoveAt(0); continue; }
+                b.Standard!.Wait = new("reaction", target.Id, actor.Id, $"{actor.Name}的近战攻击没有命中你。");
+                Add(c, "reaction_wait", target.Id, b.Standard.Wait.Description, target: actor.Id, displayText: target.Name + "避开攻击，等待反应。"); return;
+            }
+            if (step.Kind == "readied")
+            {
+                var target = Unit(c, step.TargetId);
+                if (!Body(target).Readied || !Reacts(target) || !Able(actor) || !Strikes(c, target, actor)) { steps.RemoveAt(0); continue; }
+                b.Standard!.Wait = new("readied", target.Id, actor.Id, $"{actor.Name}进入了你的攻击范围。");
+                Add(c, "reaction_wait", target.Id, b.Standard.Wait.Description, target: actor.Id, displayText: actor.Name + "进入" + target.Name + "的攻击范围，等待出手。"); return;
+            }
+            if (step.Kind == "damaged")
+            {
+                var target = Unit(c, step.TargetId);
+                if (CastOptions(c, target, "damaged", actor.Id).Length == 0) { steps.RemoveAt(0); continue; }
+                b.Standard!.Wait = new("reaction", target.Id, actor.Id, $"{actor.Name}伤害了你。");
+                Add(c, "reaction_wait", target.Id, b.Standard.Wait.Description, target: actor.Id,
+                    displayText: target.Name + "受伤后，等待反应。"); return;
             }
             if (step.Kind == "missile-impact")
             {
@@ -164,44 +337,51 @@ public sealed partial class StandardCombatEngine
             {
                 var target = Unit(c, step.TargetId);
                 if (Body(target).Dead || target.Withdrawn) { steps.RemoveAt(0); continue; }
-                if (!Enemy(target))
+                if (!Npc(target) && SaveIsAnswered(c, target))
                 {
                     // Named as the concentration wait is ("Constitution专注豁免"), never as raw ids.
-                    var area = step.Area!; string spell = PlayCatalog.Spells.Single(s => s.Id == area.SpellId).Name;
-                    b.Standard!.Wait = new("area-save", target.Id, actor.Id, $"{spell}影响此角色；等待本人确认DC{area.Dc} {char.ToUpperInvariant(area.Ability[0]) + area.Ability[1..]}豁免，其他目标尚未继续。");
+                    var area = step.Area!; string spell = area.Monster is { } m ? actor.Name + "的" + m.Label : AdvancementCatalog.Spell(area.SpellId).Name;
+                    b.Standard!.Wait = new("area-save", target.Id, actor.Id, $"{spell}波及你，要过DC{area.Dc} {char.ToUpperInvariant(area.Ability[0]) + area.Ability[1..]}豁免。");
                     Add(c, "area_wait", target.Id, b.Standard.Wait.Description, target: actor.Id,
-                        displayText: target.Name + "受到法术波及，等待豁免。"); return;
+                        displayText: target.Name + (area.Monster is null ? "受到法术波及，等待豁免。" : "受到" + spell + "波及，等待豁免。")); return;
                 }
                 steps.RemoveAt(0); ResolveAreaSave(c, step); if (Finish(c)) return; continue;
             }
             if (step.Kind == "hit")
             {
+                if (!Npc(actor) && !step.Reacted.Contains(actor.Id) && RiderOptions(c, actor, step).Length > 0)
+                {
+                    b.Standard!.Wait = new("strike", actor.Id, step.TargetId, step.Strike!.Roll.Hit ? $"攻击命中{Unit(c, step.TargetId).Name}{(step.Strike.Roll.Critical ? "，重击" : "")}，掷伤害前可以附加能力。" :
+                        $"攻击未命中{Unit(c, step.TargetId).Name}，结算前还可以施放法术。");
+                    Add(c, "strike_wait", actor.Id, $"攻击总值{step.Strike.Roll.Total} vs AC {step.Strike.Roll.ArmorClass}：" + b.Standard.Wait.Description, target: step.TargetId, displayText: actor.Name + "击中了" + Unit(c, step.TargetId).Name + "。");
+                    return;
+                }
                 steps.RemoveAt(0); ResolveStrike(c, step);
                 if (Finish(c)) return;
                 continue;
             }
-            if (!Able(actor)) { steps.RemoveAt(0); continue; }
+            if (!Steps(c, actor, step)) { steps.RemoveAt(0); continue; }
             if (step.Kind is "move" or "retreat")
             {
-                foreach (var foe in b.Units.Where(z => z.Team != actor.Team && Able(z) && z.ReactionAvailable && !Body(z).ReactionsSuppressed && !step.Reacted.Contains(z.Id)))
+                foreach (var foe in b.Units.Where(z => Opposed(z, actor) && Able(z) && z.ReactionAvailable && !NoOpportunity(z) && !step.Reacted.Contains(z.Id)))
                 {
-                    if (actor.Disengaging || !Sees(c, foe, actor) || !CanMelee(c, foe, actor) ||
-                        Math.Max(Math.Abs(step.X - foe.X), Math.Abs(step.Y - foe.Y)) <= 1) continue;
-                    if (!Enemy(foe))
+                    if (actor.Disengaging || Features(c, actor)?.Flyby == true || !Sees(c, foe, actor) || !CanMelee(c, foe, actor) ||
+                        Math.Max(Math.Abs(step.X - foe.X), Math.Abs(step.Y - foe.Y)) * 5 <= ReachFeet(c, foe)) continue;
+                    if (!Npc(foe))
                     {
-                        b.Standard.Wait = new("opportunity", foe.Id, actor.Id, actor.Name + "即将离开触及；移动尚未发生，接受后消耗反应进行一次近战攻击。");
+                        b.Standard.Wait = new("opportunity", foe.Id, actor.Id, actor.Name + "要离开你的触及范围，可以用反应借机攻击。");
                         Add(c, "reaction_wait", foe.Id, b.Standard.Wait.Description, target: actor.Id,
                             displayText: actor.Name + "即将离开" + foe.Name + "身旁，等待借机攻击反应。");
                         return;
                     }
                     step.Reacted = [.. step.Reacted, foe.Id]; foe.ReactionAvailable = false;
-                    Attack(c, foe, actor, true);
+                    if (!Deterred(c, foe, actor)) Attack(c, foe, actor, true);
                     break; // Hit/Shield/concentration must resolve before this exact movement step.
                 }
                 if (steps[0] != step) continue;
                 if (b.Status != "active" || b.Standard!.Wait is not null) return;
                 steps.RemoveAt(0);
-                if (!Able(actor)) continue;
+                if (!Steps(c, actor, step)) continue;
                 int cost = step.Kind == "retreat" ? 5 : CombatGeometry.StepCost(b, actor, step.X, step.Y);
                 if (actor.MovementRemaining < cost) continue;
                 actor.MovementRemaining -= cost;
@@ -209,23 +389,50 @@ public sealed partial class StandardCombatEngine
                 {
                     actor.Withdrawn = true;
                     Add(c, "combat.retreat", actor.Id, actor.Name + "花费5尺撤退，敌人不追击区域外目标（本场政策）。", displayText: actor.Name + "撤离战场。");
-                    if (!Enemy(actor) && b.ActiveActorId == actor.Id) steps.Insert(0, new() { Kind = "advance", ActorId = actor.Id });
+                    if (!Npc(actor) && b.ActiveActorId == actor.Id) steps.Insert(0, new() { Kind = "advance", ActorId = actor.Id });
                 }
                 else
                 {
-                    actor.X = step.X; actor.Y = step.Y;
+                    int fromX = actor.X, fromY = actor.Y; var waiting = Waiting(c, actor);
+                    actor.X = step.X; actor.Y = step.Y; Stepped(actor, fromX, fromY);
+                    // Whoever it holds in a grapple is dragged into the space it left.
+                    if (!Npc(actor) && Grappling(b, actor) is { } dragged && CombatGeometry.Distance(actor, dragged) > 5) (dragged.X, dragged.Y) = (fromX, fromY);
                     EncounterConcealment.RefreshSight(c, b);
                     Add(c, "combat.move", actor.Id, $"{actor.Name}移动至({actor.X},{actor.Y})，消耗{cost}尺。", displayText: actor.Name + "移动。");
+                    Entered(c, actor, fromX, fromY); Follow(c, actor); RefreshAuras(c);
+                    if (Able(actor)) foreach (var held in waiting.Where(p => Strikes(c, p, actor))) steps.Insert(0, new() { Kind = "readied", ActorId = actor.Id, TargetId = held.Id });
                 }
             }
             else if (step.Kind == "attack")
             {
                 steps.RemoveAt(0);
-                var target = Unit(c, step.TargetId);
-                bool ranged = step.WeaponId == "shortbow";
-                if (actor.ActionAvailable && !Body(target).Dead && !target.Withdrawn &&
-                    (ranged ? CanShortbow(c, actor, target) : CanMelee(c, actor, target)))
-                { actor.ActionAvailable = false; Attack(c, actor, target, false, ranged: ranged); }
+                // One attack of the enemy's routine: the first spends its action, the rest are the same action's.
+                var move = StandardMonsters.Attack(BoardCombat.EnemyProfile(c, actor), step.MonsterAttack)!;
+                var prey = Prey(b, actor);
+                bool Fits(CombatUnit z) => prey(z) && Able(actor) &&
+                    (move.Melee && CombatGeometry.Reach(b, actor, z, move.Reach) || move.Ranged && ShotPosition(b, actor, z, move.LongRange));
+                var target = Fits(Unit(c, step.TargetId)) ? Unit(c, step.TargetId) :
+                    b.Units.Where(Fits).OrderBy(z => CombatGeometry.Distance(actor, z)).FirstOrDefault();
+                bool allowed = actor.ActionAvailable || Body(actor).AttacksRemaining > 0;
+                if (target is not null && allowed)
+                {
+                    if (actor.ActionAvailable) { actor.ActionAvailable = false; Body(actor).AttacksRemaining = steps.Count(s => s.ActorId == actor.Id && s.Kind == "attack"); }
+                    else Body(actor).AttacksRemaining--;
+                    // Sanctuary: turned away, it picks an unwarded creature in reach, or loses the attack.
+                    if (Deterred(c, actor, target))
+                        target = b.Units.Where(z => Fits(z) && !Modded(z, m => m.Deters != "").Any()).OrderBy(z => CombatGeometry.Distance(actor, z)).FirstOrDefault();
+                    if (target is not null) Attack(c, actor, target, false, monsterAttack: move.Name);
+                }
+            }
+            else if (step.Kind == "monster-action")
+            {
+                // A spell being cast: whoever can Counterspell it gets the chance first.
+                if (Casting(c, actor, step) is { } spell && b.Units.FirstOrDefault(p => !Npc(p) && !step.Reacted.Contains(p.Id) && CastOptions(c, p, "cast", actor.Id).Length > 0) is { } counter)
+                {
+                    b.Standard!.Wait = new("reaction", counter.Id, actor.Id, $"{actor.Name}正在施放{spell.Label}。");
+                    Add(c, "reaction_wait", counter.Id, b.Standard.Wait.Description, target: actor.Id, displayText: $"{actor.Name}开始施放{spell.Label}，{counter.Name}可以反应。"); return;
+                }
+                steps.RemoveAt(0); UseSaveAction(c, actor, step);
             }
             else throw new InvalidOperationException("Unknown standard combat continuation.");
             if (Finish(c)) return;
@@ -239,31 +446,48 @@ public sealed partial class StandardCombatEngine
         if (u.Y == 0) return (u.X, -1);
         return (u.X, b.Height);
     }
+    // Dash as a Bonus Action (Cunning Action and the like), keeping the action for an attack.
+    private static bool BonusDash(Campaign c, CombatUnit u)
+    {
+        if (!u.BonusActionAvailable || Features(c, u)?.BonusActions.Contains("Dash") != true) return false;
+        u.BonusActionAvailable = false; Dash(c, u);
+        Add(c, "combat.dash", u.Id, u.Name + "以附赠动作疾走（Dash），保留动作。", displayText: u.Name + "疾走。");
+        return true;
+    }
+    // A monster that can Disengage as a Bonus Action (Nimble Escape, Cunning Action) does so when its path would provoke.
     private static void NimbleEscape(Campaign c, CombatUnit u)
     {
-        if (!u.BonusActionAvailable || u.Disengaging || !StandardMonsters.IsGoblinWarrior(BoardCombat.EnemyProfile(c, u))) return;
+        if (!u.BonusActionAvailable || u.Disengaging || Features(c, u) is not { Flyby: false } f || !f.BonusActions.Contains("Disengage")) return;
         var b = Board(c);
         var cursor = new CombatUnit { Id = u.Id, Team = u.Team, BoardEntityId = u.BoardEntityId, X = u.X, Y = u.Y, Standard = u.Standard };
         foreach (var step in c.StandardCombatFlow!.Steps.Where(s => s.ActorId == u.Id && s.Kind is "move" or "retreat"))
         {
-            if (b.Units.Any(z => z.Team != u.Team && Able(z) && z.ReactionAvailable && !Body(z).ReactionsSuppressed &&
-                Sees(c, z, cursor) && CanMelee(c, z, cursor) && Math.Max(Math.Abs(step.X - z.X), Math.Abs(step.Y - z.Y)) > 1))
+            if (b.Units.Any(z => Opposed(z, u) && Able(z) && z.ReactionAvailable && !NoOpportunity(z) &&
+                Sees(c, z, cursor) && CanMelee(c, z, cursor) && Math.Max(Math.Abs(step.X - z.X), Math.Abs(step.Y - z.Y)) * 5 > ReachFeet(c, z)))
             {
                 u.BonusActionAvailable = false; u.Disengaging = true;
-                Add(c, "combat.nimble_escape", u.Id, u.Name + "使用Nimble Escape，消耗1附赠动作Disengage；本回合移动不触发借机攻击，不消耗动作。", displayText: u.Name + "灵巧脱身，避开借机攻击。");
+                Add(c, "combat.nimble_escape", u.Id, u.Name + "以附赠动作撤离（Disengage）；本回合移动不触发借机攻击，不消耗动作。", displayText: u.Name + "灵巧脱身，避开借机攻击。");
                 return;
             }
             cursor.X = step.X; cursor.Y = step.Y;
         }
     }
-    private static void PlanGoblinRanged(Campaign c, CombatUnit u)
+    // Whom the basic AI goes for: players still on their feet (held or paralyzed ones too); once none is, the
+    // fallen who are not yet dead (each hit is a failed death save, two from a critical up close).
+    private static Func<CombatUnit, bool> Prey(CombatState b, CombatUnit u)
     {
-        var b = Board(c);
-        var targets = b.Units.Where(z => !Enemy(z) && Able(z)).ToArray();
+        bool anyStanding = b.Units.Any(z => Opposed(u, z) && Standing(z));
+        return z => Opposed(u, z) && HiddenBy(z) is null && (anyStanding ? Standing(z) : !z.Withdrawn && !Body(z).Dead && z.HitPoints == 0);
+    }
+    private static void PlanRanged(Campaign c, CombatUnit u)
+    {
+        var b = Board(c); var npc = BoardCombat.EnemyProfile(c, u);
+        var bow = StandardMonsters.Best(npc, true)!;
+        var targets = b.Units.Where(Prey(b, u)).ToArray();
         // A legal current shot is preferred to a Dash. Close combat may use an affordable
         // escape route, but does not invent hidden positions, cover or an extra action.
-        var target = targets.Where(z => ShortbowPosition(b, u, z))
-            .OrderBy(z => CombatGeometry.Distance(u, z) > 80).ThenBy(z => CombatGeometry.Cover(b, u, z))
+        var target = targets.Where(z => ShotPosition(b, u, z, bow.LongRange))
+            .OrderBy(z => CombatGeometry.Distance(u, z) > bow.Range).ThenBy(z => CombatGeometry.Cover(b, u, z))
             .ThenBy(z => CombatGeometry.Distance(u, z)).FirstOrDefault();
         List<(int X, int Y)> path = [];
         if (target is null || RangedThreatened(c, u))
@@ -275,71 +499,140 @@ public sealed partial class StandardCombatEngine
                 Path = CombatGeometry.Path(b, u, (x, y) =>
                 {
                     var cursor = new CombatUnit { Id = u.Id, Team = u.Team, X = x, Y = y };
-                    return ShortbowPosition(b, cursor, z) && (!escape || !RangedThreatened(c, cursor));
-                })
-            }).Where(x => x.Path.Count > 0).OrderBy(x => x.Path.Sum(s => CombatGeometry.StepCost(b, u, s.X, s.Y))).FirstOrDefault();
+                    return ShotPosition(b, cursor, z, bow.LongRange) && (!escape || !RangedThreatened(c, cursor));
+                }, Through(c, u))
+            }).Where(x => x.Path.Count > 0).OrderBy(x => DuelOrder(u, x.Unit)).ThenBy(x => x.Path.Sum(s => CombatGeometry.StepCost(b, u, s.X, s.Y))).FirstOrDefault();
             if (candidate is not null && (target is null || candidate.Path.Sum(s => CombatGeometry.StepCost(b, u, s.X, s.Y)) <= u.MovementRemaining))
             { target = candidate.Unit; path = candidate.Path; }
         }
-        if (path.Sum(s => CombatGeometry.StepCost(b, u, s.X, s.Y)) > u.MovementRemaining)
+        if (path.Sum(s => CombatGeometry.StepCost(b, u, s.X, s.Y)) > u.MovementRemaining && !BonusDash(c, u))
         { u.ActionAvailable = false; Dash(c, u); Add(c, "combat.dash", u.Id, u.Name + "使用Dash前往可射击位置，放弃本回合动作攻击。", displayText: u.Name + "疾走，寻找射击位置。"); }
-        int budget = u.MovementRemaining;
-        foreach (var cell in path)
-        {
-            int cost = CombatGeometry.StepCost(b, u, cell.X, cell.Y);
-            if (cost > budget) break;
-            Queue(c, new() { Kind = "move", ActorId = u.Id, X = cell.X, Y = cell.Y }); budget -= cost;
-        }
-        if (target is not null) Queue(c, new() { Kind = "attack", ActorId = u.Id, TargetId = target.Id, WeaponId = "shortbow" });
+        foreach (var cell in Afforded(b, u, path.TakeWhile(s => !Leashed(c, u, s.X, s.Y)), u.MovementRemaining))
+            Queue(c, new() { Kind = "move", ActorId = u.Id, X = cell.X, Y = cell.Y });
+        var locked = Holds(b).Where(x => x.Hold.SourceId == u.Id && x.Hold.LocksAttack).Select(x => x.Hold.Action).ToArray();
+        if (target is not null) foreach (var name in StandardMonsters.Routine(npc, true, locked).Take(Modded(u, m => m.Slowed).Any() ? 1 : 99))
+            Queue(c, new() { Kind = "attack", ActorId = u.Id, TargetId = target.Id, MonsterAttack = name });
         Queue(c, new() { Kind = "advance", ActorId = u.Id });
         NimbleEscape(c, u);
+    }
+    // Confusion's d10: 1 spends all its movement in a d8 direction, 2–6 does nothing, 7–8 makes one melee attack on a random
+    // creature in reach (nothing if none), 9–10 acts normally. Its Bonus Action is gone either way. True: its turn is settled.
+    private bool Confused(Campaign c, CombatUnit u, StandardHold confusion, ContentEnemy definition)
+    {
+        var b = Board(c); u.BonusActionAvailable = false; int roll = Roll(10);
+        string head = $"{u.Name} / {confusion.Label}：d10 [{roll}]，";
+        if (roll >= 9) { Add(c, "spell_effect", u.Id, head + "正常行动（不能用附赠动作）。", target: confusion.SourceId, displayText: $"{u.Name}暂时清醒过来。"); return false; }
+        if (roll == 1)
+        {
+            int dir = Roll(8) - 1, dx = new[] { 0, 1, 1, 1, 0, -1, -1, -1 }[dir], dy = new[] { -1, -1, 0, 1, 1, 1, 0, -1 }[dir];
+            int x = u.X, y = u.Y, budget = u.MovementRemaining;
+            Add(c, "spell_effect", u.Id, head + "向随机方向移动，不行动。", target: confusion.SourceId, displayText: $"{u.Name}晕头转向地乱走。");
+            while (CombatGeometry.Inside(b, x + dx, y + dy) && !CombatGeometry.Obstacle(b, x + dx, y + dy) &&
+                   !b.Units.Any(z => !z.Withdrawn && !Body(z).Dead && z.X == x + dx && z.Y == y + dy) && CombatGeometry.StepCost(b, u, x + dx, y + dy) <= budget)
+            {
+                x += dx; y += dy; budget -= CombatGeometry.StepCost(b, u, x, y);
+                Queue(c, new() { Kind = "move", ActorId = u.Id, X = x, Y = y });
+            }
+            return true;
+        }
+        if (roll <= 6) { Add(c, "spell_effect", u.Id, head + "不移动也不行动。", target: confusion.SourceId, displayText: $"{u.Name}茫然呆立。"); return true; }
+        var near = b.Units.Where(z => z.Id != u.Id && !z.Withdrawn && !Body(z).Dead && CanMelee(c, u, z)).ToArray();
+        var arm = StandardMonsters.Best(definition, false);
+        if (near.Length == 0 || arm is null) { Add(c, "spell_effect", u.Id, head + "触及内没有生物，什么也不做。", target: confusion.SourceId, displayText: $"{u.Name}胡乱挥舞。"); return true; }
+        var victim = near[Roll(near.Length) - 1];
+        Add(c, "spell_effect", u.Id, head + $"攻击触及内随机一名生物：{victim.Name}。", target: confusion.SourceId, displayText: $"{u.Name}失控地扑向{victim.Name}。");
+        Queue(c, new() { Kind = "attack", ActorId = u.Id, TargetId = victim.Id, MonsterAttack = arm.Name });
+        return true;
     }
     private void PlanNpc(Campaign c, CombatUnit u)
     {
         var b = Board(c); var definition = BoardCombat.EnemyProfile(c, u);
-        if (!Able(u)) { Queue(c, new() { Kind = "advance", ActorId = u.Id }); return; }
-        if (Body(u).Conditions.Contains("Prone") && Speed(c, u) > 0 && u.MovementRemaining >= Speed(c, u) / 2)
+        if (Able(u)) Notice(c, u);
+        if (Able(u) && Searches(c, u)) { Queue(c, new() { Kind = "advance", ActorId = u.Id }); return; }
+        if (!Able(u)) { Retreat(c, u); Queue(c, new() { Kind = "advance", ActorId = u.Id }); return; }
+        if (Modded(u, m => m.Confused).FirstOrDefault() is { } confusion && Confused(c, u, confusion, definition)) { Queue(c, new() { Kind = "advance", ActorId = u.Id }); return; }
+        var locked = Holds(b).Where(x => x.Hold.SourceId == u.Id && x.Hold.LocksAttack).Select(x => x.Hold.Action).ToArray();
+        bool slowed = Modded(u, m => m.Slowed).Any();
+        double Worth(bool ranged) => StandardMonsters.Routine(definition, ranged, locked).Sum(n => Average(StandardMonsters.Attack(definition, n)!.Damage)) * 0.6;
+        // Command: the turn goes as ordered; an approach that ends out of reach of the caster still leaves its action.
+        if (Body(u).Holds.FirstOrDefault(h => h.Command is not null) is { } order)
+        {
+            if (Obey(c, u, order) is { } at)
+                Act(at.X, at.Y, b.Units.FirstOrDefault(z => Opposed(u, z) && Standing(z) && CombatGeometry.Reach(b, new() { X = at.X, Y = at.Y, Id = u.Id }, z, StandardMonsters.Reach(definition))), false);
+            Queue(c, new() { Kind = "advance", ActorId = u.Id }); return;
+        }
+        if (Body(u).Conditions.Contains("Prone") && !Held(u, "Prone") && Speed(c, u) > 0 && u.MovementRemaining >= Speed(c, u) / 2)
         {
             u.MovementRemaining -= Speed(c, u) / 2; RemoveCondition(c, u, "Prone");
             Add(c, "combat.stand", u.Id, u.Name + "花费一半速度的移动额度起身。", displayText: u.Name + "站起身。");
         }
-        if (definition.Tactic == "ranged" && StandardMonsters.IsGoblinWarrior(definition))
-        { PlanGoblinRanged(c, u); return; }
+        void Act(int x, int y, CombatUnit? target, bool ranged)
+        {
+            if (definition.Tactic != "withdraw" && SaveActionPlan(c, u, x, y, target is null ? 0 : Worth(ranged)) is { } plan)
+                Queue(c, new() { Kind = "monster-action", ActorId = u.Id, TargetId = plan.Aim.Id, MonsterAttack = plan.Action.Name });
+            else if (target is not null) foreach (var name in StandardMonsters.Routine(definition, ranged, locked).Take(slowed ? 1 : 99))
+                Queue(c, new() { Kind = "attack", ActorId = u.Id, TargetId = target.Id, MonsterAttack = name });
+            // A save action that takes its Bonus Action (a trample, a moan), when it would catch anyone; Slow allows only one of the two.
+            if (u.BonusActionAvailable && (!slowed || target is null && c.StandardCombatFlow!.Steps.All(s => s.ActorId != u.Id || s.Kind is not ("attack" or "monster-action"))) &&
+                SaveActionPlan(c, u, x, y, 0, "bonus") is { } extra)
+                Queue(c, new() { Kind = "monster-action", ActorId = u.Id, TargetId = extra.Aim.Id, MonsterAttack = extra.Action.Name });
+        }
+        // A monster holding someone stays and keeps striking them.
+        if (Holds(b).Where(x => x.Hold.SourceId == u.Id && x.Hold.EscapeDc > 0).Select(x => x.Unit).FirstOrDefault(Standing) is { } held)
+        {
+            Act(u.X, u.Y, CanMelee(c, u, held) ? held : null, false); Queue(c, new() { Kind = "advance", ActorId = u.Id }); return;
+        }
+        bool melee = StandardMonsters.Best(definition, false) is not null;
+        if (SaveActionPlan(c, u, u.X, u.Y, melee ? Worth(false) : Worth(true)) is not null && definition.Tactic != "withdraw")
+        {
+            Act(u.X, u.Y, null, false); Queue(c, new() { Kind = "advance", ActorId = u.Id }); return;
+        }
+        if (StandardMonsters.CanShoot(definition) && (definition.Tactic == "ranged" || !melee && definition.Tactic != "withdraw"))
+        { PlanRanged(c, u); return; }
+        // Grappled with no one in reach: the action goes to breaking free.
+        if (Grip(u) is not null && !Unhindered(u) && !b.Units.Any(z => Opposed(u, z) && Standing(z) && CanMelee(c, u, z)))
+        {
+            EscapeGrapple(c, u); Queue(c, new() { Kind = "advance", ActorId = u.Id }); return;
+        }
+        // Held fast with no one in reach: spend the action pulling free and stay put this turn.
+        if (Bond(u) is { } bond && SpellCards.Get(bond.Action).Escape is "self" or "reach" or "save" && !b.Units.Any(z => Opposed(u, z) && Standing(z) && CanMelee(c, u, z)))
+        {
+            Escape(c, u, u); Queue(c, new() { Kind = "advance", ActorId = u.Id }); return;
+        }
         List<(int X, int Y)> path;
         CombatUnit? target = null;
         bool withdraw = definition.Tactic == "withdraw";
         if (withdraw)
         {
-            path = CombatGeometry.Path(b, u, (x, y) => x == 0 || y == 0 || x == b.Width - 1 || y == b.Height - 1);
+            path = CombatGeometry.Path(b, u, (x, y) => x == 0 || y == 0 || x == b.Width - 1 || y == b.Height - 1, Through(c, u));
         }
         else
         {
-            // Authored basic AI prefers conscious targets and does not execute fallen players.
-            // This is encounter policy, not a general monster intelligence rule.
-            var candidate = b.Units.Where(z => !Enemy(z) && Able(z)).Select(z => new
+            var candidate = b.Units.Where(Prey(b, u)).Select(z => new
             {
                 Unit = z,
-                Path = CombatGeometry.Path(b, u, (x, y) => CombatGeometry.Reach(b, new() { X = x, Y = y, Id = u.Id }, z))
+                Path = CombatGeometry.Path(b, u, (x, y) => CombatGeometry.Reach(b, new() { X = x, Y = y, Id = u.Id }, z, StandardMonsters.Reach(definition)), Through(c, u))
             }).Where(x => CanMelee(c, u, x.Unit) || x.Path.Count > 0)
-                .OrderBy(x => x.Path.Sum(s => CombatGeometry.StepCost(b, u, s.X, s.Y))).FirstOrDefault();
+                .OrderBy(x => DuelOrder(u, x.Unit)).ThenBy(x => x.Path.Sum(s => CombatGeometry.StepCost(b, u, s.X, s.Y))).FirstOrDefault();
             path = candidate?.Path ?? []; target = candidate?.Unit;
         }
         int total = path.Sum(s => CombatGeometry.StepCost(b, u, s.X, s.Y)) + (withdraw ? 5 : 0);
-        if (total > u.MovementRemaining) { u.ActionAvailable = false; Dash(c, u); Add(c, "combat.dash", u.Id, u.Name + "使用Dash移动，放弃动作攻击。", displayText: u.Name + "疾走。"); }
-        int budget = u.MovementRemaining;
-        foreach (var cell in path)
-        {
-            int cost = CombatGeometry.StepCost(b, u, cell.X, cell.Y);
-            if (cost > budget) break;
-            Queue(c, new() { Kind = "move", ActorId = u.Id, X = cell.X, Y = cell.Y }); budget -= cost;
-        }
-        if (withdraw && budget >= 5 && (path.Count == 0 ? Boundary(b, u) : total - 5 <= u.MovementRemaining))
+        if (total > u.MovementRemaining && !BonusDash(c, u)) { u.ActionAvailable = false; Dash(c, u); Add(c, "combat.dash", u.Id, u.Name + "使用Dash移动，放弃动作攻击。", displayText: u.Name + "疾走。"); }
+        var walk = Afforded(b, u, path.TakeWhile(s => !Leashed(c, u, s.X, s.Y)), u.MovementRemaining);
+        foreach (var cell in walk) Queue(c, new() { Kind = "move", ActorId = u.Id, X = cell.X, Y = cell.Y });
+        if (withdraw && u.MovementRemaining - walk.Sum(s => CombatGeometry.StepCost(b, u, s.X, s.Y)) >= 5 && (path.Count == 0 ? Boundary(b, u) : total - 5 <= u.MovementRemaining) &&
+            !Modded(u, m => m.Duel).Any())
         {
             var last = path.Count == 0 ? (u.X, u.Y) : path[^1];
             var exit = Exit(b, new() { X = last.Item1, Y = last.Item2 });
             Queue(c, new() { Kind = "retreat", ActorId = u.Id, X = exit.X, Y = exit.Y });
         }
-        else if (target is not null) Queue(c, new() { Kind = "attack", ActorId = u.Id, TargetId = target.Id });
+        else if (target is not null)
+        {
+            // The monster acts from where its walk ends.
+            var end = walk.Count > 0 ? walk[^1] : (X: u.X, Y: u.Y);
+            Act(end.X, end.Y, target, false);
+        }
         Queue(c, new() { Kind = "advance", ActorId = u.Id });
         NimbleEscape(c, u);
     }

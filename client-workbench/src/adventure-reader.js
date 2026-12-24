@@ -44,50 +44,42 @@ function sceneDetails(s,titles){
       outcome('胜利',s.encounter.victory)):null);
 }
 
+// The book's own chapter, places as headings; the scene ids beside them are for the host.
+function chapterText(chapter){
+  return h('article.adventure-scene-card',{},h('div.adventure-scene-head',{},h('h3',{},chapter.title)),
+    ...chapter.text.split('\n').filter(line=>line.trim()).map(line=>line.startsWith('### ')?h('h4',{},line.slice(4).replace(/（[a-zA-Z0-9._-]+）$/,'')):h('p',{},line)));
+}
+
+// A list beside the entry picked from it.
+function picker(entries,label,detail){
+  const box=h('div.scene-detail-box'),list=h('div.sub-nav-list',{'role':'tablist','aria-label':label});
+  function choose(index){
+    box.replaceChildren(entries[index]?detail(entries[index]):h('p.muted',{},'暂无内容'));
+    list.querySelectorAll('button').forEach((btn,i)=>{btn.classList.toggle('active',i===index);btn.setAttribute('aria-selected',String(i===index));});
+  }
+  entries.forEach((entry,i)=>list.append(h('button.sub-nav-item',{type:'button',role:'tab',onclick:()=>choose(i)},entry.title||String(i+1))));
+  choose(0);
+  return h('div.catalog-sub-shell',{},list,box);
+}
+
 export function adventureReader(doc){
   if(!doc)return card('剧本','',h('p.muted',{},'还没有导入剧本。'));
   const titles=new Map((doc.scenes||[]).map(s=>[s.id,s.title]));
 
   // Panels for each section
   const overviewPanel=h('div.catalog-panel',{},
-    card(doc.name,`版本 ${doc.version}`,
+    card(doc.name,'',
       kv([
         ['起点',titles.get(doc.startSceneId)||doc.startSceneId],
-        ['场景数',String(doc.scenes?.length||0)],
         doc.level2Milestone?['升到 2 级的条件',condition(doc.level2Milestone)]:null
-      ])));
+      ])),
+    doc.experience?.length?card('经验','',kv(doc.experience.map(e=>[e.reason,(e.each?'每人 ':'全队平分 ')+e.amount]))):null,
+    doc.revival?card('复活','',kv([['地点',titles.get(doc.revival.sceneId)||doc.revival.sceneId],
+      ...doc.revival.prices.map((gold,i)=>[(i+1)+' 级'+(i===doc.revival.prices.length-1?'以上':''),gold+' 金币'])])):null);
 
-  const scenes=doc.scenes||[];
-  let selectedSceneIndex=0;
-  const sceneDetailBox=h('div.scene-detail-box');
-  const sceneNavList=h('div.sub-nav-list',{'role':'tablist','aria-label':'场景列表'});
-
-  function updateSceneView(){
-    const s=scenes[selectedSceneIndex];
-    if(s)sceneDetailBox.replaceChildren(sceneDetails(s,titles));
-    else sceneDetailBox.replaceChildren(h('p.muted',{},'暂无场景'));
-    sceneNavList.querySelectorAll('button').forEach((btn,idx)=>{
-      const on=idx===selectedSceneIndex;
-      btn.classList.toggle('active',on);
-      btn.setAttribute('aria-selected',String(on));
-    });
-  }
-
-  scenes.forEach((s,idx)=>{
-    const btn=h('button.btn.btn-ghost.sub-nav-item',{
-      type:'button',
-      role:'tab',
-      onclick:()=>{selectedSceneIndex=idx;updateSceneView();}
-    },s.title||('场景 '+(idx+1)));
-    sceneNavList.append(btn);
-  });
-  updateSceneView();
-
-  const scenesPanel=h('div.catalog-panel',{},
-    card('场景','',
-      h('div.catalog-sub-shell',{},
-        sceneNavList,
-        sceneDetailBox)));
+  const scenes=doc.scenes||[],chapters=doc.chapters||[];
+  const scenesPanel=h('div.catalog-panel',{},card('场景','',picker(scenes,'场景列表',s=>sceneDetails(s,titles))));
+  const chaptersPanel=chapters.length?h('div.catalog-panel',{},card('正文','',picker(chapters,'章节列表',chapterText))):null;
 
   const quests=doc.quests||[];
   const questsPanel=quests.length?h('div.catalog-panel',{},
@@ -117,18 +109,14 @@ export function adventureReader(doc){
         h('strong',{},k.name),` · ${kindLabels[k.kind]||k.kind} · ${visibilityLabels[k.visibility]||k.visibility}`,
         h('p.small',{},k.summary)))))):null;
 
-  const sourcePanel=doc.sourceText?h('div.catalog-panel',{},
-    card('剧本原文','导入时的原始文本',
-      h('pre.req-text',{},doc.sourceText))):null;
-
   const sectionsList=[
     {id:'overview',label:'战役概况',panel:overviewPanel},
+    ...(chaptersPanel?[{id:'chapters',label:`正文 (${chapters.length})`,panel:chaptersPanel}]:[]),
     {id:'scenes',label:`场景 (${scenes.length})`,panel:scenesPanel},
     ...(questsPanel?[{id:'quests',label:`任务 (${quests.length})`,panel:questsPanel}]:[]),
     ...(npcsPanel?[{id:'npcs',label:`人物 (${npcs.length})`,panel:npcsPanel}]:[]),
     ...(itemsPanel?[{id:'items',label:`物品 (${items.length})`,panel:itemsPanel}]:[]),
-    ...(knowledgePanel?[{id:'knowledge',label:`开局知识 (${knowledge.length})`,panel:knowledgePanel}]:[]),
-    ...(sourcePanel?[{id:'source',label:'剧本原文',panel:sourcePanel}]:[])
+    ...(knowledgePanel?[{id:'knowledge',label:`开局知识 (${knowledge.length})`,panel:knowledgePanel}]:[])
   ];
 
   const catalogNav=h('aside.catalog-nav',{'role':'tablist','aria-label':'剧本目录'});

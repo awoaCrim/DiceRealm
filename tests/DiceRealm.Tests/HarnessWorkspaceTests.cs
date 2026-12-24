@@ -224,11 +224,10 @@ internal static class HarnessWorkspaceTests
         }
         Check.Equal(owner.Snapshot.Version, (await h.Get(id))!.Version); Check.Equal(0, model.Calls);
     }
-    public static async Task PermissionsAndLegacyRecord()
+    public static async Task Permissions()
     {
         var model = new Model((_, _) => Text()); await using var h = await Host.Start(configure: Configure(model)); var owner = await Create(h); string id = owner.Snapshot.Id;
-        var invite = new InviteRequest(Id(), owner.Snapshot.Version, new string('d', 64)); await Post<ActionResponse>(h, id, "invitations", invite);
-        var guest = await Post<CreatedCampaign>(h, id, "join", new JoinCampaignRequest(Id(), invite.InviteToken, new string('e', 64), "Guest", Build: FullCreationTests.Named("Guest")));
+        var guest = await h.Guest(owner, "Guest");
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
         foreach (string suffix in new[] { "", "/revisions", "/revisions/1", "/export" }) await Error(await h.Http.GetAsync(Url(id, suffix)), HttpStatusCode.Forbidden, "forbidden");
         await Error(await h.Http.PostAsJsonAsync(Url(id, "/draft"), new SaveHarnessDraftRequest(Id(), 1, Changed(), Skills())), HttpStatusCode.Forbidden, "forbidden");
@@ -243,16 +242,8 @@ internal static class HarnessWorkspaceTests
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken); var s = (await h.Get(id))!;
         await Post<ActionResponse>(h, id, "seats/revoke", new RevokeSeatRequest(Id(), s.Version, guest.Snapshot.Party.SelfActorId));
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
-        await Error(await h.Http.GetAsync($"/api/v1/campaigns/{id}/harness/memory"), HttpStatusCode.Unauthorized, "unauthorized");
+        await Error(await h.Http.GetAsync($"/api/v1/campaigns/{id}/harness/memory"), HttpStatusCode.Forbidden, "forbidden");
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-        // An authentic P0-style persisted record has no memory field and retains its old turn.
-        var profile = (await Workspace(h, id)).Active;
-        var request = new HarnessInputRequest(Id(), 1, "old-run-input");
-        var old = new HarnessRun { Id = request.RequestId, IntentId = Id(), CampaignId = id, ActorId = PartyEngine.HostId, Fingerprint = HarnessJson.Fingerprint(HarnessJson.Element(request)),
-            Input = request.Text, Profile = profile, Limits = new(), Version = 1, Status = "completed", Text = "old-result", Turns = [HarnessJson.Serialize(new { input = request.Text, ruleset = "dnd2024" })] };
-        h.App.Services.GetRequiredService<HarnessRunStore>().Create(old);
-        var replay = await Post<HarnessRunView>(h, id, "harness/runs", request); Check.True(replay.Replayed); Check.Equal("old-result", replay.Text); Check.Equal(0, model.Calls);
-        Check.True(!HarnessJson.Serialize(old).Contains("memorySnapshot"));
         var legacy = await h.Create(); await Error(await h.Http.GetAsync(Url(legacy.Snapshot.Id)), HttpStatusCode.Conflict, "harness_campaign_required");
     }
 }

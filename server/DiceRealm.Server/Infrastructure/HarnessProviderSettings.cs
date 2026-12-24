@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using DiceRealm.Server.Application;
 
@@ -12,12 +13,25 @@ internal sealed class HarnessProviderSettings(IConfiguration configuration)
     private readonly string baseUrl = configuration["HarnessAi:BaseUrl"] ?? "";
     public bool Enabled => !string.IsNullOrWhiteSpace(Model) && !string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(endpoint);
     public bool IsGemini => endpoint == "gemini";
-    public string ThinkingLevel { get; } = Level(configuration);
+    // Named protocols; anything else in Endpoint is a complete chat completions address.
+    public static bool Named(string? endpoint) => endpoint is "gemini" or "openai-chat" or "openai-responses";
+    private readonly string exploration = Level(configuration, "ThinkingLevel", "low"), combat = Level(configuration, "CombatThinkingLevel", "low");
+    public string ThinkingLevel(bool inCombat) => inCombat ? combat : exploration;
     public bool IncludeThoughts { get; } = configuration.GetValue("HarnessAi:IncludeThoughts", true);
     public int RetryCount { get; } = Range(configuration, "RetryCount", 3, 0, 10);
     public int RetryInitialDelayMilliseconds { get; } = Range(configuration, "RetryInitialDelayMilliseconds", 1000, 1, 60000);
     // Each HTTP attempt has its own limit so a silent upstream hang becomes a retryable timeout.
     public TimeSpan AttemptTimeout { get; } = TimeSpan.FromSeconds(Range(configuration, "AttemptTimeoutSeconds", 180, 1, 600));
+    // Of answers that came, the slowest began after some eighty seconds in the provider's queue.
+    public TimeSpan FirstAnswer { get; } = TimeSpan.FromSeconds(Range(configuration, "FirstAnswerSeconds", 100, 1, 600));
+    // A provider out of capacity (429) is waited out, some four minutes in all; one that is away (502, 503, 504, 529) for
+    // about a minute: it may be back in a moment, or closed for the month.
+    public int Retries(HttpStatusCode? status) => RetryCount == 0 ? 0 : Math.Max(RetryCount, status switch
+    {
+        HttpStatusCode.TooManyRequests => 9,
+        HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout or (HttpStatusCode)529 => 6,
+        _ => 0
+    });
     public TimeSpan RetryDelay(int retry) => TimeSpan.FromMilliseconds(Math.Min(60000L, (long)RetryInitialDelayMilliseconds << (retry - 1)));
     private static int Range(IConfiguration configuration, string key, int fallback, int minimum, int maximum)
     {
@@ -25,11 +39,11 @@ internal sealed class HarnessProviderSettings(IConfiguration configuration)
         if (value < minimum || value > maximum) throw new InvalidOperationException("HarnessAi:" + key + " is out of range.");
         return value;
     }
-    private static string Level(IConfiguration configuration)
+    private static string Level(IConfiguration configuration, string key, string fallback)
     {
-        string value = configuration["HarnessAi:ThinkingLevel"] ?? "high";
+        string value = configuration["HarnessAi:" + key] ?? fallback;
         if (value is not ("off" or "minimal" or "low" or "medium" or "high"))
-            throw new InvalidOperationException("HarnessAi:ThinkingLevel must be off, minimal, low, medium or high.");
+            throw new InvalidOperationException("HarnessAi:" + key + " must be off, minimal, low, medium or high.");
         return value;
     }
 
@@ -40,15 +54,16 @@ internal sealed class HarnessProviderSettings(IConfiguration configuration)
         if (baseUrl.Length == 0)
         {
             // Backwards compatibility: the old Endpoint was a complete OpenAI URL.
-            if (protocol != "openai-chat" || endpoint is "gemini" or "openai-chat") throw InvalidEndpoint();
+            if (protocol != "openai-chat" || Named(endpoint)) throw InvalidEndpoint();
             address = endpoint;
         }
         else
         {
-            if (endpoint != protocol || endpoint is not ("gemini" or "openai-chat") || !SafeUri(baseUrl, out _)) throw InvalidEndpoint();
+            // The Responses API is written as chat completions and translated on the way (OpenAiResponsesHandler).
+            if ((endpoint == "openai-responses" ? "openai-chat" : endpoint) != protocol || !Named(endpoint) || !SafeUri(baseUrl, out _)) throw InvalidEndpoint();
             if (IsGemini && (Model.Length > 256 || Model.Length == 0 || !char.IsAsciiLetterOrDigit(Model[0]) ||
                 Model.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-')))) throw InvalidEndpoint();
-            address = baseUrl.TrimEnd('/') + (IsGemini ? "/models/" + Uri.EscapeDataString(Model) + ":generateContent" : "/chat/completions");
+            address = baseUrl.TrimEnd('/') + (IsGemini ? "/models/" + Uri.EscapeDataString(Model) + ":generateContent" : endpoint == "openai-responses" ? "/responses" : "/chat/completions");
         }
         if (!SafeUri(address, out var uri)) throw InvalidEndpoint();
         return uri!;

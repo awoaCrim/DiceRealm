@@ -2,9 +2,11 @@
 // It implements only what src/dom.js and the workbench views touch, so a test can
 // exercise the real render functions in Node without installing jsdom.
 class Element {
+  // No layout in the shim: every box sits at the origin with no size.
+  getBoundingClientRect(){return {left:0,top:0,right:0,bottom:0,width:0,height:0};}
   constructor(tag){
     this.nodeType=1;this.tagName=String(tag).toUpperCase();this.children=[];this.attrs={};this.dataset={};this.listeners={};this._text='';
-    this.hidden=false;this.disabled=false;this.checked=false;this.value='';this.open=false;this.id='';
+    this.hidden=false;this.disabled=false;this.checked=false;this.value='';this.open=false;this.id='';this.style={};
     this.classList={_s:new Set(),add(...c){c.forEach(x=>x&&this._s.add(x));},remove(...c){c.forEach(x=>this._s.delete(x));},
       contains(c){return this._s.has(c);},toggle(c,on){if(on===undefined){this._s.has(c)?this._s.delete(c):this._s.add(c);}else if(on)this._s.add(c);else this._s.delete(c);}};
   }
@@ -26,10 +28,12 @@ class Element {
     if(k==='class')this.className=v;else if(k==='id')this.id=String(v);
     else if(k==='value')this.value=String(v);else if(k==='checked')this.checked=true;
     else if(k==='hidden'){this.hidden=true;this.attrs[k]=String(v);}
+    else if(k==='disabled'){this.disabled=true;this.attrs[k]=String(v);}
     else if(k.startsWith('data-'))this.dataset[k.slice(5).replace(/-([a-z])/g,(m,c)=>c.toUpperCase())]=(v===true?'':String(v));
     else this.attrs[k]=(v===true?'':String(v));
   }
   getAttribute(k){return k==='id'?this.id:(this.attrs[k]??null);}
+  removeAttribute(k){delete this.attrs[k];if(k==='hidden')this.hidden=false;}
   hasAttribute(k){return k==='id'?this.id!=='':Object.prototype.hasOwnProperty.call(this.attrs,k);}
   addEventListener(type,fn){(this.listeners[type]||=[]).push(fn);}
   removeEventListener(type,fn){this.listeners[type]=(this.listeners[type]||[]).filter(f=>f!==fn);}
@@ -37,6 +41,13 @@ class Element {
   showModal(){}
   focus(){if(globalThis.document)globalThis.document.activeElement=this;}
   close(){this.dispatchEvent({type:'close'});}
+  get childNodes(){return this.children;}
+  cloneNode(deep=false){
+    const copy=new Element(this.tagName.toLowerCase());
+    Object.assign(copy.attrs,this.attrs);Object.assign(copy.dataset,this.dataset);copy.className=this.className;copy._text=this._text;
+    if(deep)for(const child of this.children)copy.appendChild(child.__text?{...child}:child.cloneNode(true));
+    return copy;
+  }
   get textContent(){return this._text+(this.children.length?this.children.map(c=>c.textContent||'').join(''):'');}
   set textContent(v){this._text=String(v);this.children=[];}
   get options(){return this.tagName==='SELECT'?this.children.filter(c=>c.tagName==='OPTION'):undefined;}
@@ -64,8 +75,13 @@ export function installDom(){
   document.body=new Element('body');
   document.querySelector=selector=>document.body.querySelector(selector);
   document.querySelectorAll=selector=>document.body.querySelectorAll(selector);
+  // Icons are parsed from SVG source; the shim only needs an element to stand for the drawing.
+  document.importNode=node=>node;
+  globalThis.DOMParser=class{parseFromString(){return {documentElement:document.createElementNS('http://www.w3.org/2000/svg','svg')};}};
   globalThis.document=document;
   globalThis.window=document.defaultView;
+  // Layout never changes in the shim: nothing is ever observed to resize.
+  globalThis.ResizeObserver??=class{observe(){}unobserve(){}disconnect(){}};
   return document;
 }
 export const tick=()=>new Promise(resolve=>setTimeout(resolve,0));

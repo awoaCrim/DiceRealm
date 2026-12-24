@@ -20,6 +20,7 @@ internal static class CombatAgentSessionTests
         string startLabel = document.Scenes.Single(s => s.Id == "causeway").Encounter!.StartLabel;
         var recalled = new List<CombatHistoryItem>();
         int parentReadVersion = 0;
+        bool closing = false; int narrated = 0;
         string followupSession = "";
         int followupStage = 0;
         var followupDiscoveries = new List<CombatHistoryItem>();
@@ -27,12 +28,13 @@ internal static class CombatAgentSessionTests
         {
             try
             {
-            int n = call - 1;
+            if (closing && CombatFlow.Narration(request) is { } narration) { narrated++; return narration; }
+            int n = call - 1 - narrated;
             if (n == 4)
-                return Tool("world_record", new NarrativeHarnessArgs("双方继续交谈。", [], Complete: false,
+                return Tool("world_record", new NarrativeHarnessArgs("双方继续交谈。", Complete: false,
                     Continuity: Enumerable.Range(0, 8).Select(i => new NarrativeContinuityEntry("statement", "MIDDLE_NOTE_" + i)).ToArray()), "middle-notes");
             if (n == 5)
-                return Tool("world_record", new NarrativeHarnessArgs("先攻已经确定，继续按现场行动。", [], Private: "FIRST_PRIVATE_DISCOVERY",
+                return Tool("world_record", new NarrativeHarnessArgs("先攻已经确定，继续按现场行动。", PrivateMessages: [new([PartyEngine.HostId], "FIRST_PRIVATE_DISCOVERY")],
                     Continuity: [new("promise", "你只要求对方让开；未承诺战后继续前进。")]), "accepted-note");
             if (n >= 6) n -= 2;
             if (n == 0) return Tool("world_record", new NarrativeHarnessArgs("PARENT_EXECUTED_PROGRESS", [], Complete: false));
@@ -47,7 +49,7 @@ internal static class CombatAgentSessionTests
                     Check.True(request.Messages.Any(m => m.Content.Contains("FIRST_PRIVATE_DISCOVERY")), "Past battle findings are supplied proactively in exploration history.");
                     return Tool("combat_history_read", new { scope = "sessions" });
                 }
-                var page = HarnessJson.Read<CombatHistoryPage>(System.Text.Json.JsonDocument.Parse(request.Messages.Last(m => m.Role == "tool").Content).RootElement);
+                var page = ReadReply<CombatHistoryPage>(request.Messages.Last(m => m.Role == "tool").Content);
                 if (page.Scope == "sessions")
                 {
                     Check.True(page.Entries.Any(e => e.SourceId == followupSession));
@@ -71,30 +73,28 @@ internal static class CombatAgentSessionTests
                     string sessionId = returned.GetProperty("sessionId").GetString()!;
                     var aftermath = agent.GetProperty("afterCombat");
                     Check.Equal(sessionId, aftermath.GetProperty("sessionId").GetString());
-                    Check.Equal(returned.GetProperty("id").GetString(), aftermath.GetProperty("returnId").GetString());
                     Check.True(aftermath.GetProperty("instruction").GetString()!.Contains("不是重写战报"));
-                    Check.True(returned.GetProperty("units").EnumerateArray().All(u => u.GetProperty("audience").GetString() is "public" or "actor"));
+                    Check.True(!packet.RootElement.ToString().Contains("\\u") && !returned.TryGetProperty("boardLayout", out _));
                     if (n == 6)
                     {
-                        Check.True(returned.GetProperty("units").EnumerateArray().Any(u => u.GetProperty("withdrawn").GetBoolean()));
+                        Check.True(returned.GetProperty("units").EnumerateArray().Any(u => u.TryGetProperty("withdrawn", out _)));
                         var story = returned.GetProperty("story").EnumerateArray().ToArray();
-                        Check.True(story.Any(s => s.GetProperty("text").GetString() == "FIRST_PRIVATE_DISCOVERY" && s.GetProperty("audience").GetString() == PartyEngine.HostId));
+                        Check.True(story.Any(s => s.GetProperty("text").GetString() == "FIRST_PRIVATE_DISCOVERY" && s.GetProperty("audience").GetString() == "private"));
                         Check.True(story.Any(s => s.GetProperty("text").GetString() == "LATEST_PRIVATE_DISCOVERY"));
                         Check.True(story.Any(s => s.GetProperty("kind").GetString() == "player_question"));
                         Check.True(story.Any(s => s.GetProperty("text").GetString() == "只要后一个。"));
                         var promises = story.Where(s => s.GetProperty("text").GetString() == "你只要求对方让开；未承诺战后继续前进。").ToArray();
                         Check.Equal(2, promises.Length); // Same words in two distinct inputs remain two sources.
-                        Check.True(promises.All(s => s.GetProperty("kind").GetString() == "model_reported_promise" && s.GetProperty("audience").GetString() == PartyEngine.HostId));
-                        var earlyNote = story.Single(s => s.GetProperty("text").GetString() == "EARLY_NOTE_0");
-                        Check.True(earlyNote.GetProperty("sourceId").GetString()!.StartsWith("run:") && earlyNote.GetProperty("kind").GetString() == "model_reported_statement" && earlyNote.GetProperty("audience").GetString() == PartyEngine.HostId);
+                        Check.True(promises.All(s => s.GetProperty("kind").GetString() == "model_reported_promise" && !s.TryGetProperty("audience", out _)));
+                        var earlyNote = story.Single(s => s.GetProperty("text").GetString() == "EARLY_NOTE_0"); // no public telling beside it
+                        Check.True(earlyNote.GetProperty("kind").GetString() == "model_reported_statement" && earlyNote.GetProperty("audience").GetString() == "private");
                         Check.True(!story.Any(s => s.GetProperty("text").GetString()!.Contains("REJECTED_PROMISE")));
-                        Check.True(story.All(s => s.GetProperty("sourceId").GetString()!.Length > 0 && s.GetProperty("revision").GetString()!.Length == 64));
-                        Check.True(returned.TryGetProperty("course", out _) && returned.TryGetProperty("ending", out _));
+                        Check.True(story.All(s => !s.TryGetProperty("revision", out _))); Check.True(returned.TryGetProperty("ending", out _));
                         Check.True(!returned.TryGetProperty("log", out _), "No per-attack stream is returned to exploration.");
                         parentReadVersion = returned.GetProperty("version").GetInt32();
                         return Tool("combat_history_read", new CombatHistoryReadArgs(sessionId, "events", Through: parentReadVersion, Limit: 8));
                     }
-                    var page = HarnessJson.Read<CombatHistoryPage>(System.Text.Json.JsonDocument.Parse(request.Messages.Last(m => m.Role == "tool").Content).RootElement);
+                    var page = ReadReply<CombatHistoryPage>(request.Messages.Last(m => m.Role == "tool").Content);
                     Check.Equal(parentReadVersion, page.Through);
                     Check.True(page.Entries.All(e => e.SourceId.Length > 0));
                     recalled.AddRange(page.Entries);
@@ -117,7 +117,6 @@ internal static class CombatAgentSessionTests
             Check.Equal("combat", agent.GetProperty("role").GetString());
             Check.True(!frame.TryGetProperty("workingContext", out _) && !frame.TryGetProperty("scenePresentation", out _) && !frame.TryGetProperty("supplies", out _));
             Check.True(!request.Tools.Any(t => t.Name is "combat_delegate" or "world_routes" or "memory_search" or "token_move"));
-            Check.True(frame.GetProperty("dmChecklist").GetProperty("instructions").GetString()!.StartsWith("# 本次调用：完整战斗主持检查"));
             if (n == 2)
             {
                 Check.True(!request.Messages.Any(m => m.Role == "assistant"), "Child must not inherit parent exploration dialogue.");
@@ -125,14 +124,14 @@ internal static class CombatAgentSessionTests
                 Check.True(agent.GetProperty("people").EnumerateArray().Any(p => p.GetProperty("summary").GetString() == "PUBLIC_NPC_RELATIONSHIP"));
                 Check.True(!HarnessJson.Serialize(request).Contains("HIDDEN_NPC_PROFILE"));
                 string candidate = frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
-                    .Single(c => c.GetProperty("label").GetString() == startLabel).GetProperty("id").GetString()!;
+                    .Single(c => c.GetProperty("label").GetString() == RuleNames.Label(startLabel)).GetProperty("id").GetString()!;
                 return Tool("actions_propose", new { candidateId = candidate });
             }
             if (n == 3)
             {
                 var rejected = Tool("world_record", new NarrativeHarnessArgs("不可保存", [new("", "clue", "禁止战斗写探索记忆", "拒绝", "known", "causeway")],
                     Continuity: [new("promise", "REJECTED_PROMISE")]), "rejected-note");
-                var early = Tool("world_record", new NarrativeHarnessArgs("交锋中的早期交谈已经记下。", [], Complete: false,
+                var early = Tool("world_record", new NarrativeHarnessArgs("交锋中的早期交谈已经记下。", Complete: false,
                     Continuity: Enumerable.Range(0, 8).Select(i => new NarrativeContinuityEntry("statement", "EARLY_NOTE_" + i)).ToArray()), "early-notes");
                 return early with { ToolCalls = [.. rejected.ToolCalls, .. early.ToolCalls] };
             }
@@ -145,8 +144,8 @@ internal static class CombatAgentSessionTests
             if (n == 5)
             {
                 Check.True(request.Messages.Any(m => m.Content.Contains("playerAnswer")));
-                return Tool("world_record", new NarrativeHarnessArgs("你的话已传达，对方尚未放下武器，交锋仍在继续。", [],
-                    Private: "LATEST_PRIVATE_DISCOVERY", Continuity: [new("promise", "你只要求对方让开；未承诺战后继续前进。") ]));
+                return Tool("world_record", new NarrativeHarnessArgs("你的话已传达，对方尚未放下武器，交锋仍在继续。",
+                    PrivateMessages: [new([PartyEngine.HostId], "LATEST_PRIVATE_DISCOVERY")], Continuity: [new("promise", "你只要求对方让开；未承诺战后继续前进。") ]));
             }
             throw new Exception("Unexpected model call " + n);
             }
@@ -158,7 +157,7 @@ internal static class CombatAgentSessionTests
         var h = await Host.Start(dice: dice, configure: configure);
         try
         {
-            var created = await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new CreateHarnessCampaignRequest("独立战斗子会话隔离", "Arden", document,
+            var created = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("独立战斗子会话隔离", "Arden", document,
                 Preset with { CombatSystemPrompt = battlePrompt }, Build: FullCreationTests.Named("Arden", CharacterEngine.Fighter)));
             Check.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
             var owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!;
@@ -167,7 +166,7 @@ internal static class CombatAgentSessionTests
             var input = new HarnessInputRequest(Id(), owner.Snapshot.Version, "我守住位置，回应对方的进攻。");
             // This regression owns v47 handoff/history semantics and uses direct
             // engineering moves; v49 paced gameplay is covered by CombatNarrationHttpTests.
-            var parent = await StartHistorical(h, id, input, 47);
+            var parent = await StartSeeded(h, id, input);
             parent = await Settled(h, id, parent.Id, 3000);
             Check.Equal("delegated", parent.Status);
             Check.Equal(0, dice.Count);
@@ -212,11 +211,12 @@ internal static class CombatAgentSessionTests
             Check.Equal(8, model.Calls); Check.Equal(2, dice.Count);
             // Real existing domain commands, not state editing: disengage, move to the edge,
             // and leave. These engineering actions are not claimed as a natural-input tour.
-            snapshot = (await h.Get(id))!;
-            snapshot = (await h.Act(snapshot, "combat.disengage")).Snapshot;
+            closing = true;
+            snapshot = (await h.Act((await h.Get(id))!, "combat.disengage")).Snapshot; await CombatFlow.Narrated(h, owner);
             var player = snapshot.Combat!.Units.Single(u => u.Id == "player");
-            snapshot = (await h.Act(snapshot, "combat.move", "0," + player.Y)).Snapshot;
-            snapshot = (await h.Act(snapshot, "combat.retreat")).Snapshot;
+            await h.Act((await h.Get(id))!, "combat.move", "0," + player.Y); await CombatFlow.Narrated(h, owner);
+            await h.Act((await h.Get(id))!, "combat.retreat"); await CombatFlow.Narrated(h, owner);
+            snapshot = (await h.Get(id))!;
             Check.Equal("retreated", snapshot.Combat!.Status);
             // The authoritative closing command hands control back without another player input.
             await WaitSession(h, id, owner.AccessToken, s => s.ReturnConsumed);
@@ -225,22 +225,21 @@ internal static class CombatAgentSessionTests
             Check.True(model.Calls >= 9); Check.Equal(2, dice.Count);
             int totalCalls = model.Calls;
             var ended = await Session(h, id, owner.AccessToken, session.Id);
-            Check.Equal(2, ended.Inputs.Count); Check.Equal("retreated", ended.Return!.Status);
+            Check.Equal(2 + ended.Inputs.Count(i => i.Command is not null), ended.Inputs.Count); Check.Equal("retreated", ended.Return!.Status);
             int version = (await h.Get(id))!.Version;
             var activity = (await h.Http.GetFromJsonAsync<ActivityPage>($"/api/v1/campaigns/{id}/activity?after=0&limit=100"))!;
             var parentEntries = activity.Entries.Where(e => e.ActionId == parent.IntentId).ToArray();
-            Check.Equal(2, parentEntries.Length);
-            Check.Equal("PARENT_EXECUTED_PROGRESS", parentEntries[0].Narrative);
+            // What was told before the fight stays, and so does the passage that led into it.
+            Check.True(parentEntries.Select(e => e.Narrative).Where(n => n.Length > 0).SequenceEqual(["PARENT_EXECUTED_PROGRESS", "动静突然变了。", "战斗已经结束，停在当前处境等待你的下一选择。"]), string.Join("|", parentEntries.Select(e => e.Narrative)));
             Check.Equal(0, parentEntries[0].ContinuationOf);
-            Check.Equal(parentEntries[0].Sequence, parentEntries[1].ContinuationOf);
-            Check.True(parentEntries[1].Sequence > ended.Return.Version);
-            Check.Equal("战斗已经结束，停在当前处境等待你的下一选择。", parentEntries[1].Narrative);
-            Check.Equal(parentEntries[0].Sequence, activity.Entries.Single(e => e.ActionId == child.IntentId).ContinuationOf);
+            Check.True(parentEntries.Skip(1).All(e => e.ContinuationOf == parentEntries[0].Sequence));
+            Check.True(parentEntries[^1].Sequence > ended.Return.Version);
+            Check.Equal(parentEntries[0].Sequence, activity.Entries.First(e => e.ActionId == child.IntentId).ContinuationOf);
             // A late frozen page must contain the reply even when the input root is outside it.
             var tail = (await h.Http.GetFromJsonAsync<ActivityPage>($"/api/v1/campaigns/{id}/activity?after={ended.Return.Version}&through={version}&limit=1"))!;
-            Check.Equal(parentEntries[1].Sequence, tail.Entries.Single().Sequence);
-            var detail = (await h.Http.GetFromJsonAsync<ActivityEntry>($"/api/v1/campaigns/{id}/activity/{parentEntries[1].Sequence}"))!;
-            Check.Equal(parentEntries[1].Narrative, detail.Narrative);
+            Check.Equal(parentEntries[^1].Sequence, tail.Entries.Single().Sequence);
+            var detail = (await h.Http.GetFromJsonAsync<ActivityEntry>($"/api/v1/campaigns/{id}/activity/{parentEntries[^1].Sequence}"))!;
+            Check.Equal(parentEntries[^1].Narrative, detail.Narrative);
             Check.Equal(totalCalls, model.Calls); Check.Equal(2, dice.Count);
             root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, dice: dice, configure: configure);
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
@@ -255,6 +254,131 @@ internal static class CombatAgentSessionTests
             Console.WriteLine($"Persistent combat child: real Pi/MCP, before-initiative delegation, automatic NPC/progress handoff, independent history, restart, automatic return, exact private discoveries/questions/elliptical answers/accepted promises and later exploration recall; {model.Calls} fake calls, 0 real provider calls.");
         }
         finally { await h.DisposeAsync(); }
+    }
+
+    // A fight settled before initiative, here by the scene's own move accepting a surrender, ends its session as
+    // averted: the story host takes it back with no battle to tell, and the room is out of the fight.
+    public static async Task SettledBeforeInitiativeReturnsAverted()
+    {
+        var document = StandardCombatTests.Document();
+        document = document with { Scenes = document.Scenes.Select(s => s.Id != "causeway" ? s : s with
+        {
+            Actions = [.. s.Actions, new ContentAction { Id = "truce", Kind = "script.truce", Target = "truce", Label = "接受守卫的投降",
+                When = new() { None = ["truce"] }, Always = [new("fact", "truce")] }],
+            Encounter = s.Encounter! with { When = new() { None = ["truce"] } }
+        }).ToArray() };
+        string? returned = null;
+        var model = new Model((call, request) =>
+        {
+            var frame = HarnessExecutionProtocolTests.Frame(request);
+            var agent = frame.GetProperty("agent");
+            if (agent.GetProperty("role").GetString() == "exploration")
+            {
+                var packet = request.Messages.LastOrDefault(m => m.Role == "user" && m.Content.Contains("\"combatReturn\""));
+                if (packet is null) return Tool("combat_delegate", new CombatDelegateArgs(agent.GetProperty("encounterId").GetString()!, "守卫拔刀拦路。", []), "delegate");
+                using var json = System.Text.Json.JsonDocument.Parse(packet.Content);
+                returned = json.RootElement.GetProperty("combatReturn").GetProperty("status").GetString();
+                return Tool("world_record", new NarrativeHarnessArgs("守卫把刀交了出来。", []));
+            }
+            if (request.Messages.Any(m => m.Role == "tool")) return Tool("world_record", new NarrativeHarnessArgs("守卫扔下刀，举手投降。", []));
+            string candidate = frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
+                .Single(c => c.GetProperty("label").GetString() == "接受守卫的投降").GetProperty("id").GetString()!;
+            return Tool("actions_propose", new { candidateId = candidate });
+        });
+        var dice = new SequenceDice();
+        await using var h = await Host.Start(dice: dice, configure: Configure(model));
+        var created = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("开战前化解", "Arden", document, Preset,
+            Build: FullCreationTests.Named("Arden", CharacterEngine.Fighter)));
+        Check.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
+        var owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!;
+        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
+        string id = owner.Snapshot.Id;
+        var parent = await StartSeeded(h, id, new HarnessInputRequest(Id(), owner.Snapshot.Version, "我喝令守卫放下刀。"));
+        parent = await Settled(h, id, parent.Id, 3000);
+        Check.Equal("delegated", parent.Status);
+        var session = await Session(h, id, owner.AccessToken);
+        var child = await Settled(h, id, session.Inputs[0].RunId, 3000);
+        Check.Equal("completed", child.Status);
+        parent = await Settled(h, id, parent.Id, 3000);
+        Check.Equal("completed", parent.Status);
+        Check.Equal("averted", returned);
+        session = await Session(h, id, owner.AccessToken, session.Id);
+        Check.Equal("returned", session.Phase); Check.True(session.BattleId is null);
+        var s = (await h.Get(id))!;
+        Check.True(s.Combat is null && s.Facts.Contains("truce")); Check.Equal(0, dice.Count);
+    }
+
+    // The party thinks better of it before initiative: the battle host has no way to move or rest them, so it hands the
+    // scene back, the unrolled initiative is off, and the fight is still there for another time.
+    public static async Task HandedBackBeforeInitiativeLeavesTheFightStanding()
+    {
+        string? returned = null; bool offered = false;
+        var model = new Model((_, request) =>
+        {
+            var frame = HarnessExecutionProtocolTests.Frame(request); var agent = frame.GetProperty("agent");
+            if (agent.GetProperty("role").GetString() == "exploration")
+            {
+                Check.True(!request.Tools.Any(t => t.Name == "combat_return"));
+                var packet = request.Messages.LastOrDefault(m => m.Role == "user" && m.Content.Contains("\"combatReturn\""));
+                if (packet is null) return Tool("combat_delegate", new CombatDelegateArgs(agent.GetProperty("encounterId").GetString()!, "守卫拔刀拦路。", []), "delegate");
+                using var json = System.Text.Json.JsonDocument.Parse(packet.Content);
+                returned = json.RootElement.GetProperty("combatReturn").GetProperty("status").GetString();
+                offered = agent.GetProperty("encounterId").GetString() is { Length: > 0 };
+                return Tool("world_record", new NarrativeHarnessArgs("你们退回路口，守卫没有追来。", []));
+            }
+            if (request.Messages.Any(m => m.Role == "tool")) return Tool("world_record", new NarrativeHarnessArgs("你收住脚步。", []));
+            // Before initiative the board is bare, so the fight's host is told who stands on the other side; the delivered opening is not sent again.
+            Check.True(agent.GetProperty("foes").GetArrayLength() > 0); Check.True(!frame.TryGetProperty("opening", out var delivered), delivered.ToString());
+            Check.True(!frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray().Any(x => x.TryGetProperty("category", out var k) && k.GetString() == "equipment"));
+            return Tool("combat_return", new { reason = "玩家改了主意，要先退回去休息。" });
+        });
+        var dice = new SequenceDice();
+        await using var h = await Host.Start(dice: dice, configure: Configure(model));
+        var created = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("开战前退回", "Arden", StandardCombatTests.Document(), Preset,
+            Build: FullCreationTests.Named("Arden", CharacterEngine.Fighter)));
+        Check.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
+        var owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!;
+        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
+        string id = owner.Snapshot.Id;
+        var parent = await StartSeeded(h, id, new HarnessInputRequest(Id(), owner.Snapshot.Version, "我作势要冲，又停下来，招呼大家退回去休息。"));
+        parent = await Settled(h, id, parent.Id, 3000);
+        var session = await Session(h, id, owner.AccessToken);
+        Check.Equal("completed", (await Settled(h, id, session.Inputs[0].RunId, 3000)).Status);
+        parent = await Settled(h, id, parent.Id, 3000); Check.Equal("completed", parent.Status);
+        Check.Equal("averted", returned); Check.True(offered, "The fight can still be had");
+        session = await Session(h, id, owner.AccessToken, session.Id);
+        Check.Equal("returned", session.Phase); Check.True(session.Released is not null && session.BattleId is null);
+        var s = (await h.Get(id))!; Check.True(s.Combat is null && s.PendingRoll is null); Check.Equal(0, dice.Count);
+    }
+
+    // Told that nobody means to fight, the story's host may still say the foe strikes first. The battle host does not hand
+    // the same words back a second time.
+    public static async Task CalledAgainTheFightIsNotHandedBack()
+    {
+        int calls = 0, handed = 0; bool refused = false;
+        var model = new Model((_, request) =>
+        {
+            Check.True(++calls < 20, "The two hosts pass the scene to and fro");
+            var frame = HarnessExecutionProtocolTests.Frame(request); var agent = frame.GetProperty("agent");
+            if (agent.GetProperty("role").GetString() == "exploration")
+                return Tool("combat_delegate", new CombatDelegateArgs(agent.GetProperty("encounterId").GetString()!, "守卫先动手。", []));
+            var last = request.Messages.LastOrDefault(m => m.Role == "tool");
+            if (last is null) { handed++; return Tool("combat_return", new { reason = "玩家没有要打。" }); }
+            if (!last.Content.Contains("combat_called")) return Tool("world_record", new NarrativeHarnessArgs("你继续往里走。", []));
+            refused = true;
+            return Tool("actions_propose", new { candidateId = frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
+                .First(c => c.GetProperty("details").GetProperty("cost").GetString()!.Contains("先攻")).GetProperty("id").GetString()! });
+        });
+        await using var h = await Host.Start(dice: new SequenceDice(), configure: Configure(model));
+        var created = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("敌人先动手", "Arden", StandardCombatTests.Document(), Preset,
+            Build: FullCreationTests.Named("Arden", CharacterEngine.Fighter)));
+        Check.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
+        var owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!;
+        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
+        string id = owner.Snapshot.Id;
+        await StartSeeded(h, id, new HarnessInputRequest(Id(), owner.Snapshot.Version, "我循着记号往深处走。"));
+        for (int i = 0; i < 400 && (await h.Get(id))!.PendingRoll is null; i++) await Task.Delay(25);
+        Check.True((await h.Get(id))!.PendingRoll is not null, "Initiative is asked for"); Check.True(refused); Check.Equal(2, handed);
     }
 
     private static Task<CombatAgentSession> Session(Host h, string id, string token, string? session = null) => h.App.Services.GetRequiredService<CampaignStore>()

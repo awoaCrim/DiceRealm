@@ -159,10 +159,10 @@ internal static class HarnessRulesTests
         string id = owner.Snapshot.Id; var guest = await HarnessBoundaryTests.Guest(host, owner);
         var game = host.App.Services.GetRequiredService<GameService>(); var auth = await game.AuthorizeHarness(id, owner.AccessToken, default);
         var state = (await host.Get(id))!; int cursor = state.Version;
-        Task<HarnessToolOutcome> Call(string name, object args, int contract = 4, string? token = null, string? actor = null, int? at = null, string[]? offered = null) =>
+        Task<HarnessToolOutcome> Call(string name, object args, string? token = null, string? actor = null, int? at = null, string[]? offered = null) =>
             game.HarnessTool(id, token ?? owner.AccessToken, actor ?? auth.ActorId, Id(), "查看火球术", at ?? cursor, Id(), Id(),
                 new(name, args is JsonElement raw ? raw : HarnessJson.Element(args), "rules"), offered ?? [], default, auth.Profile,
-                contract, rulesCatalogVersion: contract >= 4 ? version : null);
+                rulesCatalogVersion: version, contextAlreadyRead: true);
         string db = Path.Combine(host.Root, "campaigns", id + ".sqlite"); byte[] before = File.ReadAllBytes(db);
         var search = await Call("rules_search", new { query = "火球" }); var read = await Call("rules_read", new { id = RuleId });
         foreach (var output in new[] { search, read })
@@ -172,15 +172,11 @@ internal static class HarnessRulesTests
             Check.Equal(version, json.GetProperty("catalogVersion").GetString());
             Check.True(!json.TryGetProperty("source", out _) && !json.TryGetProperty("page", out _) && !json.TryGetProperty("sourceRevision", out _));
         }
-        Check.Equal(Body, HarnessJson.Read<HarnessRulesReadResult>(JsonDocument.Parse(read.Reply.Content).RootElement).Text);
-        var scope = JsonDocument.Parse((await Call("rules_scope", new { })).Reply.Content).RootElement;
-        Check.True(scope.GetProperty("localRules").GetProperty("available").GetBoolean());
-        Check.True(!scope.GetProperty("localRules").GetProperty("translationComplete").GetBoolean());
+        Check.Equal(Body, HarnessTests.ReadReply<HarnessRulesReadResult>(read.Reply.Content).Text);
         await Error("intent_option_unavailable", () => Call("actions_propose", new { candidateId = RuleId }));
         await Error("invalid_world_memory", () => Call("world_record", new NarrativeHarnessArgs("不能用规则ID更新世界。", [new(RuleId, "clue", "火球", "假的引用", "known", "")])));
         foreach (string raw in new[] { "{}", "{\"query\":\"\",\"query\":\"x\"}", "{\"query\":\"\",\"actor\":\"other\"}", "{\"query\":\"\",\"limit\":1.5}" })
             await Error("harness_invalid_payload", () => Call("rules_search", JsonDocument.Parse(raw).RootElement));
-        foreach (int old in new[] { 0, 1, 2, 3 }) await Error("harness_tool_unavailable", () => Call("rules_read", new { id = RuleId }, old));
         await Error("stale_version", () => Call("rules_search", new { query = "" }, at: cursor - 1));
         var guestRead = await Call("rules_read", new { id = RuleId }, token: guest.AccessToken, actor: guest.Snapshot.Party!.SelfActorId);
         Check.Equal(read.Reply.Content, guestRead.Reply.Content);
@@ -189,7 +185,7 @@ internal static class HarnessRulesTests
         var stillRead = await Call("rules_search", new { query = "火球" }, offered: candidates.OfferedIds); Check.True(stillRead.OfferedIds is null);
         Check.True(candidates.OfferedIds.Contains(candidate));
         await Post<ActionResponse>(host, id, "seats/revoke", new RevokeSeatRequest(Id(), cursor, guest.Snapshot.Party!.SelfActorId)); cursor++;
-        await Error("unauthorized", () => Call("rules_read", new { id = RuleId }, token: guest.AccessToken, actor: guest.Snapshot.Party!.SelfActorId));
+        await Error("forbidden", () => Call("rules_read", new { id = RuleId }, token: guest.AccessToken, actor: guest.Snapshot.Party!.SelfActorId));
         var foreign = await Create(host); await Error("unauthorized", () => Call("rules_search", new { query = "" }, token: foreign.AccessToken));
     }
 
@@ -224,6 +220,7 @@ internal static class HarnessRulesTests
             Check.Equal(owner.Snapshot.Version, run.Version); Check.Equal(0, dice.Count); Check.Equal(3, model.Calls);
             var saved = host.App.Services.GetRequiredService<HarnessRunStore>().Read(id, PartyEngine.HostId, run.Id)!;
             Check.Equal(HarnessTools.CurrentVersion, saved.ToolContractVersion); Check.Equal(first, saved.RulesCatalogVersion); Check.True(saved.OfferedIds.Length == 0 && saved.OfferedMemoryIds is null);
+            foreach (var step in saved.Steps) step.Supersede();
             string prefix = HarnessJson.Serialize(saved.Steps); int count = saved.Steps.Count;
             Check.True(!saved.Turns[0].Contains(RuleId) && !saved.Turns[0].Contains(Body));
             second = fixture.Publish(Package(Entry(text: "新版独立中文正文。")));
@@ -406,41 +403,5 @@ internal static class HarnessRulesTests
             }
             finally { await host.DisposeAsync(); }
         }
-    }
-
-    public static async Task FrozenCatalogsAndCorruptBindings()
-    {
-        string[] hashes = ["1e9fb4d9891e507f0afa12114e9122a55fbc92fd7ad5367c4c261c17bbd05146", "6ac18cf35c4836acad2e06919c2de4b799aee31f68a67c5e082253d7efe9befb",
-            "488b5eeb31b64448e403574ff6e6ed577e3eb03695275d3b241a01223c51ad25", "4b1fabef000fc6a7019d5918c407d859132eace566c146a150c330ded8dd7649"];
-        for (int i = 0; i <= 3; i++) Check.Equal(hashes[i], HarnessJson.Fingerprint(HarnessJson.Element(HarnessTools.ForVersion(i))));
-        var fixture = new Fixture(); string version = fixture.Publish(Package(Entry()));
-        var model = new Model((n, request) =>
-        {
-            Check.True(request.Tools.All(t => t.Name is not ("rules_read" or "rules_search")));
-            if (n == 1) return Tool("rules_scope");
-            Check.Equal(2, n); var scope = Output(request, "rules_scope"); Check.True(!scope.TryGetProperty("localRules", out _));
-            Check.Equal("XPHB", scope.GetProperty("source").GetString()); return Text("旧契约不变。");
-        });
-        await using var host = await Host.Start(configure: fixture.Configure(model, pi: true)); var owner = await Create(host); string id = owner.Snapshot.Id;
-        var auth = await host.App.Services.GetRequiredService<GameService>().AuthorizeHarness(id, owner.AccessToken, default);
-        var legacy = new HarnessRun { Id = Id(), IntentId = Id(), CampaignId = id, ActorId = auth.ActorId, Fingerprint = new string('a', 64), Input = "旧v3",
-            Profile = auth.Profile, Limits = new(), Version = owner.Snapshot.Version, ToolContractVersion = 3, Turns = [HarnessJson.Serialize(new { input = "旧v3", ruleset = "dnd2024" })] };
-        Check.True(!HarnessJson.Element(legacy).TryGetProperty("rulesCatalogVersion", out _));
-        var store = host.App.Services.GetRequiredService<HarnessRunStore>(); store.Create(legacy);
-        File.WriteAllText(Path.Combine(fixture.Root, "active.json"), "broken"); // Must not upgrade or touch the library for an old run.
-        await Post<HarnessRunView>(host, id, $"harness/runs/{legacy.Id}/resume", new HarnessResumeRequest(Id(), legacy.Version));
-        var run = await Settled(host, id, legacy.Id, 3000); Check.True(run.Status == "completed", run.Status + "/" + run.Error); Check.Equal(2, model.Calls);
-        string file = Path.Combine(host.Root, "harness", id, JsonFiles.Hash(auth.ActorId), "closed", legacy.Id[..2], legacy.Id + ".json");
-        string original = File.ReadAllText(file);
-        foreach (var entry in new[] { (3, version), (4, "../x"), (4, version.ToUpperInvariant()), (99, version) })
-        {
-            var json = JsonNode.Parse(original)!.AsObject(); json["toolContractVersion"] = entry.Item1; json["rulesCatalogVersion"] = entry.Item2;
-            File.WriteAllText(file, json.ToJsonString()); byte[] before = File.ReadAllBytes(file);
-            Error("harness_corrupt_run", () => store.Read(id, auth.ActorId, legacy.Id)); Check.True(before.SequenceEqual(File.ReadAllBytes(file)));
-        }
-        File.WriteAllText(file, original);
-        var state = (await host.Get(id))!;
-        var denied = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/harness/runs", new HarnessInputRequest(Id(), state.Version, "新运行不能使用坏包"));
-        Check.Equal(HttpStatusCode.Conflict, denied.StatusCode); Check.Equal(2, model.Calls);
     }
 }

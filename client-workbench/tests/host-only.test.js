@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {installDom} from './dom-shim.mjs';
+import {installDom,settle} from './dom-shim.mjs';
 installDom();
 const {prepare,createApi}=await import('../src/api.js');
 const {renderCampaigns}=await import('../src/views.js');
@@ -16,21 +16,18 @@ test('snapshot transport accepts explicit host-only null but rejects missing and
     await assert.rejects(api.request('snapshot',{campaignId:'dm',accessToken:'isolated'}),/响应不完整/);
   }
 });
-test('workbench creation serializes no character, build or template even with obsolete caller fields',()=>{
-  const old={name:'新战役',characterName:'不得生成',templateId:'human-fighter-soldier-2024',build:{identity:{name:'不得生成'}},creation:{}};
-  assert.deepEqual(prepare('create',old),{name:'新战役'});
-  const adventure={id:'fixture'};
-  assert.deepEqual(prepare('campaign-from-content',{...old,adventure,prompt:' 原文 ',methods:[]}),{name:'新战役',adventure,prompt:' 原文 ',methods:[]});
-});
-test('blank campaign creation has no player form and sends only campaign name',async()=>{
+test('a room is opened with a library adventure, or blank to import its own',async()=>{
   const mount=document.createElement('div'),sent=[];
-  renderCampaigns(mount,{origin:'http://127.0.0.1:51234',account:{user:{isAdmin:false}},accountApi:()=>({campaigns:async()=>({campaigns:[]})}),report:e=>{throw e;},create:async body=>sent.push(body)});
-  const input=mount.querySelectorAll('input').find(e=>e.getAttribute('aria-label')==='战役名称');
-  input.value='主持的新战役';
-  assert.equal(mount.querySelector('select'),null);
+  const adventures=[{id:'rainbridge',name:'雨桥',summary:'',levels:'1 级',duration:'2 小时'}];
+  renderCampaigns(mount,{origin:'http://127.0.0.1:51234',account:{user:{isAdmin:true}},
+    accountApi:()=>({campaigns:async()=>({campaigns:[]}),roomSetup:async()=>({adventures,aiConfigured:true})}),report:e=>{throw e;},create:async body=>sent.push(body)});
+  await settle();
+  const input=mount.querySelectorAll('input').find(e=>e.getAttribute('aria-label')==='房间名');
+  const form=mount.querySelectorAll('form').find(f=>f.getAttribute('aria-label')==='创建房间');
   assert.equal(mount.querySelectorAll('input').some(e=>e.getAttribute('aria-label')==='角色名称'),false);
-  const form=mount.querySelectorAll('form').find(f=>f.getAttribute('aria-label')==='创建战役');
-  await form.onsubmit({preventDefault(){}});
-  assert.deepEqual(sent,[{name:'主持的新战役'}]);
+  input.value='周五团';await form.onsubmit({preventDefault(){}});
+  const blank=mount.querySelectorAll('input[type="radio"]').find(e=>e.value==='');
+  blank.dispatchEvent({type:'change'});input.value='自带剧本';await form.onsubmit({preventDefault(){}});
+  assert.deepEqual(sent,[{name:'周五团',libraryId:'rainbridge',difficulty:'standard'},{name:'自带剧本',libraryId:''}]);
   mount.dispatchEvent({type:'dispose'});
 });

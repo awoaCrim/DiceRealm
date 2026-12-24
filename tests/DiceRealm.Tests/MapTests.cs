@@ -28,14 +28,12 @@ internal static class MapTests
         Check.Equal(HttpStatusCode.Conflict, (await host.Send(s.Id, new(Guid.NewGuid().ToString(), s.Version, "travel", "beacon"))).StatusCode);
         s = (await host.Act(moved.Snapshot, "travel", "beacon")).Snapshot;
         Check.Equal("visited", s.Map.Nodes.Single(n => n.Id == "harbor").State);
-        Check.True(!s.Map.Nodes.Single(n => n.Id == "harbor").CanTravel);
-        Check.True(s.Map.Nodes.Where(n => n.CanTravel).Select(n => n.Id).SequenceEqual(s.AvailableActions.Where(a => a.Kind == "travel").Select(a => a.Target)));
-        // Known topology survives leaving a visited place; only current exits authorize travel.
+        Check.True(s.Map.Nodes.Single(n => n.Id == "harbor").CanTravel); // one journey through the visited causeway
+        Check.True(s.Map.Nodes.Where(n => n.CanTravel).Select(n => n.Id).ToHashSet().SetEquals(s.AvailableActions.Where(a => a.Kind == "travel").Select(a => a.Target)));
+        // Known topology survives leaving a visited place; journeys pass only through visited places.
         Check.True(s.Map.Edges.Select(e => e.From + ">" + e.To).ToHashSet().SetEquals(
             ["harbor>causeway", "causeway>harbor", "causeway>beacon", "beacon>causeway"]));
-        Check.Equal("causeway", s.Map.Nodes.Single(n => n.CanTravel).Id);
-        Check.Equal(HttpStatusCode.Conflict, (await host.Send(s.Id, new(Guid.NewGuid().ToString(), s.Version, "travel", "harbor"))).StatusCode);
-        Check.Equal(s.Version, (await host.Get(s.Id))!.Version);
+        Check.True(s.Map.Nodes.Where(n => n.CanTravel).Select(n => n.Id).ToHashSet().SetEquals(["causeway", "harbor"]));
         s = (await host.Act(s, "talk")).Snapshot;
         Check.Equal("重燃的灯室", s.Map.Nodes.Single(n => n.Id == "beacon").Title);
         Check.Equal("beacon", (await host.Get(s.Id))!.Map.Nodes.Single(n => n.State == "current").Id);

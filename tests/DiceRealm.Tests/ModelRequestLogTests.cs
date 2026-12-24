@@ -68,14 +68,11 @@ internal static class ModelRequestLogTests
             string run = Guid.NewGuid().ToString();
             recovered.Add(Add(run, "same", 1, status)); Add(run, "same", 2, 200);
         }
-        retained.Add(Add("different", "first", 1, 500)); Add("different", "second", 2, 200);
-        retained.Add(Add("reset", "same", 1, 500)); Add("reset", "other-slot", 1, 200); Add("reset", "same", 2, 200);
-        retained.Add(Add("client", "same", 1, 500)); Add("client", "same", 2, 200, "OtherClient");
-        retained.Add(Add("campaign", "same", 1, 500)); Add("campaign", "same", 2, 200, campaign: "c2");
-        retained.Add(Add("old-run", "same", 1, 500)); Add("new-run", "same", 2, 200);
+        // The run is lost, but the provider is back: a later input was answered.
+        recovered.Add(Add("old-run", "first", 1, 503)); Add("new-run", "second", 1, 200);
         retained.Add(Add("unauthorized", "same", 1, 401)); Add("unauthorized", "same", 2, 200);
-        retained.Add(Add("", "same", 1, 500)); Add("", "same", 2, 200);
-        retained.Add(Add("empty", "", 1, 500)); Add("empty", "", 2, 200);
+        retained.Add(Add("client", "same", 1, 500, "Quiet")); Add("client", "same", 2, 200, "OtherClient");
+        retained.Add(Add("campaign", "same", 1, 500)); Add("campaign", "same", 2, 200, campaign: "c2");
         var alerts = log.List("c1", null, 100, true, unresolvedOnly: true).Requests.Select(r => r.Id).ToArray();
         Check.True(retained.All(alerts.Contains)); Check.True(!recovered.Any(alerts.Contains));
         var audit = log.List("c1", null, 100, true).Requests.Select(r => r.Id).ToArray();

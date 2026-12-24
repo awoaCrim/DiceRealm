@@ -12,8 +12,6 @@
   <!-- Regression content is external data: copied next to the binary so TestContent can import
        it exactly like a host import, never compiled into the test assembly as a default. -->
   <ItemGroup>
-    <None Update="EquipmentLoadoutV19Golden.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="WearablesV20Golden.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../Fixtures/**/*.json" CopyToOutputDirectory="PreserveNewest" LinkBase="Fixtures" />
   </ItemGroup>
 </Project>

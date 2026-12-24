@@ -188,72 +188,54 @@ internal static class AccountTests
         AssertNoSecrets(host, UserPassword, NewPassword, admin.AccessToken, restored.AccessToken);
     }
 
-    public static async Task CampaignOwnershipLegacyAndRestart()
+    public static async Task CampaignOwnershipAndRestart()
     {
-        string root, own, foreign, legacyId, oldSqliteId, oldToken, guestToken, adminToken, aliceToken, bobToken;
-        byte[] legacyBytes;
+        string root, own, oldSqliteId, oldToken, guestToken, adminToken, aliceToken;
         await using (var host = await Host.Start())
         {
             root = host.Root; SeedAdminFixture(host);
             var admin = await Login(host); adminToken = admin.AccessToken;
-            var alice = await CreateUser(host, "alice"); var bob = await CreateUser(host, "bob");
+            await CreateUser(host, "alice");
             var old = await host.Create("Existing Unity"); oldSqliteId = old.Snapshot.Id; oldToken = old.AccessToken;
             var invitation = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-            var invited = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{oldSqliteId}/invitations", new InviteRequest(Id(), old.Snapshot.Version, invitation));
-            Check.Equal(HttpStatusCode.OK, invited.StatusCode);
-            guestToken = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-            var guest = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{oldSqliteId}/join", new JoinCampaignRequest(Id(), invitation, guestToken, "Account compatibility guest", Build: FullCreationTests.Named("Account compatibility guest")));
-            Check.Equal(HttpStatusCode.OK, guest.StatusCode);
-            var legacy = TestContent.Campaign(tokenHash: Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)));
-            legacyId = legacy.Id;
-            legacy.Events.Add(new(Id(), 1, "arrival", Adventure.Current(legacy).Arrival, "", "authored", DateTimeOffset.UtcNow, null));
-            JsonFiles.Write(Path.Combine(root, "campaigns", legacyId + ".json"), legacy);
-            legacyBytes = File.ReadAllBytes(Path.Combine(root, "campaigns", legacyId + ".json"));
-            var a = await Login(host, "alice", UserPassword); aliceToken = a.AccessToken;
-            own = await CreateCampaign(host, "Alice campaign");
+            var guest = await host.Guest(old, "Account compatibility guest"); guestToken = guest.AccessToken;
+            // Only the admin opens rooms; a player account opens none and sees none it has no seat in.
+            aliceToken = (await Login(host, "alice", UserPassword)).AccessToken;
+            Check.Equal(HttpStatusCode.Forbidden, (await host.Http.PostAsJsonAsync("/api/v1/accounts/campaigns", new { name = "Alice campaign" })).StatusCode);
+            Check.Equal(0, (await Campaigns(host)).Length);
+            Bearer(host, adminToken);
+            own = await CreateCampaign(host, "Admin campaign");
             var state = JsonNode.Parse(DatabaseState(host, own))!;
-            Check.Equal(alice.Id, state["ownerUserId"]!.GetValue<string>());
+            Check.Equal(AccountStore.AdminId, state["ownerUserId"]!.GetValue<string>());
             Check.True((await host.Get(own))!.Party!.IsHost); Check.True((await host.Get(own))!.Character is null);
-            Check.Equal(HttpStatusCode.BadRequest, (await host.Http.PostAsJsonAsync("/api/v1/accounts/campaigns", new { name = " ", ownerUserId = bob.Id })).StatusCode);
+            Check.Equal(HttpStatusCode.BadRequest, (await host.Http.PostAsJsonAsync("/api/v1/accounts/campaigns", new { name = " ", ownerUserId = AccountStore.AdminId })).StatusCode);
             Check.Equal(HttpStatusCode.BadRequest, (await host.Http.PostAsJsonAsync("/api/v1/accounts/campaigns", new { name = " " })).StatusCode);
-            var b = await Login(host, "bob", UserPassword); bobToken = b.AccessToken;
-            foreign = await CreateCampaign(host, "Bob campaign");
-            Check.Equal(foreign, (await Campaigns(host)).Single().Id);
+            Bearer(host, aliceToken);
             Check.Equal(HttpStatusCode.Forbidden, (await host.Http.GetAsync($"/api/v1/campaigns/{own}")).StatusCode);
             Check.Equal(HttpStatusCode.Forbidden, (await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{own}/room", new ConfigureRoomRequest(Id(), 1, true, UserPassword))).StatusCode);
             Check.Equal(HttpStatusCode.Forbidden, (await host.Http.GetAsync($"/api/v1/campaigns/{oldSqliteId}")).StatusCode);
-            Check.Equal(HttpStatusCode.Forbidden, (await host.Http.GetAsync($"/api/v1/campaigns/{legacyId}")).StatusCode);
-            Check.True(!File.Exists(Path.Combine(root, "campaigns", legacyId + ".sqlite")));
-            Bearer(host, aliceToken);
-            var list = await Campaigns(host);
-            Check.Equal(1, list.Length); Check.Equal(own, list[0].Id); Check.Equal(alice.Id, list[0].OwnerUserId); Check.Equal("alice", list[0].OwnerUsername);
-            Check.Equal(HttpStatusCode.Forbidden, (await host.Http.GetAsync($"/api/v1/campaigns/{foreign}")).StatusCode);
             Bearer(host, adminToken);
             string before = DatabaseState(host, own);
             var all = await Campaigns(host);
-            Check.Equal(4, all.Length); Check.True(all.Single(c => c.Id == legacyId).OwnerUserId is null);
+            Check.Equal(2, all.Length);
+            Check.Equal("admin", all.Single(c => c.Id == own).OwnerUsername);
             Check.Equal(before, DatabaseState(host, own));
-            Check.True(legacyBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(root, "campaigns", legacyId + ".json"))));
-            Check.True(!File.Exists(Path.Combine(root, "campaigns", legacyId + ".sqlite")), "List must not import legacy games");
-            // Admin may read and write every old or owned campaign, not a read-only legacy exception.
+            // Admin may read and write every campaign it did not open, not only its own.
             var archived = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{oldSqliteId}/archive", new ArchiveCampaignRequest(Id(), (await host.Get(oldSqliteId))!.Version, true));
             Check.Equal(HttpStatusCode.OK, archived.StatusCode);
             Check.True((await Campaigns(host)).Single(c => c.Id == oldSqliteId).Archived);
-            Check.Equal(HttpStatusCode.OK, (await host.Http.GetAsync($"/api/v1/campaigns/{legacyId}")).StatusCode);
             Bearer(host, oldToken); Check.True((await host.Get(oldSqliteId))!.Party!.IsHost);
             host.Http.DefaultRequestHeaders.Add("X-DiceRealm-Local-Settings", "1");
             Check.Equal(HttpStatusCode.Unauthorized, (await host.Http.GetAsync("/api/v1/operator/ai-settings")).StatusCode);
             Bearer(host, guestToken); Check.True(!(await host.Get(oldSqliteId))!.Party!.IsHost);
-            Check.Equal(HttpStatusCode.Unauthorized, (await host.Http.GetAsync("/api/v1/accounts/campaigns")).StatusCode);
+            Check.Equal(oldSqliteId, (await Campaigns(host)).Single().Id);
         }
         await using var restarted = await Host.Start(root);
-        Bearer(restarted, aliceToken); Check.Equal(own, (await Campaigns(restarted)).Single().Id); Check.True((await restarted.Get(own))!.Party!.IsHost);
-        Bearer(restarted, bobToken); Check.Equal(foreign, (await Campaigns(restarted)).Single().Id);
+        Bearer(restarted, aliceToken); Check.Equal(0, (await Campaigns(restarted)).Length);
         Check.Equal(HttpStatusCode.Forbidden, (await restarted.Http.GetAsync($"/api/v1/campaigns/{own}")).StatusCode);
-        Bearer(restarted, adminToken); Check.Equal(4, (await Campaigns(restarted)).Length); Check.Equal(HttpStatusCode.OK, (await restarted.Http.GetAsync($"/api/v1/campaigns/{legacyId}")).StatusCode);
+        Bearer(restarted, adminToken); Check.Equal(2, (await Campaigns(restarted)).Length); Check.True((await restarted.Get(own))!.Party!.IsHost);
         Bearer(restarted, oldToken); Check.True((await restarted.Get(oldSqliteId))!.Party!.IsHost);
         Bearer(restarted, guestToken); Check.True(!(await restarted.Get(oldSqliteId))!.Party!.IsHost);
-        Check.True(legacyBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(root, "campaigns", legacyId + ".json"))));
     }
 
     public static async Task RoomFingerprintAcrossSessionsAndLegacy()
@@ -264,19 +246,18 @@ internal static class AccountTests
         await using (var host = await Host.Start())
         {
             root = host.Root; SeedAdminFixture(host); await Login(host);
-            await CreateUser(host, "alice"); await Login(host, "alice", UserPassword);
             campaign = await CreateCampaign(host, "Replay account room");
             request = new(Id(), 1, true, "private-room-fixture");
             var accepted = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{campaign}/room", request);
             Check.Equal(HttpStatusCode.OK, accepted.StatusCode); version = (await accepted.Content.ReadFromJsonAsync<ActionResponse>())!.Snapshot.Version;
             Check.Equal(HttpStatusCode.OK, (await host.Http.PostAsync("/api/v1/accounts/logout", null)).StatusCode);
-            secondToken = (await Login(host, "alice", UserPassword)).AccessToken;
+            secondToken = (await Login(host)).AccessToken;
             var replay = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{campaign}/room", request);
             Check.Equal(HttpStatusCode.OK, replay.StatusCode); Check.True((await replay.Content.ReadFromJsonAsync<ActionResponse>())!.Replayed);
             Check.Equal(version, (await host.Get(campaign))!.Version);
             Check.Equal(HttpStatusCode.Conflict, (await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{campaign}/room", request with { Password = "different-room-fixture" })).StatusCode);
             Check.True(!DatabaseState(host, campaign).Contains(request.Password));
-            var legacyResponse = await host.Http.PostAsJsonAsync("/api/v1/rooms", new { name = "Legacy fingerprint room" });
+            var legacyResponse = await host.Seed(Fixture.Campaign, new { name = "Legacy fingerprint room" });
             var legacy = (await legacyResponse.Content.ReadFromJsonAsync<CreatedCampaign>())!; legacyId = legacy.Snapshot.Id; legacyToken = legacy.AccessToken;
             Bearer(host, legacyToken); oldRequest = new(Id(), 1, true, "legacy-private-room-fixture");
             Check.Equal(HttpStatusCode.OK, (await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{legacyId}/room", oldRequest)).StatusCode);
@@ -301,16 +282,16 @@ internal static class AccountTests
     public static async Task CorruptRecordsAndLoginLimiter()
     {
         await using var host = await Host.Start(); SeedAdminFixture(host); var admin = await Login(host);
-        string id = Id(), legacy = Path.Combine(host.Root, "campaigns", id + ".json");
-        byte[] corrupt = Encoding.UTF8.GetBytes("{invalid"); File.WriteAllBytes(legacy, corrupt);
+        string id = Id(), damaged = Path.Combine(host.Root, "campaigns", id + ".sqlite");
+        byte[] corrupt = Encoding.UTF8.GetBytes("{invalid"); File.WriteAllBytes(damaged, corrupt);
         // A damaged record is isolated: the list stays 200, healthy entries survive and the
         // unreadable file is reported as unavailable rather than aborting the whole list.
         var isolated = await Campaigns(host);
         var broken = isolated.Single(c => c.Id == id);
         Check.True(broken.Unavailable); Check.Equal("无法读取的战役", broken.Name);
         Check.True(!broken.Archived && broken.OwnerUserId is null && broken.OwnerUsername is null);
-        Check.True(corrupt.SequenceEqual(File.ReadAllBytes(legacy))); Check.True(!File.Exists(Path.ChangeExtension(legacy, ".sqlite")));
-        File.Delete(legacy); // Remove only the corruption fixture created by this test.
+        Check.True(corrupt.SequenceEqual(File.ReadAllBytes(damaged)));
+        File.Delete(damaged); // Remove only the corruption fixture created by this test.
         // One successful login already consumed one permit; malformed attempts are limited too.
         for (int i = 1; i < 20; i++) Check.Equal(HttpStatusCode.BadRequest, (await host.Http.PostAsJsonAsync("/api/v1/accounts/login", new { })).StatusCode);
         var limited = await host.Http.PostAsJsonAsync("/api/v1/accounts/login", new { });
@@ -332,31 +313,35 @@ internal static class AccountTests
         await using var host = await Host.Start(); SeedAdminFixture(host);
         var admin = await Login(host);
         var alice = await CreateUser(host, "alice");
-        var bob = await CreateUser(host, "bob");
+        await CreateUser(host, "bob");
         var aliceToken = (await Login(host, "alice", UserPassword)).AccessToken;
         var bobToken = (await Login(host, "bob", UserPassword)).AccessToken;
-        Bearer(host, aliceToken);
-        string own = await CreateCampaign(host, "Alice healthy");
+        Bearer(host, admin.AccessToken);
+        string own = await CreateCampaign(host, "Admin healthy");
         string folder = Path.Combine(host.Root, "campaigns");
         var store = host.App.Services.GetRequiredService<CampaignStore>();
 
-        string ownedLegacy = Id(), unclaimedLegacy = Id(), badJson = Id(), futureSchema = Id(), brokenSqlite = Id();
+        string owned = Id(), unclaimed = Id(), futureSchema = Id(), brokenSqlite = Id();
         const string oddName = "not-a-guid";
-        void WriteLegacy(string id, string name, string? owner = null, int schemaVersion = 1)
+        void Edit(string id, string sql)
         {
-            var node = JsonSerializer.SerializeToNode(TestContent.Campaign(name: name, id: id), JsonFiles.Options)!.AsObject();
-            if (owner is not null) node["ownerUserId"] = owner;
-            node["schemaVersion"] = schemaVersion;
-            JsonFiles.Write(Path.Combine(folder, id + ".json"), node);
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path.Combine(folder, id + ".sqlite"), Pooling = false }.ToString());
+            db.Open(); using var command = db.CreateCommand(); command.CommandText = sql; command.ExecuteNonQuery();
         }
-        WriteLegacy(ownedLegacy, "Alice legacy", alice.Id);
-        WriteLegacy(unclaimedLegacy, "Unclaimed legacy");
-        WriteLegacy(futureSchema, "Future schema", schemaVersion: 2);
-        File.WriteAllBytes(Path.Combine(folder, badJson + ".json"), Encoding.UTF8.GetBytes("{invalid"));
-        File.WriteAllBytes(Path.Combine(folder, oddName + ".json"), Encoding.UTF8.GetBytes("{}"));
-        File.WriteAllText(Path.Combine(folder, ".json"), "{}");
-        // A healthy legacy JSON beside a broken SQLite file: SQLite stays authoritative.
-        WriteLegacy(brokenSqlite, "Healthy legacy beside broken storage");
+        void Write(string id, string name, string? owner = null, int schemaVersion = 1, string? seat = null)
+        {
+            var campaign = TestContent.Campaign(name: name, id: id);
+            campaign.Events.Add(new(Id(), 1, "arrival", Adventure.Current(campaign).Arrival, "", "authored", DateTimeOffset.UtcNow, null));
+            if (seat is not null) campaign.PartyMembers.Add(new() { Id = Id(), TokenHash = "", UserId = seat, Character = CharacterEngine.Create("Alice hero", CharacterEngine.Fighter) });
+            store.Create(campaign);
+            if (owner is not null) Edit(id, $"UPDATE state SET json=json_set(json,'$.ownerUserId','{owner}')");
+            if (schemaVersion != 1) Edit(id, $"UPDATE state SET json=json_set(json,'$.schemaVersion',{schemaVersion})");
+        }
+        Write(owned, "Alice room", alice.Id, seat: alice.Id);
+        Write(unclaimed, "Unclaimed room");
+        Write(futureSchema, "Future schema", schemaVersion: 2);
+        File.WriteAllBytes(Path.Combine(folder, oddName + ".sqlite"), Encoding.UTF8.GetBytes("{}"));
+        File.WriteAllText(Path.Combine(folder, ".sqlite"), "{}");
         File.WriteAllBytes(Path.Combine(folder, brokenSqlite + ".sqlite"), Encoding.UTF8.GetBytes("not a sqlite database"));
         var futureDb = TestContent.Campaign(name: "Future storage version");
         futureDb.Events.Add(new(Id(), 1, "arrival", Adventure.Current(futureDb).Arrival, "", "authored", DateTimeOffset.UtcNow, null));
@@ -365,7 +350,7 @@ internal static class AccountTests
         { db.Open(); using var command = db.CreateCommand(); command.CommandText = "PRAGMA user_version=4"; command.ExecuteNonQuery(); }
 
         var before = Directory.GetFiles(folder).ToDictionary(path => path, File.ReadAllBytes);
-        string[] broken = [badJson, futureSchema, futureDb.Id, brokenSqlite, oddName, "（无战役标识）"];
+        string[] broken = [futureSchema, futureDb.Id, brokenSqlite, oddName, "（无战役标识）"];
 
         Bearer(host, admin.AccessToken);
         var response = await host.Http.GetAsync("/api/v1/accounts/campaigns");
@@ -374,9 +359,9 @@ internal static class AccountTests
         using var adminDocument = JsonDocument.Parse(adminBody);
         var adminList = adminDocument.RootElement.GetProperty("campaigns").Deserialize<AccountCampaign[]>(JsonFiles.Options)!;
         var byId = adminList.ToDictionary(c => c.Id);
-        Check.True(!byId[own].Unavailable && byId[own].OwnerUserId == alice.Id && byId[own].OwnerUsername == "alice");
-        Check.True(!byId[ownedLegacy].Unavailable && byId[ownedLegacy].OwnerUserId == alice.Id && byId[ownedLegacy].OwnerUsername == "alice");
-        Check.True(!byId[unclaimedLegacy].Unavailable && byId[unclaimedLegacy].OwnerUserId is null && byId[unclaimedLegacy].OwnerUsername is null);
+        Check.True(!byId[own].Unavailable && byId[own].OwnerUserId == AccountStore.AdminId && byId[own].OwnerUsername == "admin");
+        Check.True(!byId[owned].Unavailable && byId[owned].OwnerUserId == alice.Id && byId[owned].OwnerUsername == "alice");
+        Check.True(!byId[unclaimed].Unavailable && byId[unclaimed].OwnerUserId is null && byId[unclaimed].OwnerUsername is null);
         foreach (string id in broken)
         {
             var entry = byId[id];
@@ -384,7 +369,6 @@ internal static class AccountTests
             Check.Equal("无法读取的战役", entry.Name);
             Check.True(!entry.Archived && entry.OwnerUserId is null && entry.OwnerUsername is null, id + " must not guess ownership");
         }
-        Check.True(!adminList.Any(c => c.Name == "Healthy legacy beside broken storage"), "A broken SQLite file stays authoritative over the JSON beside it");
         foreach (string leak in new[] { "Exception", host.Root, "not a sqlite database", "{invalid" })
             Check.True(!adminBody.Contains(leak), "The list must not expose record bodies, paths or exceptions");
 
@@ -393,9 +377,9 @@ internal static class AccountTests
         using (var document = JsonDocument.Parse(aliceBody))
         {
             var campaigns = document.RootElement.GetProperty("campaigns");
-            Check.Equal(string.Join(',', new[] { own, ownedLegacy }.Order(StringComparer.Ordinal)),
-                string.Join(',', campaigns.EnumerateArray().Select(c => c.GetProperty("id").GetString()).Order(StringComparer.Ordinal)));
-            Check.Equal("archived,id,name,ownerUserId,ownerUsername",
+            // A player lists the rooms they sit in, with their character there (its level; its class when the build names one).
+            Check.Equal(owned, campaigns.EnumerateArray().Single().GetProperty("id").GetString());
+            Check.Equal("archived,character,characterLevel,id,name,ownerUserId,ownerUsername",
                 string.Join(',', campaigns.EnumerateArray().First().EnumerateObject().Select(p => p.Name).Order()));
         }
         foreach (string id in broken) Check.True(!aliceBody.Contains(id), "An ordinary user must not learn that an unreadable record exists");
@@ -410,8 +394,6 @@ internal static class AccountTests
         var after = Directory.GetFiles(folder).ToDictionary(path => path, File.ReadAllBytes);
         Check.Equal(string.Join('\n', before.Keys.Order(StringComparer.Ordinal)), string.Join('\n', after.Keys.Order(StringComparer.Ordinal)));
         foreach (var (path, bytes) in before) Check.True(bytes.SequenceEqual(after[path]), "The list must not rewrite " + Path.GetFileName(path));
-        Check.True(!File.Exists(Path.Combine(folder, ownedLegacy + ".sqlite")) && !File.Exists(Path.Combine(folder, unclaimedLegacy + ".sqlite")),
-            "Reading the list must not import a legacy record");
 
         // Authentication, cancellation and directory-level faults stay real.
         Check.Throws<OperationCanceledException>(() => store.ListForAccount(bobToken, new CancellationToken(true)).GetAwaiter().GetResult());

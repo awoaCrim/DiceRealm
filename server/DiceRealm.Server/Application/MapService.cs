@@ -51,8 +51,6 @@ public sealed partial class GameService
         store.Access(id, token, false, c => { PartyEngine.RequireHost(c); if (c.OfflineTrial) throw new GameException("trial_provider_disabled", "离线试跑禁止图片模型调用。", 409); return Task.FromResult(mapCatalog.Generate(c.Id, mapId, request, c.Archived, MapMarkers.Targets(c))); }, ct);
     public Task<MapAssetView> PublishMap(string id, string token, string mapId, PublishMapRequest request, CancellationToken ct) =>
         store.Access(id, token, false, c => { PartyEngine.RequireHost(c); return Task.FromResult(mapCatalog.Publish(c.Id, mapId, request, c.Archived, MapMarkers.Targets(c))); }, ct);
-    public Task<MapAssetView> ConfigureMapGrid(string id, string token, string mapId, ConfigureMapGridRequest request, CancellationToken ct) =>
-        store.Access(id, token, false, c => { PartyEngine.RequireHost(c); return Task.FromResult(mapCatalog.ConfigureGrid(c.Id, mapId, request, c.Archived, MapMarkers.Targets(c))); }, ct);
     public Task<MapAssetView> ConfigureMapScenes(string id, string token, string mapId, ConfigureMapScenesRequest request, CancellationToken ct) =>
         store.Access(id, token, false, c => { PartyEngine.RequireHost(c); return Task.FromResult(mapCatalog.ConfigureScenes(c.Id, mapId, request,
             MapMarkers.Targets(c).Where(t => t.Kind == "scene").Select(t => t.TargetId).ToArray(), c.Archived, MapMarkers.Targets(c))); }, ct);

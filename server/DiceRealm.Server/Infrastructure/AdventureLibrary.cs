@@ -18,7 +18,7 @@ public sealed record LoadedAdventure(AdventureLibraryEntry Entry, AdventureDocum
 
 // Installed author data, never an implicit default adventure or a remote downloader.
 // Original distributable stories ship here; privately acquired modules can be installed locally.
-public sealed class AdventureLibrary(IConfiguration configuration)
+public sealed class AdventureLibrary(IConfiguration configuration, LocalRulesCatalog rules)
 {
     private readonly string root = Path.GetFullPath(configuration["AdventureLibrary:Directory"]
         ?? Path.Combine(AppContext.BaseDirectory, "adventures"));
@@ -43,7 +43,7 @@ public sealed class AdventureLibrary(IConfiguration configuration)
         {
             LoadedAdventure package;
             try { package = Load(id!); }
-            catch (GameException ex) when (ex.Code is "library_invalid" or "library_not_found")
+            catch (GameException ex) when (ex.Code is "library_invalid" or "library_not_found" or "library_rules_missing")
             { continue; } // Optional reference discovery: unverifiable packages confer no eligibility. Activation stays strict.
             var entry = package.Entry;
             if (HarnessMaps.AdventureSource(package.Adventure) != adventure) continue;
@@ -67,7 +67,10 @@ public sealed class AdventureLibrary(IConfiguration configuration)
             var adventureBytes = Read(folder, "adventure.json", 1024 * 1024);
             var promptBytes = Read(folder, "prompt.md", 128 * 1024);
             var manifest = JsonSerializer.Deserialize<AdventureLibraryManifest>(manifestBytes, Json) ?? throw new InvalidDataException();
-            var adventure = JsonSerializer.Deserialize<AdventureDocument>(adventureBytes, Json) ?? throw new InvalidDataException();
+            var adventure = rules.WithMonsters(JsonSerializer.Deserialize<AdventureDocument>(adventureBytes, Json) ?? throw new InvalidDataException());
+            // Enemies named by monster id stay without numbers when the rule library is not installed or lacks them.
+            var unknown = Unknown(adventure);
+            if (unknown.Length > 0) throw new GameException("library_rules_missing", "这个剧本的怪物数值来自中文规则库：服务器没有装规则库，或库里缺少 " + string.Join("、", unknown.Take(3)) + (unknown.Length > 3 ? " 等" : "") + "。装好后重试。", 409);
             var prompt = new UTF8Encoding(false, true).GetString(promptBytes);
             if (manifest.FormatVersion != 1 || manifest.Id != id || manifest.Version != adventure.Version || manifest.Name != adventure.Name ||
                 !Line(manifest.Name, 120) || !Line(manifest.Summary, 1600) || !Line(manifest.Levels, 120) ||
@@ -79,7 +82,7 @@ public sealed class AdventureLibrary(IConfiguration configuration)
             var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var map in manifest.Maps)
             {
-                if (map is null || !SafePngName(map.File) || !files.Add(map.File) || !AssetCatalog.IsHash(map.Sha256) ||
+                if (map is null || !SafePngName(map.File) || !files.Add(map.File) || !JsonFiles.IsHash(map.Sha256) ||
                     map.Specification?.ImportSource is null || map.SceneIds is null || map.SceneIds.Length > 128 ||
                     map.SceneIds.Distinct().Count() != map.SceneIds.Length || map.SceneIds.Any(s => !sceneIds.Contains(s))) throw new InvalidDataException();
                 MapCatalog.Validate(map.Specification);
@@ -99,10 +102,12 @@ public sealed class AdventureLibrary(IConfiguration configuration)
             return new(new(id, manifest.Name, manifest.Version, manifest.Summary, manifest.Levels, manifest.Duration,
                 manifest.Source, manifest.License, hash, adventure.Scenes.Length, manifest.Maps.Length), adventure, prompt, manifest.Maps, loaded);
         }
-        catch (GameException ex) when (ex.Code != "library_changed") { throw InvalidPackage(); }
+        catch (GameException ex) when (ex.Code is not ("library_changed" or "library_rules_missing")) { throw InvalidPackage(); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException)
         { throw InvalidPackage(); }
     }
+    private static string[] Unknown(AdventureDocument adventure) => (adventure.Scenes ?? []).SelectMany(s => s?.Encounter?.Enemies ?? [])
+        .Where(e => e is { Stats: null, RulesId: not null } && !StandardMonsters.Matches(e)).Select(e => e.RulesId!).Distinct().ToArray();
     private static bool Line(string? value, int maximum) => !string.IsNullOrWhiteSpace(value) && value.Length <= maximum && !value.Any(char.IsControl);
     private static bool SafePngName(string? name) => name is not null && Regex.IsMatch(name, "^[a-z0-9][a-z0-9-]{0,80}\\.png$", RegexOptions.CultureInvariant);
     private static byte[] Read(string folder, string name, long maximum)

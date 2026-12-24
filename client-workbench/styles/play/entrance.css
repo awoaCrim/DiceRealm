@@ -1,0 +1,68 @@
+/* 入口：游戏的标题画面。整幅夜景（山门、火盆、提灯的旅人）铺在后面，左边压暗的一列随步骤变化。 */
+.en{position:relative;min-height:100vh;display:grid;align-items:center;overflow:hidden;background:#06070B}
+.en-col{position:relative;z-index:1;width:400px;max-width:calc(100% - 48px);margin-left:clamp(24px,8vw,160px);padding:72px 0;display:grid;gap:24px}
+
+.en-hero{position:fixed;inset:0;pointer-events:none}
+/* 画面靠右站，左缘化进夜色；极慢地推近。 */
+.en-gate{position:absolute;right:0;top:0;width:auto;min-width:80%;height:100%;object-fit:cover;object-position:60% 50%;transform-origin:60% 60%;animation:en-push 60s ease-in-out infinite alternate;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.35) 24%,#000 48%);mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.35) 24%,#000 48%)}
+@keyframes en-push{to{transform:scale(1.06)}}
+.en-hero::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 64% 48%,transparent 40%,rgba(4,4,6,.72) 100%)}
+.en-hero>.d20{position:absolute;right:12%;top:50%;width:min(480px,36vw);height:auto;translate:0 -50%;filter:drop-shadow(0 0 48px var(--accent-select))}
+/* 余烬：十四颗缓慢上升的光点，位置与节奏各不相同。 */
+.en-embers{position:absolute;inset:0}
+.en-embers i{position:absolute;bottom:-8px;width:3px;height:3px;border-radius:50%;background:var(--accent);opacity:0;animation:en-rise 14s linear infinite}
+.en-embers i:nth-child(1){left:12%;animation-delay:0s}
+.en-embers i:nth-child(2){left:22%;animation-delay:5s;animation-duration:17s}
+.en-embers i:nth-child(3){left:31%;animation-delay:9s;width:2px;height:2px}
+.en-embers i:nth-child(4){left:38%;animation-delay:2s;animation-duration:19s}
+.en-embers i:nth-child(5){left:45%;animation-delay:12s}
+.en-embers i:nth-child(6){left:52%;animation-delay:7s;width:2px;height:2px;animation-duration:16s}
+.en-embers i:nth-child(7){left:58%;animation-delay:3s;animation-duration:21s}
+.en-embers i:nth-child(8){left:64%;animation-delay:10s}
+.en-embers i:nth-child(9){left:71%;animation-delay:1s;width:2px;height:2px;animation-duration:18s}
+.en-embers i:nth-child(10){left:77%;animation-delay:6s}
+.en-embers i:nth-child(11){left:83%;animation-delay:13s;animation-duration:20s}
+.en-embers i:nth-child(12){left:88%;animation-delay:4s;width:2px;height:2px}
+.en-embers i:nth-child(13){left:49%;animation-delay:15s;animation-duration:23s}
+.en-embers i:nth-child(14){left:67%;animation-delay:8s;animation-duration:15s}
+@keyframes en-rise{0%{transform:translate(0,0);opacity:0}10%{opacity:.7}70%{opacity:.35}100%{transform:translate(24px,-100vh);opacity:0}}
+
+.en-brand{display:grid;gap:8px;padding-bottom:24px}
+/* 标题像一块磨亮的铜字：上沿受光、下沿沉进暗处，下面一道嵌宝石的线。 */
+.en-brand h1{width:fit-content;font-family:var(--story);font-size:6rem;font-weight:700;line-height:1.1;letter-spacing:.12em;color:transparent;background:linear-gradient(180deg,#FFF3D2 8%,#E9BE6B 48%,#9A6A2A 92%);-webkit-background-clip:text;background-clip:text;filter:drop-shadow(0 4px 0 rgba(0,0,0,.7)) drop-shadow(0 0 32px rgba(226,169,75,.3))}
+.en-brand p{font-size:var(--fs-sm);font-weight:500;letter-spacing:.6em;text-transform:uppercase;color:var(--bronze-lit)}
+.en-brand::after{content:"";height:9px;margin-top:8px;background:var(--panel-rule)}
+.en-head{display:flex;align-items:center;gap:8px;min-height:40px;margin-left:-8px}
+.en-head h1{font-family:var(--story);font-size:var(--fs-xl);letter-spacing:.08em;color:var(--title)}
+.en-head h1:first-child{margin-left:8px}
+.en-busy{color:var(--text-2)}
+
+/* 加入房间：没有房间时是主按钮，有房间时退到列表下面。 */
+.en-join{gap:8px}
+.en-empty{color:var(--text-2)}
+
+/* 房间多时名单自己滚动，标题、加入与退出一直在画面里。 */
+.en-seats{list-style:none;margin:0 -16px;padding:0 16px 8px;display:grid;gap:8px;max-height:max(280px,calc(100vh - 488px));overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
+.en-seats:has(>:nth-child(4)){-webkit-mask-image:linear-gradient(#000 calc(100% - 40px),transparent);mask-image:linear-gradient(#000 calc(100% - 40px),transparent);padding-bottom:40px}
+.en-row{position:relative;display:flex;align-items:center;gap:16px}
+.en-seat{flex:1;min-width:0;display:flex;align-items:center;gap:16px;padding:12px 16px;border:1px solid var(--bronze);border-radius:var(--cut-3);corner-shape:bevel;background:linear-gradient(90deg,rgba(38,29,19,.94),rgba(18,15,12,.88));box-shadow:inset 0 1px 0 rgba(255,226,170,.16),0 8px 24px rgba(0,0,0,.45);color:var(--text);text-align:left;transition:background .16s var(--ease),border-color .16s var(--ease)}
+.en-seat:is(:hover,:focus-visible){background:linear-gradient(90deg,rgba(92,64,28,.94),rgba(30,23,16,.92));border-color:var(--accent);box-shadow:inset 0 1px 0 rgba(255,226,170,.3),0 8px 24px rgba(0,0,0,.45),0 0 24px var(--accent-soft)}
+.en-seat>.icon{color:var(--text-3);margin-left:auto;transition:opacity .16s var(--ease)}
+.en-avatar{flex:none;display:grid;place-items:center;width:56px;height:56px;border-radius:var(--cut-2);corner-shape:bevel;border:1px solid var(--bronze-lit);background:var(--niche);color:var(--accent);font-family:var(--story);font-size:var(--fs-lg)}
+.en-seat>.art{flex:none;width:56px;height:56px;border:1px solid var(--bronze-lit);border-radius:var(--cut-2)}
+.en-row-text{min-width:0;display:grid;gap:4px}
+.en-row-text b{font-family:var(--story);font-size:var(--fs-lg);font-weight:600;letter-spacing:.04em;color:var(--title);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.en-row-text small{font-size:var(--fs-sm);color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.en-pending{padding:16px;border:1px solid var(--accent);border-radius:var(--cut-3);corner-shape:bevel;background:rgba(18,15,12,.88);justify-content:space-between}
+
+.en-blocked{display:grid;justify-items:start;gap:24px;padding:32px 24px;border:1px solid var(--bronze);border-radius:var(--cut-3);corner-shape:bevel;background:rgba(18,15,12,.92)}
+.en-blocked>.icon{color:var(--accent)}
+.en-account{display:flex;gap:24px;padding-top:24px;font-size:var(--fs-sm);color:var(--text-3)}
+.en-account a,.en-account button{padding:0;border:0;background:none;color:var(--text-2);text-decoration:none;font-size:var(--fs-sm)}
+.en-account a:hover,.en-account button:hover{color:var(--text)}
+
+@media (max-width:860px){
+  .en-col{margin:0 auto;padding:48px 24px}
+  .en-hero{opacity:.4}
+}

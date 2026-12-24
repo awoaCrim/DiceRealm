@@ -6,6 +6,15 @@ namespace DiceRealm.Server.Application;
 
 public sealed partial class GameService
 {
+    // The caller holds run scheduling, so no turn can start while the room is removed.
+    internal async Task DeleteRoom(string id, bool busy, HarnessRunStore runs, CancellationToken ct)
+    {
+        if (busy) throw new GameException("room_busy", "房间正在结算行动，请稍后再删除。", 409);
+        await store.Delete(id, ct);
+        mapCatalog.WithGameSaveLock(() => { store.DeleteLeftovers(id); return true; });
+        runs.ReindexCampaign(JsonFiles.CampaignId(id));
+    }
+
     internal Task<GameSaveList> ListGameSaves(string id, string token, bool busy, CancellationToken ct) =>
         store.Access(id, token, false, c =>
         {
@@ -46,6 +55,27 @@ public sealed partial class GameService
             }));
         }, ct);
     }
+
+    // With no run going, arriving somewhere new keeps a save of the room as it is, so a party wiped out
+    // in the next fight can be brought back. The last three are kept.
+    internal Task AutoSave(string id, string token, HarnessRunStore runs, CancellationToken ct) =>
+        store.Access(id, token, false, c =>
+        {
+            if (CombatEngine.InCombat(c) || GameLifecycle.GameOver(c) || c.Archived) return Task.FromResult(false);
+            var catalog = store.GameSaves; var index = catalog.Read(c.Id);
+            var autos = index.Entries.Where(s => s.View.Kind == "auto").OrderBy(s => s.View.CreatedAt).ToList();
+            string scene = PlaceTitle(c);
+            if (autos.LastOrDefault()?.View.SceneTitle == scene || index.Entries.Any(s => s.View.Version == c.Version)) return Task.FromResult(false);
+            return Task.FromResult(mapCatalog.WithGameSaveLock(() =>
+            {
+                ValidateSaveSources(c, runs);
+                string payload = catalog.Capture(c, store);
+                index.Entries.Add(new(SaveView(c, Guid.NewGuid().ToString(), "到达" + scene, 1, "auto"), payload));
+                foreach (var old in autos.Take(Math.Max(0, autos.Count - 2))) index.Entries.Remove(old);
+                catalog.Commit(c.Id, index);
+                return true;
+            }));
+        }, ct);
 
     internal Task<GameSaveResponse> DeleteGameSave(string id, string token, string saveId, DeleteGameSaveRequest request, CancellationToken ct)
     {
@@ -132,7 +162,7 @@ public sealed partial class GameService
     private void ValidateSaveSources(Campaign c, HarnessRunStore runs)
     {
         if (c.Harness is not null) _ = workspaces.Get(c);
-        runs.CaptureIssued(c.Id);
+        runs.RequireReadable(c.Id);
     }
     private GameSaveResponse? ReplaySave(Campaign c, GameSaveIndex index, string requestId, string fingerprint) =>
         GameSaveCatalog.Receipt(index, requestId, fingerprint) is { } receipt ? new(Snapshot(c), receipt.SaveId, true) : null;
@@ -153,8 +183,9 @@ public sealed partial class GameService
         return value.ToString();
     }
     private static string SaveFingerprint(string operation, object request) => JsonFiles.Hash("game-control:" + operation + ":" + JsonSerializer.Serialize(request, request.GetType(), JsonFiles.Options));
+    private static string PlaceTitle(Campaign c) => c.SceneId.Length == 0 || c.PlaceNames is null ? Adventure.Current(c).Title : Revealed.PublicPlace(c, c.SceneId);
     private static GameSaveView SaveView(Campaign c, string id, string name, int revision, string kind) =>
-        new(id, name, revision, DateTimeOffset.UtcNow, Adventure.Current(c).Title, c.ElapsedSeconds, c.Version, kind,
+        new(id, name, revision, DateTimeOffset.UtcNow, PlaceTitle(c), c.ElapsedSeconds, c.Version, kind,
             PartyEngine.Characters(c).Select(p => new GameSavePartyMember(p.Id, p.Character.Name, p.Character.Level, GameLifecycle.Dead(c, p.Id))).ToArray());
 
     private static Campaign RestartCampaign(Campaign current, string timeline)
@@ -163,9 +194,9 @@ public sealed partial class GameService
         {
             Id = current.Id, Name = current.Name, TokenHash = current.TokenHash, OwnerUserId = current.OwnerUserId,
             HostOnlySeat = current.HostOnlySeat, Character = current.Character is null ? null : CampaignStore.InitialCharacter(current.Character),
-            HostReview = current.HostReview, Room = current.Room, Invitations = current.Invitations,
+            HostReview = current.HostReview, Room = current.Room, Difficulty = current.Difficulty, Invitations = current.Invitations,
             PartyMembers = current.PartyMembers.Select(m => new PartyMember
-            { Id = m.Id, TokenHash = m.TokenHash, Revoked = m.Revoked, RoomJoin = m.RoomJoin,
+            { Id = m.Id, TokenHash = m.TokenHash, UserId = m.UserId, Revoked = m.Revoked, RoomJoin = m.RoomJoin,
                 Review = m.Review, Character = CampaignStore.InitialCharacter(m.Character) }).ToList(),
             Adventure = current.Adventure, Prompts = current.Prompts, Harness = current.Harness,
             PromptRevisions = current.PromptRevisions, HarnessWorkspaceInitialized = current.HarnessWorkspaceInitialized,

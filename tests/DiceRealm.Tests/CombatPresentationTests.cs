@@ -11,7 +11,10 @@ internal static class CombatPresentationTests
         var c = StandardCombatTests.Campaign(hp: 6);
         var dice = new SequenceDice(20, 1, 15, 4);
         var engine = new CombatEngine(dice);
-        engine.Resolve(c, "combat.start", "");
+        var started = engine.Resolve(c, "combat.start", "");
+        // The roller sees their own initiative as the result of the roll.
+        Check.Equal("Initiative", started.Check!.Skill); Check.Equal(20, started.Check.Selected);
+        Check.Equal(c.Combat!.Units.Single(u => u.Id == "player").Initiative, started.Check.Total);
         var initial = c.Combat!.Log.Single(e => e.Kind == "initiative" && e.ActorId == "player").Presentation!;
         Check.Equal(c.Combat.Id, initial.CombatId);
         Check.Equal(6, initial.Units.Single().HitPoints);
@@ -34,7 +37,10 @@ internal static class CombatPresentationTests
         var lethal = new CombatEngine(deathDice);
         lethal.Resolve(dying, "combat.start", ""); lethal.Resolve(dying, "combat.end_turn", "");
         Check.Equal("death", dying.Combat!.Standard!.Wait!.Kind); Check.Equal(4, deathDice.Count);
-        Check.True(dying.Combat.Log.Last(e => e.Kind == "damage").Presentation!.Units.Single().Conditions.Contains("Unconscious"));
+        // The blow is told first, then the fall: each moment shows the board as it was then.
+        var blow = dying.Combat.Log.Last(e => e.Kind == "damage"); var fall = dying.Combat.Log.Last(e => e.Kind == "unconscious");
+        Check.True(blow.Sequence < fall.Sequence && blow.Presentation!.Units.Single().HitPoints == 0);
+        Check.True(fall.Presentation!.Units.Single().Conditions.Contains("Unconscious"));
         Check.Equal(0, StandardCombatTests.P(dying).Standard!.DeathFailures);
         return Task.CompletedTask;
     }

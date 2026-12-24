@@ -16,7 +16,6 @@ export async function createPendingStore({ storage, session, cryptoObj = globalT
   return { key, scope, read,
     capture(endpoint,payload,{timelineId='',draftScope=scope}={}) {
       if (read()) throw new Error('请先重试未确认的原请求。');
-      // Legacy records without this field belong to the initial (empty) timeline.
       const record = { endpoint,payloadJson:JSON.stringify(payload),timelineId,draftScope,createdAt:new Date().toISOString() };
       storage.setItem(key,JSON.stringify(record)); return record;
     },

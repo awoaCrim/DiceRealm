@@ -16,6 +16,7 @@ public static class ContentValidator
         ValidateRequiredOneLine(document.Version, 80, "version");
         ValidateRequiredOneLine(document.Name, 120, "name");
         ValidateId(document.StartSceneId, "startSceneId");
+        if (document.Clock is < 0 or >= 1440) Invalid("clock", "must be minutes after midnight, 0 to 1439");
         ValidateText(document.SourceText, 200_000, "sourceText");
         ValidateOneLine(document.StyleProfile, 120, "styleProfile");
 
@@ -49,8 +50,7 @@ public static class ContentValidator
             ValidateId(items[i].Id, path + ".id");
             if (!itemIds.Add(items[i].Id)) Invalid(path + ".id", "must be unique");
             ValidateRequiredOneLine(items[i].Name, 120, path + ".name");
-            if (items[i].RulesId is not null && !NaturalActions.SupportedItem(items[i].RulesId))
-                Invalid(path + ".rulesId", "must reference a supported complete 2024 item effect");
+            if (items[i].Magic is { } magic) ValidateMagic(magic, path + ".magic");
         }
 
         var questIds = new HashSet<string>(StringComparer.Ordinal);
@@ -79,21 +79,74 @@ public static class ContentValidator
 
         if (document.Level2Milestone is not null)
             ValidateCondition(document.Level2Milestone, "level2Milestone", sceneIds);
+        if (document.PartySize is < 1 or > 8) Invalid("partySize", "must be between 1 and 8");
+        if (document.Experience is not null)
+        {
+            var awards = RequireArray(document.Experience, "experience");
+            if (awards.Length > 200) Invalid("experience", "must contain at most 200 entries");
+            var awardIds = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < awards.Length; i++)
+            {
+                var path = $"experience[{i}]";
+                ValidateId(awards[i].Id, path + ".id");
+                if (!awardIds.Add(awards[i].Id)) Invalid(path + ".id", "must be unique");
+                ValidateRequiredOneLine(awards[i].Reason, 120, path + ".reason");
+                if (awards[i].Amount is < 1 or > 100000) Invalid(path + ".amount", "must be between 1 and 100000");
+                ValidateCondition(awards[i].When, path + ".when", sceneIds);
+                if (awards[i].When is { All.Length: 0, Any.Length: 0 }) Invalid(path + ".when", "must name what earns it");
+            }
+        }
 
         var actionIds = new HashSet<string>(StringComparer.Ordinal);
         var encounterIds = new HashSet<string>(StringComparer.Ordinal);
         var enemyIds = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < scenes.Length; i++)
-            ValidateScene(scenes[i], $"scenes[{i}]", sceneIds, itemIds, actionIds, encounterIds, enemyIds);
+            // Scripted effects hand out only narrative items; magic items are awarded by the host (party_award).
+            ValidateScene(scenes[i], $"scenes[{i}]", sceneIds, document.Items.Where(x => x.Magic is null).Select(x => x.Id).ToHashSet(StringComparer.Ordinal),
+                actionIds, encounterIds, enemyIds);
 
         for (var i = 0; i < quests.Length; i++)
             ValidateQuest(quests[i], $"quests[{i}]", sceneIds);
 
         for (var i = 0; i < npcs.Length; i++)
             ValidateNpc(npcs[i], $"npcs[{i}]", sceneIds, factionIds);
+        for (var i = 0; i < scenes.Length; i++)
+            if (scenes[i].Encounter is { } encounter)
+                for (var j = 0; j < encounter.Enemies.Length; j++)
+                    if (encounter.Enemies[j].NpcId is { } npcId && !npcIds.Contains(npcId))
+                        Invalid($"scenes[{i}].encounter.enemies[{j}].npcId", "must reference an npc");
 
         for (var i = 0; i < factions.Length; i++)
             ValidateFaction(factions[i], $"factions[{i}]", sceneIds);
+
+        if (document.Revival is { } revival)
+        {
+            if (!sceneIds.Contains(revival.SceneId ?? "")) Invalid("revival.sceneId", "must reference a scene");
+            if (!npcIds.Contains(revival.NpcId ?? "")) Invalid("revival.npcId", "must reference an npc");
+            if (revival.Prices is not { Length: >= 1 and <= 20 } prices || prices.Any(p => p is < 1 or > 100_000))
+                Invalid("revival.prices", "must contain 1 to 20 prices of 1 to 100000 gold pieces, by character level");
+            ValidateText(revival.Text, MaxLongText, "revival.text");
+            if (revival.Text.Length == 0) Invalid("revival.text", "must not be empty");
+        }
+
+        if (document.Chapters is { } chapters)
+        {
+            if (chapters.Length is < 1 or > 32) Invalid("chapters", "must contain 1 to 32 chapters");
+            var chapterIds = new HashSet<string>(StringComparer.Ordinal); var covered = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < chapters.Length; i++)
+            {
+                var chapter = chapters[i]; var path = $"chapters[{i}]";
+                if (chapter is null) Invalid(path, "must be an object");
+                ValidateId(chapter!.Id, path + ".id");
+                // A quote names its source by id, so a chapter cannot share one with a place.
+                if (!chapterIds.Add(chapter.Id) || sceneIds.Contains(chapter.Id)) Invalid(path + ".id", "must be unique");
+                ValidateRequiredOneLine(chapter.Title, 160, path + ".title");
+                foreach (var id in RequireArray(chapter.SceneIds, path + ".sceneIds"))
+                    if (!sceneIds.Contains(id ?? "") || !covered.Add(id!)) Invalid(path + ".sceneIds", "must reference scenes, each in one chapter");
+                ValidateText(chapter.Text, 60_000, path + ".text");
+                if (string.IsNullOrWhiteSpace(chapter.Text)) Invalid(path + ".text", "must not be empty");
+            }
+        }
 
         var branchPairs = new HashSet<(string Id, string Choice)>();
         for (var i = 0; i < branches.Length; i++)
@@ -118,7 +171,7 @@ public static class ContentValidator
     {
         if (entries is null) return;
         var array = RequireArray(entries, "initialKnowledge");
-        if (array.Length > 64) Invalid("initialKnowledge", "must contain at most 64 entries");
+        if (array.Length > 400) Invalid("initialKnowledge", "must contain at most 400 entries");
         var ids = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < array.Length; i++)
         {
@@ -158,6 +211,8 @@ public static class ContentValidator
         ValidateText(scene.Summary, MaxLongText, path + ".summary");
         ValidateText(scene.Arrival, MaxLongText, path + ".arrival");
         ValidateText(scene.ImagePrompt, MaxPrompt, path + ".imagePrompt");
+        if (scene.Weather is not null && !WorldClock.Weathers.ContainsKey(scene.Weather)) Invalid(path + ".weather", "must be clear, rain or fog");
+        if (scene.Ambience is not null && scene.Ambience != "inn") Invalid(path + ".ambience", "must be inn");
         if (!float.IsFinite(scene.X) || scene.X is < 0 or > 1) Invalid(path + ".x", "must be finite and between 0 and 1");
         if (!float.IsFinite(scene.Y) || scene.Y is < 0 or > 1) Invalid(path + ".y", "must be finite and between 0 and 1");
 
@@ -227,6 +282,8 @@ public static class ContentValidator
 
     private static void ValidateCheck(ContentCheck check, string path)
     {
+        if (check.Fall is { } fall && (fall.Margin is < 1 or > 20 || fall.Feet is < 10 or > 200 || fall.Feet % 10 != 0))
+            Invalid(path + ".fall", "margin must be 1 to 20 and feet a multiple of 10 up to 200");
         ValidatePlainText(check.Ability, 20, path + ".ability", required: true);
         if (check.Ability is not ("strength" or "dexterity" or "constitution" or "intelligence" or "wisdom" or "charisma"))
             Invalid(path + ".ability", "must be a supported ability");
@@ -268,7 +325,7 @@ public static class ContentValidator
                 case "item":
                     ValidateId(effect.Key, effectPath + ".key");
                     if (!itemIds.Contains(effect.Key) && !IsKnownItem(effect.Key))
-                        Invalid(effectPath + ".key", "must reference a declared or supported item");
+                        Invalid(effectPath + ".key", "must reference a declared narrative or supported item; magic items are awarded by the host");
                     if (effect.Amount is < -10_000 or > 10_000 || effect.Amount == 0)
                         Invalid(effectPath + ".amount", "must be nonzero and between -10000 and 10000");
                     break;
@@ -337,6 +394,11 @@ public static class ContentValidator
         ValidateId(npc.SceneId, path + ".sceneId");
         if (!sceneIds.Contains(npc.SceneId)) Invalid(path + ".sceneId", "must reference a scene");
         ValidateText(npc.Summary, MaxLongText, path + ".summary");
+        if (npc.Appearance is not null) ValidateText(npc.Appearance, MaxLongText, path + ".appearance");
+        if (npc.Introduction is not null) ValidateText(npc.Introduction, MaxLongText, path + ".introduction");
+        if ((npc.Alias is null) != (npc.Named is null)) Invalid(path + ".named", "alias and named go together");
+        if (npc.Alias is not null) ValidateRequiredOneLine(npc.Alias, 120, path + ".alias");
+        if (npc.Named is not null) ValidateCondition(npc.Named, path + ".named", sceneIds);
         ValidateNotNull(npc.FactionId, path + ".factionId");
         if (npc.FactionId.Length != 0)
         {
@@ -377,12 +439,11 @@ public static class ContentValidator
         ValidateRequiredOneLine(encounter.Title, 160, path + ".title");
         ValidateRequiredOneLine(encounter.StartLabel, 160, path + ".startLabel");
         ValidateCondition(encounter.When, path + ".when", sceneIds);
-        if (encounter.Mode is not (null or StandardCombatEngine.Mode)) Invalid(path + ".mode", "unsupported combat mode");
-        bool standard = encounter.Mode == StandardCombatEngine.Mode;
-        if (encounter.Nonlethal == standard) Invalid(path + ".nonlethal", standard ? "standard-2024 must explicitly be false" : "legacy encounters must be true");
+        if (encounter.Mode != StandardCombatEngine.Mode) Invalid(path + ".mode", "must be standard-2024");
+        if (encounter.Nonlethal) Invalid(path + ".nonlethal", "must be false");
 
         var enemies = RequireArray(encounter.Enemies, path + ".enemies");
-        if (enemies.Length is < 1 or > 3) Invalid(path + ".enemies", "must contain 1 to 3 entries");
+        if (enemies.Length is < 1 or > 16) Invalid(path + ".enemies", "must contain 1 to 16 entries");
         var positions = new HashSet<(int X, int Y)>();
         for (var i = 0; i < enemies.Length; i++)
         {
@@ -393,11 +454,16 @@ public static class ContentValidator
                 Invalid(enemyPath + ".id", "must be a non-player content id");
             if (!enemyIds.Add(enemy.Id)) Invalid(enemyPath + ".id", "must be globally unique");
             ValidateRequiredOneLine(enemy.Name, 120, enemyPath + ".name");
-            if (enemy.Tactic is not null && (!standard || enemy.Tactic is not ("engage" or "withdraw") && !(enemy.Tactic == "ranged" && StandardMonsters.IsGoblinWarrior(enemy))))
-                Invalid(enemyPath + ".tactic", "standard-2024 supports engage/withdraw; ranged requires exact Goblin Warrior");
-            if (enemy.RulesId is not null && (!standard || !StandardMonsters.Matches(enemy)))
-                Invalid(enemyPath + ".rulesId", "requires a complete supported XMM profile with matching base statistics and no savingThrows override");
-            if (enemy.SavingThrows is { } saves && (!standard || saves.Count != 6 ||
+            if (enemy.Yield is { } yield)
+            {
+                if (yield.HitPoints is < 0 or > 10_000) Invalid(enemyPath + ".yield.hitPoints", "must be between 0 and 10000");
+                ValidateEffects(yield.Effects, enemyPath + ".yield.effects", itemIds);
+            }
+            if (enemy.Tactic is not null && (enemy.Tactic is not ("engage" or "withdraw") && !(enemy.Tactic == "ranged" && StandardMonsters.CanShoot(enemy))))
+                Invalid(enemyPath + ".tactic", "standard-2024 supports engage/withdraw; ranged requires a ranged attack");
+            if ((enemy.RulesId is not null || enemy.Stats is not null) && !StandardMonsters.Matches(enemy))
+                Invalid(enemyPath + ".rulesId", "requires the rules package's stat block with matching base statistics and no savingThrows override");
+            if (enemy.SavingThrows is { } saves && (saves.Count != 6 ||
                 !new[] { "strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma" }.All(saves.ContainsKey) || saves.Values.Any(n => n is < -5 or > 20)))
                 Invalid(enemyPath + ".savingThrows", "requires all six explicit ability saving throw modifiers in standard mode");
             ValidateGridPosition(enemy.X, enemy.Y, enemyPath);
@@ -428,9 +494,9 @@ public static class ContentValidator
             ValidateGridPosition(cell.X, cell.Y, cellPath);
             if (!cellPositions.Add((cell.X, cell.Y))) Invalid(cellPath, "coordinates must be unique");
             ValidateNotNull(cell.Terrain, cellPath + ".terrain");
-            if (cell.Terrain is not ("blocked" or "difficult") && !(standard && cell.Terrain is "half-cover" or "three-quarters-cover"))
+            if (!MapTerrain.Kinds.Contains(cell.Terrain))
                 Invalid(cellPath + ".terrain", "unsupported terrain for this combat mode");
-            if (cell.Terrain is "blocked" or "half-cover" or "three-quarters-cover")
+            if (MapTerrain.Solid(cell.Terrain))
             {
                 if (positions.Contains((cell.X, cell.Y))) Invalid(cellPath, "blocked cell must not contain an enemy spawn");
                 if (cell.X == 1 && cell.Y is >= 1 and <= 4)
@@ -494,6 +560,54 @@ public static class ContentValidator
         if (value is null) Invalid(path, "is required");
     }
 
+    private static readonly string[] CreatureTypes = ["aberration", "beast", "celestial", "construct", "dragon", "elemental", "fey", "fiend",
+        "giant", "humanoid", "monstrosity", "ooze", "plant", "undead"];
+    private static void ValidateMagic(MagicItemData m, string path)
+    {
+        ValidateText(m.Text, 4000, path + ".text");
+        if (m.Base is null || m.Base != "" && (MagicItems.IsInstance(m.Base) || PlayCatalog.Equipment(m.Base) is not { } data ||
+            data.WeaponCategory == "" && data.Kind is not ("LA" or "MA" or "HA" or "S")))
+            Invalid(path + ".base", "must be empty or a catalog weapon, armor or shield");
+        if (m.Slot is null || m.Slot != "" && (!WearableEquipment.FixedSlots.Contains(m.Slot) && !WearableEquipment.AccessorySlots.Contains(m.Slot) ||
+            m.Slot == "clothing" || m.Base != ""))
+            Invalid(path + ".slot", "must be empty or a wearable slot, and not combined with base");
+        if (m.WeaponBonus is < 0 or > 3 || m.WeaponBonus > 0 && PlayCatalog.Equipment(m.Base)?.WeaponCategory is not { Length: > 0 })
+            Invalid(path + ".weaponBonus", "must be 0 to 3, and only on a weapon");
+        if (m.ArmorBonus is < 0 or > 3) Invalid(path + ".armorBonus", "must be 0 to 3");
+        if (m.SaveBonus is < 0 or > 3) Invalid(path + ".saveBonus", "must be 0 to 3");
+        if (m.WalkSpeed is < 0 or > 120 || m.WalkSpeed % 5 != 0) Invalid(path + ".walkSpeed", "must be 0 to 120 feet in steps of 5");
+        if (m.Charges is { } ch && (ch.Maximum is < 1 or > 50 || ch.Recharge is not ("dawn" or "dusk") || ch.Dice is < 0 or > 10 ||
+            ch.Die is not (0 or 4 or 6 or 8 or 10 or 12 or 20) || (ch.Dice == 0) != (ch.Die == 0) || ch.Bonus is < 0 or > 50))
+            Invalid(path + ".charges", "must have 1 to 50 charges, dawn or dusk recharge and a dice amount");
+        var spells = m.Spells ?? [];
+        if (spells.Length > 6 || spells.Length > 0 && m.Charges is null) Invalid(path + ".spells", "must contain at most 6 entries and need charges");
+        for (int i = 0; i < spells.Length; i++)
+        {
+            var s = spells[i]; string at = $"{path}.spells[{i}]";
+            if (s is null || AdvancementCatalog.Get().Spells.SingleOrDefault(x => x.Id == s.SpellId) is not { } spell)
+            { Invalid(at + ".spellId", "must reference a catalog spell"); return; }
+            int top = s.MaxCharges == 0 ? s.Charges : s.MaxCharges;
+            if (s.Charges < 1 || top < s.Charges || top > m.Charges!.Maximum || spell.Level == 0 && top != s.Charges || spell.Level + top - s.Charges > 9)
+                Invalid(at + ".charges", "must cost 1 or more charges, within the item's maximum");
+            if (s.SaveDc is not (0 or (>= 8 and <= 30)) || s.AttackBonus is < 0 or > 20) Invalid(at, "must have a save DC of 8 to 30 and an attack bonus of 0 to 20, or 0 for the wielder's");
+        }
+        var damage = m.Damage ?? [];
+        if (damage.Length > 3 || damage.Length > 0 && PlayCatalog.Equipment(m.Base)?.WeaponCategory is not { Length: > 0 }) Invalid(path + ".damage", "must be at most 3 entries on a weapon");
+        foreach (var d in damage)
+            if (d is null || d.Dice is < 1 or > 6 || d.Die is not (4 or 6 or 8 or 10 or 12) || !Rules.DamageTypes.Contains(d.Type) ||
+                d.Against is null || d.Against.Any(a => !CreatureTypes.Contains(a)))
+                Invalid(path + ".damage", "must be dice of a damage type against creature types");
+        if (m.MaximumAgainst is { } max && (max.Length is < 1 or > 4 || max.Any(a => !CreatureTypes.Contains(a)) || PlayCatalog.Equipment(m.Base)?.WeaponCategory is not { Length: > 0 }))
+            Invalid(path + ".maximumAgainst", "must name creature types on a weapon");
+        if (m.Scroll is null || m.Scroll != "" && AdvancementCatalog.Get().Spells.All(s => s.Id != m.Scroll)) Invalid(path + ".scroll", "must be empty or a catalog spell");
+        if (m.Potion is { } p && (p.Dice is < 0 or > 10 || p.Die is not (0 or 4 or 6 or 8 or 10 or 12) || (p.Dice == 0) != (p.Die == 0) || p.Bonus is < 0 or > 50 ||
+            p.Condition is null || p.Condition != "" && !PlayCatalog.Conditions.Contains(p.Condition) || p.Minutes is < 0 or > 1440 ||
+            p.Condition != "" && p.Minutes == 0 || p.EndsOnAttack && p.Condition == "" || p.Cures is { } cures && (cures.Length > 6 || cures.Any(x => !PlayCatalog.Conditions.Contains(x)))))
+            Invalid(path + ".potion", "must heal by dice, add a timed condition, cure conditions or clear exhaustion");
+        if (m.Consumable && (m.Potion is not null && m.Scroll != "" || m.Base != "" || m.Slot != "" || m.Attunement || m.Charges is not null ||
+            m.WeaponBonus + m.ArmorBonus + m.SaveBonus + m.WalkSpeed > 0 || m.Damage is { Length: > 0 } || m.MaximumAgainst is not null))
+            Invalid(path, "a potion or scroll is only that");
+    }
     [DoesNotReturn]
     private static void Invalid(string path, string message) =>
         throw new GameException("invalid_content", $"{path}: {message}", 400);

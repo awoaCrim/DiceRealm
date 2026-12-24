@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import * as turn from '../src/play/turn.js';
-import {health,numeral,noticeModel,partyModel,goalModel} from '../src/play/model.js';
+import {health,numeral,noticeModel,partyModel,goalModel,examplesModel,whoModel} from '../src/play/model.js';
+import {placeRows} from '../src/play/places.js';
 import {currentSceneMap} from '../src/play/map.js';
 import {prepare,requestPath,createApi} from '../src/api.js';
 
@@ -17,13 +18,10 @@ test('a new action is sent only when nothing of the player waits',()=>{
   assert.equal(turn.canSend(ready()),true);
   assert.equal(turn.canSend(ready({mode:'unknown'})),false,'the action board must be read first');
   assert.equal(turn.canSend(ready({snapshot:snap({pendingIntent:{id:'i'}})})),false);
-  assert.equal(turn.canSend(ready({active:[view({sessionId:S2,phase:'working'})]})),false,'another own action still blocks');
-  assert.equal(turn.canSend(ready({session:view({phase:'working'})})),false);
+  assert.equal(turn.canSend(ready({session:view({phase:'working'}),active:[view({sessionId:S2,phase:'working'})]})),true,'one may go on talking while the host works');
+  assert.equal(turn.canSend(ready({session:rollWait()})),false,'dice owed come first');
   assert.equal(turn.canSend(ready({session:view({phase:'needsAnswer',question:'哪扇门？'})})),true);
-  const unapproved=snap({party:{selfActorId:'me',members:[{id:'me',character:{name:'米洛'},review:{status:'pending'}}]}});
-  assert.equal(turn.canSend(ready({snapshot:unapproved})),false);
-  assert.match(turn.lifecycleNotice(unapproved),/等待 DM 审核/);
-  assert.match(turn.lifecycleNotice(snap({lifecycle:{canAct:false,status:'game_over'}})),/游戏结束/);
+  assert.match(turn.lifecycleNotice(snap({lifecycle:{canAct:false,status:'game_over'}})),/全队阵亡/);
 });
 
 test('the composer turns text into exactly one request, or says why not',()=>{
@@ -32,8 +30,7 @@ test('the composer turns text into exactly one request, or says why not',()=>{
   const answer=view({phase:'needsAnswer',question:'哪扇门？'});
   assert.deepEqual(turn.composerRequest(ready({session:answer}),'左边'),{endpoint:'adventure-continue',payload:{sessionId:S1,text:'左边'}});
   const lost=view({phase:'unconfirmed',actionText:'推门'});
-  assert.match(turn.composerRequest(ready({session:lost}),'推门').message,/不能按相同原文补发/);
-  assert.equal(turn.composerRequest(ready({session:lost}),'翻窗').endpoint,'adventure-act');
+  for(const words of ['推门','翻窗'])assert.equal(turn.composerRequest(ready({session:lost}),words).endpoint,'adventure-act');
   // Roll consent: only the two words count; a stale wait can only be cancelled.
   const roll={id:'r1',version:5,available:true,label:'察觉'};
   const waiting=ready({snapshot:snap({pendingRoll:roll}),session:rollWait()});
@@ -56,6 +53,11 @@ test('the page continues on its own only after an exact saved result, once per r
   assert.equal(turn.canAutoContinue(session,snap()),false,'but a vanished wait is not proof of a result');
   const rolled=snap({events:[{sequence:9,resolution:{rollId:'r1',check:{total:14}}}]});
   assert.equal(turn.canAutoContinue(session,rolled),true);
+  // The story waits for the teammates at the table to roll the same check; one who is away is not waited for.
+  const table=online=>({...rolled,party:{selfActorId:'me',members:[{id:'me'},{id:'mate',online}]}}),mate=[{actorId:'mate',state:'roll'}];
+  assert.equal(turn.teamStillRolls(session,table(true),mate),true);
+  assert.equal(turn.teamStillRolls(session,table(false),mate),false);
+  assert.equal(turn.teamStillRolls(session,table(true),[]),false);
   assert.equal(turn.autoContinueKey(session,rolled),S1+'/roll/r1');
   const intent=view({phase:'needsConfirmation',confirmation:{kind:'intent',waitId:'i1',prompt:''}});
   const first=snap({events:[{sequence:3,resolution:{intentId:'i1',status:'awaiting_roll'}}]});
@@ -100,31 +102,42 @@ test('the notice bar asks for the most urgent thing first',()=>{
   assert.deepEqual(noticeModel(t),{tone:'roll',label:'等待投掷',text:'察觉检定',action:'投掷',act:'roll'});
   // A spell's roll names its source as the player knows it, not by the rule id.
   const spell=ready({snapshot:snap({pendingRoll:{...roll,label:'Acid Splash / 中心(4,3)（class:wizard）'}}),session:rollWait()});
-  assert.equal(noticeModel(spell).text,'酸液飞溅 / 中心(4,3)（法师）');
+  assert.equal(noticeModel(spell).text,'酸液飞溅 · 中心(4,3)（法师）');
   // Own consent to a party start is given; the server holds the roll until everyone has.
   const held={...roll,available:false,reason:'你已确认，等待其他队员确认。'};
   assert.deepEqual(noticeModel(ready({snapshot:snap({pendingRoll:held}),session:rollWait()})),
     {tone:'idle',label:'等待投掷',text:'你已确认，等待其他队员确认。',action:'查看',act:'roll'});
   // The question stands whole under the story; the bar points to the input and offers a quiet way out.
   assert.deepEqual(noticeModel(ready({session:view({phase:'needsAnswer',question:'哪扇门？'})})),
-    {tone:'turn',label:'需要回答',text:'在输入框写下你的回答，队友也会看到',action:'放弃这次行动',act:'stop',quiet:true});
+    {tone:'turn',label:'主持在问你',text:'',action:'放弃这次行动',act:'stop',quiet:true});
   assert.equal(noticeModel(ready(),{recovery:true}).act,'continue');
   assert.equal(noticeModel(ready({active:[view(),view({sessionId:S2})]})).act,'sessions');
-  const fight=c=>ready({snapshot:snap({combat:{status:'active',round:2,activeActorId:c,units:[{id:'g',name:'哥布林'}]}})});
+  const fight=(c,offered=true)=>ready({snapshot:snap({combat:{status:'active',round:2,activeActorId:c,units:[{id:'g',name:'哥布林'}]},
+    availableActions:offered?[{kind:'combat.end_turn',target:''}]:[]})});
   assert.equal(noticeModel(fight('me')).label,'轮到你行动');
+  // The turn has come but what came before it is still being told: no choices yet, so it does not say go.
+  assert.equal(noticeModel(fight('me',false)).label,'马上轮到你');
   assert.equal(noticeModel(fight('g')).text,'哥布林 正在行动');
+  const saving=fight('g');saving.snapshot.combat={...saving.snapshot.combat,units:[...saving.snapshot.combat.units,{id:'mate',name:'岚音'}],standard:{wait:{actorId:'mate',description:'专注豁免'}}};
+  assert.equal(noticeModel(saving).text,'岚音 正在回应');
   assert.equal(noticeModel(ready()),null);
 });
 
 test('party, goal, chapter numerals and the current map follow the snapshot',()=>{
-  assert.deepEqual(['完好','轻伤','重伤','濒危','倒地','伤势未明'],[health(10,10),health(6,10),health(5,10),health(2,10),health(0,10),health(undefined,10)]);
+  assert.deepEqual(['完好','轻伤','浴血','浴血','倒地','伤势未明'],[health(10,10),health(6,10),health(5,10),health(2,10),health(0,10),health(undefined,10)]);
   assert.deepEqual([numeral(3),numeral(10),numeral(12),numeral(40),numeral(47)],['三','十','十二','四十','四十七']);
   const s=snap({party:{selfActorId:'me',members:[{id:'me',character:{name:'米洛',hitPoints:7,maxHitPoints:12,conditions:['Dead']}},{id:'x',revoked:true,character:{name:'走了'}}]}});
   const [me]=partyModel(s);
   assert.equal(partyModel(s).length,1);assert.equal(me.self,true);assert.equal(me.health,'死亡');assert.deepEqual(me.tags,[]);
+  const dead={name:'铁锋',hitPoints:0,maxHitPoints:20,conditions:['Dead']},terms=revival=>partyModel(snap({party:{selfActorId:'me',members:[{id:'b',character:dead,revival}]}}))[0].card.rows.filter(([k])=>k==='复活');
+  assert.deepEqual(terms('9 天内到幸运神殿，100 金币'),[['复活','9 天内到幸运神殿，100 金币']]);assert.deepEqual(terms(undefined),[]);
+  // Down at 0 outside a fight: the death saves so far, then stable.
+  const down=dying=>partyModel(snap({party:{selfActorId:'me',members:[{id:'me',character:{name:'米洛',hitPoints:0,maxHitPoints:12,conditions:['Unconscious'],dying}}]}}))[0].tags;
+  assert.deepEqual(down({successes:1,failures:2,stable:false}),['死亡豁免 成功1 · 失败2','昏迷']);
+  assert.deepEqual(down({successes:0,failures:0,stable:true}),['已稳定','昏迷']);
   assert.equal(goalModel(snap()),null);
-  assert.deepEqual(goalModel(snap({world:{quests:[{status:'active',title:'找到灯塔守',summary:' 守灯人失踪三天。 ',objectives:[{text:'找到守灯人',complete:true},{text:'带他回港',complete:false}]}]},facts:[1,2,3]})),
-    {title:'找到灯塔守',sub:'目标 1/2 · 已知线索 3',summary:'守灯人失踪三天。',objectives:[{text:'找到守灯人',done:true},{text:'带他回港',done:false}]});
+  assert.deepEqual(goalModel(snap({world:{quests:[{status:'active',title:'找到灯塔守',summary:' 守灯人失踪三天。 ',objectives:[{text:'找到守灯人',complete:true},{text:'带他回港',complete:false}]}]}})),
+    {title:'找到灯塔守',sub:'目标 1/2',summary:'守灯人失踪三天。',objectives:[{text:'找到守灯人',done:true},{text:'带他回港',done:false}]});
   // A finished quest stays in view until another starts.
   const done=(t,status='completed')=>({status,title:t,objectives:[{text:t,complete:true}]});
   assert.deepEqual(goalModel(snap({world:{quests:[done('寻人'),done('送信'),done('未接','available')]}})),{title:'送信',sub:'已完成',summary:'',objectives:[{text:'送信',done:true}]});
@@ -151,4 +164,73 @@ test('the player page module graph links',async()=>{
     await assert.doesNotReject(()=>import(new URL(specifier,entry).href),'模块链接失败：'+specifier);
   const html=await readFile(new URL('../play.html',import.meta.url),'utf8');
   assert.match(html,/src="\.\/src\/play\/main\.js"/);
+});
+
+test('a new player is offered three first words from what is here',()=>{
+  const s=snap({scene:{id:'ferry'},world:{npcs:[{name:'陶叔',sceneId:'ferry',met:true},{name:'林澄',sceneId:'ferry',met:false}]},
+    availableActions:[{kind:'travel',target:'bridge',details:{targetLabel:'雨桥',unavailableReason:''}}]});
+  assert.deepEqual(examplesModel(s),['环顾四周，看看有什么值得注意的','向陶叔打听这里的情况','去雨桥看看']);
+  // An unmet NPC's name is not told; without a place to go, two lines.
+  assert.deepEqual(examplesModel(snap({scene:{id:'x'},world:{npcs:[{name:'林澄',sceneId:'x',met:false}]}})),['环顾四周，看看有什么值得注意的','问问同伴接下来怎么办']);
+});
+
+test('the host sees who the table waits on, idle seats left out',()=>{
+  const m=(id,name,more={})=>({id,role:'player',character:{name},...more});
+  const s=snap({party:{members:[m('a','甲'),m('b','乙',{waiting:'roll'}),m('c','丙',{online:false}),m('d','丁'),m('e','戊'),m('f','己',{online:false})]}});
+  const runs=[{actorId:'a',status:'running',steps:[]},{actorId:'d',status:'waiting',steps:[{waitKind:'player'}]}];
+  assert.deepEqual(whoModel(s,runs).map(w=>w.name+w.label),['甲主持在回应','乙等投掷','丙、己离线','丁等回答']);
+});
+
+test('a place out of reach names the first stop on the way there',()=>{
+  const map={nodes:[{id:'ford',title:'浅滩',state:'current'},{id:'ferry',title:'旧渡口',state:'visited'},{id:'hut',title:'候船屋',state:'discovered'}],
+    edges:[{from:'ford',to:'ferry'},{from:'ferry',to:'hut'}]};
+  const rows=placeRows(map,new Map([['ferry',{target:'ferry',available:true}]]));
+  assert.equal(rows.find(r=>r.id==='hut').via.title,'旧渡口');
+  assert.equal(rows.find(r=>r.id==='ferry').via,null,'a place it can go to now needs no stop');
+  // A player's list has no routes: what is near comes first, a place no road is known to comes last.
+  const near=placeRows({nodes:[{id:'isle',title:'孤岛',state:'discovered'},map.nodes[2],map.nodes[1],map.nodes[0]],edges:map.edges},new Map());
+  assert.deepEqual(near.map(r=>r.id),['ford','ferry','hut','isle']);
+});
+
+test('party chips: concentration, effects and resources other than hit dice', async () => {
+  const {statusChips}=await import('../src/play/model.js');
+  const chips=statusChips({concentration:{spellId:'bless'},effects:[{id:'e1',label:'Bless'}],
+    resources:[{name:'Spell Slots (1st)',current:0,maximum:2},{name:'Hit Dice (d8)',current:1,maximum:1},{name:'Second Wind',current:1,maximum:2}]});
+  assert.deepEqual(chips.map(c=>c.kind),['focus','buff','res','res']);
+  assert.deepEqual([chips[0].spell,chips[2].level,chips[2].current,chips[3].action],['bless','1',0,'second-wind'],'what each chip is drawn as');
+  assert.ok(!chips.some(c=>/Hit Dice|生命骰/.test(c.text)));
+  assert.deepEqual(statusChips(null),[]);
+});
+
+test('report: dice highlights and per-character totals come from the recorded results', async () => {
+  const {reportModel,reportHtml}=await import('../src/play/report.js');
+  const s={name:'雨桥',elapsedSeconds:5400,visitedScenes:['a','b'],fights:[{id:'f',status:'victory'}],
+    world:{quests:[{title:'找到失踪的人',status:'completed'},{title:'回到村子',status:'active'}]},
+    party:{members:[{id:'p1',character:{name:'沈川',className:'Fighter',level:1}}]}};
+  const attack=(sequence,a)=>({sequence,actorId:'p1',initialResult:{combatLog:[{sequence,actorId:'p1',presentation:{combatId:'f'},attack:a}]}});
+  const entries=[attack(2,{rolls:[20],selected:20,hit:true,critical:true,damage:14}),attack(3,{rolls:[1],selected:1,hit:false,damage:0}),
+    {sequence:4,actorId:'p1',initialResult:{check:{skill:'Perception',rolls:[12],selected:12,modifier:3,total:15,hasDc:true,dc:15,success:true}}}];
+  const m=reportModel(s,entries);
+  assert.deepEqual(m.stats.map(x=>x[1]),['1 小时 30 分钟','2','1 胜 / 1 场','1 / 2']);
+  const p=m.people[0];
+  assert.deepEqual([p.attacks,p.hits,p.crits,p.fumbles,p.damage,p.best,p.checks,p.passed],[2,1,1,1,14,14,1,1]);
+  assert.deepEqual(m.moments.map(x=>x.title),['重击','天然 1','刚好过关','最重的一击']);
+  assert.match(reportHtml({...m,title:'<b>'}),/&lt;b&gt; · 战报/);
+});
+
+test('sky: night is dark blue, day is clear, dusk is amber, rain greys and no clock means no light', async () => {
+  const {skyLight}=await import('../src/play/sky.js');
+  assert.equal(skyLight(12*60,'clear'),null);
+  assert.equal(skyLight(null,''),null);
+  const night=skyLight(23*60,''),dusk=skyLight(1050,''),rain=skyLight(12*60,'rain');
+  assert.equal(night.dark,1);
+  assert.match(dusk.color,/^rgb\(255,/);
+  assert.ok(rain&&rain.dark>0&&rain.dark<.5);
+});
+
+test('chapter: the hour, daypart, weather and ambience come from the scene view', async () => {
+  const {chapterModel}=await import('../src/play/model.js');
+  assert.deepEqual(chapterModel({scene:{id:'waystation',title:'雨桥驿站',minute:1050,daypart:'黄昏',weather:'rain',ambience:'inn'}}),
+    {place:'雨桥驿站',fight:false,round:0,sceneId:'waystation',minute:1050,day:null,daypart:'黄昏',weather:'rain',ambience:'inn',music:'',mood:'',rest:''});
+  assert.equal(chapterModel({scene:{id:'a',title:'甲'}}).minute,null);
 });

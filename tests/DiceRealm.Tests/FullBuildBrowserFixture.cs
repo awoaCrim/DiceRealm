@@ -45,7 +45,7 @@ internal static class FullBuildBrowserFixture
             if (!automaticMaps) throw new InvalidOperationException("No generation authorized in full-build acceptance");
             var tools = request.Messages.Where(m => m.Role == "tool").ToArray();
             if (!tools.Any(m => m.Name == "context_read")) return HarnessTests.Tool("context_read");
-            if (!tools.Any(m => m.Name == "map_request")) return HarnessTests.Tool("map_request", new { kind = "settlement" });
+            if (!tools.Any(m => m.Name == "map_request")) return HarnessTests.Tool("map_request", new { kind = "settlement", purpose = "settlement" });
             return HarnessTests.Text("当前地点示意图已经申请，可在地图页查看。示意图未标定距离；这是一条隔离验收回应。");
         });
         var images = automaticMaps ? new FixtureImages() : null;

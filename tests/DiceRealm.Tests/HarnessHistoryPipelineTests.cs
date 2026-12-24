@@ -32,18 +32,18 @@ internal static class HarnessHistoryPipelineTests
                 Check.True(!body.TryGetProperty("tools", out _));
                 Check.True(!body.GetProperty("generationConfig").TryGetProperty("maxOutputTokens", out _));
                 var sources = Sources(body);
-                Check.Equal(1, sources.Select(s => s.Audience).Distinct().Count());
-                Check.True(sources.All(s => s.ClosedForSummary));
                 string raw = HarnessJson.Serialize(sources);
+                // One audience to a request: this seat's secrets never go along with what everyone knows.
+                bool shared = !raw.Contains("OWN_SECRET");
+                Check.True(shared || !raw.Contains("某人说只有修桥"));
                 Check.True(!raw.Contains("PEER_SECRET") && !raw.Contains("HOST_ONLY") && !raw.Contains("execution_state") && !raw.Contains("ADMIN_SETUP"));
                 Check.True(body.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!.Contains("截至该段历史"));
-                if (sources[0].Audience == "public") Check.True(!raw.Contains("OWN_SECRET"));
                 HelperStarted.TrySetResult();
                 if (pause) await ReleaseHelper.Task.WaitAsync(ct);
-                if (fail) return new(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("unavailable") };
-                string summary = sources[0].Audience == "public" ? "某人声称愿意考虑，但仅在修桥后，尚未接受委托。" : "本人知道自己的暗号；未向别人公开。";
+                if (fail) return new(HttpStatusCode.InternalServerError) { Content = new StringContent("unavailable") };
+                string summary = shared ? "某人声称愿意考虑，但仅在修桥后，尚未接受委托。" : "本人知道自己的暗号；未向别人公开。";
                 string text = HarnessJson.Serialize(new HarnessHistoryText(summary, summary));
-                if (sources[0].Audience != "public") text = "```json\r\n" + text + "\r\n```";
+                if (!shared) text = "```json\r\n" + text + "\r\n```";
                 return Json(new { candidates = new[] { new { content = new { role = "model", parts = new object[] {
                     new { text = "DO_NOT_RETAIN_THOUGHT", thought = true }, new { text } } }, finishReason = "STOP" } },
                     usageMetadata = new { promptTokenCount = 300, candidatesTokenCount = 40, thoughtsTokenCount = 10 } });
@@ -59,19 +59,21 @@ internal static class HarnessHistoryPipelineTests
         private static HttpResponseMessage Json(object body) => new(HttpStatusCode.OK)
         { Content = new StringContent(HarnessJson.Serialize(body), Encoding.UTF8, "application/json") };
     }
-    private static HarnessHistoryFragment[] Sources(JsonElement body)
+    // What the summarizer reads of a source: who, what and where, under its short name.
+    private sealed record Told(string Ref, string ActorName, string Kind, string Text, string? Place = null, int? Round = null);
+    private static Told[] Sources(JsonElement body)
     {
         using var data = JsonDocument.Parse(body.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString()!);
-        return HarnessJson.Read<HarnessHistoryFragment[]>(data.RootElement.GetProperty("sources"));
+        return HarnessJson.Read<Told[]>(data.RootElement.GetProperty("sources"));
     }
-    private static HarnessHistoryContext History(JsonElement body)
+    private static HarnessRecallTests.SentHistory History(JsonElement body)
     {
         foreach (var content in body.GetProperty("contents").EnumerateArray())
             foreach (var part in content.GetProperty("parts").EnumerateArray())
                 if (part.TryGetProperty("text", out var text) && text.GetString() is { } value && value.StartsWith('{'))
                 {
                     using var data = JsonDocument.Parse(value);
-                    if (data.RootElement.TryGetProperty("memory", out var history)) return HarnessJson.Read<HarnessHistoryContext>(history);
+                    if (data.RootElement.TryGetProperty("memory", out var history)) return HarnessRecallTests.History(history);
                 }
         throw new Exception("Missing real wire history");
     }
@@ -101,11 +103,11 @@ internal static class HarnessHistoryPipelineTests
                 c.Events.Add(new(Id(), ++c.Version, "adventure.narrate", text, text, "harness", DateTimeOffset.UtcNow,
                     intent.Result with { IntentId = intent.Id }, c.ActingActorId,
                     Origin: new(input, "交谈", "natural", "", "同行者", scene, scene, []),
-                    PrivateMessages: secret.Length == 0 ? null : [new(Id(), [c.ActingActorId], secret)]));
+                    PrivateMessages: secret.Length == 0 ? null : [.. Enumerable.Range(0, 4).Select(_ => new PrivateStoryMessage(Id(), [c.ActingActorId], secret.PadRight(1020, '。')))]));
             }
             c.Events.Add(new(Id(), ++c.Version, "party.join", "ADMIN_SETUP 当时提交角色等待审核", "", "system", DateTimeOffset.UtcNow,
                 new("resolved", "party.join", "ADMIN_SETUP 当时提交角色等待审核", null, []), c.ActingActorId));
-            Add("ARCHIVE_ELIGIBLE 昔日来访", "ARCHIVE_ELIGIBLE 某人说只有修桥才考虑带路，并未接受委托。", boundary ? "old-scene" : c.SceneId,
+            Add("ARCHIVE_ELIGIBLE 昔日来访", "ARCHIVE_ELIGIBLE 某人说只有修桥才考虑带路，并未接受委托。".PadRight(HarnessHistoryManager.WorthACall, '。'), boundary ? "old-scene" : c.SceneId,
                 privatePart ? "ARCHIVE_ELIGIBLE OWN_SECRET 本人暗号未公开。" : "");
             Add("处理船索", "RECENT_QUOTE 船夫没有答应，必须先修好船。", c.SceneId);
             return Task.FromResult(true);
@@ -152,7 +154,9 @@ internal static class HarnessHistoryPipelineTests
             if (mode == "success")
             {
                 await AwaitWork(h, owner, "published", 2); Check.Equal(2, wire.HelperCalls);
-                Check.True(wire.HelperBodies.SelectMany(Sources).All(s => !history.ProtectedOriginals.Contains(s.Source)));
+                var frozen = h.App.Services.GetRequiredService<HarnessRunStore>().Read(owner.Snapshot.Id, PartyEngine.HostId, run.Id)!
+                    .Steps.First(s => s.Kind == "model").ExecutionFrame!.History!;
+                Check.True(wire.HelperBodies.SelectMany(Sources).All(s => !frozen.ProtectedOriginals.Select(HarnessHistorySources.Ref).Contains(s.Ref)));
                 var second = await Run(h, owner); Check.Equal("completed", second.Status);
                 var summarized = History(wire.MainBodies[^1]);
                 Check.True(summarized.Audiences.All(a => a.Summaries.Length > 0));
@@ -225,15 +229,17 @@ internal static class HarnessHistoryPipelineTests
         await Seed(h, owner, boundary: true);
         Check.Equal("completed", (await Run(h, owner)).Status); await AwaitWork(h, owner, "published", 2);
         Check.Equal(2, wire.HelperCalls);
-        Check.True(!Sources(wire.HelperBodies[1]).Any(s => baseline.Sources.Contains(s.Source)));
+        // The same seeded words recur, said another time: another source under another ref.
+        Check.True(!Sources(wire.HelperBodies[1]).Any(s => Sources(wire.HelperBodies[0]).Any(b => b.Ref == s.Ref)));
+        Check.True(Sources(wire.HelperBodies[1]).Any(s => Sources(wire.HelperBodies[0]).Any(b => b.Text == s.Text)));
         Check.Equal("completed", (await Run(h, owner)).Status);
         var summaries = History(wire.MainBodies[^1]).Audiences.SelectMany(a => a.Summaries).ToArray();
         Check.Equal(2, summaries.Length);
-        Check.Equal(baseline.Text, summaries.Single(s => s.Id == baseline.Id).Text);
+        Check.True(summaries.Any(s => s.Text == baseline.Text));
         // Further completed groups may become eligible as the history grows; each
         // incremental request must be disjoint, never a rewrite of the baseline.
         await AwaitWork(h, owner, "published", wire.HelperCalls);
-        var issued = wire.HelperBodies.SelectMany(Sources).Select(s => s.Source).ToArray();
+        var issued = wire.HelperBodies.SelectMany(Sources).Select(s => s.Ref).ToArray();
         Check.Equal(issued.Length, issued.Distinct().Count());
     }
 }

@@ -24,12 +24,16 @@ internal static class AutomaticMapTests
             return AssetTests.Png; // A fixture pixel, never claimed as generated artwork.
         }
     }
-    private static AutomaticMapResponse Read(HarnessToolOutcome outcome) => HarnessJson.Read<AutomaticMapResponse>(JsonDocument.Parse(outcome.Reply.Content).RootElement);
+    private static AutomaticMapResponse Read(HarnessToolOutcome outcome)
+    {
+        var result = System.Text.Json.Nodes.JsonNode.Parse(outcome.Reply.Content)!.AsObject(); result.Remove("protocol");
+        return HarnessJson.Read<AutomaticMapResponse>(HarnessJson.Element(result));
+    }
     private static Task<HarnessToolOutcome> Request(Host h, CreatedCampaign owner, HarnessAuthorization auth, string command, string fingerprint,
-        int? version = null, int contract = 13, bool read = true, string kind = "region") =>
+        int? version = null, bool read = true, string kind = "region") =>
         h.App.Services.GetRequiredService<GameService>().HarnessTool(owner.Snapshot.Id, owner.AccessToken, auth.ActorId, Id(), "PRIVATE_ACTION_SENTINEL",
-            version ?? auth.Version, command, fingerprint, new("map_request", HarnessJson.Element(new { kind }), "map-call"), [], default, auth.Profile,
-            toolContractVersion: contract, contextAlreadyRead: read);
+            version ?? auth.Version, command, fingerprint, new("map_request", HarnessJson.Element(new { kind, purpose = "settlement" }), "map-call"), [], default, auth.Profile,
+            contextAlreadyRead: read);
     private static async Task Reject(Func<Task> operation, string code)
     {
         try { await operation(); throw new Exception("Expected rejection " + code); }
@@ -52,6 +56,8 @@ internal static class AutomaticMapTests
         Check.Equal(3, spec.GenerationBasis!.Places.Single().Revision);
         Check.Equal(500, spec.GenerationBasis.StateVersion);
         Check.True(spec.GenerationBasis.Exits.Select(e => e.SceneId).SequenceEqual(Adventure.Exits(c).Select(e => e.Target)));
+        // The engine assigns where each route leaves the image; the prompt asks the painter to draw it there.
+        Check.True(spec.GenerationBasis.Exits.Select((e, i) => e.Anchor == MapExits.Anchor(i) && e.Position == MapExits.Words(i) && spec.Prompt.Contains(e.Position)).All(x => x));
         Check.True(spec.Grid.Uncalibrated && spec.Grid.Type == "none");
         var saved = HarnessJson.Serialize(spec); c.Version++; c.WorldMemory.Clear();
         Check.Equal(saved, HarnessJson.Serialize(spec));
@@ -78,9 +84,8 @@ internal static class AutomaticMapTests
             {
                 Check.Equal("missing",state.GetProperty("status").GetString());Check.True(state.GetProperty("generationEnabled").GetBoolean());
                 Check.True(request.Tools.Any(t => t.Name == "map_request"));
-                return call==1?Tool("context_read"):Tool("map_request", new { kind = "settlement" });
+                return call==1?Tool("context_read"):Tool("map_request", new { kind = "settlement", purpose = "settlement" });
             }
-            Check.True(!request.Tools.Any(t=>t.Name=="map_request"));
             Check.True(state.GetProperty("status").GetString() is "pending" or "generating" or "ready");
             var map = JsonDocument.Parse(request.Messages.Last(m => m.Name == "map_request" && m.Role == "tool").Content).RootElement.GetProperty("map");
             Check.Equal(3,call);mapId = map.GetProperty("id").GetString();
@@ -96,9 +101,11 @@ internal static class AutomaticMapTests
         {
             var owner = await Create(h); var guest = await HarnessBoundaryTests.Guest(h, owner);
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
-            var request = new HarnessInputRequest(Id(), guest.Snapshot.Version, "我沿港口巡视，看看码头和街道如何相连。");
+            // Talking first opens the causeway, so the map is specified with that route's spot.
+            var talked = (await h.Act(guest.Snapshot, "talk")).Snapshot;
+            var request = new HarnessInputRequest(Id(), talked.Version, "我沿港口巡视，看看码头和街道如何相连。");
             // Preserve the scene-only request/availability contract frozen before purpose slots.
-            var run = await StartHistorical(h, owner.Snapshot.Id, request, 41);
+            var run = await StartSeeded(h, owner.Snapshot.Id, request);
             run = await Settled(h, owner.Snapshot.Id, run.Id, 3000); Check.True(run.Status == "completed", run.Status + "/" + run.Error);
             string endpoint = $"/api/v1/campaigns/{owner.Snapshot.Id}/maps";
             await AssetTests.Until(async () => (await h.Http.GetFromJsonAsync<MapLibraryView>(endpoint))!.Maps.Length == 1);
@@ -112,62 +119,43 @@ internal static class AutomaticMapTests
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
             Check.True((await Post<HarnessRunView>(h, owner.Snapshot.Id, "harness/runs", request)).Replayed);
             Check.Equal(1, (await h.Http.GetFromJsonAsync<MapLibraryView>(endpoint))!.Maps.Length); Check.Equal(1, images.Calls); Check.Equal(3, model.Calls);
+
+            // Back from the causeway, the engine sets the party down inside the spot that route leaves by.
+            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
+            var there = (await h.Act((await h.Get(owner.Snapshot.Id))!, "travel", "causeway")).Snapshot;
+            var back = (await h.Act(there, "travel", "harbor")).Snapshot;
+            Check.Equal("harbor", back.Scene.Id);
+            var board = (await h.Http.GetFromJsonAsync<BoardView>(endpoint + "/" + mapId + "/board"))!;
+            var party = board.Tokens.Where(t => t.ActorId.Length > 0).OrderBy(t => t.Y).ToArray();
+            var anchor = MapExits.Anchor(0);
+            Check.Equal(2, party.Length);
+            Check.True(party.Select((t, i) => t.OnMap && Math.Abs(t.X - MapExits.Arrival(anchor, i, 2).X) < 1e-6 && Math.Abs(t.Y - MapExits.Arrival(anchor, i, 2).Y) < 1e-6).All(x => x),
+                string.Join(" ", party.Select(t => t.X + "," + t.Y)));
+
+            // A teammate lying stable and unconscious is carried along and set down with the rest.
+            string guestActor = guest.Snapshot.Party!.SelfActorId;
+            await h.App.Services.GetRequiredService<CampaignStore>().Access(owner.Snapshot.Id, owner.AccessToken, true, c =>
+            {
+                var member = PartyEngine.Characters(c).Single(p => p.Id == guestActor).Character;
+                PartyEngine.SetCharacter(c, guestActor, member with { HitPoints = 0, Conditions = ["Unconscious", "Prone"], Dying = new(0, 0, true) });
+                return Task.FromResult(0);
+            });
+            var carried = (await h.Act((await h.Get(owner.Snapshot.Id))!, "travel", "causeway")).Snapshot;
+            carried = (await h.Act(carried, "travel", "harbor")).Snapshot;
+            Check.Equal("harbor", carried.Scene.Id);
+            var after = (await h.Http.GetFromJsonAsync<BoardView>(endpoint + "/" + mapId + "/board"))!;
+            Check.True(after.Tokens.Single(t => t.ActorId == guestActor).OnMap);
+
+            // A dead teammate stays where they fell and does not keep the living from travelling.
+            await h.App.Services.GetRequiredService<CampaignStore>().Access(owner.Snapshot.Id, owner.AccessToken, true, c =>
+            {
+                PartyEngine.SetCharacter(c, guestActor, GameLifecycle.Kill(PartyEngine.Characters(c).Single(p => p.Id == guestActor).Character, c.ElapsedSeconds));
+                return Task.FromResult(0);
+            });
+            var bereft = (await h.Act((await h.Get(owner.Snapshot.Id))!, "travel", "causeway")).Snapshot;
+            Check.Equal("harbor", (await h.Act(bereft, "travel", "harbor")).Snapshot.Scene.Id);
         }
         finally { await h.DisposeAsync(); }
-    }
-    public static async Task RefreshContextAfterActionRecoversWithoutSideEffects()
-    {
-        var images = new Images();
-        var model = new Model((call, request) =>
-        {
-            if (call == 1 || call == 4) return Tool("context_read");
-            if (call == 2)
-            {
-                using var doc = JsonDocument.Parse(request.Messages.Last(m => m.Role == "tool").Content);
-                var candidate = doc.RootElement.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
-                    .First(c => c.GetProperty("label").GetString()!.Contains("观察")).GetProperty("id").GetString();
-                return Tool("actions_propose", new { candidateId = candidate });
-            }
-            if (call == 3) return Tool("map_request", new { kind = "settlement" }); // Deliberately miss the post-write read.
-            if (call == 5) return Tool("map_request", new { kind = "settlement" });
-            return Text("已观察当前地点，示意图已请求；无需重新执行观察。");
-        });
-        // Assert the recovery reply in a real Pi/MCP model callback, not only a fake loop.
-        var checkedModel = new Model(async (call, request, ct) =>
-        {
-            if (call == 4)
-            {
-                var reply = request.Messages.Last(m => m.Role == "tool");
-                Check.Equal("map_request", reply.Name); Check.True(reply.IsError != true);
-                using var doc = JsonDocument.Parse(reply.Content);
-                Check.Equal("context_required", doc.RootElement.GetProperty("status").GetString());
-                Check.Equal("harness_context_required", doc.RootElement.GetProperty("code").GetString());
-                Check.Equal("context_read", doc.RootElement.GetProperty("nextTool").GetString());
-                Check.Equal(0, images.Calls);
-            }
-            return await model.Complete(request, "unused-test-scope", ct);
-        });
-        var configure = Configure(checkedModel, extra: builder =>
-        {
-            builder.Configuration["Harness:AgentHostPath"] = HarnessPiTests.Entry();
-            builder.Services.AddSingleton<IHarnessRuntime, PiHarnessRuntime>();
-        });
-        await using var h = await Host.Start(images: images, configure: configure);
-        var owner = await Create(h);
-        var request = new HarnessInputRequest(Id(), owner.Snapshot.Version, "观察当前地点，再给我示意图");
-        var run = await StartV14(h, owner.Snapshot.Id, request);
-        run = await Settled(h, owner.Snapshot.Id, run.Id, 3000);
-        Check.True(run.Status == "completed", run.Status + "/" + run.Error + "; last tool=" +
-            HarnessJson.Serialize(checkedModel.Requests.Last().Messages.Last(m => m.Role == "tool")));
-        Check.Equal(6, checkedModel.Calls);
-        Check.Equal(1, (await h.Get(owner.Snapshot.Id))!.Events.Count(e => e.Kind == "observe"));
-        await AssetTests.Until(() => Task.FromResult(images.Calls == 1));
-        Check.True((await Post<HarnessRunView>(h, owner.Snapshot.Id, "harness/runs", request)).Replayed);
-        Check.Equal(6, checkedModel.Calls); Check.Equal(1, images.Calls);
-        var saved = h.App.Services.GetRequiredService<HarnessRunStore>().Read(owner.Snapshot.Id, PartyEngine.HostId, run.Id)!;
-        var rejected = saved.Steps.First(s => s.ToolName == "map_request");
-        Check.Equal("done", rejected.Status); Check.True(!rejected.Outcome!.Reply.Stop && !rejected.Outcome.Reply.IsError);
-        Check.True(rejected.Outcome.OfferedIds is null && rejected.Outcome.OfferedMemoryIds is null);
     }
     public static async Task PublicInputsAtomicMapReceiptAndManualWithholding()
     {
@@ -179,20 +167,13 @@ internal static class AutomaticMapTests
             new("future-place", "place", "未来地点", "PRIVATE_ARRIVAL_SENTINEL", "beacon", "arrival", "beacon")] });
         var game = h.App.Services.GetRequiredService<GameService>(); var auth = await game.AuthorizeHarness(owner.Snapshot.Id, owner.AccessToken, default);
         string command = Id(), fingerprint = Id();
-        Check.Equal("a56f0a6f71128dc9a2ed29d977b21486d1593d52e64ea9fdb69c7a0707c6e6ac",
-            HarnessJson.Fingerprint(HarnessJson.Element(HarnessTools.ForVersion(13))));
-        Check.True(!HarnessTools.ForVersion(12).Any(t => t.Name == "map_request"));
-        Check.Equal(HarnessJson.Fingerprint(HarnessJson.Element(HarnessTools.ForVersion(12))), HarnessJson.Fingerprint(HarnessJson.Element(HarnessTools.ForVersion(13).Where(t => t.Name != "map_request").ToArray())));
-        await Reject(() => Request(h, owner, auth, command, fingerprint, contract: 12), "harness_tool_unavailable");
-        await Reject(() => Request(h, owner, auth, command, fingerprint, read: false), "harness_context_required");
         await Reject(() => Request(h, owner, auth, command, fingerprint, kind: "private"), "harness_invalid_payload");
-        var refresh = await Request(h, owner, auth, Id(), Id(), contract: 14, read: false);
+        var refresh = await Request(h, owner, auth, Id(), Id(), read: false);
         Check.True(!refresh.Reply.IsError && !refresh.Reply.Stop);
-        Check.Equal("context_required", JsonDocument.Parse(refresh.Reply.Content).RootElement.GetProperty("status").GetString());
+        Check.Equal("refresh_required", JsonDocument.Parse(refresh.Reply.Content).RootElement.GetProperty("protocol").GetProperty("phase").GetString());
         Check.Equal(auth.Version, refresh.Version);
         Check.True(refresh.OfferedIds is null && refresh.OfferedMemoryIds is null);
-        await Reject(() => Request(h, owner, auth, Id(), Id(), contract: 14, read: false, kind: "private"), "harness_invalid_payload");
-        await Reject(() => Request(h, owner, auth, Id(), Id(), version: auth.Version + 1, contract: 14, read: false), "stale_version");
+        await Reject(() => Request(h, owner, auth, Id(), Id(), version: auth.Version + 1, read: false), "stale_version");
         Check.Equal(0, Directory.GetFiles(Path.Combine(h.Root, "maps"), "*.json", SearchOption.AllDirectories).Length);
         string before = JsonSerializer.Serialize((await h.Get(owner.Snapshot.Id))!);
         var first = await Request(h, owner, auth, command, fingerprint); var response = Read(first);
@@ -212,16 +193,11 @@ internal static class AutomaticMapTests
         Check.Equal(HarnessJson.Serialize(first), HarnessJson.Serialize(await Request(h, owner, auth, command, fingerprint, version: auth.Version - 1, read: false)));
         await Reject(() => Request(h, owner, auth, command, "different"), "idempotency_conflict");
         Check.Equal(before, JsonSerializer.Serialize((await h.Get(owner.Snapshot.Id))!));
-        var current = Read(await Request(h, owner, auth, Id(), Id(), kind: "dungeon")); Check.Equal(response.Map.Id, current.Map.Id); Check.Equal("ready", current.Map.Status); Check.Equal(1, images.Calls);
-        // v15 decorates the first result and map-owned crash-gap replay identically.
-        string v15Command = Id(), v15Fingerprint = Id();
-        var v15 = await Request(h, owner, auth, v15Command, v15Fingerprint, contract: 15);
-        Check.Equal("ready", JsonDocument.Parse(v15.Reply.Content).RootElement.GetProperty("map").GetProperty("status").GetString());
-        Check.Equal("ready", JsonDocument.Parse(v15.Reply.Content).RootElement.GetProperty("protocol").GetProperty("phase").GetString());
-        Check.Equal(HarnessJson.Serialize(v15), HarnessJson.Serialize(await Request(h, owner, auth, v15Command, v15Fingerprint,
-            version: auth.Version - 1, contract: 15, read: false)));
+        var again = JsonDocument.Parse((await Request(h, owner, auth, Id(), Id(), kind: "dungeon")).Reply.Content).RootElement;
+        Check.Equal("map_selection_required", again.GetProperty("code").GetString()); Check.Equal(response.Map.Id, again.GetProperty("mapId").GetString()); Check.Equal(1, images.Calls);
+        Check.Equal("ready", JsonDocument.Parse(first.Reply.Content).RootElement.GetProperty("protocol").GetProperty("phase").GetString());
         Check.Equal(before, JsonSerializer.Serialize((await h.Get(owner.Snapshot.Id))!));
-        var map = catalog.Get(owner.Snapshot.Id, current.Map.Id, true);
+        var map = catalog.Get(owner.Snapshot.Id, response.Map.Id, true);
         catalog.Publish(owner.Snapshot.Id, map.Id, new(Id(), map.Version, false, false));
         var withheld = Read(await Request(h, owner, auth, Id(), Id())); Check.Equal("withheld", withheld.Map.Status); Check.Equal(0, catalog.List(owner.Snapshot.Id, false, false).Maps.Length);
         var archived = await Post<ActionResponse>(h, owner.Snapshot.Id, "archive", new ArchiveCampaignRequest(Id(), auth.Version, true));
@@ -247,7 +223,7 @@ internal static class AutomaticMapTests
         var images = new Images(); var refs = new SceneReferences(directory);
         var maps = new MapCatalog(directory, images, refs, config);
         string campaign = Id(), actor = Id(), command = Id(), fingerprint = Id();
-        var spec = AssetTests.Spec() with { Grid = new() { Uncalibrated = true } };
+        var spec = AssetTests.Spec() with { Grid = new() { Uncalibrated = true }, Purpose = "settlement" };
         var original = CatalogCall<AutomaticMapResponse>(maps, "RequestAutomatic", campaign, "harbor", 3, actor, command, fingerprint, spec);
         string path = Directory.GetFiles(Path.Combine(root, "maps"), "*.json", SearchOption.AllDirectories).Single();
         string saved = File.ReadAllText(path);
@@ -281,13 +257,37 @@ internal static class AutomaticMapTests
         Check.True(!JsonSerializer.Serialize(new MapGrid(), JsonFiles.Options).Contains("uncalibrated"), "Old fingerprints remain unchanged");
         return Task.CompletedTask;
     }
+    // The next room's battle map is drawn before the party gets there; neither the players nor a host who plays sees it until then.
+    public static Task DrawnAheadStaysHiddenUntilReached()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "dicerealm-map-ahead-" + Id());
+        var config = AssetTests.Config(new() { ["DataPath"] = root });
+        using var directory = new DataDirectory(config);
+        var maps = new MapCatalog(directory, new Images(), new SceneReferences(directory), config);
+        string campaign = Id(); var spec = AssetTests.Spec() with { Grid = new() { Uncalibrated = true }, Purpose = "tactical" };
+        AutomaticMapResponse Ask(string scene) => CatalogCall<AutomaticMapResponse>(maps, "RequestAutomatic", campaign, scene, 3, "engine", "encounter-map:" + scene, "encounter-map:" + scene, spec with { Prompt = scene }, Type.Missing, 90d, true);
+        void Reach(string scene) => CatalogCall<object?>(maps, "Reached", campaign, scene);
+        void Hidden(string id)
+        {
+            Check.Equal(0, maps.List(campaign, true, true).Maps.Length); Check.Equal(0, maps.List(campaign, false, false).Maps.Length);
+            foreach (bool host in new[] { true, false }) { Check.Throws<GameException>(() => maps.Get(campaign, id, host)); Check.Throws<GameException>(() => maps.Image(campaign, id, host)); }
+        }
+        string pools = Ask("pools").Map.Id; Hidden(pools); Check.True(CatalogCall<bool>(maps, "BattleMapAsked", campaign, "pools") && !CatalogCall<bool>(maps, "BattleMapAsked", campaign, "den"));
+        maps.Complete(maps.Claim()!, AssetTests.Png); Hidden(pools);
+        Reach("den"); Hidden(pools);
+        Reach("pools"); Check.True(maps.Get(campaign, pools, false) is { Published: true, Status: "ready" }); Check.Equal(pools, Ask("pools").Map.Id);
+        // The party is quicker than the brush: the picture is published when it is done.
+        string den = Ask("den").Map.Id; var job = maps.Claim()!; Reach("den"); maps.Complete(job, AssetTests.Png);
+        Check.True(maps.Get(campaign, den, false).Published);
+        return Task.CompletedTask;
+    }
     public static async Task DisabledAndInterruptedNeverRebill()
     {
         var model = new Model((_, _) => throw new Exception("No model calls"));
         await using (var offline = await Host.Start(configure: Configure(model)))
         {
             var owner = await Create(offline); var auth = await offline.App.Services.GetRequiredService<GameService>().AuthorizeHarness(owner.Snapshot.Id, owner.AccessToken, default);
-            Check.Equal("unavailable", Read(await Request(offline, owner, auth, Id(), Id())).Map.Status);
+            Check.Equal("refresh_required", JsonDocument.Parse((await Request(offline, owner, auth, Id(), Id())).Reply.Content).RootElement.GetProperty("protocol").GetProperty("phase").GetString());
             Check.Equal(0, Directory.GetFiles(Path.Combine(offline.Root, "maps"), "*.json", SearchOption.AllDirectories).Length);
         }
         var images = new Images(hold: true); var h = await Host.Start(images: images, configure: Configure(model));

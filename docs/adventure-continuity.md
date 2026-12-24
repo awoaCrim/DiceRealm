@@ -6,13 +6,13 @@
 
 ### 使用路径
 
-1. 玩家在 Unity 提交自由行动，或使用已有角色操作。新行动会保存原文或操作标签、角色、地点、目标、旅程时间，以及服务端确认的角色变化。消耗已经发生与效果仍待处理会分别显示。
+1. 玩家在玩家页提交自由行动，或使用已有角色操作。新行动会保存原文或操作标签、角色、地点、目标、旅程时间，以及服务端确认的角色变化。消耗已经发生与效果仍待处理会分别显示。
 2. 主持在工作台「剧情」页右栏的「待确认」查看原始行动，记录回应与依据，需要检定时通过 [按需投掷](contextual-rolls.md) 等待原玩家确认并保存结果；处理后的结果出现在剧情线中。主持经 `rulings/respond|resolve` 可附仅原行动者与主持可见的 `privateText`。
 3. 在该记录的「让故事继续」中选择已有行动后果，或明确结束且不追加剧情变化。原始事实调整保留为高级方式。
 4. 点击「预览实际变化」，检查任务、路线、场景、人物、关系、章节和物品变化；确认后才写入。预览失效时需重新核对，不会自动沿用旧版本。
 5. 玩家按 J 打开「历史原文」，从新到旧查阅已保存输入、检定、消耗及角色/剧情变化。「冒险回顾」按故事记录阅读，「任务与人物」分类查看已知世界信息；独立「行动进展」和「同行伙伴」页已移除，队友资料从头像打开。
 
-阅读旧页保留事件范围；关联裁定和后果按查询时的当前版本投影。Unity 同步发现新版本时提示刷新，不跳走正在阅读的位置。旧存档继续可读，但原本没有保存的输入、成本或目标不会被猜测补写。
+阅读旧页保留事件范围；关联裁定和后果按查询时的当前版本投影。旧存档继续可读，但原本没有保存的输入、成本或目标不会被猜测补写。
 
 ---
 
@@ -42,4 +42,4 @@
 - `POST /api/v1/campaigns/{id}/rulings/story-preview` 只读计算；`POST /api/v1/campaigns/{id}/rulings/story` 正式提交。两者使用同一份 `{requestId,expectedVersion,rulingId,mode,rationale,ruleSource,contentActionId,outcome,facts:[{key,present}]}`。
 - 确认及网络重试保留原预览的请求 ID、版本和载荷。完全相同的重试返回原结果，不重复扣除、掷骰或应用后果；不同载荷复用 ID 会拒绝。
 
-服务端实现位于 [行动投影](../server/DiceRealm.Server/Domain/ActivityModels.cs)、[剧情后果计算](../server/DiceRealm.Server/Domain/StoryConsequences.cs) 和 [查询与提交服务](../server/DiceRealm.Server/Application/ActivityService.cs)。工作台的 [行动与后果界面](../client-workbench/src/activity.js) 负责选择、预览和原请求恢复，Unity 的 阅读格式 与 手记入口 只展示服务端记录。
+服务端实现位于 [行动投影](../server/DiceRealm.Server/Domain/ActivityModels.cs)、[剧情后果计算](../server/DiceRealm.Server/Domain/StoryConsequences.cs) 和 [查询与提交服务](../server/DiceRealm.Server/Application/ActivityService.cs)。工作台的 [行动与后果界面](../client-workbench/src/activity.js) 负责选择、预览和原请求恢复。

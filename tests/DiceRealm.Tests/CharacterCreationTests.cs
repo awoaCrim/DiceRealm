@@ -46,14 +46,15 @@ internal static class CharacterCreationTests
         Check.Throws<GameException>(()=>CharacterEngine.Create("Bad",CharacterEngine.Fighter,fighter with {ClassSkills=["Athletics","Survival"]}));
         var purchased=CharacterEngine.Create("Buyer",CharacterEngine.Fighter,fighter with {EquipmentId="fighter-purchase",HumanSkill="Stealth"});
         Check.Equal(78,purchased.Inventory.Single(i=>i.Id=="gold-piece").Quantity);Check.True(purchased.Inventory.Any(i=>i.Id=="dagger"));Check.True(!purchased.Inventory.Any(i=>i.Id=="dungeoneers-pack"));
-        Check.True(StarterCharacter.Upgrade(purchased).Features.Contains("Skillful: Stealth"));
+        Check.True(purchased.Features.Contains("Skillful: Stealth"));
         var rules=new RulesEngine(new SequenceDice(17,4,10));
         Check.Equal("disadvantage",rules.AbilityCheck(purchased,"dexterity","Stealth",12).Mode);
         Check.Equal("normal",rules.AbilityCheck(purchased,"dexterity","Stealth",12,advantage:true).Mode);
         var c=TestContent.Campaign("harbor");c.Character=ch with { Inventory=ch.Inventory.Where(i=>i.Id!="quarterstaff").ToArray() };
-        Check.True(CharacterEngine.CanCast(c,"mage-armor"),"XPHB p165 explicitly allows the Wizard spellbook as a focus");
+        bool Armor() => NaturalActions.Choices(c).Any(o => o.Effect == "spell" && o.Label.StartsWith("Mage Armor", StringComparison.Ordinal));
+        Check.True(Armor(),"XPHB p165 explicitly allows the Wizard spellbook as a focus");
         c.Character=c.Character with {Inventory=c.Character.Inventory.Where(i=>i.Id!="spellbook").ToArray()};
-        Check.True(!CharacterEngine.CanCast(c,"mage-armor"),"Mage Armor still needs either supported focus");
+        Check.True(!Armor(),"Mage Armor still needs a focus or pouch");
         Check.True(CharacterEngine.CanCast(c,"fire-bolt"));
         return Task.CompletedTask;
     }
@@ -63,7 +64,7 @@ internal static class CharacterCreationTests
         Check.Equal(HttpStatusCode.Gone,(await host.Http.GetAsync("/api/v1/character-creation")).StatusCode);
         var choices=CharacterCreation.Catalog().Templates[0].Defaults with {HumanSkill="Stealth",EquipmentId="fighter-purchase",BaseScores=[14,12,15,10,13,8]};
         Check.Equal(HttpStatusCode.Gone,(await host.Http.PostAsJsonAsync("/api/v1/character-creation/preview",new PreviewCharacterRequest("Ada",CharacterEngine.Fighter,choices))).StatusCode);
-        Check.Equal(HttpStatusCode.BadRequest,(await host.Http.PostAsJsonAsync("/api/v1/campaigns",new CreateCampaignRequest("Custom","Ada",Creation:choices))).StatusCode);
+        Check.Equal(HttpStatusCode.BadRequest,(await host.Seed(Fixture.Campaign, new CreateCampaignRequest("Custom","Ada",Creation:choices))).StatusCode);
         Check.True(!Directory.Exists(Path.Combine(host.Root,"campaigns"))||!Directory.EnumerateFiles(Path.Combine(host.Root,"campaigns"),"*",SearchOption.AllDirectories).Any(),"Rejected legacy creation must not create a save");
         // Seed an explicitly pre-existing legacy save. This is not a new-creation HTTP path.
         var expected=CharacterEngine.Create("Ada",CharacterEngine.Fighter,choices);

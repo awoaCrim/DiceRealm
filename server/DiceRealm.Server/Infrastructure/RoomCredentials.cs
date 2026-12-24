@@ -28,5 +28,5 @@ internal static class RoomCredentials
         return room is not null && room.Enabled && matches;
     }
     private static byte[] Derive(string password, byte[] salt) => Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, 32);
-    internal static GameException Denied() => new("room_access_denied", "房间号或密码不正确，或房间已关闭加入。", 401);
+    internal static GameException Denied() => new("room_access_denied", "房间号或密码不对，或者房主关闭了加入。请向房主再确认一次。", 401);
 }

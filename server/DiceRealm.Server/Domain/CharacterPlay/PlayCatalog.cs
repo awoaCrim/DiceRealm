@@ -15,7 +15,7 @@ public static class PlayCatalog
         var s=Spells.Single(x=>x.Id==id);
         return $"{s.Name} · {(s.Level==0?"戏法":s.Level+" 环")} · dnd2024 / XPHB p{s.Page}\n施法：{s.Casting}\n距离：{s.Range}\n持续：{s.Duration}{(s.Concentration?" · 专注":"")}\n成分：{s.Components}{(s.Ritual?"\n可仪式施放":"")}\n{s.Summary}\n速查字段不是完整效果说明。材料、触发、目标、专注和持续效果须按来源确认；记录使用不自动结算这些效果。";
     }
-    public static BuildEquipment? Equipment(string id) => BuildCatalog.Get().Equipment.FirstOrDefault(e=>BuildCatalog.ItemId(e.Id)==id);
+    public static BuildEquipment? Equipment(string id) { id=MagicItems.BaseId(id); return BuildCatalog.Get().Equipment.FirstOrDefault(e=>BuildCatalog.ItemId(e.Id)==id); }
     public static Item? ActiveWeapon(Character c) => EquipmentLoadout.Held(c).FirstOrDefault(h => h.Slot.EndsWith("-main", StringComparison.Ordinal)).Item;
     public static Item[] HeldItems(Character c) => EquipmentLoadout.Held(c).Select(h => h.Item).ToArray();
     public static Character SetEquipment(Character c, string id, bool equip)

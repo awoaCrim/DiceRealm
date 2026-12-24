@@ -13,7 +13,9 @@
 // --party (the fixture started with "party") opens a second page in its own browser context for the
 // guest seat: both consent to initiative, the host's Acid Splash catches the guest, whose own save
 // comes to the guest's page, and the guest attacks in its own turn.
-// Usage: node scripts/qa/play-tour.mjs <fixture state.json> <outDir> [--join|--combat|--wizard|--caster|--party]; see scripts/qa/README.md.
+// --grease (the fixture started with "sorcerer") lays Grease on empty ground picked on the map.
+// --spells (the fixture started with a caster class, such as "cleric") casts Bless (or the first spell offered) from the spells tab outside a fight.
+// Usage: node scripts/qa/play-tour.mjs <fixture state.json> <outDir> [--join|--combat|--wizard|--caster|--party|--class|--grease|--spells]; see scripts/qa/README.md.
 import {spawn} from 'node:child_process';
 import {readFileSync,writeFileSync,mkdirSync,mkdtempSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
@@ -62,7 +64,7 @@ async function openSeat(token){
   await send('Runtime.enable');await send('Log.enable');await send('Page.enable');
   await send('Emulation.setDeviceMetricsOverride',{width:+width,height:+height,deviceScaleFactor:1,mobile:false});
   await send('Page.navigate',{url:state.baseUrl+'/play/'});
-  await until(`!!document.querySelector('.pl-connect')`,'connect screen');
+  await until(`!!document.querySelector('.en')`,'connect screen');
   await evaluate(`localStorage.setItem('dicerealm.play.session.v1',${JSON.stringify(JSON.stringify({baseUrl:state.baseUrl,campaignId:state.campaignId,accessToken:token}))});location.reload();`);
   await sleep(500);
 }
@@ -194,18 +196,19 @@ async function rollFromCard(name){
   if(!await onTop('.pl-roll-btn'))throw new Error('roll card '+name+' is covered');
   await sleep(400);await shot(name);
   await click('.pl-roll-btn');
-  await until(`!!document.querySelector('.pl-stamp.is-on')||document.querySelector('.pl-modal').hidden`,'result '+name);
+  await until(`!!document.querySelector('.pl-stamp.is-on')||document.querySelector('.pl-modal').hidden||!!document.querySelector('.pl-modal .pl-option')`,'result '+name);
   if(await evaluate(`!!document.querySelector('.pl-stamp.is-on')`)){
     await sleep(300);await shot(name+'-result');
     await evaluate(`document.activeElement?.blur();document.dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true}))`);
-    await until(`document.querySelector('.pl-modal').hidden`,'result closed '+name);
+    // A hit that asks for a rider opens its card in the same place.
+    await until(`document.querySelector('.pl-modal').hidden||!!document.querySelector('.pl-modal .pl-option')`,'result closed '+name);
   }
 }
 // Nothing in flight: no request, no narration, and the combat bar takes input again.
 const calm=`!document.querySelector('.pl-thinking:not([hidden])')&&!document.querySelector('.pl-status').textContent.startsWith('正在确认')&&!!document.querySelector('.pl-act:not([aria-disabled])')`;
 const act=name=>`[...document.querySelectorAll('.pl-act')].find(n=>n.textContent.startsWith(${JSON.stringify(name)}))`;
 async function combatTour(){
-  await until(`document.querySelector('.pl-status').textContent.includes('写下你想做的事')&&!document.querySelector('.pl-map-img').hidden`,'ready with map',90000);
+  await until(`(!document.querySelector('.pl-input').disabled&&document.querySelector('.pl-input').placeholder.includes('写下你想做的事'))&&!document.querySelector('.pl-map-img').hidden`,'ready with map',90000);
   await sleep(600);await shot('c1-explore');
   // Exploration: a rail hover card; pins (the still-hidden watchpost left out); a known place dragged
   // out of view comes back through its edge chip; a reachable place opens its travel review (Esc
@@ -251,11 +254,10 @@ async function combatTour(){
   await until(`!document.querySelector('.pl-hovercard').hidden&&document.querySelector('.pl-hovercard').textContent.includes('敌人')`,'enemy hover card');
   await sleep(200);await shot('c3a-hover-guard');
   await hover('.pl-feed-wrap');await until(`document.querySelector('.pl-hovercard').hidden`,'enemy card gone');
-  await hover('[aria-label="移动至 4,3"]');await sleep(300);await shot('c4-move-hover');
-  await press('[aria-label="移动至 4,3"]');
-  await until(`!!document.querySelector('[aria-label="移动至 5,3"]')`,'first step',60000);await until(calm,'after first step',60000);
+  // One click walks the whole route; no narration is awaited for it.
+  await hover('[aria-label="移动至 5,3"]');await sleep(300);await shot('c4-move-hover');
   await press('[aria-label="移动至 5,3"]');
-  await until(`!!${act('攻击')}&&!${act('攻击')}.hasAttribute('aria-disabled')`,'attack open',60000);await until(calm,'after second step',60000);
+  await until(`!!${act('攻击')}&&!${act('攻击')}.hasAttribute('aria-disabled')`,'attack open',60000);await until(calm,'after the walk',60000);
   await evaluate(`${act('攻击')}.click()`);
   await until(`document.querySelector('.pl-token[data-aim=open]')`,'aim');
   await sleep(300);await shot('c5-aim');
@@ -281,8 +283,69 @@ async function combatTour(){
 // A choice on the open card by the start of its title.
 const choice=text=>`[...document.querySelectorAll('.pl-modal:not([hidden]) .pl-option')].find(n=>n.querySelector('b').textContent.startsWith(${JSON.stringify(text)}))`;
 const ready=text=>`!!${choice(text)}&&!${choice(text)}.hasAttribute('aria-disabled')`;
+// --class (the fixture started with a class id): walk up to the guard, use whatever the class puts on
+// the bar before the attack, hit, answer the question a hit may ask, then use what the attack opened.
+async function classTour(){
+  await until(`(!document.querySelector('.pl-input').disabled&&document.querySelector('.pl-input').placeholder.includes('写下你想做的事'))&&!document.querySelector('.pl-map-img').hidden`,'ready with map',90000);
+  await evaluate(`(()=>{const i=document.querySelector('.pl-input');i.focus();i.value='我向堤道守卫发起挑战。';i.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await click('.pl-send');await rollFromCard('f1-initiative');await until(calm,'combat ready',90000);
+  await press('[aria-label="移动至 5,3"]');await until(`(${act('攻击')}||${act('徒手')})&&!document.querySelector('[aria-label="移动至 5,3"]')`,'beside the guard',60000);await until(calm,'after the walk',60000);
+  await sleep(400);await shot('f2-bar');
+  const open=name=>evaluate(`!!${act(name)}&&!${act(name)}.hasAttribute('aria-disabled')`);
+  // Opens a group, takes its first choice (or goes straight), rolls if asked and answers a hit's question.
+  async function play(name,label){
+    if(!await open(name))return false;
+    await evaluate(`${act(name)}.click()`);await sleep(400);
+    if(name==='攻击')await press('.pl-token[data-aim=open]');
+    else{await until(`!!document.querySelector('.pl-modal:not([hidden]) .pl-option')`,name+' card');await shot(label+'-card');await click('.pl-modal .pl-option:not([aria-disabled])');}
+    await sleep(800);
+    if(['攻击','徒手','副手攻击','武艺徒手','疾风连击','推搡'].includes(name))await rollFromCard(label+'-roll');
+    // A hit may ask for a rider: take the first, then settle the damage.
+    for(let asked=0;asked<3;asked++){
+      const card=`!!document.querySelector('.pl-modal:not([hidden]) .pl-option')`;
+      await until(`${card}||document.querySelector('.pl-modal').hidden&&${calm}`,'answer or calm after '+name,90000);await sleep(800);
+      if(!await evaluate(card))break;
+      await shot(label+'-hit-choice'+asked);
+      await evaluate(`[...document.querySelectorAll('.pl-modal .pl-option:not([aria-disabled])')].at(${asked?-1:0}).click()`);await sleep(600);
+      if(await evaluate(`!!document.querySelector('.pl-modal:not([hidden]) .pl-roll-btn')`))await rollFromCard(label+'-hit-roll'+asked);
+    }
+    await until(calm,'after '+name,90000);await sleep(600);await shot(label+'-after');return true;
+  }
+  // A cleric blesses itself first, so the attack after it carries the Bless die.
+  if(await open('施法')){
+    await evaluate(`${act('施法')}.click()`);await until(`!!document.querySelector('.pl-modal:not([hidden]) .pl-option')`,'cast list');
+    if(await evaluate(`!!${choice('祝福术')}`)){
+      await until(ready('祝福术'),'bless choice');await sleep(300);await shot('f25-cast');
+      await evaluate(`${choice('祝福术')}.click()`);await rollFromCard('f26-bless-consent');await until(calm,'after bless',90000);await sleep(600);await shot('f27-blessed');
+    }
+    else{await esc();await until(`document.querySelector('.pl-modal').hidden`,'cast list closed');}
+  }
+  // A druid shows Thunderwave's cube on the map, then roots the foe in Entangle's vines.
+  for(const [spell,label] of [['雷鸣波','f28'],['纠缠术','f29']]){
+    if(!await open('施法'))break;
+    await evaluate(`${act('施法')}.click()`);await until(`!!document.querySelector('.pl-modal:not([hidden]) .pl-option')`,'cast list');
+    if(!await evaluate(`!!${choice(spell)}`)){await esc();break;}
+    await until(ready(spell),spell+' choice');
+    // One placement is offered on the card itself; several are picked on the map.
+    if(await evaluate(`${choice(spell)}.textContent.includes('在地图上选择')`)){
+      await evaluate(`${choice(spell)}.click()`);
+      await until(`!!document.querySelector('.pl-cell.is-center')&&document.querySelector('.pl-modal').hidden`,spell+' centres');
+      await hover('.pl-cell.is-center:not([aria-disabled])');
+      await until(`!document.querySelector('.pl-area').hidden`,spell+' area');await sleep(300);await shot(label+'-area');
+      await press('.pl-cell.is-center:not([aria-disabled])');await until(ready(spell),spell+' card');
+    }
+    await sleep(300);await shot(label+'-card');
+    // One slot a turn: Thunderwave is only looked at.
+    if(spell==='雷鸣波'){await esc();await until(`document.querySelector('.pl-modal').hidden`,'card closed');continue;}
+    await evaluate(`${choice(spell)}.click()`);await rollFromCard(label+'-consent');await until(calm,'after '+spell,90000);await sleep(600);await shot(label+'-after');
+  }
+  const before=['狂暴','先天术法','稳定瞄准'],after=['副手攻击','武艺徒手','推搡'];
+  for(const [i,name] of before.entries())await play(name,'f3'+i);
+  if(!await play('攻击','f4'))await play('徒手','f4');
+  for(const [i,name] of after.entries())await play(name,'f5'+i);
+}
 async function wizardTour(){
-  await until(`document.querySelector('.pl-status').textContent.includes('写下你想做的事')&&!document.querySelector('.pl-map-img').hidden`,'ready with map',90000);
+  await until(`(!document.querySelector('.pl-input').disabled&&document.querySelector('.pl-input').placeholder.includes('写下你想做的事'))&&!document.querySelector('.pl-map-img').hidden`,'ready with map',90000);
   await evaluate(`(()=>{const i=document.querySelector('.pl-input');i.focus();i.value='我向堤道守卫发起挑战。';i.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await click('.pl-send');
   await rollFromCard('w1-initiative');
@@ -336,7 +399,7 @@ async function wizardTour(){
 const esc=()=>evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
 const focused=`document.querySelector('.pl-rail').textContent.includes('专注 · 剑刃防护')`;
 async function casterTour(){
-  await until(`document.querySelector('.pl-status').textContent.includes('写下你想做的事')&&!document.querySelector('.pl-map-img').hidden`,'ready with map',90000);
+  await until(`(!document.querySelector('.pl-input').disabled&&document.querySelector('.pl-input').placeholder.includes('写下你想做的事'))&&!document.querySelector('.pl-map-img').hidden`,'ready with map',90000);
   await evaluate(`(()=>{const i=document.querySelector('.pl-input');i.focus();i.value='我向堤道守卫发起挑战。';i.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await click('.pl-send');
   await rollFromCard('k1-initiative');
@@ -396,6 +459,95 @@ async function casterTour(){
   await until(`!document.querySelector('.pl-rail').textContent.includes('专注 · ')&&${calm}&&document.querySelector('.pl-modal').hidden`,'concentration ended',90000);
   await sleep(800);await shot('k13-after-area');
 }
+// --grease: Grease is one entry; its patches are picked on the map, empty ground among them.
+// Outside a fight: the spells tab lists what the caster can settle now; the first one is cast and the sheet shows its effect.
+async function spellsTour(){
+  await until(`!document.querySelector('.pl-input').disabled&&document.querySelector('.pl-input').placeholder.includes('写下你想做的事')`,'ready',90000);
+  await key('c');
+  await until(`!!document.querySelector('dialog[open] .character-sheet')`,'character window');
+  await evaluate(`[...document.querySelectorAll('dialog[open] .sheet-tabs button')].find(b=>b.textContent==='法术').click()`);
+  const rows=`[...document.querySelectorAll('dialog[open] .pco-row')].filter(r=>[...r.querySelectorAll('button')].some(b=>b.textContent==='使用'&&!b.disabled))`;
+  const use=`(${rows}.find(r=>r.textContent.includes('祝福术'))??${rows}[0])?.querySelector('button')`;
+  await until(`!!${use}`,'a spell to cast');await sleep(400);await shot('s1-spells');
+  await evaluate(`${use}.click()`);
+  await until(`!!document.querySelector('dialog[open] .pco-status')?.textContent.includes('施放')`,'cast');
+  await sleep(500);await shot('s2-cast');
+  await evaluate(`[...document.querySelectorAll('dialog[open] .sheet-tabs button')].find(b=>b.textContent==='状态').click()`);await sleep(400);await shot('s3-status');
+}
+// --dying (fixture "dying"): at 0 HP outside a fight, the player rolls death saves until stable, then wakes.
+async function dyingTour(){
+  const quick=text=>`[...document.querySelectorAll('.pl-quick-act')].find(b=>b.textContent.startsWith(${JSON.stringify(text)}))`;
+  await until(`!!${quick('死亡豁免')}`,'death save offered',90000);
+  await sleep(400);await shot('d1-dying');
+  await evaluate(`${quick('死亡豁免')}.click()`);
+  await until(ready('死亡豁免'),'death save card');await sleep(300);await shot('d2-review');
+  await evaluate(`${choice('死亡豁免')}.click()`);
+  await rollFromCard('d3-save');
+  for(let i=0;i<3;i++)await rollFromCard('d4-save-'+i);
+  await until(`!!${quick('恢复意识')}`,'wake offered',30000);
+  await sleep(400);await shot('d5-stable');
+  await evaluate(`${quick('恢复意识')}.click()`);
+  await until(ready('恢复意识'),'wake card');await evaluate(`${choice('恢复意识')}.click()`);
+  await rollFromCard('d6-wake');
+  await until(`!!${quick('起身')}`,'stand offered',30000);
+  await sleep(400);await shot('d7-awake');
+}
+// --first-aid (fixture "first-aid"): Bram lies dying; Arden stabilizes him from the character window.
+async function firstAidTour(){
+  await until(`!document.querySelector('.pl-input').disabled&&document.querySelector('.pl-input').placeholder.includes('写下你想做的事')`,'ready',90000);
+  await sleep(400);await shot('a1-bram-dying');
+  await key('c');
+  await until(`!!document.querySelector('dialog[open] .character-sheet')`,'character window');
+  await evaluate(`[...document.querySelectorAll('dialog[open] .sheet-tabs button')].find(b=>b.textContent==='状态').click()`);
+  const aid=`[...document.querySelectorAll('dialog[open] .pco-row')].find(r=>r.textContent.includes('急救'))?.querySelector('button')`;
+  await until(`!!${aid}`,'first aid row');await sleep(300);await shot('a2-first-aid');
+  await evaluate(`${aid}.click()`);
+  await until(`!!document.querySelector('dialog[open] .pco-status')?.textContent.includes('急救')`,'first aid done');
+  await sleep(400);await shot('a3-status');
+  await evaluate(`document.querySelector('dialog[open] [aria-label="关闭角色"]').click()`);
+  await until(`!document.querySelector('dialog[open]')`,'window closed');await sleep(600);await shot('a4-story');
+}
+// --trap (fixture "trap"): a falling-stone trap catches both seats; each rolls its own save.
+async function trapTour(){
+  const host=page,guest=await newPage('guest');
+  await use(guest);await openSeat(state.guestToken);
+  await until(`!!document.querySelector('.pl-stage')&&!document.querySelector('.pl-input').disabled`,'guest seat ready',90000);
+  await use(host);
+  await until(`!document.querySelector('.pl-input').disabled&&document.querySelector('.pl-input').placeholder.includes('写下你想做的事')`,'host ready',90000);
+  await evaluate(`(()=>{const i=document.querySelector('.pl-input');i.focus();i.value='我推开门。';i.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await click('.pl-send');
+  await rollFromCard('t1-host-save');
+  await until(`!document.querySelector('.pl-thinking:not([hidden])')&&!document.querySelector('.pl-input').disabled`,'host story settles',90000);
+  await sleep(600);await shot('t2-host-after');
+  await use(guest);
+  await rollFromCard('t3-guest-save');
+  await sleep(600);await shot('t4-guest-after');
+  await use(host);await sleep(3000);await shot('t5-host-sees-bram');
+}
+async function greaseTour(){
+  await until(`(!document.querySelector('.pl-input').disabled&&document.querySelector('.pl-input').placeholder.includes('写下你想做的事'))&&!document.querySelector('.pl-map-img').hidden`,'ready with map',90000);
+  await challenge();
+  await rollFromCard('g1-initiative');
+  await until(`!document.querySelector('.pl-combat').hidden&&!document.querySelector('.pl-map-img').hidden`,'combat on the map',90000);
+  await until(calm,'combat ready',60000);
+  await evaluate(`${act('施法')}.click()`);
+  await until(`${choice('油腻术')}?.textContent.includes('在地图上选择中心')`,'cast review');
+  await sleep(300);await shot('g2-cast-review');
+  await evaluate(`${choice('油腻术')}.click()`);
+  await until(`!!document.querySelector('.pl-cell.is-center')&&!document.querySelector('.pl-map-hint').hidden&&document.querySelector('.pl-modal').hidden`,'patches');
+  const empty='.pl-cell.is-center:not([aria-disabled])[title="波及：无人"]';
+  await hover(empty);
+  await until(`!document.querySelector('.pl-area').hidden&&document.querySelectorAll('.pl-token[data-hit]').length===0`,'an empty patch');
+  await sleep(300);await shot('g3-empty-patch');
+  await press(empty);
+  await until(ready('油腻术'),'patch card');
+  await sleep(300);await shot('g4-patch-card');
+  await evaluate(`${choice('油腻术')}.click()`);
+  await until(`!!document.querySelector('.pl-modal:not([hidden]) .pl-roll-btn:not(:disabled)')||(${calm}&&document.querySelector('.pl-modal').hidden&&document.querySelectorAll('.pl-cell[data-terrain="difficult"]').length>=4)`,'cast settles',90000);
+  if(await evaluate(`!!document.querySelector('.pl-modal:not([hidden]) .pl-roll-btn:not(:disabled)')`))await rollFromCard('g5-consent');
+  await until(`${calm}&&document.querySelector('.pl-modal').hidden&&document.querySelectorAll('.pl-cell[data-terrain="difficult"]').length>=4`,'grease on the ground',90000);
+  await sleep(800);await shot('g6-grease-laid');
+}
 const challenge=async()=>{
   await evaluate(`(()=>{const i=document.querySelector('.pl-input');i.focus();i.value='我向堤道守卫发起挑战。';i.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await click('.pl-send');
@@ -405,7 +557,7 @@ async function partyTour(){
   await use(guest);await openSeat(state.guestToken);
   await until(`!!document.querySelector('.pl-stage')&&!document.querySelector('.pl-map-img').hidden`,'guest seat ready',90000);
   await use(host);
-  await until(`document.querySelector('.pl-status').textContent.includes('写下你想做的事')&&!document.querySelector('.pl-map-img').hidden`,'host ready with map',90000);
+  await until(`(!document.querySelector('.pl-input').disabled&&document.querySelector('.pl-input').placeholder.includes('写下你想做的事'))&&!document.querySelector('.pl-map-img').hidden`,'host ready with map',90000);
   await challenge();
   // Each seat consents to its own initiative; the fight starts once both have.
   await rollFromCard('p1-host-initiative');
@@ -459,8 +611,9 @@ async function partyTour(){
   await use(host);
 }
 async function joinAsNewPlayer(){
-  await evaluate(`(()=>{const [room,pw]=document.querySelectorAll('.pl-join input');room.value=${JSON.stringify(state.roomNumber)};pw.value=${JSON.stringify(state.password)};})()`);
-  await click('.pl-join .btn-primary');
+  await evaluate(`[...document.querySelectorAll('.en-item')].find(n=>n.textContent.includes('加入房间')).click()`);
+  await evaluate(`(()=>{const [room,pw]=document.querySelectorAll('.en .field input');room.value=${JSON.stringify(state.roomNumber)};pw.value=${JSON.stringify(state.password)};})()`);
+  await click('.en .btn-primary');
   await until(`!!document.querySelector('.qb')`,'quick creation');await sleep(300);await shot('q1-start');
   // A name first; then every class must come out as a character the server accepts, ready to join.
   await evaluate(`(()=>{const i=document.querySelector('.qb-name input');i.value='阿岚';i.dispatchEvent(new Event('input',{bubbles:true}));})()`);
@@ -519,7 +672,7 @@ try{
   await send('Runtime.enable');await send('Log.enable');await send('Page.enable');
   await send('Emulation.setDeviceMetricsOverride',{width:+width,height:+height,deviceScaleFactor:1,mobile:false});
   await send('Page.navigate',{url:state.baseUrl+'/play/'});
-  await until(`!!document.querySelector('.pl-connect')`,'connect screen');
+  await until(`!!document.querySelector('.en')`,'connect screen');
   await shot('0-connect');
   if(mode==='--join')await joinAsNewPlayer();
   else{
@@ -529,11 +682,17 @@ try{
   if(mode==='--combat')await combatTour();
   else if(mode==='--wizard')await wizardTour();
   else if(mode==='--caster')await casterTour();
+  else if(mode==='--class')await classTour();
   else if(mode==='--party')await partyTour();
+  else if(mode==='--grease')await greaseTour();
+  else if(mode==='--dying')await dyingTour();
+  else if(mode==='--first-aid')await firstAidTour();
+  else if(mode==='--trap')await trapTour();
+  else if(mode==='--spells')await spellsTour();
   else{
   // The opening is sent once by itself; its prose lands in the story.
   // A new room sends its opening by itself; a campaign without one is ready for the first action.
-  await until(`[...document.querySelectorAll('.msg-dm')].some(n=>n.textContent.includes('门旁'))||document.querySelector('.pl-status').textContent.includes('写下你想做的事')`,'opening or first action',90000);
+  await until(`[...document.querySelectorAll('.msg-dm')].some(n=>n.textContent.includes('门旁'))||(!document.querySelector('.pl-input').disabled&&document.querySelector('.pl-input').placeholder.includes('写下你想做的事'))`,'opening or first action',90000);
   // A seat's own opening (private only when another seat already wrote the public one) must finish:
   // until then the input stays disabled.
   await until(`!document.querySelector('.pl-thinking:not([hidden])')&&!document.querySelector('.pl-input').disabled`,'opening settled',30000);
@@ -586,11 +745,11 @@ try{
   await sleep(600);await shot('7-1440');
   if(mode==='--join'){
     // Leaving the seat keeps it on this browser's list.
-    await evaluate(`[...document.querySelectorAll('.pl-entry')].find(n=>n.textContent.includes('返回入口')).click()`);
-    await until(`!!document.querySelector('.pl-seats li')`,'saved seats');
+    await evaluate(`[...document.querySelectorAll('.pl-entry')].find(n=>n.textContent.includes('离开')).click()`);
+    await until(`!!document.querySelector('.en-seats li')`,'saved seats');
     await shot('8-entrance-seats');
     await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
-    await evaluate(`[...document.querySelectorAll('.pl-seats .btn-primary')][0].click()`);
+    await evaluate(`document.querySelector('.en-seats .en-seat').click()`);
     await until(`!!document.querySelector('.pl-stage')`,'seat reopened');
   }
   const summary=await evaluate(`({status:document.querySelector('.pl-status').textContent,notice:document.querySelector('.pl-notice').hidden?'':document.querySelector('.pl-notice').innerText,

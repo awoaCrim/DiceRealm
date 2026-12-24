@@ -48,14 +48,14 @@ function drive({host,optionsVersion=9}){
 function renderRulings(mount,ctx){
   // The pending panel opens one ruling at a time: its original action plus the story follow-up.
   for(const ruling of ctx.snapshot.pendingRulings.filter(r=>r.status==='pending'||r.outcome==='check')){
-    mount.append(renderRulingContext(ctx,ruling,{auto:ruling.status==='pending'}));
+    mount.append(renderRulingContext(ctx,ruling));
     const followup=renderStoryFollowup(ctx,ruling);if(followup)mount.append(followup);
   }
   return settle();
 }
 async function openFollowup(mount){
   const form=mount.querySelectorAll('.story-followup')[0];
-  form.open=true;form.dispatchEvent({type:'toggle'});await settle();
+  await settle();
   return form;
 }
 
@@ -128,8 +128,8 @@ test('failed context and story-options GETs retry locally without losing another
     return original(endpoint,payload);
   };
   const mount=document.createElement('div'),note=document.createElement('textarea');note.value='尚未发送的裁定理由';mount.append(note);
-  const context=renderRulingContext(ctx,{...rulings[0],reason:''},{auto:true,inline:true});
-  const story=renderStoryFollowup(ctx,rulings[0],{auto:true,inline:true});mount.append(context,story);await settle();
+  const context=renderRulingContext(ctx,{...rulings[0],reason:''},{});
+  const story=renderStoryFollowup(ctx,rulings[0],{});mount.append(context,story);await settle();
   for(const [box,label] of [[context,'重新读取行动'],[story,'重新读取剧情选项']]){
     const retry=box.querySelectorAll('button').find(b=>b.textContent===label);assert.ok(retry);
     retry.dispatchEvent({type:'click'});retry.dispatchEvent({type:'click'});
@@ -143,14 +143,14 @@ test('ruling question uses the authorized reason, not the public waiting summary
   const question='请裁定隐匿阈值；<b>原文</b>';
   const publicSummary='已交给主持判断，等待回应。';
   const box=renderRulingContext({read:async()=>({...entry,initialResult:{summary:publicSummary}})},
-    {...rulings[0],reason:question},{auto:true,inline:true});
+    {...rulings[0],reason:question},{});
   await settle();assert.ok(box.textContent.includes(question));assert.ok(!box.textContent.includes(publicSummary));
   assert.equal(box.querySelector('b'),null);
 });
 
 test('closed ruling context ignores late retry results',async()=>{
   let closed=false,release,calls=0;
-  const box=renderRulingContext({read:async()=>{if(++calls===1)throw new Error('读取失败');return new Promise(resolve=>release=resolve);}},rulings[0],{auto:true,inline:true,isDisposed:()=>closed});
+  const box=renderRulingContext({read:async()=>{if(++calls===1)throw new Error('读取失败');return new Promise(resolve=>release=resolve);}},rulings[0],{isDisposed:()=>closed});
   await settle();box.querySelector('button').dispatchEvent({type:'click'});closed=true;release(entry);await settle();
   assert.ok(!box.textContent.includes('火把：'));assert.equal(calls,2);
 });
@@ -159,7 +159,7 @@ test('intent clarifications stay plain text in ruling context',async()=>{
   const clarified={...entry,kind:'intent.request',status:'awaiting_confirmation',origin:{...entry.origin,
     input:'我要施法',changes:[],clarifications:[{question:'哪种施法来源？',answer:'<img src=x onerror=alert(1)> 法师职业'}]}};
   const calls=[];
-  const box=renderRulingContext({read:async(endpoint,payload)=>{calls.push({endpoint,payload});return clarified;}},rulings[0],{auto:true,compact:true});
+  const box=renderRulingContext({read:async(endpoint,payload)=>{calls.push({endpoint,payload});return clarified;}},rulings[0],{compact:true});
   await settle();
   assert.equal(calls.length,1);assert.equal(calls[0].payload.sequence,12);
   assert.ok(box.textContent.includes('我要施法'));assert.ok(box.textContent.includes('哪种施法来源？'));

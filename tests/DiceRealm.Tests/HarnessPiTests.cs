@@ -73,7 +73,7 @@ internal static class HarnessPiTests
             Check.True(model.Requests.All(r => r.Tools.All(t => t.Name is not ("bash" or "read" or "write" or "edit"))));
             Check.True(model.Requests.Last().Messages.Any(m => m.Role == "tool" && m.Name == "checks_result" && m.Content.Contains("selected")));
             Check.Equal(1, (await h.Get(id))!.WorldMemory!.Count(m => m.Name == "Harness 回归线索"));
-            var activity = (await h.Http.GetFromJsonAsync<ActivityPage>($"/api/v1/campaigns/{id}/activity"))!.Entries.Single();
+            var activity = (await h.Http.GetFromJsonAsync<ActivityPage>($"/api/v1/campaigns/{id}/activity"))!.Entries.Single(e => e.InitialResult?.Check is not null);
             Check.Equal(roll.Resolution.Check!.Total, activity.InitialResult!.Check!.Total); Check.Equal(run.Text, activity.Narrative);
         }
         finally { if (!disposed) await h.DisposeAsync(); }

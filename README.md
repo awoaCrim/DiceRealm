@@ -2,9 +2,9 @@
 
 在浏览器里和朋友玩 D&D 2024 冒险。玩家用自然语言说自己要做什么，AI 主持描写世界和人物；检定、战斗、法术、资源和存档由服务端按规则执行，AI 不能改数值。
 
-- 玩家页 `/play/`：输入房间号和共享密码加入，选职业、起名字就能建好角色（也可以八步详细建卡）；冒险、投掷、角色窗、冒险手记和战斗棋盘都在这一页。
-- 主持工作台 `/workbench/`：账户、房间、剧本库、邀请玩家、审核角色、查看剧情与战斗、AI 设置和请求日志。
-- 人工主持只在需要时介入：批准新角色、处理疑难裁定、纠正 AI 的错误。
+- 玩家页 `/play/`：用管理员开的账号登录，输入房间号和共享密码（或打开邀请链接）加入，八步建卡，角色通过规则检查即入座，不需要审核；冒险、投掷、角色窗、冒险手记和战斗棋盘都在这一页。
+- 管理后台 `/workbench/`：玩家账号、房间、剧本库、邀请、查看剧情与战斗、AI 设置和请求日志。
+- 人工主持只在需要时介入：处理疑难裁定、纠正 AI 的错误。
 
 文档从 [当前状态](docs/current-status.md) 和 [文档索引](docs/README.md) 开始；开发约束在 [.trellis/spec](.trellis/spec/index.md)。
 
@@ -15,13 +15,11 @@
 | `server/DiceRealm.Server` | .NET 10 权威服务端：规则、战役存储（SQLite）、AI 主持调度与 HTTP API，并托管两个网页 |
 | `client-workbench/` | 两个网页（无构建步骤的原生 ES 模块）：`play.html` + `src/play/` 是玩家页，其余是主持工作台 |
 | `agent-host/` | AI 主持的执行进程（Node，Pi SDK + MCP 工具），由服务端按需启动 |
-| `content/` | 原创示例剧本《雨桥失信》与主持提示词 |
+| `content/` | 内置的战斗主持提示词 |
 | `schemas/` | 剧本、地图、提示词等 JSON 格式 |
 | `tests/` | 服务端规则与 HTTP 集成测试；也为浏览器巡检提供测试房间 |
 | `scripts/qa/play-tour.mjs` | 玩家页浏览器巡检（无头 Chrome） |
 | `docs/` | 协议与使用说明 |
-
-早期的 Unity 玩家端已停止开发，玩家端改为 `/play/`；这个公开仓库不包含 Unity 工程。部分文档仍保留当时的记录。
 
 ## 运行
 
@@ -31,20 +29,18 @@
 npm --prefix agent-host ci --ignore-scripts
 npm --prefix agent-host run build
 
-export Harness__Enabled=true
-export Harness__AgentHostPath="$PWD/agent-host/dist/main.js"
 export Accounts__InitialAdminPassword='自己设一个 8 位以上的密码'
 dotnet run --project server/DiceRealm.Server
 ```
 
-服务默认只监听 `http://127.0.0.1:5180`，数据默认在 `server/DiceRealm.Server/data/`（已被 git 忽略；可用 `DataPath` 指定其他目录）。
+服务默认只监听 `http://127.0.0.1:5180`，数据默认在 `server/DiceRealm.Server/data/`（已被 git 忽略；可用 `DataPath` 指定其他目录）。程序不附带剧本：剧本库读 `AdventureLibrary__Directory` 指向的目录，每部剧本一个子目录（格式见[剧本库](docs/adventure-library.md)）。AI 主持默认开启，执行进程从 `agent-host/dist/main.js` 自动找到。
 
 1. 打开 `http://127.0.0.1:5180/workbench/`，用 `admin` 和上面的密码登录。没设密码时，首次启动会随机生成一个，只在日志里显示一次。
-2. 在「AI 设置」填入文字模型（Gemini 或 OpenAI 兼容接口）。不配置就不会调用任何付费模型，AI 主持也不会回应。
-3. 新建房间，在「剧本与提示词」的剧本库启用《雨桥失信》，再到「邀请玩家」设置共享密码。
-4. 玩家打开 `http://127.0.0.1:5180/play/`，输入房间号和密码，建好角色加入；主持在剧情页批准后就能开始。
+2. 在「AI 设置」填入文字模型（Gemini 或 OpenAI 兼容接口）和图片模型。不配置就不会调用任何付费模型。
+3. 在「玩家账号」给每位玩家开账号，在「房间」选剧本、起房间名建房。
+4. 在「房间 › 邀请」复制邀请链接发给朋友。朋友用自己的账号登录、建好角色，通过规则检查就直接入座，不需要你批准。也可以让朋友在玩家页点「加入房间」，输入房间号和密码。详见[房间加入](docs/room-onboarding.md)。
 
-其他配置（模型思考档位、调用上限、本地中文规则库、地图生图）见 [运行与工具](docs/harness-runtime.md) 和 [本地开发与运行](docs/development.md)。服务只为本机设计，不要直接暴露到公网；远程多人需要自己配置 HTTPS 反向代理。
+剧本与提示词、地图、存档、请求日志等在管理后台 `/workbench/`。
 
 ## 测试
 
@@ -67,4 +63,4 @@ touch /tmp/tour.json.stop
 
 ## 许可与内容
 
-本项目代码暂未附带开源许可证。规则数据只含机制、名称、简短摘要与校验用散列，不包含规则书全文；完整中文规则文本只在本机配置（见 [本地中文核心规则库](docs/local-chinese-rules.md)）。D&D 及相关名称属于 Wizards of the Coast。字体为 Source Han Sans / Serif（SIL OFL，许可文本在 `client-workbench/fonts/`）。
+本项目代码暂未附带开源许可证。规则数据只含机制、名称、简短摘要与校验用散列，不包含规则书全文；完整中文规则文本只在本机配置（见 [本地中文核心规则库](docs/local-chinese-rules.md)）。D&D 及相关名称属于 Wizards of the Coast。字体为 Geist 与 Source Han Serif（SIL OFL，许可文本在 `client-workbench/fonts/`）；剧情宋体由 `scripts/build_fonts.py` 从 `scripts/fonts/` 的原字体切成按需下载的两份 woff2。

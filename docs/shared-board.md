@@ -50,13 +50,13 @@ API 路径均以 `/api/v1` 为前缀：
 
 玩家只控制本人角色，不能通过 HTTP 自报 `canControl` 或 narrator。主持控制非玩家单位，不因此取得其他玩家本人授权。玩家可读取已授权地图，但写入受当前场景限制。AI只取得当前场景的已发布玩家底图和公开单位，不发送GM底图，不借“过滤隐藏棋子”绕过底图权限。这是公开棋盘能力，不是隐藏GM棋子管理；主持HTTP私有权限不会转交给模型。当前不可见实例不公开；隐藏后再公开也不补发旧隐藏位置或历史操作。
 
-Unity将原请求 JSON、端点和 requestId 持久保存后才发送。断网/不确定响应保留同一请求用于重试；收到有效回执先清 pending，再尝试读取新快照，读取失败不能使已确认命令复活。棋盘/详情的迟到返回校验连接、席位、场景、地图版本/hash和战役版本。
+玩家页将原请求 JSON、端点和 requestId 持久保存后才发送。断网/不确定响应保留同一请求用于重试；收到有效回执先清 pending，再尝试读取新快照，读取失败不能使已确认命令复活。棋盘/详情的迟到返回校验连接、席位、场景、地图版本/hash和战役版本。
 
 ## 初始位置与AI控制（契约39）
 
 `controlPlayers` 只存在于服务端受信调用，必须同时是 narrator；HTTP/tool schema没有该字段。当前公开图的 `board.sources` 可包含获准全队角色，首放仍绑定真实 ActorId/CharacterId。跨席位外观修改不因此开放；战斗移动仍限原执行者的合法回合/预算/借机与反应路径，不允许越权代打。
 
-自动开场只额外开放 `map_state_read/token_read/token_spawn`，仅可为本人在当前图首放一次；不能移动已放置角色或摆放其他席位。存在当前图但未首放时，`opening_commit` 返回可修正的 `opening_placement_required`；非法首放返回 `opening_placement_unavailable`。首放保存位置、版本及幂等回执，不虚构玩家行动或推进时间。无当前图可以完成开场，未知位置不补图心坐标。详细开场合同见[业务冒险](adventure-sessions.md)。
+自动开场只额外开放 `token_read/token_spawn`，仅可为本人在当前图首放一次；不能移动已放置角色或摆放其他席位。存在当前图但未首放时，`opening_commit` 返回可修正的 `opening_placement_required`；非法首放返回 `opening_placement_unavailable`。首放保存位置、版本及幂等回执，不虚构玩家行动或推进时间。无当前图可以完成开场，未知位置不补图心坐标。详细开场合同见[业务冒险](adventure-sessions.md)。
 
 回归：`DmPositionTests` 覆盖直接全队摆位/多次路径移动、旧版本权限、HTTP拒绝、开场先摆位后提交、重复拒绝与重启零骰重放。
 
@@ -76,11 +76,11 @@ Unity将原请求 JSON、端点和 requestId 持久保存后才发送。断网/�
 
 ## AI 图像与工具27
 
-每个新模型槽位捕获同一战役/地图版本的底图字节、当前可见单位摘要和控制范围，不携带棋盘操作流水，再由服务端渲染真实 JPEG。执行帧持久冻结后才外发，重试沿用冻结字节；工具修改状态后下一模型槽位重新捕获。`map_state_read`读取状态与可用来源，图像由父端自动注入，不把URL或文件路径当图片。
+每个新模型槽位捕获同一战役/地图版本的底图字节、当前可见单位摘要和控制范围，不携带棋盘操作流水，再由服务端渲染真实 JPEG。执行帧持久冻结后才外发，重试沿用冻结字节；工具修改状态后下一模型槽位重新捕获。图像由父端在需要时注入（见[请求瘦身](harness-runtime.md#请求瘦身契约74)），不把URL或文件路径当图片。
 
 `BoardRenderer` 使用 SkiaSharp，从权威底图绘制实际棋子与短标签；总览最长边最多768像素，较大底图另附局部图并给出原图归一化范围。每张图最多96 KiB。OpenAI使用真实 `image_url` data URI，Gemini使用真实 `inlineData`；不破坏Gemini原生签名续接。图像失败/地图不可用明确记录为 `image_failed` / `unavailable`；不静默改模型，不发送秘密底图，不宣称“看到了”失败图片。
 
-契约27新增 `map_state_read`、`token_read`、`token_spawn`、`token_move`、`token_update`、`token_remove`；旧0..26目录保持冻结。已知来源限当前公开人物、当前遭遇模板、本人角色及现存可见实例；也可创建没有机械数值的 custom 生物/物体，模型不能附任意机械资料。工具写入核对父端本轮冻结的地图版本；已经变化时先返回刷新要求，不按新网格执行旧坐标。
+契约27新增 `token_read`、`token_spawn`、`token_move`、`token_update`、`token_remove`；旧0..26目录保持冻结。已知来源限当前公开人物、当前遭遇模板、本人角色及现存可见实例；也可创建没有机械数值的 custom 生物/物体，模型不能附任意机械资料。工具写入核对父端本轮冻结的地图版本；已经变化时先返回刷新要求，不按新网格执行旧坐标。
 
 ## 执行流程修正（契约28）
 
@@ -111,15 +111,15 @@ Unity将原请求 JSON、端点和 requestId 持久保存后才发送。断网/�
 
 ### 敌对事件入口，不是新增完整战斗
 
-v28在私有执行帧 `workingContext.guidance` 追加 `EncounterGuidance`：已有战斗按 `CombatEngine.InCombat` 使用当前行动/等待；否则从本帧合法 `combat.start` 候选和当前遭遇出发，用只读 `BoardCombat.Prepare` 预检实际单位、标定与执行资料。可用时指出 `actions_propose` 的准确候选ID，仍保留原本人确认/投掷；缺候选或预检出现 `board_combat_*` 缺口时明确指向 `ruling_request`，不泄露隐藏参与者或私有准备详情。
+v28在私有执行帧 `workingContext.guidance` 追加 `EncounterGuidance`：已有战斗按 `CombatEngine.InCombat` 使用当前行动/等待；否则从本帧合法 `combat.start` 候选和当前遭遇出发，用只读 `BoardCombat.Prepare` 预检实际单位、标定与执行资料。可用时指出 `actions_propose` 的准确候选ID，仍保留原本人确认/投掷；缺候选或预检出现 `board_combat_*` 缺口时如实说明缺什么，由 AI 主持判断怎么继续，不泄露隐藏参与者或私有准备详情。
 
-NPC决定实际攻击后，应先进入已有战斗入口或请求主持裁定；没有权威结算回执前，不得叙述命中、射空、护甲挡下、闪避成功或成功撤离，零伤害也不是无须结算的结果。`ruling_request(question)` 的问题（最多240字符）在v28写入原 `PendingRuling.Reason`，以便双端读到具体事件和执行缺口；请求本身不完成攻击。`rules_scope` 只说明规则可读性与执行边界，不能代替上述流程，也不自动切换2014/2024规则。
+NPC决定实际攻击后，应先进入已有战斗入口；没有权威结算回执前，不得叙述命中、射空、护甲挡下、闪避成功或成功撤离，零伤害也不是无须结算的结果。
 
 ## 同图战斗支持范围
 
 `BoardCombat`将真实归一化位置与原战斗整数格建立明确映射，保存初始格内偏移；进入战斗不吸附、不复位、不补造单位。回合数据重新初始化，HP/状态来自持久实例。每次结算（包括反应等待、NPC行动和结束）立即回写，已关闭的战斗仅作历史。
 
-当前复用原小型引擎的边界：已发布当前玩家图、内部每格5 feet、完整方格每边最多32格/总计1024格、2..7个参与单位。新v42必须使用已校准的 `tactical` 图；`MapScale.TacticalGrid` 从原比例派生逻辑格（100px/10ft → 50px/5ft），无格但有可靠尺度同样可用，不改原图尺度。旧已冻结标尺继续按旧合同恢复。参与者须已实际摆放，原遭遇的固定地形 Cells 暂不推测映射到任意图。重叠占格、边缘非完整格、未知机械资料或不支持的持续状态明确拒绝。
+当前复用原小型引擎的边界：已发布当前玩家图、内部每格5 feet、完整方格每边最多32格/总计1024格、2..20个参与单位。新v42必须使用已校准的 `tactical` 图；`MapScale.TacticalGrid` 从原比例派生逻辑格（100px/10ft → 50px/5ft），无格但有可靠尺度同样可用，不改原图尺度。旧已冻结标尺继续按旧合同恢复。参与者须已实际摆放，原遭遇的固定地形 Cells 暂不推测映射到任意图。重叠占格、边缘非完整格、未知机械资料或不支持的持续状态明确拒绝。
 
 原引擎支持的自动敌方需要当前遭遇的 `enemy` 来源实例，并核对遭遇/内容版本/RulesId；同模板可以多个独立实例。NPC名字、外观、图标或随机实例ID不能替代模板规则身份。任意公开NPC、自定义棋子或完整构筑NPC的自动攻击结算仍未普遍支持，缺少合法遭遇/可执行资料时由主持裁定；v28没有新增通用怪物攻击或自动完整战斗。已死者不会重置复活；移出后再摆回沿用当前HP。
 
@@ -127,8 +127,8 @@ NPC决定实际攻击后，应先进入已有战斗入口或请求主持裁定�
 
 ## 资产、验证与维护入口
 
-BG3九张棋子素材由客户端与服务器共享，来源和私用边界见 玩家图标。已经通过可见性检查的地精战士、骷髅、僵尸按精确规则来源补图，显式外观图标优先；旧空图标只在投影中补齐，不用GET改库、不按名称子串猜身份。图标不授予规则；尚未揭示的单位仍不可见。玩家头像合同见[角色头像](character-portraits.md)。服务包会附 SkiaSharp 实际许可证与BG3来源说明；本地验收包不等于公开再分发授权。
+BG3九张棋子素材来自 git 忽略的本机目录 `local-art/ui/BG3/Tokens/`，由服务端读取。已经通过可见性检查的地精战士、骷髅、僵尸按精确规则来源补图，显式外观图标优先；旧空图标只在投影中补齐，不用GET改库、不按名称子串猜身份。图标不授予规则；尚未揭示的单位仍不可见。玩家头像合同见[角色头像](character-portraits.md)。
 
-回归入口：`SharedBoard*Tests.cs`（服务端HTTP、真实Pi/fake供应商、持久化/隐私/战斗/同版图片）；Unity `SharedBoardTests`（真实JsonUtility、拖动、待结算、列表与共享战斗布局）；工作台 `board-ruling.test.js`。实际执行结果与候选包位置归本任务验收记录，不将离线测试说成线上LLM质量或系统键鼠/中文IME验收。
+回归入口：`SharedBoard*Tests.cs`（服务端HTTP、真实Pi/fake供应商、持久化/隐私/战斗/同版图片）；工作台 `board-ruling.test.js`。不将离线测试说成线上LLM质量或系统键鼠/中文IME验收。
 
-源码所有者：Domain `BoardModels/SharedBoard*/BoardCombat`；Application `BoardService/BoardCombatService/HarnessBoard*`；Infrastructure `BoardRenderer/MapCatalog.Board`；Unity `BoardProtocol/BoardPresentation/AdventureBoard/CartographyTokens/MapViewportTokens/CombatPanelShared`。
+源码所有者：Domain `BoardModels/SharedBoard*/BoardCombat`；Application `BoardService/BoardCombatService/HarnessBoard*`；Infrastructure `BoardRenderer/MapCatalog.Board`。

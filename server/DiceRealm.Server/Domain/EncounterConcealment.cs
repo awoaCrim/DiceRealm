@@ -143,9 +143,9 @@ public static class EncounterConcealment
             Require(entity is not null && entity.Source.EncounterId == setup.Definition.Id &&
                 enemy.Cover is "three-quarters-cover" or "total-cover" && enemy.Reason is { Length: > 0 and <= 500 } &&
                 enemy.KnownActors is not null && enemy.KnownActors.All(party.Contains) && enemy.KnownActors.Distinct().Count() == enemy.KnownActors.Length);
-            var profile = StandardMonsters.Find(entity!.Source.RulesId);
             var check = enemy.Stealth;
-            int modifier = profile?.Id == "xmm:goblin-warrior" ? 6 : profile?.Dexterity ?? int.MinValue;
+            int modifier = setup.Definition.Enemies.FirstOrDefault(e => e.Id == entity!.Source.Id) is { } profile
+                ? StandardMonsters.Skill(profile, "stealth", "dexterity") : int.MinValue;
             Require(check is not null && check.Ability == "dexterity" && check.Skill == "Stealth" && check.Mode == "normal" &&
                 check.Rolls is { Length: 1 } && check.Selected == check.Rolls[0] && check.Selected is >= 1 and <= 20 &&
                 check.Modifier == modifier && check.Total == check.Selected + modifier && check.Dc == 15 && check.HasDc &&

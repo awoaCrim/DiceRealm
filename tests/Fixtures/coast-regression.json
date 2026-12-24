@@ -123,7 +123,8 @@
         "title": "堤道巡守",
         "startLabel": "挑战堤道巡守（可选）",
         "when": { "none": ["guardian-attempted"] },
-        "nonlethal": true,
+        "nonlethal": false,
+        "mode": "standard-2024",
         "enemies": [
           { "id": "guardian", "name": "铜制巡守", "x": 5, "y": 2, "hitPoints": 18, "armorClass": 12, "speed": 20,
             "initiativeModifier": 1, "attackBonus": 3, "damageDice": 1, "damageDie": 4, "damageBonus": 1 }

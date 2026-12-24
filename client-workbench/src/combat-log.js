@@ -1,16 +1,17 @@
-import {h,kv} from './dom.js';
+import {h,kv,number,signed} from './dom.js';
 import {checkLabel,buildName,ruleName} from './rule-labels.js';
+import {glyph,wordGlyph} from './glyphs.js';
 
-const number=value=>Number.isFinite(value)?String(value):'未记录';
-const signed=value=>Number.isFinite(value)?(value>=0?'+':'−')+Math.abs(value):'未记录';
 const dice=values=>Array.isArray(values)&&values.length?'['+values.join(', ')+']':'未记录骰点';
 const modes={normal:'普通',advantage:'优势',disadvantage:'劣势'};
+// Bonus dice are signed: Bless adds its d4, Bane takes one away.
+const signedDice=values=>values.map(v=>(v<0?' − ':' + ')+Math.abs(v)).join('');
 const checkKey=check=>check?JSON.stringify([check.ability,check.skill,check.testKind,check.mode,check.rolls,
   check.selected,check.modifier,check.total,check.hasDc,check.dc,check.difficultyClasses,check.success,check.bonusRolls,check.bonusSource]):'';
 
 // One recorded check as reading parts. Only saved values; the verdict is the server's against one DC.
 export function recordedCheckParts(check){
-  const combatLabels={Initiative:'先攻','Death Saving Throw':'死亡豁免',Concentration:'专注豁免'};
+  const combatLabels={Initiative:'先攻','Death Saving Throw':'死亡豁免',Concentration:'专注豁免',Attack:'攻击',Shove:'抵抗推搡',Topple:'躲避杂物'};
   const label=combatLabels[check.skill]||(checkLabel(check)||'已记录')+(check.testKind==='save'?'豁免':'检定');
   const dc=check.skill==='Initiative'?'—':Array.isArray(check.difficultyClasses)&&check.difficultyClasses.length?check.difficultyClasses.join(' / '):check.hasDc===false||!Number.isFinite(check.dc)?'—':String(check.dc);
   const automatic=check.mode==='automatic-failure';
@@ -18,9 +19,11 @@ export function recordedCheckParts(check){
   const single=check.skill!=='Initiative'&&check.hasDc!==false&&Number.isFinite(check.dc)&&!(Array.isArray(check.difficultyClasses)&&check.difficultyClasses.length);
   const verdict=automatic?'失败':single&&typeof check.success==='boolean'?(check.success?'成功':'失败'):'';
   const rolls=Array.isArray(check.rolls)?check.rolls:[];
-  const die=rolls.length>1?'d20 '+rolls.join('/')+(Number.isFinite(check.selected)?' 取 '+check.selected:''):rolls.length?'d20 '+rolls[0]:'';
+  // Heroic Inspiration: the d20s as first rolled, then the ones that count.
+  const faces=(Array.isArray(check.rerolled)?check.rerolled.join('/')+'→':'')+rolls.join('/');
+  const die=rolls.length>1?'d20 '+faces+(Number.isFinite(check.selected)?' 取 '+check.selected:''):rolls.length?'d20 '+faces:'';
   const modifier=die&&Number.isFinite(check.modifier)&&check.modifier!==0?(check.modifier>0?' + ':' − ')+Math.abs(check.modifier):'';
-  const bonus=die&&Array.isArray(check.bonusRolls)&&check.bonusRolls.length?' + '+check.bonusRolls.join(' + '):'';
+  const bonus=die&&Array.isArray(check.bonusRolls)?signedDice(check.bonusRolls):'';
   const math=automatic?'未掷骰':die?die+modifier+bonus+' = '+number(check.total):'总值 '+number(check.total);
   return {label,dc,verdict,math,automatic};
 }
@@ -29,10 +32,12 @@ export function recordedCheckText(check){
   return label+' · DC '+dc+' · '+(automatic?'未掷骰':'掷骰 '+number(check.total))+(verdict?' · '+verdict:'');
 }
 // "d20 4/18 取 18 −2": the saved dice behind the total, for a hover title rather than the line.
+// A natural 20 or 1 is the whole table's moment (screen.js drama): the line says whose it was.
+export const natural=(check,who)=>!check.automatic&&(check.selected===20||check.selected===1)?{'data-natural':String(check.selected),'data-who':who}:{};
 export function recordedCheckDice(check){
   if(check.mode==='automatic-failure'||!Array.isArray(check.rolls)||!check.rolls.length)return '';
   const die=check.rolls.length>1?'d20 '+check.rolls.join('/')+(Number.isFinite(check.selected)?' 取 '+check.selected:''):'d20 '+check.rolls[0];
-  const bonus=Array.isArray(check.bonusRolls)&&check.bonusRolls.length?' +'+check.bonusRolls.join('+'):'';
+  const bonus=Array.isArray(check.bonusRolls)?signedDice(check.bonusRolls):'';
   return die+(Number.isFinite(check.modifier)?' '+signed(check.modifier):'')+bonus;
 }
 
@@ -56,6 +61,7 @@ export function combatRollFacts(entry,{includeCheck=true,nameFor=id=>id}={}){
     if(attack.alternateRolls?.length)facts.push(['备选伤害骰',dice(attack.alternateRolls)]);
     if(attack.effectiveDice?.length)facts.push(['采用伤害骰',dice(attack.effectiveDice)]);
     if(Number.isFinite(attack.damageModifier))facts.push(['伤害修正',signed(attack.damageModifier)]);
+    for(const extra of attack.extras||[])facts.push([extra.name,dice(extra.rolls)+' · '+extra.damage+' '+ruleName(extra.damageType)]);
     if(Number.isFinite(attack.damage))facts.push(['造成伤害',String(attack.damage)]);
   }
   if(spell){
@@ -80,12 +86,61 @@ export function combatRollFacts(entry,{includeCheck=true,nameFor=id=>id}={}){
 
 export function combatEntryCard(entry,{host=false,includeCheck=true,nameFor=id=>id,compact=false}={}){
   const facts=combatRollFacts(entry,{includeCheck,nameFor}),text=combatEntryText(entry,{host});
+  // In the story the dice behind a record read on hover; the battle report window lists them.
   return h('section'+(compact?'.msg.msg-combat':'.combat-log-detail'),{
+    title:compact&&facts.length?facts.map(([k,v])=>k+'：'+(typeof v==='string'?v:v?.textContent||'')).join('\n'):null,
     'data-combat-sequence':String(entry.sequence),'data-combat-id':entry.presentation?.combatId||'',
     'aria-label':'战报 · 第 '+number(entry.round)+' 回合 · 记录 '+number(entry.sequence)
   },h('div.combat-entry-head',{},h('strong',{},'战报'),h('span',{},'第 '+number(entry.round)+' 回合 · #'+number(entry.sequence))),
     text?h('p.combat-prose',{},text):h('p.muted',{},'这条记录未保存简报文字。'),
-    facts.length?(compact?h('details.combat-roll-details',{},h('summary',{},'骰点明细'),kv(facts)):kv(facts)):null);
+    facts.length&&!compact?kv(facts):null);
+}
+
+// A battle record as a player reads it at the table: the d20, the bonus, the total against the armor
+// class and the verdict, then the damage dice. The attack and the armor class are signs, a damage type its
+// sign and its word; the verdict is always a word. Returns null for records that have no dice to show.
+export function battleRollLine(entry,{nameFor=id=>id,die=()=>null}={}){
+  const attack=entry.attack,actor=nameFor(entry.actorId);
+  const math=(rolls,selected,modifier,total,bonus=[])=>'d20 '+(rolls.length>1?rolls.join(' / ')+' 取 '+selected:rolls[0])+
+    (modifier?(modifier>0?' + ':' − ')+Math.abs(modifier):'')+signedDice(bonus)+' = '+total;
+  const line=(outcome,label,...parts)=>h('div.msg.msg-roll.msg-battle',{'data-outcome':outcome,'data-combat-sequence':String(entry.sequence)},
+    h('p.roll-line.msg-c',{},die(),h('span.roll-name',{},actor),h('span.roll-label',{},...[label].flat()),...parts.filter(Boolean)));
+  const sep=()=>h('span.roll-sep',{'aria-hidden':'true'},'·');
+  if(attack&&Array.isArray(attack.rolls)&&attack.rolls.length){
+    const target=(entry.presentation?.units||[]).find(unit=>unit.id!==entry.actorId),verdict=attack.critical?'重击':attack.hit?'命中':attack.graze?'擦掠':'未命中';
+    const type=/= \d+ ([A-Za-z]+)[。，；]/.exec(entry.text||'')?.[1],used=attack.effectiveDice?.length?attack.effectiveDice:attack.damageRolls||[];
+    // "4 + 2 挥砍 + 神圣惩击 8 光耀 = 14": each part keeps its own type when they differ.
+    const extras=attack.extras||[],mixed=extras.some(e=>e.damageType!==type);
+    const damage=Number.isFinite(attack.damage)&&attack.damage>0?h('p.roll-line.roll-damage.msg-c',{},wordGlyph(mixed||!type?'':ruleName(type))||glyph('blood','伤害'),
+      h('span.roll-math',{},(used.length?used.join(' + '):'')+(used.length&&attack.damageModifier?(attack.damageModifier>0?' + ':' − ')+Math.abs(attack.damageModifier):'')+
+        (mixed&&type?' '+ruleName(type):'')+extras.map(e=>' + '+e.name+' '+e.damage+(mixed?' '+ruleName(e.damageType):'')).join('')+(used.length?' = ':'')),
+      h('b.roll-total',{},String(attack.damage)),type&&!mixed?h('span',{},ruleName(type)):null):null;
+    const node=line(attack.hit||attack.critical?'success':attack.graze?'neutral':'failure',[glyph('sword','攻击'),target?nameFor(target.id):''],
+      modes[attack.mode]&&attack.mode!=='normal'?h('span.roll-dc',{},modes[attack.mode]):null,sep(),
+      h('span.roll-math',{},math(attack.rolls,attack.selected,attack.modifier-(attack.bonusRolls||[]).reduce((a,b)=>a+b,0),attack.total,attack.bonusRolls||[])),h('span.roll-dc',{},glyph('shield','护甲等级'),number(attack.armorClass)),
+      h('span.roll-result',{},verdict));
+    node.dataset.attack=attack.critical?'critical':attack.hit?'hit':attack.graze?'graze':'miss';
+    if(damage)node.append(damage);
+    return node;
+  }
+  const initiative=entry.kind==='initiative'?/先攻 d20 \[(\d+)(?:, ?(\d+))?\] ?([+−-]\d+) = (-?\d+)/.exec(entry.text||''):null;
+  if(initiative){
+    const rolls=[initiative[1],initiative[2]].filter(Boolean).map(Number),modifier=Number(initiative[3].replace('−','-'));
+    return line('neutral','先攻',sep(),h('span.roll-math',{},math(rolls,Number(initiative[4])-modifier,modifier,initiative[4])));
+  }
+  // A save or check rolled in the fight (death save, concentration, Medicine, Search) reads the same way.
+  const check=entry.check;
+  if(check&&Array.isArray(check.rolls)&&check.rolls.length&&check.mode!=='automatic-failure'){
+    const parts=recordedCheckParts(check),bonus=check.bonusRolls||[];
+    const node=line(parts.verdict==='成功'?'success':parts.verdict==='失败'?'failure':'neutral',parts.label,
+      modes[check.mode]&&check.mode!=='normal'?h('span.roll-dc',{},modes[check.mode]):null,sep(),
+      // A check's modifier is its own; its bonus dice (Bless, Guidance) stand beside it. An attack's modifier includes them.
+      h('span.roll-math',{},math(check.rolls,check.selected,check.modifier,check.total,bonus)),
+      parts.dc!=='—'?h('span.roll-dc',{},'DC '+parts.dc):null,parts.verdict?h('span.roll-result',{},parts.verdict):null);
+    for(const [key,value] of Object.entries(natural(check,actor)))node.setAttribute(key,value);
+    return node;
+  }
+  return null;
 }
 
 /**

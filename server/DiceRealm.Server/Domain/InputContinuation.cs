@@ -10,12 +10,6 @@ public static class InputContinuation
     public static bool Confirm(string text) => text.Trim().ToLowerInvariant() is "确认" or "确认行动" or "执行" or "好" or "好的" or "confirm" or "yes";
     public static bool Roll(string text) => text.Trim().ToLowerInvariant() is "投掷" or "掷骰" or "确认投掷" or "确认掷骰" or "roll";
     public static bool Refer(string text) => text.Trim().ToLowerInvariant() is "交给dm" or "交给 dm" or "请求dm裁定" or "请求 dm 裁定";
-    public static string? Resubmission(string text)
-    {
-        foreach (string prefix in new[] { "重新提交审核：", "重新提交审核:", "重新提交审核 " })
-            if (text.StartsWith(prefix, StringComparison.Ordinal)) return text[prefix.Length..].Trim();
-        return null;
-    }
     public static string? Choose(PendingIntent intent, string text)
     {
         if (Confirm(text))
@@ -36,11 +30,14 @@ public static class InputContinuation
     }
     public static bool CanExecuteDirectly(Campaign c, ActionCandidate option)
     {
-        if (option.Character?.Operation == "wear") return true; // Ordinary physical wearing has no paid cost or dice.
-        if (option.Action is not { } action) return false; // Source-specific character commands first disclose their exact cost.
+        // What the player said they do is done: changing gear, a spell or a feature by name. Where they left open which one to spend,
+        // the host asks before proposing it. Attunement takes an hour of everyone's time and is confirmed.
+        if (option.Character?.Operation is "wear" or "equip" or "loadout" or "execute") return true;
+        if (option.Action is not { } action) return false;
         if (ContextualRolls.Describe(c, action) is not null) return true; // Still waits for explicit dice consent.
         if (StandardCombatEngine.IsUnpaidMissilePlan(c, action)) return true; // Only edits an uncast plan; final cast still requires own roll consent.
-        if (action.Kind is "observe" or "travel") return true;
+        // In a fight what the player says is done at once; only a step that lets a foe strike is asked about first.
+        if (action.Kind is "observe" or "travel" || (action.Kind == "combat.move" ? StandardCombatEngine.SafeMove(c, action.Target) : action.Kind.StartsWith("combat.", StringComparison.Ordinal))) return true;
         var authored = ContentRuntime.FindAction(c, action.Kind, action.Target);
         return authored is not null && !authored.Always.Concat(authored.Success.Effects).Concat(authored.Failure.Effects)
             .Any(e => e.Op == "item" && e.Amount < 0);

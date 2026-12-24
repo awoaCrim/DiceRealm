@@ -26,6 +26,9 @@ public sealed class CombatAgentSession
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? PriorBattleId { get; init; }
     public string? BattleId { get; set; }
+    // Handed back by the battle host before any initiative, and why: who backs off, rests or does what instead.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Released { get; set; }
     public CombatAgentReturn? Return { get; set; }
     public bool ReturnConsumed { get; set; }
 }
@@ -33,9 +36,15 @@ public sealed class CombatAgentSession
 // Parent-authored interpretation remains attributed and private to that seat. Neither
 // these notes nor the original input become public world facts or new rules authority.
 public sealed record CombatAgentHandoff(string OriginalInput, string Reason, NarrativeContinuityEntry[] Continuity,
-    int SourceAfter = 0, CombatAgentProgress[]? Progress = null);
+    int SourceAfter = 0, CombatAgentProgress[]? Progress = null,
+    // Nobody over there had noticed the party when it struck: the engine asks everyone's Stealth of it.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unseen = false);
 public sealed record CombatAgentProgress(int Sequence, string Status, string Kind, string Summary);
-public sealed record CombatAgentPerson(string Id, string Name, string Summary, string Audience = "public");
+public sealed record CombatAgentPerson(string Id, string Name, string Summary, string Audience = "public")
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? KnownAs { get; init; }
+}
 public sealed record CombatAgentUnitResult(string Id, string Name, string Team, int HitPoints, int TemporaryHitPoints,
     string[] Conditions, bool Withdrawn, int X, int Y, string? BoardEntityId, BoardCombatPosition? BoardPosition,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Audience = null);
@@ -67,7 +76,7 @@ public static class CombatAgentSessions
     {
         if (includeActive && CombatEngine.InCombat(c) && c.Combat is { } battle)
         {
-            var existing = RuntimeEncounters.Current(c)?.Definition ?? ContentRuntime.Scene(c)?.Encounter;
+            var existing = RuntimeEncounters.Current(c)?.Definition ?? ContentRuntime.WrittenHere(c).FirstOrDefault(e => e.Id == battle.DefinitionId);
             return existing?.Id == battle.DefinitionId ? existing : null;
         }
         return ContentRuntime.AvailableEncounter(c) ??
@@ -76,6 +85,22 @@ public static class CombatAgentSessions
     }
 
     public static CombatAgentSession? Current(Campaign c) => c.CombatAgentSessions?.SingleOrDefault(s => s.Phase != "returned");
+    // The fight never began and no longer can — a surrender accepted, a deal struck, the foe gone — or the party let it be.
+    // The session hands back to the story as averted, with no battle to report.
+    public static bool Averted(Campaign c, CombatAgentSession s) => s.Phase == "active" && s.BattleId is null &&
+        !CombatEngine.InCombat(c) && (s.Released is not null || DelegatableEncounter(c)?.Id != s.EncounterId);
+    // Not after initiative: from there on a fight is left by its own rules. The dice nobody has rolled yet are off.
+    public static void Release(Campaign c, string reason)
+    {
+        if (Current(c) is not { Phase: "active", BattleId: null } session || CombatEngine.InCombat(c))
+            throw new GameException("combat_under_way", "已经掷过先攻，战斗要在战斗里结束：撤离、投降或分出胜负。", 409);
+        foreach (var roll in c.PendingRolls.Where(r => r.Status == "pending" && r.GroupId != ""))
+        {
+            roll.Status = "cancelled";
+            roll.Result = new("cancelled", "roll.cancel", "还没有动手，这次先攻作罢。", null, [], RollId: roll.Id, IntentId: roll.IntentId);
+        }
+        session.Released = reason;
+    }
     public static CombatAgentSession Require(Campaign c, string id) => c.CombatAgentSessions?.SingleOrDefault(s => s.Id == id)
         ?? throw new GameException("combat_session_unavailable", "战斗子会话不存在；不会另建战斗或重掷。", 409);
 
@@ -88,7 +113,7 @@ public static class CombatAgentSessions
         bool Strings(string[]? values) => values is not null && values.All(v => v is not null);
         if (sessions.Any(s => s is null || s.SchemaVersion != 1 || !Uuid(s.Id) || !Uuid(s.ParentRunId) || !Uuid(s.ParentIntentId) ||
             !Actor(s.ParentActorId) || !Hash(s.ParentCredentialHash) || string.IsNullOrEmpty(s.SceneId) || string.IsNullOrEmpty(s.EncounterId) ||
-            s.StartedVersion < 1 || s.StartedVersion > c.Version || s.ToolContractVersion < 36 || s.Profile is null ||
+            s.StartedVersion < 1 || s.StartedVersion > c.Version || s.Profile is null ||
             s.Handoff is null || s.Handoff.OriginalInput is not { Length: > 0 and <= 1000 } || s.Handoff.Reason is not { Length: > 0 and <= 1000 } ||
             s.Handoff.Continuity is null || s.Handoff.SourceAfter < 0 || s.Handoff.SourceAfter >= s.StartedVersion ||
             s.Handoff.Progress is { } progress && (progress.Length > 8 || progress.Any(p => p is null || p.Sequence <= s.Handoff.SourceAfter ||
@@ -96,27 +121,28 @@ public static class CombatAgentSessions
             s.Members is not { Length: > 0 } || s.Members.Any(a => !Actor(a)) ||
             !s.Members.Contains(s.ParentActorId) || s.Members.Distinct().Count() != s.Members.Length || s.Inputs is not { Count: > 0 } ||
             s.Inputs.Any(i => i is null || !s.Members.Contains(i.ActorId) || !Uuid(i.RunId) || !Uuid(i.IntentId) || !Hash(i.Fingerprint) ||
-                i.Input is not { Length: > 0 and <= 1000 } || i.AcceptedVersion < s.StartedVersion || i.AcceptedVersion > c.Version || i.ToolContractVersion is < 49 ||
-                i.Command is { } command && (!command.Valid(i.AcceptedVersion) || command.Sequence != i.AcceptedVersion ||
-                    command.BattleId != s.BattleId || (i.ToolContractVersion ?? s.ToolContractVersion) < 51 || i == s.Inputs[0])) ||
+                i.Input is not { Length: > 0 and <= 1000 } || i.AcceptedVersion < s.StartedVersion || i.AcceptedVersion > c.Version ||
+                i.Command is { } command && (!command.Valid(i.AcceptedVersion) ||
+                    command.BattleId != s.BattleId || i == s.Inputs[0])) ||
             s.Inputs.Select(i => (i.ActorId, i.RunId)).Distinct().Count() != s.Inputs.Count ||
             s.Inputs.Where(i => i.Command is not null).Select(i => (i.ActorId, i.Command!.RequestId)).Distinct().Count() != s.Inputs.Count(i => i.Command is not null) ||
             s.PriorBattleId is not null && (s.PriorBattleId.Length == 0 || s.PriorBattleId == s.BattleId) ||
             s.Phase is not ("active" or "return_pending" or "returned") ||
             (s.Phase == "active") != (s.Return is null) || s.ReturnConsumed != (s.Phase == "returned") ||
-            s.Return is { } r && (!Uuid(r.Id) || string.IsNullOrEmpty(r.BattleId) || r.BattleId != s.BattleId || r.Version < s.StartedVersion || r.Version > c.Version ||
-                string.IsNullOrEmpty(r.SceneId) || r.ElapsedSeconds < 0 || r.Status is not ("victory" or "defeated" or "retreated") ||
+            s.Return is { } r && (!Uuid(r.Id) || (r.Status == "averted" ? r.BattleId.Length != 0 || s.BattleId is not null || r.Log is not { Length: 0 }
+                    : string.IsNullOrEmpty(r.BattleId) || r.BattleId != s.BattleId) || r.Version < s.StartedVersion || r.Version > c.Version ||
+                string.IsNullOrEmpty(r.SceneId) || r.ElapsedSeconds < 0 || r.Status is not ("victory" or "defeated" or "retreated" or "truce" or "averted") ||
                 r.Actor is null || r.Actor.ActorId != s.ParentActorId || r.Actor.HitPoints < 0 || r.Actor.TemporaryHitPoints < 0 ||
                 !Strings(r.Actor.Conditions) || r.Actor.Resources is null || r.Actor.Resources.Any(x => x is null || x.Name is null || x.Current < 0 || x.Maximum < x.Current) ||
                 r.Actor.Effects is { } effects && effects.Any(x => x is null || x.Id is null || x.Name is null) ||
-                r.Story is { } story && (s.ToolContractVersion < 45 || story.Any(x => x is null || string.IsNullOrEmpty(x.SourceId) ||
+                r.Story is { } story && story.Any(x => x is null || string.IsNullOrEmpty(x.SourceId) ||
                     x.Sequence < 0 || x.Sequence > r.Version || x.Part is null || !Hash(x.Revision) || x.ActorId is null ||
                     x.Audience != "public" && x.Audience != s.ParentActorId || string.IsNullOrEmpty(x.Kind) || x.Text is null ||
-                    x.Revision != PrivateStories.Revision(x.Text))) ||
+                    x.Revision != PrivateStories.Revision(x.Text)) ||
                 r.Inputs is null || !r.Inputs.SequenceEqual(s.Inputs) || r.Log is null || r.Log.Any(x => x is null || x.Audience is not ("public" or "actor") || x.Entry is null || x.Entry.Sequence < 1 || x.Entry.Text is null || x.Entry.Kind is null || x.Entry.ActorId is null) ||
                 r.Log.Select(x => x.Entry.Sequence).Distinct().Count() != r.Log.Length ||
                 r.Units is { } units && (units.Any(u => u is null || string.IsNullOrEmpty(u.Id) || u.Name is null || u.Team is null ||
-                    u.HitPoints < 0 || u.TemporaryHitPoints < 0 || !Strings(u.Conditions) || u.Audience is not (null or "public" or "actor") || s.ToolContractVersion >= 37 && u.Audience is null) || units.Select(u => u.Id).Distinct().Count() != units.Length))) ||
+                    u.HitPoints < 0 || u.TemporaryHitPoints < 0 || !Strings(u.Conditions) || u.Audience is not ("public" or "actor")) || units.Select(u => u.Id).Distinct().Count() != units.Length))) ||
             sessions.Count(s => s.Phase != "returned") > 1 || sessions.Select(s => s.Id).Distinct().Count() != sessions.Count)
             throw Invalid();
         foreach (var session in sessions)

@@ -4,7 +4,7 @@ import {timelineOf} from './campaign-state.js';
 import {formatSeconds} from './activity.js';
 import {createDialogHost} from './workspace-dialog.js';
 
-const kindLabel=entry=>entry.kind==='recovery'?'自动恢复点':'手动存档';
+const kindLabel=entry=>entry.kind==='recovery'?'自动恢复点':entry.kind==='auto'?'自动存档':'手动存档';
 
 // One selected slot, one concrete operation. Naming a new save is the operation itself;
 // destructive commands confirm once and keep their captured version/revision afterwards.
@@ -24,12 +24,9 @@ export async function renderSaves(mount,ctx){
   const list=h('aside.catalog-nav',{'aria-label':'存档列表'});
   const detail=h('section.catalog-main',{'aria-label':'所选存档详情'});
   const create=h('button.btn.btn-primary',{type:'button',onclick:openNew},'新建存档');
-  const restart=h('button.btn',{type:'button',onclick:()=>destroy('restart')},'重开游戏');
-  // Restarting replaces the whole run, so it sits apart from everyday saving.
-  const page=h('div.view',{},pageHead('存档与重开','',create),status,saveReason,
-    h('div.catalog-shell',{},list,detail),
-    h('section.danger-zone',{'aria-label':'重开游戏'},
-      h('div',{},h('h3',{},'重开游戏'),h('p.small.muted',{},'从当前剧本重新开始；替换前自动保留恢复点，房间、玩家席位与初始角色不变。')),restart));
+  const restart=h('button.btn.btn-ghost',{type:'button',onclick:()=>destroy('restart')},'重开游戏');
+  const page=h('div.view',{},pageHead('存档',restart,create),status,saveReason,
+    h('div.catalog-shell',{},list,detail));
   mount.append(page);
 
   function update(){
@@ -46,7 +43,7 @@ export async function renderSaves(mount,ctx){
   function draw(){
     if(!current())return;
     const focus=document.activeElement?.dataset?.saveId;
-    // With no saves the list column has nothing to show; the detail column explains the first step.
+    // With no saves the list column has nothing to show.
     list.hidden=ready&&!entries.length;
     list.replaceChildren(...(entries.length?[]:[h('p.muted',{},'尚未读取存档。')]),
       ...entries.map(entry=>h('button.btn.sheet-entry',{
@@ -58,8 +55,7 @@ export async function renderSaves(mount,ctx){
         h('span.small.muted',{},kindLabel(entry)+' · '+(entry.sceneTitle||'尚未开始')))));
     const entry=selected();
     if(!entry){
-      detail.replaceChildren(...(!ready?[h('p',{},'正在读取存档…')]:entries.length?[h('p.muted',{},'选择左侧的存档查看详情。')]
-        :[h('h2',{},'还没有存档'),h('p.muted',{},'「新建存档」会记下全队当前进度，以后可以读档恢复。')]));
+      detail.replaceChildren(...(!ready?[h('p',{},'正在读取存档…')]:entries.length?[]:[h('p.muted',{},'还没有存档')]));
     }else{
       const loadButton=h('button.btn.btn-primary',{type:'button','data-save-operation':'load',onclick:()=>destroy('load')},'读取此存档');
       const overwrite=h('button.btn',{type:'button','data-save-operation':'overwrite',onclick:()=>destroy('overwrite')},'用当前进度覆盖');

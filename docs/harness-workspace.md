@@ -2,7 +2,7 @@
 
 **当前边界：**本页的 `/harness/workspace` HTTP 合同、独立版本/回执/冻结运行/内容包仍有效。工作台入口是「剧情与地图 › 叙事设定」（`#/prepare/settings`，旧 `#/content-settings` 为别名），见[业务冒险与设定](adventure-sessions.md)：分别保存草稿、发布版本、明确启用；旧请求保持原端点和原请求体重试。
 
-本阶段接续 [P0/P1 运行器](harness-runtime.md)，为已创建的 Harness 战役提供主持工作区。更换预设或 Skill 不需要重新编译；只影响之后新接受的 Run。旧战役不会自动转换。后续已以[业务冒险接口](adventure-sessions.md)接入工作台与Unity。
+本阶段接续 [P0/P1 运行器](harness-runtime.md)，为已创建的 Harness 战役提供主持工作区。更换预设或 Skill 不需要重新编译；只影响之后新接受的 Run。旧战役不会自动转换。后续已以[业务冒险接口](adventure-sessions.md)接入工作台与玩家页。
 
 ## 使用流程
 

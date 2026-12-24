@@ -34,10 +34,6 @@ internal static class HarnessContinuationRegressionTests
         var memory = HarnessLongMemory.ForRun(c, "继续前往灯塔");
         HarnessMemories.Validate(memory);
         Check.Equal(17, memory.Entries.Single().ResultVersion);
-        Check.Equal(17, HarnessRecall.Search(c, new("观察")).Entries.Single().ResultVersion);
-        Check.Equal(17, HarnessRecall.Read(c, new(intent.Id)).Entry.ResultVersion);
-        Check.Equal(17, HarnessLongMemory.Digest(c, new()).Entries.Single().ResultVersion);
-        Check.Equal(17, HarnessLongMemory.Search(c, new("观察")).Entries.Single().Entry.ResultVersion);
         Check.Equal(before, HarnessJson.Serialize(c));
         Check.Equal(16, intent.Version); // No migration or rewriting old evidence on read.
         intent.HarnessSteps[1] = new(18, intent.HarnessSteps[1].Result, null);

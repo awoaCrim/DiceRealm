@@ -17,22 +17,21 @@ public sealed record HarnessCharacterContext(string ActorId, string Id, string N
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ActiveWeaponId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SheetLoadoutView? Loadout = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SheetWearablesView? Wearables = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CharacterEquipmentStatus? EquipmentStatus = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CharacterEquipmentStatus? EquipmentStatus = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Darkvision = null)
 {
-    public const int MinimumToolVersion = 19;
-
-    public static HarnessCharacterContext Capture(Campaign campaign, int toolContractVersion = 19)
+    public static HarnessCharacterContext Capture(Campaign campaign)
     {
         // Ensure is a pure copy/derived-default projection; it does not assign the campaign
         // character or restore a live counter. The authorized gate owns the acting identity.
         var ch = PlayResources.Ensure(campaign.ActingCharacter);
-        if (toolContractVersion >= 21) ch = WearableEquipment.Project(campaign, ch);
+        ch = WearableEquipment.Project(campaign, ch);
         var catalog = BuildCatalog.Get();
         var mechanics = ch.BuildMechanics;
         var primary = catalog.Classes.Single(c => c.Name == ch.ClassName);
         var classes = ch.Advancement?.Classes.Select(c => new HarnessCharacterClass(c.ClassId,
-            AdvancementCatalog.Get().Classes.Single(d => d.Id == c.ClassId).Name, c.Level, c.SubclassId)).ToArray()
-            ?? [new(primary.Id, primary.Name, ch.Level, "")];
+            RuleNames.Name(AdvancementCatalog.Get().Classes.Single(d => d.Id == c.ClassId).Name), c.Level, c.SubclassId)).ToArray()
+            ?? [new(primary.Id, RuleNames.Name(primary.Name), ch.Level, "")];
         var identity = ch.Build?.Identity;
         var abilities = ch.Abilities.Select(a => new Ability(a.Name, a.Score, RulesEngine.AbilityModifier(a.Score))).ToArray();
         var saves = abilities.Select(a => new BuildSaveValue(a.Name, RulesEngine.TestModifier(ch, a.Name, "", true),
@@ -45,19 +44,21 @@ public sealed record HarnessCharacterContext(string ActorId, string Id, string N
             ?? [new("class:" + primary.Id, (ch.Build?.Cantrips ?? ch.Spellcasting?.Spells.Where(s => s.Level == 0).Select(s => s.Id).ToArray() ?? []).ToArray(),
                 ch.PlayState!.PreparedSpells.ToArray(), (ch.Build?.Spellbook ?? []).ToArray())];
         var spellSources = CharacterPlayEngine.SpellSources(ch);
-        var spells = (ch.Spellcasting?.Spells ?? []).Select(s => new HarnessCharacterSpell(s.Id, s.Name, s.Level,
+        var spells = (ch.Spellcasting?.Spells ?? []).Select(s => new HarnessCharacterSpell(s.Id, RuleNames.Name(s.Name), s.Level,
             s.Prepared, s.CastingTime)).ToArray();
         var routes = spellSources.Select(s =>
         {
             // Preserve authoritative route-only qualifications (e.g. self-only invocation,
             // lowest-level mastery, feature trigger and ritual time) without duplicating the
             // entire rule reference for every source/slot. Rule lookup remains optional.
-            string reference = ch.Advancement is null ? PlayCatalog.SpellDetails(s.SpellId)
+            // Item and scroll spells come from the full catalog even for a character on the starter list.
+            bool starter = ch.Advancement is null && PlayCatalog.Spells.Any(p => p.Id == s.SpellId);
+            string reference = starter ? PlayCatalog.SpellDetails(s.SpellId)
                 : AdvancementSheet.Details(AdvancementCatalog.Get().Spells.Single(p => p.Id == s.SpellId));
             string note = s.Details.StartsWith(reference, StringComparison.Ordinal) ? s.Details[reference.Length..].Trim() : s.Details;
-            int level = ch.Advancement is null ? PlayCatalog.Spells.Single(p => p.Id == s.SpellId).Level
+            int level = starter ? PlayCatalog.Spells.Single(p => p.Id == s.SpellId).Level
                 : AdvancementCatalog.Get().Spells.Single(p => p.Id == s.SpellId).Level;
-            int castLevel = Enumerable.Range(1, 9).FirstOrDefault(n =>
+            int castLevel = MagicItems.ChargeLevel(s.Resource) is > 0 and var item ? item : Enumerable.Range(1, 9).FirstOrDefault(n =>
                 s.Resource == AdvancementProjection.SlotName(n, false) || s.Resource == AdvancementProjection.SlotName(n, true), level);
             return new HarnessCharacterSpellRoute(s.Id, s.SpellId, s.Source, s.Ability, s.AttackBonus, s.SaveDc,
                 s.Resource, s.Remaining, castLevel, s.Available, s.Reason, note);
@@ -73,38 +74,41 @@ public sealed record HarnessCharacterContext(string ActorId, string Id, string N
             return new HarnessCharacterSpellGrant(g.Id, g.Origin, g.Ability, g.Mode, pool?.Name ?? g.Resource,
                 pool?.Maximum ?? g.Uses, pool?.Recovery ?? g.Recovery, g.Condition);
         }))).ToArray();
-        return new(campaign.ActingActorId, ch.Id, ch.Name, ch.Species, ch.ClassName, ch.Background, ch.Level, classes,
+        // Display names in the players' Chinese; ids, skills and abilities stay as the tools take them.
+        return new(campaign.ActingActorId, ch.Id, ch.Name, RuleNames.Name(ch.Species), RuleNames.Name(ch.ClassName), RuleNames.Name(ch.Background), ch.Level, classes,
             identity is null ? null : new(identity.Pronouns, identity.Appearance, identity.Personality, identity.Backstory, identity.Alignment),
             abilities, ch.ArmorClass, ch.ProficiencyBonus, ch.HitPoints, ch.MaxHitPoints, ch.TemporaryHitPoints,
-            BuildRuntime.Speed(ch), mechanics?.Size ?? "", (mechanics?.InitiativeBonus ?? CharacterEngine.Ability(ch, "dexterity") + ch.ProficiencyBonus) - 2 * ch.Exhaustion,
-            toolContractVersion >= 31 ? RulesEngine.PassivePerception(ch) : mechanics?.PassivePerception ?? 10 + skills.Single(s => s.Id == "perception").Modifier,
-            saves, skills, ch.Conditions.ToArray(), ch.Exhaustion, ch.Features.ToArray(),
+            BuildRuntime.Speed(ch), mechanics?.Size ?? "", (mechanics?.InitiativeBonus ?? CharacterEngine.Ability(ch, "dexterity") + ch.ProficiencyBonus) - ch.D20Penalty,
+            RulesEngine.PassivePerception(ch),
+            saves, skills, ch.Conditions.ToArray(), ch.Exhaustion, ch.Features.Select(RuleNames.Name).ToArray(),
             ch.Resources.Select(r => new HarnessCharacterResource(r.Name, r.Current, r.Maximum, r.Recovery, r.Description)).ToArray(),
-            ch.Inventory.Select(i => new Item(i.Id, i.Name, i.Quantity, i.Equipped, toolContractVersion >= 21 ? i.RulesId : null)).ToArray(),
+            ch.Inventory.Select(i => i with { Name = RuleNames.Name(i.Name) + (EquipmentPacks.Holds(i) is { Length: > 0 } holds
+                ? "（内有" + string.Join("、", holds.Select(x => RuleNames.Name(x.Name) + (x.Quantity > 1 ? "×" + x.Quantity : ""))) + "）" : "") }).ToArray(),
             new(RulesEngine.SavingProficiencies(ch).ToArray(), PlayCatalog.ArmorTraining(ch).ToArray(),
                 (mechanics?.WeaponTraining ?? primary.Weapons).ToArray(), (mechanics?.Tools ?? []).ToArray(),
                 (mechanics?.Languages ?? []).ToArray(), ch.Skills.ToArray(), (ch.Expertise ?? []).ToArray()),
             (mechanics?.Feats ?? []).ToArray(), (mechanics?.Masteries ?? []).ToArray(), (mechanics?.Resistances ?? []).ToArray(),
-            spells, selections, routes, grants, PlayCatalog.ActiveWeapon(ch)?.Id, toolContractVersion >= 20 ? EquipmentLoadout.View(ch, dropped: EquipmentLoadout.ActiveDrops(campaign)) with { Options = [] } : null,
-            toolContractVersion >= 21 ? WearableEquipment.View(campaign) with { Options = [], AttunementOptions = [] } : null,
-            toolContractVersion >= 21 ? ch.EquipmentStatus : null);
+            spells, selections, routes, grants, PlayCatalog.ActiveWeapon(ch)?.Id, EquipmentLoadout.View(ch, dropped: EquipmentLoadout.ActiveDrops(campaign)) with { Options = [] },
+            WearableEquipment.View(campaign) with { Options = [], AttunementOptions = [] },
+            ch.EquipmentStatus is { } status ? status with { Armor = RuleNames.Text(status.Armor), Current = RuleNames.Text(status.Current), Reserve = RuleNames.Text(status.Reserve), ArmorClassSources = status.ArmorClassSources.Select(RuleNames.Text).ToArray() } : null,
+            HarnessPartyMember.SeesInDark(ch));
     }
 
-    public static void Validate(HarnessCharacterContext self, ActingCharacterContext summary, int toolContractVersion = 19)
+    public static void Validate(HarnessCharacterContext self, ActingCharacterContext summary)
     {
-        if ((toolContractVersion >= 21) != (self.Wearables is not null) || (toolContractVersion >= 21) != (self.EquipmentStatus is not null) ||
-            toolContractVersion < 21 && (self.Inventory ?? []).Any(i => i.RulesId is not null)) throw new InvalidDataException("Invalid wearable version.");
+        if (self.Wearables is null || self.EquipmentStatus is null) throw new InvalidDataException("Invalid wearable version.");
         if (self.Wearables is { } wearables)
         {
             bool ValidItem(SheetWearableItem item)
             {
-                if (item is null || item.ItemId is not { Length: > 0 } || WearableCatalog.For(new Item(item.ItemId, "", 1, item.Equipped, item.RulesId)) is not { } definition ||
-                    item.RequiresAttunement != definition.RequiresAttunement || item.Label is null || item.Status is null || item.Notice is null ||
-                    item.Effective && (!definition.Supported || !item.Equipped || item.RequiresAttunement && !item.Attuned)) return false;
-                var carried = (self.Inventory ?? []).FirstOrDefault(i => i.Id == item.ItemId && i.Quantity > 0);
-                if (carried is not null) return WearableCatalog.For(carried)?.RulesId == item.RulesId && carried.Equipped == item.Equipped;
-                return definition.RequiresAttunement && item.Attuned && !item.Equipped && !item.Effective && item.Slot == definition.Slot &&
-                    item.Status == "不在库存 · 仍同调";
+                if (item is null || item.ItemId is not { Length: > 0 } || item.Label is null || item.Status is null || item.Notice is null) return false;
+                // A carried item answers for itself: an adventure's own magic item is in no catalogue.
+                if ((self.Inventory ?? []).FirstOrDefault(i => i.Id == item.ItemId && i.Quantity > 0) is { } carried)
+                    return WearableCatalog.For(carried) is { } definition && definition.RulesId == item.RulesId && carried.Equipped == item.Equipped &&
+                        item.RequiresAttunement == definition.RequiresAttunement &&
+                        (!item.Effective || definition.Supported && item.Equipped && (!item.RequiresAttunement || item.Attuned));
+                // One given away or lost while still attuned.
+                return item.RequiresAttunement && item.Attuned && !item.Equipped && !item.Effective;
             }
             if (wearables.AttunementLimit != 3 || wearables.AttunementUsed is < 0 or > 3 || wearables.Slots is null ||
                 !wearables.Slots.Take(5).Select(s => s.Id).SequenceEqual(WearableEquipment.FixedSlots) ||
@@ -117,7 +121,7 @@ public sealed record HarnessCharacterContext(string ActorId, string Id, string N
         if (self.EquipmentStatus is { } equipment && (string.IsNullOrEmpty(equipment.Armor) || equipment.Current is null || equipment.Reserve is null ||
             equipment.Issues is null || equipment.Issues.Any(i => i is null) || equipment.ArmorClassSources is null || equipment.ArmorClassSources.Any(s => s is null)))
             throw new InvalidDataException("Invalid equipment status.");
-        if ((toolContractVersion >= 20) != (self.Loadout is not null)) throw new InvalidDataException("Invalid loadout version.");
+        if (self.Loadout is null) throw new InvalidDataException("Invalid loadout version.");
         if (self.Loadout is { } loadout)
         {
             if (loadout.ActiveSet is not ("melee" or "ranged") || loadout.MeleeGrip is not ("one" or "two") || loadout.Slots is null || loadout.Slots.Length != 5 ||

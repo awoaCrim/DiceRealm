@@ -25,7 +25,7 @@ internal static class GrowthTests
         Check.Equal(1, CharacterEngine.Value(c.Character, "Second Wind")); Check.Equal(1, CharacterEngine.Value(c.Character, "Hit Dice (d10)"));
         Check.Equal(1, CharacterEngine.Value(c.Character, "Action Surge"));
         Check.Throws<GameException>(() => engine.Resolve(c, "growth.level2", "fixed"));
-        var unchanged = StarterCharacter.Upgrade(c.Character); Check.Equal(2, unchanged.Level); Check.True(unchanged.Features.Any(f => f.StartsWith("Action Surge")));
+        Check.True(c.Character.Features.Any(f => f.StartsWith("Action Surge")));
         var wizard = Campaign(true); CharacterEngine.Change(wizard, "Spell Slots (1st)", -1);
         Check.True(GrowthEngine.Choices(wizard).Select(a => a.Target).Order().SequenceEqual(new[] { "Arcana", "History", "Investigation" }));
         Check.Throws<GameException>(() => engine.Resolve(wizard, "growth.level2", "Religion"));
@@ -39,7 +39,7 @@ internal static class GrowthTests
         var check = new RulesEngine(new SequenceDice(5)).AbilityCheck(wizard.Character, "intelligence", "Investigation", 12);
         Check.Equal(6, check.Modifier); Check.Equal(11, check.Total);
         var notEarned = Campaign(); notEarned.Facts.Clear(); Check.Equal(0, GrowthEngine.Choices(notEarned).Length);
-        var away = Campaign(); away.SceneId = "causeway"; Check.Equal(0, GrowthEngine.Choices(away).Length);
+        var away = Campaign(); away.SceneId = "causeway"; Check.True(GrowthEngine.Choices(away).Length > 0); // growth is not tied to a safe place
         return Task.CompletedTask;
     }
     public static Task ActionSurgeAndHitDice()

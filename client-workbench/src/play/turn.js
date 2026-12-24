@@ -8,27 +8,23 @@ export const isSessionId=id=>typeof id==='string'&&UUID.test(id);
 const terminal=new Set(['done','stopped','failed','unconfirmed']);
 export const isTerminal=phase=>terminal.has(phase);
 export const blocksInput=phase=>!isTerminal(phase)&&phase!=='delegated';
+// In a fight, a session whose effects are settled and only being told: the player goes on meanwhile.
+export const telling=session=>session?.telling===true&&session.phase==='working';
+// What is this seat's own to settle first. While the host works on something, more can always be said: it is taken up after.
+const holds=session=>['needsConfirmation','ready','blocked'].includes(session.phase);
 
 // Typed text is sent as one line; the server sees what the player wrote, trimmed.
 export const normalizeText=text=>String(text??'').replace(/[\n\r\t]/g,' ').trim();
 
-export const ownReview=s=>(s?.party?.members||[]).find(m=>m&&m.id===s.party.selfActorId)?.review||null;
 // Lifecycle is the server's per-viewer projection, never an HP guess. Older servers omit it.
 export const lifecycleAllowsActions=s=>s?.lifecycle==null||!!s.lifecycle.canAct&&s.lifecycle.status!=='game_over';
-export const canAct=s=>lifecycleAllowsActions(s)&&(!ownReview(s)||ownReview(s).status==='approved');
 
-export function reviewNotice(s){
-  const review=ownReview(s);
-  if(!review||review.status==='approved')return '';
-  if(review.status==='returned')return '角色审核已退回：'+(review.reason||'')+'\n批准前不能执行冒险行动。';
-  return (review.revision>1?'角色资料已重新提交（第 '+review.revision+' 次）':'角色资料已提交')+'，等待 DM 审核批准。批准后即可直接输入行动。';
-}
 // Why nothing can be started now, or '' when the seat may act.
-export function lifecycleNotice(s){
-  if(!lifecycleAllowsActions(s))return s.lifecycle.status==='game_over'?'游戏结束，全体玩家已死亡。等待 DM 读档或重开。'
-    :(s.character?.conditions||[]).includes('Dead')?'你的角色已死亡，无法继续行动；仍可阅读队友的冒险。'
-    :s.lifecycle.message||(s.archived?'战役已归档，可继续阅读记录。':'当前不能发起行动，可继续阅读记录。');
-  return reviewNotice(s);
+export const partyLost=s=>s?.lifecycle?.status==='game_over';
+export function lifecycleNotice(s,host=false){
+  if(!lifecycleAllowsActions(s))return partyLost(s)?host?'全队阵亡':'全队阵亡。等房主读档或重开。'
+    :s.lifecycle.message||(s.archived?'这场冒险已经结束。':'现在不能行动。');
+  return '';
 }
 
 export const openingNeeded=s=>s?.opening?.needed===true;
@@ -64,16 +60,16 @@ export function matchesConfirmation(session,snapshot,kind,waitId){
 export function canConfirmRoll(session,snapshot){
   const id=snapshot?.pendingRoll?.id;
   if(!lifecycleAllowsActions(snapshot)||!id)return false;
-  if(matchesConfirmation(session,snapshot,'roll',id))return true;
+  if(matchesConfirmation(session,snapshot,'roll',id)||snapshot.pendingRoll.standing)return true;
   // A group wait of the persistent battle is still confirmed only by its own ID. A seat whose own
   // last action has ended (a teammate started the fight) confirms it like a seat with none.
   const battle=snapshot.pendingRoll.battleSessionId;
   if(isSessionId(battle)&&(!session||isTerminal(session.phase)||session.battleSessionId===battle))return true;
   // Otherwise only a roll of a server choice this page proposed itself: a combat action, or the
-  // recovery offered after a rest (a hit die).
+  // recovery offered after a rest (a hit die), or a death save outside a fight.
   const actor=snapshot.party?.selfActorId??'player';
   return (snapshot.events||[]).some(e=>e?.kind==='roll.request'&&e.actorId===actor&&e.resolution?.rollId===id&&e.resolution.status==='awaiting_roll'
-    &&!e.resolution.intentId&&/^(combat|rest)\./.test(String(e.origin?.requestedKind||'')));
+    &&!e.resolution.intentId&&/^(combat|rest|character)\./.test(String(e.origin?.requestedKind||'')));
 }
 export function canContinue(session,snapshot){
   if(!session||!snapshot||!lifecycleAllowsActions(snapshot))return false;
@@ -102,6 +98,9 @@ export function canAutoContinue(session,snapshot){
   if(wait.kind==='ruling')return (snapshot.pendingRulings||[]).some(r=>r?.id===wait.waitId&&r.status==='resolved');
   return continuationEvidence(session,snapshot)!=null;
 }
+// One's own roll is in, and teammates at the table still hold theirs for it: the story is told once, when all have fallen.
+export const teamStillRolls=(session,snapshot,seats=[])=>session?.confirmation?.kind==='roll'&&(snapshot.party?.members||[])
+  .some(m=>m.id!==snapshot.party.selfActorId&&m.online!==false&&seats.some(x=>x.actorId===m.id&&x.state==='roll'));
 // One automatic attempt per exact saved completion, not per snapshot change.
 export function autoContinueKey(session,snapshot){
   if(!session)return '';
@@ -109,17 +108,16 @@ export function autoContinueKey(session,snapshot){
   return session.confirmation?.kind==='intent'?key+'/'+(continuationEvidence(session,snapshot)?.sequence??0):key;
 }
 
-export const canStop=session=>!!session&&!['done','stopped','failed','unconfirmed','stopping'].includes(session.phase);
 
-// turn = {snapshot, mode:'unknown'|'business'|'legacy', ready, session, active}
+// turn = {snapshot, mode:'unknown'|'business'|'unset', ready, session, active}
 export function canSend({snapshot,mode,ready,session,active=[]}){
-  if(mode!=='business'||!ready||!canAct(snapshot))return false;
-  if(active.some(s=>s.sessionId!==session?.sessionId&&blocksInput(s.phase)))return false;
+  if(mode!=='business'||!ready||!lifecycleAllowsActions(snapshot))return false;
+  if(active.some(s=>s.sessionId!==session?.sessionId&&holds(s)))return false;
   if(canConfirmRoll(session,snapshot)||session?.phase==='needsAnswer')return true;
-  return (!session||!blocksInput(session.phase))&&!snapshot?.pendingRoll&&!snapshot?.pendingIntent;
+  return (!session||!holds(session))&&!snapshot?.pendingRoll&&!snapshot?.pendingIntent;
 }
 export function canStartOpening({snapshot,mode,ready,session,active=[]}){
-  return openingNeeded(snapshot)&&mode==='business'&&ready&&canAct(snapshot)&&snapshot.archived!==true
+  return openingNeeded(snapshot)&&mode==='business'&&ready&&lifecycleAllowsActions(snapshot)&&snapshot.archived!==true
     &&!snapshot.pendingRoll&&!snapshot.pendingIntent&&(!session||isTerminal(session.phase))
     &&!active.some(s=>blocksInput(s.phase));
 }
@@ -127,19 +125,17 @@ export function canStartOpening({snapshot,mode,ready,session,active=[]}){
 // The one request the composer would send for this text, or an Error saying why not.
 // Returns {endpoint,payload} without requestId/version; the caller freezes those when it captures.
 export function composerRequest(turn,text){
-  if(openingNeeded(turn.snapshot))return canStartOpening(turn)?{endpoint:'adventure-opening',payload:{}}:new Error('入场开场尚未就绪，请稍候或同步后再试。');
-  if(!canSend(turn))return new Error('请先读取、回答或处理当前行动；结果未确认时不能补发。');
+  if(openingNeeded(turn.snapshot))return canStartOpening(turn)?{endpoint:'adventure-opening',payload:{}}:new Error('开场还没准备好，稍等再试。');
+  if(!canSend(turn))return new Error('先处理眼前的事，再说下一步。');
   const normalized=normalizeText(text);
-  if(!normalized)return new Error('请先写下行动或回答。');
+  if(!normalized)return new Error('先写下你想做的事。');
   const {snapshot,session}=turn;
   if(canConfirmRoll(session,snapshot)){
-    if(normalized!=='投掷'&&normalized!=='取消')return new Error('当前等待投掷同意：输入“投掷”或“取消”；其他行动请在处理后发送。');
+    if(normalized!=='投掷'&&normalized!=='取消')return new Error('先投掷或取消这次投掷。');
     const roll=snapshot.pendingRoll;
-    if(normalized==='投掷'&&(!roll.available||roll.version!==snapshot.version))return new Error(roll.reason||'投掷条件已变化，请读取当前状态或明确取消。');
+    if(normalized==='投掷'&&(!roll.available||roll.version!==snapshot.version))return new Error(roll.reason||'情况变了，这次投掷只能取消。');
     return {endpoint:'rolls/respond',payload:{rollId:roll.id,decision:normalized==='投掷'?'roll':'cancel'}};
   }
-  if(session?.phase==='unconfirmed'&&normalized===normalizeText(session.actionText))
-    return new Error('原行动的结果尚未确认，不能按相同原文补发；可以同步读取，或描述另一项新行动。');
   return session?.phase==='needsAnswer'
     ?{endpoint:'adventure-continue',payload:{sessionId:session.sessionId,text:normalized}}
     :{endpoint:'adventure-act',payload:{text:normalized}};

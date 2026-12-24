@@ -11,8 +11,11 @@ public sealed partial class GameService
     public Task<RoomView> GetRoom(string id, string token, CancellationToken ct) => store.Access(id, token, false, c =>
     {
         PartyEngine.RequireHost(c);
-        return Task.FromResult(new RoomView(c.Room?.Number ?? "", c.Room?.Enabled ?? false, c.Version));
+        return Task.FromResult(new RoomView(c.Room?.Number ?? "", c.Room?.Enabled ?? false, c.Version, Difficulty.Of(c)));
     }, ct);
+
+    public Task<ActionResponse> SetDifficulty(string id, string token, SetDifficultyRequest request, CancellationToken ct) =>
+        HostCommand(id, token, request.RequestId, request.ExpectedVersion, "party.difficulty", request, c => Difficulty.Set(c, request.Difficulty), ct, hostOnly: true);
 
     public Task<ActionResponse> ConfigureRoom(string id, string token, ConfigureRoomRequest request, CancellationToken ct)
     {
@@ -40,48 +43,73 @@ public sealed partial class GameService
         });
     }
 
-    public async Task<CreatedCampaign> JoinRoom(JoinRoomRequest request, CancellationToken ct)
+    // Before a player builds a character: the room number and password are right and a seat is free,
+    // or the account already sits there and goes straight in. Nothing is written.
+    public async Task<RoomCheck> CheckRoom(AccountUser user, RoomCheckRequest request, CancellationToken ct)
+    {
+        if (user.IsAdmin) throw new GameException("forbidden", "主持的登录不能入座，请从玩家页登录后加入。", 403);
+        if (!RoomCredentials.ValidNumber(request.RoomNumber)) throw RoomCredentials.Denied();
+        RoomCredentials.ValidatePassword(request.Password);
+        return await store.AccessRoom(new(request.RoomNumber, request.Password, "", null), user.Id, c =>
+        {
+            if (c.ActingActorId.Length > 0) return Task.FromResult(new RoomCheck(c.Id));
+            RequireSeat(c);
+            return Task.FromResult(new RoomCheck(null));
+        }, ct, write: false);
+    }
+    private static void RequireSeat(Campaign c)
+    {
+        RequireActive(c);
+        // Why a seat cannot be taken now, in the words of the table, and what to do next.
+        int seats = c.HostOnlySeat ? 4 : 3, taken = c.PartyMembers.Count(m => !m.Revoked);
+        if (taken >= seats)
+            throw new GameException("party_unavailable", $"房间已满（{taken}/{seats}）。请房主腾出一个席位，或换一个房间。", 409);
+        if (CombatEngine.InCombat(c))
+            throw new GameException("party_unavailable", "队伍正在战斗。等这场战斗结束后再加入，到时直接再点一次加入。", 409);
+        if (!PartyEngine.Ready(c))
+            throw new GameException("party_unavailable", "有队友倒地了。等他们站起来或被救下后再加入。", 409);
+        if (c.PendingRolls.Any(r => r.Status == "pending"))
+            throw new GameException("party_unavailable", "队友正在掷骰。等这一步结束（通常不到一分钟）后再加入。", 409);
+    }
+
+    // A player account joins with a complete build and is admitted at once; a lost answer is retried with the same request.
+    public async Task<JoinedRoom> JoinRoom(AccountUser user, string accountToken, JoinRoomRequest request, CancellationToken ct)
     {
         // First-time connections cannot know the timeline; current room credentials remain authoritative.
         using var admission = CampaignTimeline.Bind(null, mutation: true, control: true);
-        RequestId(request.RequestId); Capability(request.AccessToken);
+        RequestId(request.RequestId);
+        if (user.IsAdmin) throw new GameException("forbidden", "主持的登录不能入座，请从玩家页登录后加入。", 403);
         if (!RoomCredentials.ValidNumber(request.RoomNumber)) throw RoomCredentials.Denied();
         RoomCredentials.ValidatePassword(request.Password);
         request = request with { RequestId = Guid.Parse(request.RequestId).ToString() };
         PortraitRegistration? portrait = null;
-        var joined = await store.AccessRoom(request, c =>
+        var joined = await store.AccessRoom(request, user.Id, c =>
         {
             string fingerprint = JsonFiles.Hash(JsonSerializer.Serialize(request, JsonFiles.Options));
-            var previous = c.PartyMembers.FirstOrDefault(m => m.RoomJoin?.RequestId == request.RequestId);
-            if (previous is not null)
+            if (c.ActingActorId.Length > 0)
             {
-                if (previous.Revoked || !CampaignStore.Matches(request.AccessToken, previous.TokenHash)) throw RoomCredentials.Denied();
-                if (previous.RoomJoin!.Fingerprint != fingerprint) throw new GameException("idempotency_conflict", "请求 ID 已用于另一份加入请求。", 409);
-                c.ActingActorId = previous.Id;
+                var seat = c.PartyMembers.Single(m => m.Id == c.ActingActorId);
+                if (seat.RoomJoin?.RequestId != request.RequestId) throw new GameException("already_joined", "你已经在这个房间里了。", 409);
+                if (seat.RoomJoin.Fingerprint != fingerprint) throw new GameException("idempotency_conflict", "请求 ID 已用于另一份加入请求。", 409);
                 portrait = CapturePortraitRegistration(c);
-                return Task.FromResult(new CreatedCampaign(request.AccessToken, Snapshot(c)));
+                return Task.FromResult(new JoinedRoom(Snapshot(c)));
             }
-            RequireActive(c);
-            if (c.PartyMembers.Count >= (c.HostOnlySeat ? 4 : 3))
-                throw new GameException("party_unavailable", "这个房间的角色席位已满。", 409);
-            if (!PartyEngine.CanAdmitCharacter(c))
-                throw new GameException("party_unavailable", "队伍正在战斗或有人倒地，结束后再加入。", 409);
-            string hash = JsonFiles.Hash(request.AccessToken);
-            if (hash == c.TokenHash || c.PartyMembers.Any(m => m.TokenHash == hash) || c.Invitations.Any(i => i.TokenHash == hash))
-                throw new GameException("duplicate_capability", "加入凭证必须独立生成。", 409);
+            RequireSeat(c);
             string name = Text(request.Build?.Identity?.Name ?? "", 40, "characterName");
             var character = CharacterEngine.CreateComplete(name, CharacterEngine.Fighter, null, request.Build);
             var member = new PartyMember
             {
-                Id = Guid.NewGuid().ToString(), TokenHash = hash, Character = character, Review = new(1, "pending"),
-                RoomJoin = new(request.RequestId, fingerprint)
+                Id = Guid.NewGuid().ToString(), TokenHash = "", UserId = user.Id, Character = character,
+                Review = new(1, "approved", ReviewedAt: DateTimeOffset.UtcNow, Source: "room_join"), RoomJoin = new(request.RequestId, fingerprint)
             };
             c.PartyMembers.Add(member); c.ActingActorId = member.Id; c.Version++;
             portrait = CapturePortraitRegistration(c);
-            var resolution = new Resolution("resolved", "party.join", name + " 已提交角色，等待 DM 审核后参与冒险。", null, ["member:" + member.Id]);
+            var resolution = new Resolution("resolved", "party.join", name + " 加入了队伍。", null, ["member:" + member.Id]);
             c.Events.Add(new(Guid.NewGuid().ToString(), c.Version, resolution.Kind, resolution.Summary, "", "system", DateTimeOffset.UtcNow, resolution, member.Id));
-            return Task.FromResult(new CreatedCampaign(request.AccessToken, Snapshot(c)));
+            return Task.FromResult(new JoinedRoom(Snapshot(c)));
         }, ct);
-        return joined with { Snapshot = await FinishPortraitRegistration(joined.Snapshot, portrait, request.AccessToken) };
+        // Whoever has just come in is at the table before their page reads it.
+        if (joined.Snapshot.Party?.SelfActorId is { } seated) SeatPresence.Saw(joined.Snapshot.Id, seated);
+        return new(request.Portrait ? await FinishPortraitRegistration(joined.Snapshot, portrait, accountToken) : joined.Snapshot);
     }
 }

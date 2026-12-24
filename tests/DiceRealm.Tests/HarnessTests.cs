@@ -17,6 +17,9 @@ internal static class HarnessTests
     {
         private int calls;
         public int Calls => calls;
+        // Calls the script did not see, e.g. combat narration the helper answered itself.
+        public Func<int> Narrated { get; init; } = () => 0;
+        public int Scripted => calls - Narrated();
         public bool Enabled => true;
         public List<HarnessModelRequest> Requests { get; } = [];
         // First assertion thrown inside the scripted reply; the run itself only reports harness_model_unknown.
@@ -25,7 +28,7 @@ internal static class HarnessTests
         {
             Requests.Add(request);
             try { return await complete(Interlocked.Increment(ref calls), request, ct); }
-            catch (Exception e) when (e is not OperationCanceledException) { Failure ??= e; throw; }
+            catch (Exception e) when (e is not OperationCanceledException) { if (Failure is null) Console.WriteLine("MODELFAIL " + e.Message + " @ " + string.Join(" < ", (e.StackTrace ?? "").Split('\n').Where(l => l.Contains("DiceRealm.Tests")).Take(2).Select(l => l.Trim().Split(" in ")[0]))); Failure ??= e; throw; }
         }
         public Model(Func<int, HarnessModelRequest, HarnessModelReply> complete) : this((i, r, _) => Task.FromResult(complete(i, r))) { }
     }
@@ -63,7 +66,16 @@ internal static class HarnessTests
         }
     }
     internal static HarnessModelReply Tool(string name, object? args = null, string id = "tool-1") =>
-        new("", [new(id, name, HarnessJson.Element(args ?? new { }))], 10, 10);
+        new("", [new(id, name, Told(name, args ?? new { }))], 10, 10);
+    // The passage the table reads before dice or a fight, where a test does not write its own.
+    internal static JsonElement Told(string name, object value)
+    {
+        var args = value is JsonElement raw ? raw : HarnessJson.Element(value);
+        if (name is not ("check_request" or "combat_delegate") || args.ValueKind != JsonValueKind.Object) return args;
+        var node = System.Text.Json.Nodes.JsonNode.Parse(args.GetRawText())!.AsObject();
+        if (node["before"] is null) node["before"] = "动静突然变了。";
+        return JsonSerializer.SerializeToElement(node);
+    }
     internal static HarnessModelReply Text(string text = "检定已经结算，公开叙事已保存。") => new(text, [], 10, 10);
     internal static string Candidate(HarnessModelRequest request, string label)
     {
@@ -71,12 +83,12 @@ internal static class HarnessTests
         using var document = JsonDocument.Parse(last.Content);
         var root = document.RootElement;
         var candidates = root.TryGetProperty("context", out var context) ? context.GetProperty("intent").GetProperty("candidates") : root.GetProperty("candidates");
-        return candidates.EnumerateArray().Single(x => x.GetProperty("label").GetString() == label).GetProperty("id").GetString()!;
+        return candidates.EnumerateArray().Single(x => x.GetProperty("label").GetString() == RuleNames.Label(label)).GetProperty("id").GetString()!;
     }
     internal static Model AdventureModel() => new((i, r) => i switch
     {
         1 => Tool("context_read"),
-        2 => Tool("actions_propose", new { candidateId = Candidate(r, TestContent.Document.Scenes.Single(s => s.Id == "harbor").Actions.Single(a => a.Kind == "investigate").Label) }),
+        2 => Tool("actions_propose", new { candidateId = Candidate(r, TestContent.Document.Scenes.Single(s => s.Id == "harbor").Actions.Single(a => a.Kind == "investigate").Label), before = "动静突然变了。" }),
         3 => Tool("checks_result"),
         4 => Tool("world_record", new NarrativeHarnessArgs("发现一份公开线索。", [new("", "clue", "Harness 回归线索", "仅用于隔离测试的非机械信息。", "known", "harbor")])),
         5 => Text(),
@@ -87,11 +99,12 @@ internal static class HarnessTests
         b.Configuration["Harness:Enabled"] = "true";
         b.Services.AddSingleton(model);
         b.Services.AddSingleton<IHarnessRuntime>(runtime ?? new Loop());
+        b.Configuration["LocalRules:Directory"] = TestMonsters.Rules.Value;
         extra?.Invoke(b);
     };
     internal static async Task<CreatedCampaign> Create(Host h, AdventureDocument? adventure = null, string template = CharacterEngine.Fighter, HarnessSkill[]? skills = null)
     {
-        var response = await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new CreateHarnessCampaignRequest("隔离 Harness", "Arden", adventure ?? TestContent.Document,
+        var response = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("隔离 Harness", "Arden", adventure ?? TestContent.Document,
             Preset, skills ?? [new("test-skill", "只读用户技能说明", "技能原文\n不能执行 shell。")], Build: FullCreationTests.Named("Arden", template)));
         if (!response.IsSuccessStatusCode) throw new Exception(await response.Content.ReadAsStringAsync());
         var result = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
@@ -99,9 +112,7 @@ internal static class HarnessTests
     }
     internal static async Task<HarnessRunView> Start(Host h, CampaignSnapshot s, string text = "调查现场") =>
         await Post<HarnessRunView>(h, s.Id, "harness/runs", new HarnessInputRequest(Id(), s.Version, text));
-    // Only historical contract tests use this persisted fixture; production has no downgrade switch.
-    internal static Task<HarnessRunView> StartV14(Host h, string campaign, HarnessInputRequest request) => StartHistorical(h, campaign, request, 14);
-    internal static async Task<HarnessRunView> StartHistorical(Host h, string campaign, HarnessInputRequest request, int contract)
+    internal static async Task<HarnessRunView> StartSeeded(Host h, string campaign, HarnessInputRequest request)
     {
         string token = h.Http.DefaultRequestHeaders.Authorization!.Parameter!;
         var game = h.App.Services.GetRequiredService<GameService>();
@@ -112,11 +123,17 @@ internal static class HarnessTests
             Id = request.RequestId, IntentId = Id(), CampaignId = campaign, ActorId = auth.ActorId,
             Fingerprint = HarnessJson.Fingerprint(HarnessJson.Element(request)), Input = request.Text,
             Profile = context.Profile, MemorySnapshot = context.Memory, Version = request.ExpectedVersion,
-            ToolContractVersion = contract, RulesCatalogVersion = context.RulesCatalogVersion, Limits = new(),
+            ToolContractVersion = HarnessTools.CurrentVersion, RulesCatalogVersion = context.RulesCatalogVersion, Limits = new(),
             Turns = [HarnessJson.Serialize(new { input = request.Text, ruleset = "dnd2024", memory = context.Memory })]
         };
         h.App.Services.GetRequiredService<HarnessRunStore>().Create(run);
         return await Post<HarnessRunView>(h, campaign, $"harness/runs/{run.Id}/resume", new HarnessResumeRequest(Id(), run.Version));
+    }
+    // Tool results carry the protocol envelope next to the payload.
+    internal static T ReadReply<T>(string content)
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(content)!.AsObject(); node.Remove("protocol");
+        return HarnessJson.Read<T>(HarnessJson.Element(node));
     }
     internal static async Task<T> Post<T>(Host h, string campaign, string route, object body)
     {
@@ -129,7 +146,7 @@ internal static class HarnessTests
         for (int i = 0; i < maximumPolls; i++)
         {
             var run = (await h.Http.GetFromJsonAsync<HarnessRunView>($"/api/v1/campaigns/{campaign}/harness/runs/{id}"))!;
-            if (run.Status is not ("running" or "cancelling")) return run;
+            if (run.Status is not ("queued" or "running" or "cancelling")) return run;
             await Task.Delay(25);
         }
         throw new Exception("Harness did not settle");
@@ -165,8 +182,9 @@ internal static class HarnessTests
         Check.True(model.Requests.All(r => r.System == Preset.SystemPrompt));
         s = (await h.Get(s.Id))!; Check.Equal(1, s.WorldMemory!.Count(m => m.Name == "Harness 回归线索"));
         var activity = (await h.Http.GetFromJsonAsync<ActivityPage>($"/api/v1/campaigns/{s.Id}/activity"))!;
-        Check.Equal(1, activity.Entries.Length); Check.Equal("调查现场", activity.Entries[0].Origin!.Input);
-        var detail = (await h.Http.GetFromJsonAsync<ActivityEntry>($"/api/v1/campaigns/{s.Id}/activity/{activity.Entries[0].Sequence}"))!;
+        Check.Equal(2, activity.Entries.Length); Check.Equal("调查现场", activity.Entries[0].Origin!.Input);
+        Check.Equal("动静突然变了。", activity.Entries[0].Narrative); Check.Equal(activity.Entries[0].Sequence, activity.Entries[1].ContinuationOf);
+        var detail = (await h.Http.GetFromJsonAsync<ActivityEntry>($"/api/v1/campaigns/{s.Id}/activity/{activity.Entries[1].Sequence}"))!;
         Check.Equal(rolled.Resolution.Check!.Total, detail.InitialResult!.Check!.Total);
         Check.Equal(rolled.Resolution.RollId, detail.InitialResult.RollId);
         Check.Equal(run.Text, detail.Narrative);
@@ -178,25 +196,23 @@ internal static class HarnessTests
             Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/{route}", legacy)).StatusCode);
         await h.DisposeAsync();
     }
-    public static async Task SensitiveSourceAndCancelledConsent()
+    public static async Task NamedSpellIsCastAtOnce()
     {
         // Match the label from actual available actions rather than inventing a source command.
         var configured = new Model((i, r) =>
         {
             if (i == 1) return Tool("actions_list");
+            if (i == 3) return Text("护甲的微光贴上了身体。");
             using var doc = JsonDocument.Parse(r.Messages.Last(m => m.Role == "tool").Content);
-            string choice = doc.RootElement.GetProperty("candidates").EnumerateArray().First(c => c.GetProperty("label").GetString()!.Contains("Mage Armor")).GetProperty("id").GetString()!;
-            return Tool("actions_propose", new { candidateId = choice });
+            string choice = doc.RootElement.GetProperty("candidates").EnumerateArray().First(c => c.GetProperty("label").GetString()!.Contains(RuleNames.Text("Mage Armor"))).GetProperty("id").GetString()!;
+            return Tool("actions_propose", new { candidateId = choice, before = "动静突然变了。" });
         });
         var dice = new SequenceDice(); await using var h = await Host.Start(dice: dice, configure: Configure(configured));
         var owner = await Create(h, template: CharacterEngine.Wizard);
         var run = await Start(h, owner.Snapshot, "法师护甲"); run = await Settled(h, owner.Snapshot.Id, run.Id);
-        Check.Equal("waiting", run.Status); Check.Equal("intent", run.Wait!.Kind);
-        var s = (await h.Get(owner.Snapshot.Id))!; Check.Equal(2, CharacterEngine.Value(s.Character.Required(), "Spell Slots (1st)"));
-        var cancelled = await Post<ActionResponse>(h, s.Id, "intents/respond", new IntentResponseRequest(Id(), s.Version, run.Wait.Id, "cancel"));
-        await Post<HarnessRunView>(h, s.Id, $"harness/runs/{run.Id}/resume", new HarnessResumeRequest(Id(), cancelled.Snapshot.Version));
-        run = await Settled(h, s.Id, run.Id); Check.Equal("cancelled", run.Status); Check.Equal(2, configured.Calls);
-        Check.Equal(0, dice.Count); Check.Equal(2, CharacterEngine.Value(cancelled.Snapshot.Character.Required(), "Spell Slots (1st)"));
+        // Named by the player, the spell is cast: one slot, once, with nothing left to confirm.
+        Check.True(run.Status == "completed", run.Status + "/" + run.Error); Check.Equal(3, configured.Calls); Check.Equal(0, dice.Count);
+        var s = (await h.Get(owner.Snapshot.Id))!; Check.True(s.PendingIntent is null); Check.Equal(1, CharacterEngine.Value(s.Character.Required(), "Spell Slots (1st)"));
     }
     public static async Task CommittedToolsSurviveModelFailure()
     {
@@ -221,7 +237,7 @@ internal static class HarnessTests
         await h.Http.PostAsync($"/api/v1/campaigns/{owner.Snapshot.Id}/harness/runs/{run.Id}/cancel", null);
         run = await Settled(h, owner.Snapshot.Id, run.Id); Check.Equal("unknown", run.Status); Check.Equal(1, model.Calls);
         release.SetResult(); Check.Equal(owner.Snapshot.Version, (await h.Get(owner.Snapshot.Id))!.Version);
-        var infinite = new Model((_, _) => Tool("rules_scope"));
+        var infinite = new Model((_, _) => Tool("encounter_read"));
         await using var capped = await Host.Start(configure: Configure(infinite, extra: b => b.Configuration["Harness:MaxModelCalls"] = "2"));
         var c = await Create(capped); var limited = await Start(capped, c.Snapshot); limited = await Settled(capped, c.Snapshot.Id, limited.Id);
         Check.Equal("failed", limited.Status); Check.Equal("harness_model_limit", limited.Error); Check.Equal(2, infinite.Calls);

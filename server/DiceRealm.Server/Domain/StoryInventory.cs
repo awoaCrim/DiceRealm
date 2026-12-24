@@ -19,11 +19,12 @@ public static class StoryInventory
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(intentId + "\n" + catalogId)))[..24] + ":";
 
     public static Item[]? Plan(Campaign c, PendingIntent intent, StoryItemGrant[]? grants, bool includeWearables = false,
-        bool requireSources = false, IReadOnlySet<string>? offeredMemoryIds = null, IReadOnlyList<StorySupply>? supplies = null)
+        bool requireSources = false, IReadOnlySet<string>? offeredMemoryIds = null, IReadOnlyList<StorySupply>? supplies = null, string? actorId = null)
     {
         if (grants is null || grants.Length == 0) return null;
         if (grants.Length > 16) throw Invalid();
-        var inventory = c.ActingCharacter.Inventory.ToList();
+        actorId ??= c.ActingActorId;
+        var inventory = PartyEngine.CharacterFor(c, actorId).Inventory.ToList();
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var grant in grants)
         {
@@ -35,12 +36,29 @@ public static class StoryInventory
             else if (requireSources) ValidateSource(c, grant.Source, offeredMemoryIds);
             else if (grant.Source is not null) throw Invalid();
             string id = grant.ItemId, name;
+            if (MagicItems.IsInstance(id)) throw Invalid();
+            var adventureItem = c.Adventure?.Items.FirstOrDefault(d => d.Id == id && d.Magic is not null);
+            if (adventureItem is { Magic.Consumable: false } definition)
+            {
+                if (!includeWearables || grant.Name != "" || !keys.Add(id)) throw Invalid();
+                // The same action makes the same instance ids, so a replayed award finds them already given.
+                string prefix = MagicItems.InstancePrefix(definition, intent.Id);
+                int made = PartyEngine.Characters(c).Sum(p => p.Character.Inventory.Count(i => i.Id.StartsWith(prefix, StringComparison.Ordinal)));
+                if (made > 0)
+                {
+                    if (made != grant.Quantity) throw new GameException("invalid_story_items", "本行动已经发放此物品，不能用不同数量重复领取。", 409);
+                    continue;
+                }
+                if (inventory.Count + grant.Quantity > 400 || grant.Quantity > 20) throw Invalid();
+                for (int ordinal = 0; ordinal < grant.Quantity; ordinal++) inventory.Add(MagicItems.Instance(c, definition, intent.Id, ordinal));
+                continue;
+            }
             if (WearableCatalog.ById(id) is { } wearable)
             {
                 if (!includeWearables || grant.Name != "" || !keys.Add(id)) throw Invalid();
                 string prefix = InstancePrefix(intent.Id, id);
                 int acquiredInstances = (intent.HarnessSteps ?? []).SelectMany(s => s.Origin?.Changes ?? [])
-                    .Where(change => change.ActorId == c.ActingActorId && change.Operation == "inventory" && change.Key.StartsWith(prefix, StringComparison.Ordinal))
+                    .Where(change => change.ActorId == actorId && change.Operation == "inventory" && change.Key.StartsWith(prefix, StringComparison.Ordinal))
                     .Sum(Acquired);
                 if (acquiredInstances > 0)
                 {
@@ -56,7 +74,13 @@ public static class StoryInventory
                 }
                 continue;
             }
-            if (id == "")
+            if (adventureItem is not null)
+            {
+                // Potions and scrolls stack under one id, like any consumable.
+                if (!includeWearables || grant.Name != "") throw Invalid();
+                id = MagicItems.ConsumableId(adventureItem); name = adventureItem.Name;
+            }
+            else if (id == "")
             {
                 name = grant.Name.Trim();
                 if (name.Length is < 1 or > 60 || name.Any(char.IsControl)) throw Invalid();
@@ -71,7 +95,7 @@ public static class StoryInventory
             // Quantity means the total acquired in this action. Original tool receipts
             // cover transport replay; saved action changes cover a new duplicate tool call.
             int acquired = (intent.HarnessSteps ?? []).SelectMany(s => s.Origin?.Changes ?? [])
-                .Where(change => change.ActorId == c.ActingActorId && change.Operation == "inventory" && change.Key == id)
+                .Where(change => change.ActorId == actorId && change.Operation == "inventory" && change.Key == id)
                 .Sum(Acquired);
             if (acquired > 0)
             {
@@ -81,7 +105,8 @@ public static class StoryInventory
             int index = inventory.FindIndex(item => item.Id == id);
             var previous = index < 0 ? null : inventory[index];
             if ((long)(previous?.Quantity ?? 0) + grant.Quantity > 9999) throw Invalid();
-            var next = new Item(id, previous?.Name ?? name, (previous?.Quantity ?? 0) + grant.Quantity, previous?.Equipped == true, previous?.RulesId);
+            var next = new Item(id, previous?.Name ?? name, (previous?.Quantity ?? 0) + grant.Quantity, previous?.Equipped == true,
+                previous?.RulesId ?? (adventureItem is null ? null : MagicItems.RulesPrefix + c.Adventure!.Id + ":" + adventureItem.Id), previous?.Magic ?? adventureItem?.Magic);
             if (index < 0) inventory.Add(next); else inventory[index] = next;
         }
         if (inventory.Count > 400) throw Invalid();

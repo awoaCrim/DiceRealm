@@ -82,8 +82,6 @@ internal static class HarnessBrowserFixture
             if (input.Contains("慢", StringComparison.Ordinal)) await Task.Delay(TimeSpan.FromSeconds(30), ct);
             if (input.Contains("澄清", StringComparison.Ordinal))
                 return resumed ? Text("已收到本人补充，继续这次隔离冒险。") : Tool("ask_player", new { question = "你希望与谁交谈？请补充目标。" });
-            if (input.Contains("裁定", StringComparison.Ordinal))
-                return resumed ? Text("依据主持已经提交的真实裁定继续。") : Tool("ruling_request", new { question = "隔离夹具中的未支持行动，需要主持给出理由与来源。" });
             if (input.Contains("记忆", StringComparison.Ordinal))
                 return Text("本轮冻结了 " + MemoryObserved + " 条本人已公开记忆；没有重复执行之前的行动。");
             if (input.Contains("来源", StringComparison.Ordinal))
@@ -92,7 +90,7 @@ internal static class HarnessBrowserFixture
                 if (tools.Length == 0) return Tool("actions_list");
                 using var listed = JsonDocument.Parse(tools[^1].Content);
                 string choice = listed.RootElement.GetProperty("candidates").EnumerateArray()
-                    .First(candidate => candidate.GetProperty("label").GetString()!.Contains("Mage Armor", StringComparison.Ordinal))
+                    .First(candidate => candidate.GetProperty("label").GetString()!.Contains(RuleNames.Text("Mage Armor"), StringComparison.Ordinal))
                     .GetProperty("id").GetString()!;
                 return Tool("actions_propose", new { candidateId = choice });
             }

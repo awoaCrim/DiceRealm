@@ -40,15 +40,16 @@ internal static class QuickRetellingTests
     private static void Enable(Host h, bool gemini = false)
     {
         var store = h.App.Services.GetRequiredService<AiConfigurationStore>();
-        store.Save(new(Id(), store.Read().Version, new(false, "openai-chat", "", "", "keep"),
-            new(true, gemini ? "gemini" : "openai-chat", "http://127.0.0.1:1/v1", "fixture-helper", "replace", "fixture-key")));
+        store.Save(new(Id(), store.Read().Version, new("openai-chat", "http://127.0.0.1:1/v1", "fixture-main", "replace", "fixture-key"),
+            new(gemini ? "gemini" : "openai-chat", "http://127.0.0.1:1/v1", "fixture-helper", "replace", "fixture-key"),
+            new("http://127.0.0.1:1/images/generations", "", "fixture-image", "replace", "fixture-key")));
     }
     private static async Task<PrivateStoryPart> Record(Host h, CreatedCampaign actor, string text)
     {
         string id = actor.Snapshot.Id; var game = h.App.Services.GetRequiredService<GameService>();
         var auth = await game.AuthorizeHarness(id, actor.AccessToken, default);
         await game.HarnessTool(id, actor.AccessToken, auth.ActorId, Id(), "原行动", auth.Version, Id(), Id(),
-            new("world_record", HarnessJson.Element(new NarrativeHarnessArgs("公共回应。", [], text)), "call"), [], default, auth.Profile, 16, contextAlreadyRead: true);
+            new("world_record", HarnessJson.Element(new NarrativeHarnessArgs("公共回应。", [], text)), "call"), [], default, auth.Profile, contextAlreadyRead: true);
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", actor.AccessToken);
         var page = (await h.Http.GetFromJsonAsync<ActivityPage>($"/api/v1/campaigns/{id}/activity"))!;
         return page.Entries.SelectMany(e => e.PrivateParts ?? []).Single(p => p.Text == text);

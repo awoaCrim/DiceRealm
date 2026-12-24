@@ -13,7 +13,7 @@ internal static class WorkbenchTests
         Check.Equal("text/html",page.Content.Headers.ContentType!.MediaType);
         Check.True(page.Headers.GetValues("Content-Security-Policy").Single().Contains("frame-ancestors 'none'"));
         Check.Equal("no-referrer",page.Headers.GetValues("Referrer-Policy").Single());
-        Check.Equal("no-store",page.Headers.CacheControl!.ToString());
+        Check.Equal("no-cache",page.Headers.CacheControl!.ToString());
         var html = await page.Content.ReadAsStringAsync();
         Check.True(html.Contains("type=\"module\""));
         foreach (Match match in Regex.Matches(html,"(?:src|href)=\"(\\./[^\"]+\\.(?:js|css))\""))
@@ -23,8 +23,13 @@ internal static class WorkbenchTests
             Check.True((await asset.Content.ReadAsByteArrayAsync()).Length > 20);
         }
         var plain = await host.Http.GetAsync("/workbench"); Check.Equal(HttpStatusCode.OK,plain.StatusCode);
+        // Unchanged files come back as 304 against the content hash.
+        var script = await host.Http.GetAsync("/play/src/play/main.js");
+        var again = new HttpRequestMessage(HttpMethod.Get, "/play/src/play/main.js");
+        again.Headers.IfNoneMatch.Add(script.Headers.ETag!);
+        Check.Equal(HttpStatusCode.NotModified, (await host.Http.SendAsync(again)).StatusCode);
         Check.True(plain.RequestMessage!.RequestUri!.AbsolutePath.EndsWith("/workbench/"));
-        foreach (var (path, mime) in new[] { ("fonts/SourceHanSansCN-Regular.otf", "font/otf"), ("fonts/SourceHanSerifCN-Regular.otf", "font/otf") })
+        foreach (var (path, mime) in new[] { ("fonts/Geist-Variable.woff2", "font/woff2"), ("fonts/han-serif-1.woff2", "font/woff2") })
         {
             var asset = await host.Http.GetAsync("/workbench/" + path);
             Check.Equal(HttpStatusCode.OK, asset.StatusCode);

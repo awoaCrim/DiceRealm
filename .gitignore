@@ -17,26 +17,15 @@ NUL
 .local/
 artifacts/
 server/**/data/
-client-unity/[Ll]ibrary/
-client-unity/[Tt]emp/
-client-unity/[Oo]bj/
-client-unity/[Bb]uild*/
-client-unity/[Ll]ogs/
-client-unity/[Uu]ser[Ss]ettings/
-client-unity/MemoryCaptures/
-client-unity/Assets/Temp/
-client-unity/Assets/Temp.meta
 artifacts-rules.log
-client-unity/*.csproj
-client-unity/*.sln*
 .vs/
 .idea/
 .DS_Store
 
-# 美术图按需本地保留：BG3 素材仅限本机私用，生成图受供应商条款约束。
-# 界面布局/样式/prefab/着色器与 OFL 字体入库，否则版本库里的 Unity 工程不完整。
-client-unity/Assets/Resources/Art/
-client-unity/Assets/Resources/Art.meta
-client-unity/Assets/Resources/UI/Art/
-client-unity/Assets/Resources/UI/Art.meta
-client-unity/DesignPrototype/scene.png
+# 第三方冒险剧本包（商业原文与原图，不入库、不随程序再分发）。
+local-adventures/
+
+# 本机私有美术（BG3 素材仅限本机私用，生成图受供应商条款约束）。
+local-art/
+agent-host/dist/
+agent-host/dist-test/

@@ -27,7 +27,7 @@ public static class HarnessDmTools
         Dictionary<string, JsonElement> References, int[][] Budgets, Monster[] Monsters,
         Treasure[] Treasure, RarityTable[] Rarities, MagicTable[] MagicTables);
     private sealed record MonsterChoice(string Id, string Name, decimal ChallengeRating, int Xp, int Count,
-        int TotalXp, string? ExecutableProfileId);
+        int TotalXp, bool Playable);
     private static readonly Data Tables = Load();
     private const string Notice = "仅为主持参考或生成方案，不会创建遭遇、授予发现、扣除生命或发放奖励。按当前场景与玩家意图使用已有执行工具；不能把本结果当作已发生的事件或获物来源。不要向玩家朗读内部标识。";
 
@@ -52,9 +52,8 @@ public static class HarnessDmTools
             .Where(pair => pair.Rating is not null).ToArray();
         MonsterChoice Choice(LocalRuleEntry rule, Monster rating, int count)
         {
-            string profile = rule.Id["monster:".Length..];
             return new(rule.Id, rule.Name, rating.Cr, rating.Xp, count, checked(rating.Xp * count),
-                StandardMonsters.Find(profile)?.Id);
+                rule.Mechanics is { } stats && stats.Valid() && stats.Attacks.Length > 0);
         }
         var roster = (args.Monsters ?? []).Select(member =>
         {
@@ -81,7 +80,7 @@ public static class HarnessDmTools
             estimatedDifficulty = roster.Length == 0 ? null : total > budgets[2] ? "above_high" : total > budgets[1] ? "high" : total > budgets[0] ? "moderate" : "low",
             options = options.Skip(args.Offset).Take(args.Limit).ToArray(),
             nextOffset = args.Offset + args.Limit < options.Length ? (int?)(args.Offset + args.Limit) : null,
-            notice = Notice + " 按2024每名角色预算求和，怪物XP直接相加，无2014数量倍率。预算只是估计，地形/资源/人数仍影响难度。候选按指定数量组成同类遭遇；混合名单可用monsters评估。仅带executableProfileId的怪物可用于现有encounter_prepare，其余只供规划与规则查阅，不能伪称已支持自动结算。"
+            notice = Notice + " 按2024每名角色预算求和，怪物XP直接相加，无2014数量倍率。预算只是估计，地形/资源/人数仍影响难度。候选按指定数量组成同类遭遇；混合名单可用monsters评估。playable=true的怪物可直接用于encounter_prepare（rulesId填其id），服务端按其数据卡结算；其余只供规划与规则查阅。"
         };
     }
 
@@ -126,10 +125,19 @@ public static class HarnessDmTools
             version = campaign.Version, ruleset = "dnd2024", proposalOnly = true, args.Kind, args.ChallengeRating,
             args.Creatures, currency = tier.Coin, amount = coins, magicItemCount = count, rarityLevel = level,
             args.Theme, magicItems = magic,
-            notice = Notice + " 魔法物品稀有度按当前角色实际等级。choices是该次表格结果允许的选项，不是多份奖励；variantRequired须选择具体变体，缺本地完整资料则明确保留缺项，不替换或重抽。先核实当前场景确有奖励，再按已有物品目录/来源规则结算；未支持货币或魔法效果不能只用叙事宣布到账。"
+            notice = "这是按2024财宝表掷出的所得，还没有发放。剧本写明这里有什么、或写明没有时，以剧本为准；剧本没提，就照这个结果给：玩家找到时写进叙事，并用 party_award 记到账上，不重抽，也不改成没有。" +
+                "individual 是这些敌人随身的钱，hoard 是巢穴里的积蓄。魔法物品稀有度按当前角色实际等级；choices是可选项，不是多份奖励；variantRequired须选择具体变体，缺本地完整资料就保留缺项。不要向玩家朗读内部标识。"
         };
     }
 
+    // The trap/hazard damage of a severity (setback or deadly) for a character level (XDMG damage by severity).
+    public static RuleDamage Severity(int level, string severity, string type)
+    {
+        var rows = Tables.References["hazards"].GetProperty("severityRows").EnumerateArray().Select(r => r.EnumerateArray().Select(x => x.GetString()!).ToArray());
+        var row = rows.First(r => r[0].Split('–') is var span && level >= int.Parse(span[0]) && level <= int.Parse(span[^1]));
+        var dice = System.Text.RegularExpressions.Regex.Match(row[severity == "deadly" ? 2 : 1], @"\((\d+)d(\d+)\)");
+        return new(int.Parse(dice.Groups[1].Value), int.Parse(dice.Groups[2].Value), 0, type);
+    }
     private static Data Load()
     {
         using var stream = typeof(HarnessDmTools).Assembly.GetManifestResourceStream("DiceRealm.DmTools.2024.json")

@@ -1,0 +1,51 @@
+// The status strip and the alerts: who the host is on, who is waited on for what, and what calls a player back.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {installDom} from './dom-shim.mjs';
+
+installDom();
+const {seatsModel}=await import('../src/play/model.js');
+const {attention,news}=await import('../src/play/alerts.js');
+const names=id=>({a:'铁锋',b:'岚音',c:'阿瓜'})[id]||'';
+
+test('the strip names whose words the host is on and who is waited on for what',()=>{
+  assert.deepEqual(seatsModel([{actorId:'a',state:'roll',what:'Perception'},{actorId:'b',state:'roll',what:'Perception'}],{names:id=>({a:'阿瓜',b:'岚音'})[id]}).map(x=>x.name),['阿瓜、岚音'],'the same wait is one plate');
+  const read=(seats,more={})=>seatsModel(seats,{names,...more}).map(x=>[x.name,x.label,x.text||''].join('|'));
+  assert.deepEqual(read([{actorId:'a',state:'host'},{actorId:'b',state:'roll',what:'perception'},{actorId:'c',state:'asked'}],
+    {words:[{actorId:'a',state:'heard',text:'看看情况'},{actorId:'b',state:'waiting',text:'我也去'}]}),['铁锋|主持在回应|看看情况','岚音|等投掷：察觉|','阿瓜|等回答|']);
+  assert.deepEqual(read([{actorId:'a',state:'initiative',done:true},{actorId:'b',state:'initiative'}]),['先攻|等岚音|']);
+  assert.deepEqual(read([{actorId:'b',state:'roll',what:'dexterity',save:true}]),['岚音|等投掷：敏捷豁免|']);
+  // A check whose matter is hidden says only that a roll is awaited.
+  assert.deepEqual(read([{actorId:'b',state:'roll'}]),['岚音|等投掷|']);
+  // A proposal waits for the others: whoever made it is no longer the host's business.
+  assert.deepEqual(read([{actorId:'a',state:'proposed'},{actorId:'b',state:'consent'},{actorId:'c',state:'consent'}]),['岚音、阿瓜|等点头|']);
+  assert.deepEqual(read([]),['主持|等你们行动|']);
+  assert.deepEqual(read([],{fight:true,telling:true}),['主持|在写|']);
+});
+
+const snap=more=>({version:3,archived:false,party:{selfActorId:'a',members:[{id:'a',role:'player',character:{name:'铁锋',hitPoints:9,maxHitPoints:12}},{id:'b',role:'player',character:{name:'岚音',hitPoints:8,maxHitPoints:8}}]},...more});
+test('a player is called once for each turn that comes to them',()=>{
+  const fight=(activeActorId,turnSerial)=>({snapshot:snap({combat:{id:'x',status:'active',round:1,activeActorId,standard:{turnSerial}}}),session:null});
+  assert.equal(attention(fight('b',1)),null);
+  const mine=attention(fight('a',2));assert.equal(mine.text,'轮到你了');
+  assert.notEqual(attention(fight('a',5)).key,mine.key);
+  assert.equal(attention({snapshot:snap(),session:{sessionId:'s',phase:'needsAnswer',question:'走哪条路？'}}).text,'主持在问你');
+});
+
+test('what changes the game is told apart from the events',()=>{
+  const down=snap();down.party=structuredClone(down.party);down.party.members[1].character.hitPoints=0;
+  assert.deepEqual(news(snap(),down).map(n=>n.title),['岚音倒下了']);
+  assert.deepEqual(news(down,snap()).map(n=>n.title),['岚音醒过来了']);
+  const quest=(status,done)=>snap({world:{quests:[{id:'q',title:'救出商人',status,objectives:[{text:'找到据点',complete:done}]}]}});
+  assert.deepEqual(news(snap(),quest('active',false)).map(n=>n.title+n.text),['新任务救出商人']);
+  assert.deepEqual(news(quest('active',false),quest('active',true)).map(n=>n.title+n.text),['目标达成找到据点']);
+  assert.deepEqual(news(quest('active',true),quest('completed',true)).map(n=>n.title),['任务完成']);
+  assert.deepEqual(news(quest('active',true),quest('active',true)),[]);
+});
+test('what the world will remember is announced once, and what the host keeps hidden is not',()=>{
+  const with_=(...deeds)=>({...snap(),worldMemory:deeds});
+  const burnt={id:'d1',kind:'deed',name:'一把火烧了酒馆',summary:'镇上的人都知道'};
+  assert.deepEqual(news(with_(),with_(burnt)).map(n=>n.title+' '+n.text),['世界会记得 一把火烧了酒馆']);
+  assert.deepEqual(news(with_(burnt),with_(burnt)),[]);
+  assert.deepEqual(news(with_(),with_({...burnt,hidden:true},{id:'n1',kind:'npc',name:'老板'})),[]);
+});

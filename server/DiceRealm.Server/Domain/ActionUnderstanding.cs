@@ -5,21 +5,26 @@ public sealed record IntentResponseRequest(string RequestId, int ExpectedVersion
 public sealed record IntentClarification(string Question, string Answer);
 public sealed record IntentOptionView(string Id, string Label, string Category, ActionDetails Details);
 public sealed record PendingIntentView(string Id, string Text, string Question, IntentOptionView[] Options,
-    IntentClarification[] Clarifications, int Version, bool Available, string Reason, string Source);
+    IntentClarification[] Clarifications, int Version, bool Available, string Reason, string Source,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] PartyConsent[]? Consent = null);
+// A party-wide move or rest waits for every other living member: Answer is "", "yes" or "no".
+public sealed record PartyConsent(string ActorId, string Answer);
+public sealed record PartyAsk(string IntentId, string ProposerId, string Label, PartyConsent[] Consent);
+public sealed record PartyAnswerRequest(string RequestId, string IntentId, bool Agree);
 
 // Private, server-created commands. A model/player may select an offered id, never populate these fields.
 public sealed record CharacterActionIntent(string Operation, string Key, int Value = 1,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ChoiceIds = null);
 public sealed record ActionCandidate(string Id, string Label, string Category, ActionDetails Details,
     Intent? Action = null, CharacterActionIntent? Character = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldRoutePlan? WorldRoute = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] VerifiedStoryPlan? Consequence = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] BoardCommandRequest? BoardCommand = null)
 {
     public IntentOptionView View() => new(Id, Label, Category, Details);
-    public bool SameCommand(ActionCandidate other) => Action == other.Action && Character == other.Character && WorldRoute == other.WorldRoute && Consequence == other.Consequence && BoardCommand == other.BoardCommand;
+    public bool SameCommand(ActionCandidate other) => Action == other.Action && Character == other.Character && Consequence == other.Consequence && BoardCommand == other.BoardCommand;
 }
 
+public sealed record TableVoice(string Id, string ActorId, string Text);
 public sealed class PendingIntent
 {
     public required string Id { get; init; }
@@ -43,6 +48,11 @@ public sealed class PendingIntent
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool UseCurrentBoardMap { get; set; }
     public List<IntentClarification> Clarifications { get; init; } = [];
+    // What others at the table said, answered in the same telling.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TableVoice[]? Voices { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PartyConsent[]? Consent { get; set; }
     public PromptCallTrace[] PromptCalls { get; set; } = [];
     public Resolution? Result { get; set; }
     public ActionOrigin? ResultOrigin { get; set; }
@@ -94,20 +104,28 @@ public static class ActionUnderstanding
     // An adjudication request is not a public result. Old saves/receipts can contain
     // the host's full question in Summary/Text; redact only on read, including for its actor.
     private static bool IsRulingRequest(Resolution? result) => result is { Status: "needs_adjudication", Kind: "adjudicate" };
-    public static Resolution ForViewer(Campaign c, Resolution result) => CombatVisibility.ForViewer(c,
-        !PartyEngine.IsHost(c) && IsRulingRequest(result) ? result with { Summary = RulingRequestSummary } : result);
+    public static Resolution ForViewer(Campaign c, Resolution result)
+    {
+        var seen = CombatVisibility.ForViewer(c, !PartyEngine.IsHost(c) && IsRulingRequest(result) ? result with { Summary = RulingRequestSummary } : Revealed.Outcome(c, result));
+        return seen.Awards is null ? seen : seen with { Awards = Revealed.Awards(c, seen.Awards) };
+    }
     public static GameEvent ForViewer(Campaign c, GameEvent e)
+    {
+        var seen = Telling(c, e);
+        return !RootVisibleTo(c, e) || PrivateDelivery(e) ? seen : seen with { Origin = ProjectOrigin(c, e.Origin, e.Resolution),
+            Resolution = !PartyEngine.IsHost(c) && e.Resolution is { } result ? ForViewer(c, result) : e.Resolution };
+    }
+    // The words of it alone, as this viewer may read them.
+    public static GameEvent Telling(Campaign c, GameEvent e)
     {
         var parts = e.PrivateMessages is not null ? PrivateStories.Parts(c, e) : null;
         if (!RootVisibleTo(c, e) || PrivateDelivery(e))
             return new(e.Id, e.Sequence, "story.private", "", "", e.NarrativeSource, e.CreatedAt, null, c.ActingActorId, PrivateParts: PrivateStories.Parts(c, e));
-        if (PartyEngine.IsHost(c)) return e with { Origin = ProjectOrigin(c, e.Origin, e.Resolution), PrivatePart = PrivateStories.Part(c, e), PrivateMessages = null, PrivateParts = parts };
+        if (PartyEngine.IsHost(c)) return e with { PrivatePart = PrivateStories.Part(c, e), PrivateMessages = null, PrivateParts = parts };
         return e with
         {
-            Text = IsRulingRequest(e.Resolution) ? RulingRequestSummary : CombatVisibility.ProjectGeneratedText(c, e.Text, e.Resolution),
+            Text = IsRulingRequest(e.Resolution) ? RulingRequestSummary : e.Resolution is { ContentActionId.Length: > 0 } written && e.Text == written.Summary ? Revealed.Outcome(c, written).Summary : CombatVisibility.ProjectGeneratedText(c, e.Text, e.Resolution),
             Narrative = CombatVisibility.ProjectGeneratedText(c, e.Narrative, e.Resolution),
-            Origin = ProjectOrigin(c, e.Origin, e.Resolution),
-            Resolution = e.Resolution is { } result ? ForViewer(c, result) : null,
             PrivateText = MaySeePrivate(c, e.ActorId) ? e.PrivateText : "",
             PrivatePart = PrivateStories.Part(c, e), PrivateMessages = null, PrivateParts = parts
         };
@@ -115,6 +133,8 @@ public static class ActionUnderstanding
     public static ActionOrigin? ProjectOrigin(Campaign c, ActionOrigin? origin, Resolution? result)
     {
         origin = CombatVisibility.ProjectOrigin(c, origin, result);
+        if (origin is { SceneId.Length: > 0 } && c.PlaceNames is not null && !PartyEngine.IsHost(c) && c.Adventure?.Scenes.Any(s => s.Id == origin.SceneId) == true)
+            origin = origin with { SceneTitle = Revealed.Place(c, origin.SceneId) };
         var intent = c.PendingIntents.FirstOrDefault(i => i.Id == result?.IntentId);
         return origin is not null && intent is { PrivateRoot: true } && intent.ActorId != c.ActingActorId
             ? origin with { Input = "", Label = "", Clarifications = null } : origin;
@@ -140,11 +160,37 @@ public static class ActionUnderstanding
     {
         var intent = Current(c);
         if (intent is null) return null;
-        string reason = !GameLifecycle.CanAct(c) ? GameLifecycle.View(c).Message : c.Archived ? "战役已归档，请放弃此意图。" : c.Version != intent.Version
+        string reason = !GameLifecycle.CanAct(c) ? GameLifecycle.View(c).Message : c.Archived ? "战役已归档，请放弃此意图。" : ContextualRolls.ChangedFor(c, intent.ActorId, intent.Version)
             ? "冒险状态已变化，请放弃旧意图后重新描述；不会自动执行。" : "";
         return new(intent.Id, intent.Text, intent.Question, intent.Options.Select(o => o.View()).ToArray(),
-            intent.Clarifications.ToArray(), intent.Version, reason == "", reason, intent.Source);
+            intent.Clarifications.ToArray(), reason == "" ? c.Version : intent.Version, reason == "", reason, intent.Source, intent.Consent);
     }
+    // The living members at the table besides the one proposing; a move or rest of the whole party waits for them.
+    // One away from the table is not asked and goes along, as is one lying unconscious: they are carried.
+    // agreed: seats that said in the same round that they come along.
+    public static PartyConsent[]? ConsentFor(Campaign c, string[]? agreed = null)
+    {
+        var others = PartyEngine.Characters(c).Where(p => p.Id != c.ActingActorId && !GameLifecycle.Dead(c, p.Id) && p.Character.Build is not null &&
+                p.Character.HitPoints > 0 &&
+                SeatPresence.Online(c.Id, p.Id))
+            .Select(p => new PartyConsent(p.Id, agreed?.Contains(p.Id) == true ? "yes" : "")).ToArray();
+        return others.Any(v => v.Answer == "") ? others : null;
+    }
+    // The party has set off: a move or rest still waiting for teammates was about the place it left, so it lapses.
+    // The one being carried out is completed by its own execution right after.
+    public static void WithdrawPartyProposals(Campaign c)
+    {
+        foreach (var intent in c.PendingIntents.Where(i => i.Status == "pending" && i.Consent is not null))
+        {
+            intent.Status = "cancelled";
+            intent.Result = new("cancelled", "party.withdrawn", "队伍已经动身，这个提议作罢。", null, [], IntentId: intent.Id);
+            intent.Version = c.Version;
+        }
+    }
+    // A teammate's proposal this seat is asked about, while it still waits.
+    public static PartyAsk? Asked(Campaign c) => c.PendingIntents
+        .Where(i => i.Status == "pending" && i.ActorId != c.ActingActorId && i.Consent?.Any(v => v.ActorId == c.ActingActorId) == true)
+        .Select(i => new PartyAsk(i.Id, i.ActorId, i.Options.FirstOrDefault()?.Label ?? "", i.Consent!)).FirstOrDefault();
 
     // Uses the same available projections as the existing UI. No new rule implementation lives here.
     public static ActionCandidate[] Candidates(Campaign c, bool includeNatural = true, string rootId = "", bool includeStandard = true, bool includeStandardExpansion = true, bool includeRestChoices = true, bool includeRecording = true, bool includeWeaponSelection = true, bool includeLoadout = false, bool includeWearables = false)
@@ -152,8 +198,19 @@ public static class ActionUnderstanding
         if (!GameLifecycle.CanAct(c)) return [];
         var result = new List<ActionCandidate>();
         void Add(string label, string category, ActionDetails details, Intent? action = null, CharacterActionIntent? character = null)
-            => result.Add(new("option-" + result.Count, label, category, details, action, character));
+            => Offer(new("", label, category, details, action, character));
+        // An option keeps its id for as long as it means the same command, so two of them can be chosen in one reply and an id
+        // read again in the history never means something else.
+        void Offer(ActionCandidate option)
+        {
+            string id = "option-" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { option.Action, option.Character, option.Consequence })))[..8];
+            int same = result.Count(o => o.Id == id || o.Id.StartsWith(id + "-", StringComparison.Ordinal));
+            result.Add(option with { Id = same == 0 ? id : id + "-" + (same + 1) });
+        }
         var available = Adventure.Choices(c).Where(a => (!includeLoadout || a.Kind != "equipment.equip") && (includeStandard || !StandardCombatEngine.Uses(c, a.Kind)) && (includeStandardExpansion || !StandardCombatEngine.ExpandedChoice(c, a))).ToArray();
+        if (includeStandard && available.Any(a => a.Kind == "combat.move")) available = [.. available, .. StandardCombatEngine.Approaches(c)];
+        available = StandardCombatEngine.Placed(available);
         foreach (var choice in ActionInformation.Build(c, available).Where(a => available.Any(x => x.Kind == a.Kind && x.Target == a.Target)))
             Add(choice.Label, "action", choice.Details ?? new("", "", ""), new(choice.Kind, choice.Target));
         var sheet = CharacterPlayEngine.View(c, executingIntentId: rootId);
@@ -169,7 +226,7 @@ public static class ActionUnderstanding
                     character: new("equip", equipment.Id));
         if (includeLoadout)
             foreach (var loadout in (sheet.Loadout?.Options ?? []).Where(o => o.Available))
-                Add(loadout.Label, "equipment", new(loadout.Label, loadout.Seconds + " 秒", "本人装备槽", "只修改指定槽位/组合/握持，不自动攻击。"),
+                Add(loadout.Label, "equipment", new(loadout.Label, loadout.Seconds + " 秒", "自己", "只换装备，不攻击。"),
                     character: new("loadout", loadout.Key));
         if (includeWearables && sheet.Wearables is { } wearables)
         {
@@ -199,7 +256,7 @@ public static class ActionUnderstanding
             foreach (var choice in NaturalActions.Choices(c, sheet))
                 Add(choice.Label, "effect", NaturalActions.Details(choice), character: new("execute", choice.Key));
             foreach (var choice in VerifiedStoryConsequences.Choices(c, rootId))
-                result.Add(new("option-" + result.Count, choice.Label, "story", choice.Details, Consequence: choice.Plan));
+                Offer(new("", choice.Label, "story", choice.Details, Consequence: choice.Plan));
         }
         if (includeRestChoices && sheet.ActionBlock == "")
             foreach (var choice in (sheet.RestChoices ?? []).Where(s => s.Available))

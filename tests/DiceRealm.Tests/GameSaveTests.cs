@@ -115,21 +115,18 @@ internal static class GameSaveTests
         var owner = await Create(h); string id = owner.Snapshot.Id;
         await Post<ActionResponse>(h, id, "room", new ConfigureRoomRequest(Id(), (await h.Get(id))!.Version, true, "restore-room-password"));
         var room = (await h.Http.GetFromJsonAsync<RoomView>(Url(id, "room")))!;
-        string inviteToken = new string('b', 64);
-        await Post<ActionResponse>(h, id, "invitations", new InviteRequest(Id(), (await h.Get(id))!.Version, inviteToken));
         var saved = await Save(h, id, "入房前"); await Load(h, id, await Entry(h, id, saved.GetProperty("saveId").GetString()!));
         string branch = Branch(await Get(h, id)); Timeline(h, "");
-        var roomRequest = new JoinRoomRequest(room.RoomNumber, "restore-room-password", Id(), new string('c', 64), FullCreationTests.Named("读档后房号加入"));
-        await Error(await h.Http.PostAsJsonAsync("/api/v1/rooms/join", roomRequest with { Password = "incorrect-password" }), HttpStatusCode.Unauthorized);
-        var response = await h.Http.PostAsJsonAsync("/api/v1/rooms/join", roomRequest); Check.Equal(HttpStatusCode.OK, response.StatusCode);
-        var guest = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!; Check.Equal(branch, guest.Snapshot.TimelineId);
-        var replay = await h.Http.PostAsJsonAsync("/api/v1/rooms/join", roomRequest); Check.Equal(HttpStatusCode.OK, replay.StatusCode);
-        Check.Equal(guest.Snapshot.Party!.SelfActorId, (await replay.Content.ReadFromJsonAsync<CreatedCampaign>())!.Snapshot.Party!.SelfActorId);
-        var invited = await Post<CreatedCampaign>(h, id, "join", new JoinCampaignRequest(Id(), inviteToken, new string('d', 64), "邀请加入", Build: FullCreationTests.Named("邀请加入")));
-        Check.Equal(branch, invited.Snapshot.TimelineId);
+        var roomRequest = new JoinRoomRequest(room.RoomNumber, "restore-room-password", Id(), FullCreationTests.Named("读档后房号加入"));
+        string player = h.Player("restorer");
+        await Error(await h.JoinRoom(player, roomRequest with { Password = "incorrect-password" }), HttpStatusCode.Unauthorized);
+        var response = await h.JoinRoom(player, roomRequest); Check.Equal(HttpStatusCode.OK, response.StatusCode);
+        var guest = await Host.Joined(player, response); Check.Equal(branch, guest.Snapshot.TimelineId);
+        var replay = await h.JoinRoom(player, roomRequest); Check.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Check.Equal(guest.Snapshot.Party!.SelfActorId, (await Host.Joined(player, replay)).Snapshot.Party!.SelfActorId);
         await Error(await h.Http.PostAsJsonAsync(Url(id, "harness/runs"), new HarnessInputRequest(Id(), (await h.Get(id))!.Version, "旧时间线行动")), HttpStatusCode.Conflict, "campaign_timeline_changed");
         Timeline(h, branch); await Post<ActionResponse>(h, id, "seats/revoke", new RevokeSeatRequest(Id(), (await h.Get(id))!.Version, guest.Snapshot.Party.SelfActorId));
-        Timeline(h, ""); await Error(await h.Http.PostAsJsonAsync("/api/v1/rooms/join", roomRequest), HttpStatusCode.Unauthorized);
+        Timeline(h, ""); await Error(await h.JoinRoom(player, roomRequest), HttpStatusCode.Unauthorized);
     }
 
     public static async Task CompleteHistoryMapWorkspaceAndCurrentSeats()
@@ -160,7 +157,7 @@ internal static class GameSaveTests
             var cold = await Get(h, id, "journal?after=0&limit=100"); Check.True(cold.GetRawText().Contains("OLD_COLD_0")); Check.True(cold.GetRawText().Contains("B_ONLY_OLD_SECRET"));
             Check.True(maps.Get(id, map.Id, true).Published);
             workspace = (await h.Http.GetFromJsonAsync<HarnessWorkspace>(Url(id, "harness/workspace")))!; Check.Equal("OLD_DRAFT", workspace.Draft.Preset.SystemPrompt);
-            Auth(h, b.AccessToken); await Error(await h.Http.GetAsync(Url(id)), HttpStatusCode.Unauthorized);
+            Auth(h, b.AccessToken); await Error(await h.Http.GetAsync(Url(id)), HttpStatusCode.Forbidden);
             Auth(h, newcomer.AccessToken); var joined = await Get(h, id); Check.Equal(newcomer.Snapshot.Party!.SelfActorId, joined.GetProperty("party").GetProperty("selfActorId").GetString());
             Check.True(!(await Get(h, id, "journal?after=0&limit=100")).GetRawText().Contains("B_ONLY_OLD_SECRET"));
             Check.True(joined.GetProperty("character").GetProperty("hitPoints").GetInt32() > 0); Check.Equal(0, model.Calls);

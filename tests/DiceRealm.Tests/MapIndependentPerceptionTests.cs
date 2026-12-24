@@ -26,8 +26,8 @@ internal static class MapIndependentPerceptionTests
             c.Board = null; // No player placement is required to observe from the scene.
             string source = JsonSerializer.Serialize(c.Adventure, JsonFiles.Options);
             var positions = new[] {
-                new EncounterPlacement("xmm:goblin-warrior", "枯牙", "ranged", new(5.5 / 12, 2.5 / 8), "three-quarters-cover", "隔离来源：灌木后脱离视线。"),
-                new EncounterPlacement("xmm:goblin-warrior", "石耳", "ranged", new(5.5 / 12, 4.5 / 8), "three-quarters-cover", "隔离来源：灌木后脱离视线。") };
+                TestMonsters.Place("monster:xmm:goblin-warrior", "枯牙", "ranged", new(5.5 / 12, 2.5 / 8), "three-quarters-cover", "隔离来源：灌木后脱离视线。"),
+                TestMonsters.Place("monster:xmm:goblin-warrior", "石耳", "ranged", new(5.5 / 12, 4.5 / 8), "three-quarters-cover", "隔离来源：灌木后脱离视线。") };
             var dice = new SequenceDice(10, 11, 20, 1, 1);
             var setup = RuntimeEncounters.Prepare(c, map, null, "隔离遭遇", c.SceneId, "隔离真实来源", "场景掩护及位置", positions, [], 46);
             Check.True(setup.Layout is null && c.Board is null && dice.Count == 0);
@@ -61,7 +61,7 @@ internal static class MapIndependentPerceptionTests
             foreach (string obstacle in new[] { "blocked", "half-cover", "three-quarters-cover" })
             {
                 string message = "";
-                try { RuntimeEncounters.BindLayout(c, tactical, setup.Definition.Id, "冲突诊断", binding, [new(5, 2, obstacle)], 51); }
+                try { RuntimeEncounters.BindLayout(c, tactical, setup.Definition.Id, "冲突诊断", binding, [new(5, 2, obstacle)]); }
                 catch (GameException error) { Check.Equal("encounter_setup_unavailable", error.Code); message = error.Message; }
                 Check.True(message.Contains("格(5,2)") && message.Contains(originalIds[0]) && message.Contains(obstacle));
                 Check.True(message.Contains(tactical.Id) && message.Contains("version=5") && message.Contains("cellPixels=64") && message.Contains("size=12x8"));
@@ -69,7 +69,7 @@ internal static class MapIndependentPerceptionTests
             }
             var overlapping = binding.ToArray(); overlapping[1] = overlapping[1] with { Position = overlapping[0].Position };
             string overlap = "";
-            try { RuntimeEncounters.BindLayout(c, tactical, setup.Definition.Id, "重叠诊断", overlapping, [], 51); }
+            try { RuntimeEncounters.BindLayout(c, tactical, setup.Definition.Id, "重叠诊断", overlapping, []); }
             catch (GameException error) { Check.Equal("encounter_setup_unavailable", error.Code); overlap = error.Message; }
             Check.True(overlap.Contains("格(5,2)单位重叠") && originalIds.All(overlap.Contains));
             Check.Equal(before, JsonSerializer.Serialize(c, JsonFiles.Options)); Check.Equal(2, dice.Count);
@@ -77,7 +77,7 @@ internal static class MapIndependentPerceptionTests
             EncounterConcealment.Search(c, setup.Definition.Id, "personal-search", 16, waitForNarrative: true);
             string discovery = HarnessJson.Serialize(RuntimeEncounters.Current(c)!.Observations);
             var bound = RuntimeEncounters.BindLayout(c, tactical, setup.Definition.Id, "真实局部掩护", binding,
-                [new(3, 2, "three-quarters-cover"), new(3, 3, "three-quarters-cover"), new(3, 4, "three-quarters-cover"), new(5, 2, "difficult")], 51);
+                [new(3, 2, "three-quarters-cover"), new(3, 3, "three-quarters-cover"), new(3, 4, "three-quarters-cover"), new(5, 2, "difficult")]);
             Check.Equal(2, dice.Count); Check.Equal(setup.Definition.Id, bound.Definition.Id);
             Check.Equal(discovery, HarnessJson.Serialize(bound.Observations));
             Check.Equal(1, bound.Concealment!.Count(e => e.KnownActors.Contains(c.ActingActorId)));
@@ -109,7 +109,7 @@ internal static class MapIndependentPerceptionTests
         c.Adventure = c.Adventure! with { Scenes = c.Adventure.Scenes.Select(s => s with { Encounter = null }).ToArray() };
         var peer = new PartyMember { Id = Id(), TokenHash = "fixture", Character = c.Character! with { Id = Id() } };
         c.PartyMembers.Add(peer);
-        var positions = new[] { new EncounterPlacement("xmm:goblin-warrior", "石耳", "ranged", new(5.5 / 12, 2.5 / 8),
+        var positions = new[] { TestMonsters.Place("monster:xmm:goblin-warrior", "石耳", "ranged", new(5.5 / 12, 2.5 / 8),
             "three-quarters-cover", "隔离隐匿") };
         var dice = new SequenceDice(10);
         var setup = RuntimeEncounters.Prepare(c, map, null, "隔离视线", c.SceneId, "隔离来源", "场景依据", positions, [], 46);
@@ -147,12 +147,12 @@ internal static class MapIndependentPerceptionTests
             string observationMap = map.Id;
             var game = h.App.Services.GetRequiredService<GameService>();
             string runId = Id();
-            async Task<HarnessToolOutcome> Invoke(object args, string command, int version, int contract = 46)
+            async Task<HarnessToolOutcome> Invoke(object args, string command, int version)
             {
                 var auth = await game.AuthorizeHarness(id, owner.AccessToken, default);
                 var json = HarnessJson.Element(args);
                 return await game.HarnessTool(id, owner.AccessToken, actor, runId, "按真实来源准备观察。", version, command, HarnessJson.Fingerprint(json),
-                    new("encounter_prepare", json, "prepare"), [], default, auth.Profile, contract, contextAlreadyRead: true,
+                    new("encounter_prepare", json, "prepare"), [], default, auth.Profile, contextAlreadyRead: true,
                     suppliedBoardMap: new(map.Id, map.Title, map.Version, map.ContentHash, map.ImageUrl, map.Width, map.Height, map.Grid));
             }
             async Task Refused(Func<Task<HarnessToolOutcome>> call, string code)
@@ -160,12 +160,10 @@ internal static class MapIndependentPerceptionTests
                 try { await call(); throw new Exception("Expected rejection: " + code); }
                 catch (GameException error) { Check.Equal(code, error.Code); }
             }
-            var enemies = new[] { new HarnessEncounterEnemy("xmm:goblin-warrior", "枯牙", "ranged", 5.5 / 12, 2.5 / 8,
+            var enemies = new[] { new HarnessEncounterEnemy("monster:xmm:goblin-warrior", "枯牙", "ranged", 5.5 / 12, 2.5 / 8,
                 "three-quarters-cover", "隔离作者资料：灌木掩护后脱离视线。") };
             int initialVersion = (await h.Get(id))!.Version;
-            await Refused(() => Invoke(new HarnessEncounterPrepareV42(map.Id, source, quote, "旧版尺度要求", enemies, []), Id(), initialVersion, 45), "board_combat_scale_unsupported");
-            Check.Equal(0, dice.Count); Check.Equal(initialVersion, (await h.Get(id))!.Version);
-            var first = await Invoke(new HarnessEncounterPrepareV46(map.Id, source, quote, "场景依据", enemies, []), Id(), initialVersion);
+            var first = await Invoke(new HarnessEncounterPrepare(map.Id, source, quote, "场景依据", enemies, []), Id(), initialVersion);
             using var json = JsonDocument.Parse(first.Reply.Content);
             var setup = HarnessJson.Read<RuntimeEncounter>(json.RootElement.GetProperty("encounter"));
             Check.True(setup.Layout is null); Check.Equal(1, dice.Count);
@@ -186,7 +184,7 @@ internal static class MapIndependentPerceptionTests
                 map.Id, "spawn", Spawns: [new("", "creature", new("player", actor), new("本人"), 1.5 / 12, 2.5 / 8, actor)], ExpectedMapVersion: map.Version));
             int before = (await h.Get(id))!.Version;
             runId = Id();
-            var args = new HarnessEncounterPrepareV46(map.Id, source, quote, "新图实际位置与掩护", enemies.Select(e => e with { HidingCover = "", HidingReason = "" }).ToArray(), [], setup.Definition.Id);
+            var args = new HarnessEncounterPrepare(map.Id, source, quote, "新图实际位置与掩护", enemies.Select(e => e with { HidingCover = "", HidingReason = "" }).ToArray(), [], setup.Definition.Id);
             await Refused(() => Invoke(args, Id(), before), "encounter_setup_unavailable");
             Check.Equal(before, (await h.Get(id))!.Version); Check.Equal(1, dice.Count);
             args = args with { Terrain = [new(3, 2, "three-quarters-cover")] };
@@ -215,11 +213,10 @@ internal static class MapIndependentPerceptionTests
     public static async Task RealPiConsentRestartAndPrivacy()
     {
         foreach (bool calibrated in new[] { false, true }) await Scenario(calibrated);
-        await Scenario(false, 50);
-        await Scenario(false, 50, failedConcealment: true);
+        await Scenario(false, failedConcealment: true);
     }
 
-    private static async Task Scenario(bool calibrated, int contract = 46, bool failedConcealment = false)
+    private static async Task Scenario(bool calibrated, bool failedConcealment = false)
     {
         const string source = "ambush-evidence", quote = "PRIVATE_MAP_INDEPENDENT_AMBUSH", enemyName = "枯牙";
         const string story = "你从灌木的缝隙中辨认出握弓的枯牙。";
@@ -231,9 +228,8 @@ internal static class MapIndependentPerceptionTests
                 Check.Equal(Preset.SystemPrompt, request.System);
                 Check.True(request.Messages.LastOrDefault(m => m.Role == "tool")?.IsError != true);
                 var frame = HarnessExecutionProtocolTests.Frame(request);
-                Check.True(frame.GetProperty("dmChecklist").GetProperty("instructions").GetString()!.Contains("必要侦察和战术地图校准相互独立"));
-                if (call == 1) return Tool("encounter_prepare", new HarnessEncounterPrepareV46(mapId, source, quote, "隔离场景灌木提供掩护，不推算战术距离。",
-                    [new("xmm:goblin-warrior", enemyName, "ranged", .6, .4, "three-quarters-cover", "隔离作者资料：伏兵位于灌木后并脱离视线。")], []));
+                if (call == 1) return Tool("encounter_prepare", new HarnessEncounterPrepare(mapId, source, quote, "隔离场景灌木提供掩护，不推算战术距离。",
+                    [new("monster:xmm:goblin-warrior", enemyName, "ranged", .6, .4, "three-quarters-cover", "隔离作者资料：伏兵位于灌木后并脱离视线。")], []));
                 if (call == 2)
                 {
                     string encounter = Regex.Match(string.Join("\n", request.Messages.Select(m => m.Content)), @"runtime-[0-9a-f-]{36}").Value;
@@ -266,10 +262,10 @@ internal static class MapIndependentPerceptionTests
             actor = (await h.App.Services.GetRequiredService<GameService>().AuthorizeHarness(id, guest.AccessToken, default)).ActorId;
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
             var input = new HarnessInputRequest(Id(), (await h.Get(id))!.Version, "警惕的观察四周");
-            var initialFrame = await h.App.Services.GetRequiredService<GameService>().ReadHarnessExecution(id, guest.AccessToken, actor, Id(), input.Text, input.ExpectedVersion, default, 46);
-            HarnessExecutionProtocol.Validate(initialFrame, input.ExpectedVersion, 46);
-            _ = HarnessTools.ForVersion(46);
-            var run = await StartHistorical(h, id, input, contract);
+            var initialFrame = await h.App.Services.GetRequiredService<GameService>().ReadHarnessExecution(id, guest.AccessToken, actor, Id(), input.Text, input.ExpectedVersion, default);
+            HarnessExecutionProtocol.Validate(initialFrame, input.ExpectedVersion);
+            _ = HarnessTools.All;
+            var run = await StartSeeded(h, id, input);
             run = await Settled(h, id, run.Id, 3000);
             if (modelFailure is not null) throw new Exception("Scripted model failed", modelFailure);
             if (failedConcealment)
@@ -290,13 +286,9 @@ internal static class MapIndependentPerceptionTests
             var snapshot = (await h.Get(id))!;
             Check.True(snapshot.Combat is null && snapshot.PendingRoll!.Preview!.Opposed && !snapshot.PendingRoll.Preview.HasDc);
             var saved = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, actor, run.Id)!;
-            Check.Equal(contract, saved.ToolContractVersion);
-            if (contract >= 50)
-            {
-                Check.True(snapshot.PendingRoll!.Preview!.DifficultyClasses!.SequenceEqual(new[] { 16 }));
-                Check.True(snapshot.PendingRoll.Description.Contains("DC 16"));
-            }
-            else Check.True(snapshot.PendingRoll!.Preview!.DifficultyClasses is null);
+            Check.Equal(HarnessTools.CurrentVersion, saved.ToolContractVersion);
+            Check.True(snapshot.PendingRoll!.Preview!.DifficultyClasses!.SequenceEqual(new[] { 16 }));
+            Check.True(snapshot.PendingRoll.Description.Contains("DC 16"));
             Check.True(!saved.Steps.Any(s => s.ToolName is "map_request" or "map_select"));
             await h.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, false, c =>
             {
@@ -330,8 +322,7 @@ internal static class MapIndependentPerceptionTests
             Check.True((await Post<HarnessRunView>(h, id, "harness/runs", input)).Replayed);
             var result = await Post<ActionResponse>(h, id, "rolls/respond", roll);
             Check.Equal(2, dice.Count); Check.True(!result.Resolution.Check!.HasDc);
-            if (contract >= 50) Check.True(result.Resolution.Check.DifficultyClasses!.SequenceEqual(snapshot.PendingRoll!.Preview!.DifficultyClasses!));
-            else Check.True(result.Resolution.Check.DifficultyClasses is null);
+            Check.True(result.Resolution.Check.DifficultyClasses!.SequenceEqual(snapshot.PendingRoll!.Preview!.DifficultyClasses!));
             Check.True((await Post<ActionResponse>(h, id, "rolls/respond", roll)).Replayed); Check.Equal(2, dice.Count);
             await AssertPrivate(false); // Saved discovery still waits for actual private delivery.
             var resume = new HarnessResumeRequest(Id(), result.Snapshot.Version);

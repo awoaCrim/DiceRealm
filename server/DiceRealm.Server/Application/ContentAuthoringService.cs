@@ -41,7 +41,7 @@ public sealed partial class GameService
             return "已明确绑定提示词包 " + revision.Binding.Id + " @ " + revision.Binding.Version + "；后续文本请求使用该原文，历史结果保持不变。";
         }, ct);
     public Task<ContentPreflight> Preflight(string id, string token, PreflightRequest request, CancellationToken ct) =>
-        store.Access(id, token, false, c => { PartyEngine.RequireHost(c); return Task.FromResult(CheckContent(request)); }, ct);
+        store.Access(id, token, false, c => { PartyEngine.RequireHost(c); return Task.FromResult(CheckContent(request with { Document = localRules.WithMonsters(request.Document) })); }, ct);
     private static ContentPreflight CheckContent(PreflightRequest request)
     {
         var issues = new List<ContentIssue>();
@@ -76,6 +76,7 @@ public sealed partial class GameService
             if (source.OfflineTrial) throw new GameException("trial_nested", "试跑不能再派生试跑，请回到原战役。", 409);
             if (!Guid.TryParseExact(request.RequestId, "D", out _) || request.RequestId == id || request.ExpectedVersion < 1 || request.AccessToken is null || request.AccessToken.Length != 64 || !request.AccessToken.All(char.IsAsciiHexDigit))
                 throw new GameException("invalid_input", "试跑需要独立请求编号与安全凭证。");
+            request = request with { Document = localRules.WithMonsters(request.Document) };
             ContentValidator.Validate(request.Document); ValidatePrompts(request.Prompts);
             var fingerprint = JsonFiles.Hash(JsonSerializer.Serialize(request, JsonFiles.Options));
             var trialId = Guid.ParseExact(JsonFiles.Hash("offline-trial:" + id + ":" + request.RequestId)[..32], "N").ToString();

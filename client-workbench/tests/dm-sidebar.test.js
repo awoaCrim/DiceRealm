@@ -12,10 +12,9 @@ const overview=(s,secret='本场秘密')=>({campaignId:s.id,timelineId:s.timelin
   encounter:{version:s.version,encounter:null,roster:[]},board:null});
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 function reader(read,s=snapshot(),options={}){
-  const owner=document.createElement('div'),ctx={snapshot:s,read};let visible;
-  const storage=new Map();const panel=createDmSidebar(owner,ctx,{storage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
-    dialogs:{open(){throw Error('Unexpected dialog');}},onVisibility:v=>visible=v,...options});
-  owner.append(panel.element,panel.toggle);return {panel,owner,ctx,storage,visible:()=>visible};
+  const owner=document.createElement('div'),ctx={snapshot:s,read};
+  const panel=createDmSidebar(owner,ctx,{dialogs:{open(){throw Error('Unexpected dialog');}},...options});
+  owner.append(panel.element);return {panel,owner,ctx};
 }
 
 test('DM overview is an authenticated read; rejects another campaign or mismatched board version',async()=>{
@@ -28,19 +27,10 @@ test('DM overview is an authenticated read; rejects another campaign or mismatch
   }
 });
 
-test('shows resources and private notes; character card reuses the existing reader, a task takes its place and collapse is remembered',async()=>{
-  let opened,expanded=0;const r=reader(async()=>overview(snapshot()),snapshot(),{openCharacter:id=>opened=id,onExpand:()=>expanded++});await r.panel.load();
-  assert.match(r.panel.element.textContent,/本场秘密/);assert.match(r.panel.element.textContent,/1 环法术位 1\/2/);
-  assert.match(r.panel.element.textContent,/临时生命 \+3/);assert.match(r.panel.element.textContent,/专注/);
-  assert.match(r.panel.element.textContent,/没有可用地图/);
-  r.panel.element.querySelector('[data-dm-member]').onclick();assert.equal(opened,'p1');
-  assert.equal(r.panel.toggle.hidden,true,'the reopen entry only appears while collapsed');
-  r.panel.setBlocked(true);assert.equal(r.panel.element.hidden,true);assert.equal(r.visible(),true,'a task replaces the overview without collapsing it');
-  r.panel.setBlocked(false);assert.equal(r.panel.element.hidden,false);
-  r.panel.element.querySelectorAll('button').find(b=>b.textContent==='收起').dispatchEvent(new Event('click'));
-  assert.equal(r.panel.element.hidden,true);assert.equal(r.visible(),false);assert.equal([...r.storage.values()][0],'true');assert.equal(r.panel.toggle.hidden,false);
-  r.panel.setBlocked(true);r.panel.setBlocked(false);assert.equal(r.panel.element.hidden,true);
-  r.panel.toggle.dispatchEvent(new Event('click'));assert.equal(r.panel.element.hidden,false);assert.equal(expanded,1);assert.equal([...r.storage.values()][0],'false');
+test('shows the scene\'s private notes, not the party (the party window has it)',async()=>{
+  const r=reader(async()=>overview(snapshot()));await r.panel.load();
+  assert.match(r.panel.element.textContent,/本场秘密/);assert.doesNotMatch(r.panel.element.textContent,/云雀/);
+  assert.equal(r.panel.element.querySelector('[data-dm-map]'),null,'no hidden units, no DM map entry');
 });
 
 test('older response cannot paint after version, timeline, or campaign changes; dispose and lost host access clear secrets',async()=>{
@@ -54,7 +44,7 @@ test('older response cannot paint after version, timeline, or campaign changes; 
   assert.match(r.panel.element.textContent,/另一战役/);assert.doesNotMatch(r.panel.element.textContent,/旧战役/);
   const fifth=r.panel.update();r.ctx.snapshot=snapshot(2,'campaign-2','branch-2',false);await r.panel.update();
   waiting[4].resolve(overview(snapshot(2,'campaign-2','branch-2'),'迟到秘密'));await fifth;
-  assert.equal(r.panel.element.hidden,true);assert.equal(r.panel.toggle.hidden,true);assert.doesNotMatch(r.owner.textContent,/秘密|另一战役/);
+  assert.equal(r.panel.element.hidden,true);assert.doesNotMatch(r.owner.textContent,/秘密|另一战役/);
   r.ctx.snapshot=snapshot(3);const sixth=r.panel.update();r.owner.dispatchEvent(new Event('dispose'));waiting[5].resolve(overview(r.ctx.snapshot,'销毁后秘密'));await sixth;
   assert.doesNotMatch(r.owner.textContent,/销毁后秘密/);
 });
@@ -78,29 +68,20 @@ test('restoring the same campaign version on another timeline rejects the old in
   assert.doesNotMatch(r.panel.element.textContent,/原时间线秘密/);
 });
 
-test('overview map is read-only with hidden markers; the full DM map keeps names and no draggable tokens',async()=>{
+test('the host window names the units players cannot see, not the place or its map; they open the read-only DM map',async()=>{
   const s=snapshot(),view=overview(s);view.board={version:1,map:{id:'m',version:1,contentHash:'a',title:'码头图',width:768,height:512},
     tokens:[{id:'hidden',name:'暗处伏兵',visibility:'gm',onMap:true,x:.4,y:.3}]};
   let writes=0;const mapBody=document.createElement('div');
   const r=reader(async endpoint=>{if(endpoint==='dm-overview')return view;if(endpoint==='map-image')return new Blob(['png']);writes++;},s,
     {dialogs:{open:({render})=>render({body:mapBody,isDisposed:()=>false,close:()=>{}})}});
   await r.panel.load();await settle();
-  assert.equal(r.panel.mapButton.hidden,false);assert.equal(r.panel.element.contains(r.panel.mapButton),true);
-  const mini=r.panel.element.querySelector('.mini');
-  assert.equal(mini.querySelectorAll('img').length,1);assert.equal(mini.querySelectorAll('.dm-token-hidden').length,1,'unknown-to-players markers are hollow');
+  assert.equal(r.panel.element.contains(r.panel.mapButton),true);assert.match(r.panel.mapButton.textContent,/暗处伏兵/);
+  assert.equal(r.panel.element.querySelectorAll('img').length,0,'no second copy of the map in the window');
+  assert.doesNotMatch(r.panel.element.textContent,/雾港码头|夜雾中的栈桥/,'the place and its public text are in other windows');
   r.panel.mapButton.dispatchEvent(new Event('click'));
   assert.match(mapBody.textContent,/暗处伏兵/);assert.match(mapBody.textContent,/未公开/);
   assert.equal(mapBody.querySelectorAll('.dm-token-hidden').length,1);assert.equal(writes,0);
   assert.equal(r.owner.querySelectorAll('[draggable="true"]').length,0);
   r.owner.dispatchEvent(new Event('dispose'));
-  assert.equal(r.panel.element.querySelectorAll('img').length,0,'disposed overview removes private markers and images');
-});
-
-test('changed values highlight only on live updates; initial read and reconnected snapshot stay static',async()=>{
-  let hp=6;const r=reader(async()=>{const value=overview(r.ctx.snapshot);value.party[0].character.hitPoints=hp;return value;});
-  await r.panel.load();assert.equal(r.panel.element.querySelectorAll('.presentation-change').length,0);
-  hp=4;r.ctx.snapshot=snapshot(2);await r.panel.update();
-  assert.match(r.panel.element.querySelector('.presentation-change').textContent,/生命 4 \/ 8/);
-  hp=2;r.ctx.snapshot=snapshot(3);await r.panel.update({live:false});assert.equal(r.panel.element.querySelectorAll('.presentation-change').length,0);
-  r.owner.dispatchEvent(new Event('dispose'));
+  assert.doesNotMatch(r.panel.element.textContent,/暗处伏兵/,'disposed overview removes private names');
 });

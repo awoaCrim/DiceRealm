@@ -13,7 +13,7 @@ export function createReveal({onPaint=()=>{},onDone=()=>{},schedule=setTimeout,c
   // The narration's text lives in flat spans (story-dialogue.js); each keeps its own text. A label
   // ("仅你可见") is a classed span and stays as it is.
   const leaves=node=>[...(node.querySelector('.msg-c')?.querySelectorAll('span')||[])]
-    .filter(el=>!el.children.length&&el.textContent&&(!el.className||el.classList.contains('story-dialogue')))
+    .filter(el=>!el.children.length&&el.textContent&&(!el.className||el.classList.contains('story-dialogue')||el.classList.contains('story-term')))
     .map(el=>({el,text:el.textContent}));
   function paint(state){
     let left=state.shown,rest=null;
@@ -23,6 +23,12 @@ export function createReveal({onPaint=()=>{},onDone=()=>{},schedule=setTimeout,c
       else{const hidden=h('span.reveal-rest',{'aria-hidden':'true'},text.slice(k));el.replaceChildren(text.slice(0,k),hidden);rest??=hidden;}
     }
     if(rest)onPaint(rest);
+  }
+  function finish(){
+    if(!states.size)return false;
+    if(timer!==null){cancel(timer);timer=null;}
+    for(const state of states.values()){state.shown=Infinity;paint(state);}
+    states.clear();onDone();return true;
   }
   function tick(){
     timer=null;
@@ -45,12 +51,7 @@ export function createReveal({onPaint=()=>{},onDone=()=>{},schedule=setTimeout,c
       timer??=schedule(tick,STEP);
     },
     active:()=>states.size>0,
-    finish(){
-      if(!states.size)return false;
-      if(timer!==null){cancel(timer);timer=null;}
-      for(const state of states.values()){state.shown=Infinity;paint(state);}
-      states.clear();onDone();return true;
-    },
+    finish,
     stop(){if(timer!==null){cancel(timer);timer=null;}states.clear();}
   };
 }

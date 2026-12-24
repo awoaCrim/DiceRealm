@@ -21,9 +21,9 @@ internal static class HostOnlyCampaignTests
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Check.Equal(code, body.RootElement.GetProperty("code").GetString());
     }
-    private static async Task<CreatedCampaign> Create(Host h, object body, string route = "/api/v1/campaigns")
+    private static async Task<CreatedCampaign> Create(Host h, object body, Fixture kind = Fixture.Campaign)
     {
-        var response = await h.Http.PostAsJsonAsync(route, body);
+        var response = await h.Seed(kind, body);
         Check.Equal(HttpStatusCode.Created, response.StatusCode);
         var created = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
         Check.True(created.Snapshot.Character is null);
@@ -37,13 +37,8 @@ internal static class HostOnlyCampaignTests
     {
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
         var s = (await h.Get(owner.Snapshot.Id))!;
-        var invite = new InviteRequest(Id(), s.Version, Token());
-        Check.Equal(HttpStatusCode.OK, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/invitations", invite)).StatusCode);
-        var request = new JoinCampaignRequest(Id(), invite.InviteToken, Token(), name, Build: FullCreationTests.Named(name));
-        var response = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/join", request);
-        Check.Equal(HttpStatusCode.OK, response.StatusCode);
-        var guest = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
-        Check.Equal("pending", guest.Snapshot.Party!.Members.Single(m => m.Id == guest.Snapshot.Party.SelfActorId).Review!.Status);
+        var guest = await h.Guest(owner, name);
+        Check.Equal("approved", guest.Snapshot.Party!.Members.Single(m => m.Id == guest.Snapshot.Party.SelfActorId).Review!.Status);
         Check.True(guest.Snapshot.Character.Required().Build is not null);
         return guest;
     }
@@ -54,12 +49,12 @@ internal static class HostOnlyCampaignTests
         await using var h = await Host.Start(dice: dice, configure: HarnessTests.Configure(model));
         var blank = await Create(h, new { name = "DM only" });
         Check.Equal("draft", blank.Snapshot.Content!.Status);
-        var content = await Create(h, new { name = "DM content", adventure = TestContent.Document, prompt = "User-authored prompt", methods = Array.Empty<object>() }, "/api/v1/campaigns/from-content");
+        var content = await Create(h, new { name = "DM content", adventure = TestContent.Document, prompt = "User-authored prompt", methods = Array.Empty<object>() }, Fixture.Content);
         Check.Equal("active", content.Snapshot.Content!.Status);
-        await Create(h, new { name = "DM harness", adventure = TestContent.Document, preset = HarnessTests.Preset }, "/api/v1/harness/campaigns");
+        await Create(h, new { name = "DM harness", adventure = TestContent.Document, preset = HarnessTests.Preset }, Fixture.Harness);
         foreach (var body in new object[] { new { name = "Missing adventure", prompt = "Text" }, new { name = "Missing prompt", adventure = TestContent.Document } })
-            Check.Equal(HttpStatusCode.BadRequest, (await h.Http.PostAsJsonAsync("/api/v1/campaigns/from-content", body)).StatusCode);
-        Check.Equal(HttpStatusCode.BadRequest, (await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new { name = "Missing preset", adventure = TestContent.Document })).StatusCode);
+            Check.Equal(HttpStatusCode.BadRequest, (await h.Seed(Fixture.Content, body)).StatusCode);
+        Check.Equal(HttpStatusCode.BadRequest, (await h.Seed(Fixture.Harness, new { name = "Missing preset", adventure = TestContent.Document })).StatusCode);
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", content.AccessToken);
         string id = content.Snapshot.Id, before = await State(h, content);
         foreach (string route in new[] { "", "/content", "/party/rest", "/adventure", "/adventure/memory" })
@@ -90,9 +85,6 @@ internal static class HostOnlyCampaignTests
         Check.Equal(before, await State(h, owner));
         var guest = await Join(h, owner, "Client player");
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
-        await Error(await h.Send(id, new ActionRequest(Id(), guest.Snapshot.Version, "observe")), HttpStatusCode.Forbidden, "character_review_required");
-        guest = await h.ApproveGuest(owner, guest);
-        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
         var observed = await h.Act(guest.Snapshot, "observe");
         Check.Equal(guest.Snapshot.Character.Required().Id, observed.Snapshot.Character.Required().Id);
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
@@ -117,19 +109,16 @@ internal static class HostOnlyCampaignTests
     {
         await using var h = await Host.Start();
         var blank = await Create(h, new { name = "Recruit before content" });
-        Check.True(blank.Snapshot.Party!.CanInvite);
         for (int i = 1; i <= 4; i++) await Join(h, blank, "Player " + i);
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", blank.AccessToken);
         var full = (await h.Get(blank.Snapshot.Id))!;
-        Check.True(full.Character is null); Check.Equal(4, full.Party!.Members.Length); Check.True(!full.Party.CanInvite);
-        await Error(await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{full.Id}/invitations", new InviteRequest(Id(), full.Version, Token())), HttpStatusCode.Conflict, "party_unavailable");
+        Check.True(full.Character is null); Check.Equal(4, full.Party!.Members.Length);
+        string fifth = h.Player("fifth");
+        await Error(await h.JoinRoom(fifth, new(await h.OpenRoom(blank.AccessToken, full.Id), Host.RoomPassword, Id(), FullCreationTests.Named("Fifth"))), HttpStatusCode.Conflict, "party_unavailable");
         var doc = TestContent.Document with { Scenes = TestContent.Document.Scenes.Select(s => s with { SafeRest = false }).ToArray() };
         var unsafeStart = await Create(h, new { name = "Recruit unsafe start", adventure = doc, prompts = TestContent.Prompts, startImmediately = true });
-        Check.True(unsafeStart.Snapshot.Party!.CanInvite);
-        var guest = await Join(h, unsafeStart, "First explorer");
-        await h.ApproveGuest(unsafeStart, guest);
-        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", unsafeStart.AccessToken);
-        Check.True((await h.Get(unsafeStart.Snapshot.Id))!.Party!.CanInvite, "A later player can join outside a safe-rest scene while there is no fight");
+        await Join(h, unsafeStart, "First explorer");
+        await Join(h, unsafeStart, "Later explorer"); // outside a safe-rest scene, with no fight
     }
     public static async Task ItemsAndStoryBelongToActingPlayer()
     {
@@ -138,15 +127,19 @@ internal static class HostOnlyCampaignTests
             Success = new("已领取", [new("item", "gold-piece", 2)]) };
         var doc = TestContent.Document with { Scenes = TestContent.Document.Scenes.Select(s => s.Id == TestContent.Document.StartSceneId ? s with { Actions = [..s.Actions, reward] } : s).ToArray() };
         var owner = await Create(h, new { name = "Player inventory", adventure = doc, prompts = TestContent.Prompts, startImmediately = true });
-        var first = await h.ApproveGuest(owner, await Join(h, owner, "First"));
-        var second = await h.ApproveGuest(owner, await Join(h, owner, "Second"));
+        var first = await h.ReadGuest(await Join(h, owner, "First"));
+        var second = await h.ReadGuest(await Join(h, owner, "Second"));
         string actor = second.Snapshot.Party!.SelfActorId, id = owner.Snapshot.Id;
         int Gold(Character c) => c.Inventory.FirstOrDefault(i => i.Id == "gold-piece")?.Quantity ?? 0;
         int initial = Gold(second.Snapshot.Character.Required());
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", second.AccessToken);
         var result = await h.Act(second.Snapshot, "script.reward", "qa");
         Check.Equal(initial + 2, Gold(result.Snapshot.Character.Required()));
-        Check.Equal(Gold(first.Snapshot.Character.Required()), Gold(result.Snapshot.Party!.Members.Single(m => m.Id == first.Snapshot.Party!.SelfActorId).Character));
+        // What a teammate carries is theirs: the others see who they are, not their pack.
+        Check.Equal(0, Gold(result.Snapshot.Party!.Members.Single(m => m.Id == first.Snapshot.Party!.SelfActorId).Character));
+        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", first.AccessToken);
+        Check.Equal(Gold(first.Snapshot.Character.Required()), Gold((await h.Get(id))!.Character.Required()));
+        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", second.AccessToken);
         // Seed a pending adjudication in this isolated campaign; exercise its real HTTP preview and commit.
         string ruling = Id();
         await h.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, true, c =>

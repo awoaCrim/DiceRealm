@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installDom,settle} from './dom-shim.mjs';
 installDom();
-const {dialogueParts,storyParagraphs,proseText}=await import('../src/story-dialogue.js');
-const {characterSheet}=await import('../src/character-sheet.js');
+const {dialogueParts,storyParagraphs,proseText,speakerOf}=await import('../src/story-dialogue.js');
+const {playerSheet}=await import('../src/play/sheet.js');
 const {renderStory,storyMessages}=await import('../src/story.js');
 const {createHostTasks,openIntentTask}=await import('../src/pending-panel.js');
-const {createDialogHost,createDrawerHost}=await import('../src/workspace-dialog.js');
+const {createDialogHost}=await import('../src/workspace-dialog.js');
 const {initial}=await import('../src/dom.js');
 const click=(root,label)=>{const b=root.querySelectorAll('button').find(b=>b.textContent===label);assert.ok(b,label);b.dispatchEvent({type:'click'});};
 const character={id:'c1',name:'同名旅人',species:'Human',className:'Wizard',background:'Sage',level:2,hitPoints:9,maxHitPoints:15,armorClass:13,
@@ -21,12 +21,13 @@ const references=(s,actorId)=>({version:s.version,actorId,characterId:'c1',notic
 test('ability rules use original feature indices, stable keys, acquired groups and safe full text',()=>{
   const rules={notice:'',featureDetails:[{index:2,name:'机智',text:'# 机智\n**完整** <img src=x> 正文',notice:'',group:'物种能力'},
     {index:0,name:'战斗风格',text:'职业正文',notice:'',group:'职业能力'}]};
-  const root=characterSheet({...character,features:['Fighting Style',null,'Resourceful','unknown']},{rules,section:'features',selection:'feature:2'});
+  const root=playerSheet({...character,features:['Fighting Style',null,'Resourceful','unknown']},{rules,section:'features',selection:'feature:2'});
   assert.equal(root.querySelector('.sheet-body').dataset.entry,'feature:2');
-  assert.match(root.querySelector('.sheet-reader').textContent,/完整 <img src=x> 正文/);
+  assert.match(root.querySelector('.sheet-reader').textContent,/<img src=x> 正文/);assert.ok(root.querySelector('.sheet-reader').querySelectorAll('b').some(b=>b.textContent==='完整'));
   assert.equal(root.querySelectorAll('img').length,0);assert.doesNotMatch(root.querySelector('.sheet-reader').textContent,/#|\*\*/);
   assert.deepEqual(root.querySelectorAll('.sheet-entry').map(b=>b.dataset.sheetEntry),['feature:2','feature:0','feature:3']);
-  click(root,'unknown');assert.match(root.querySelector('.sheet-reader').textContent,/尚未匹配/);
+  root.querySelectorAll('.sheet-entry').find(b=>b.dataset.sheetEntry==='feature:3').dispatchEvent({type:'click'});
+  assert.match(root.querySelector('.sheet-reader').textContent,/没有找到/);
 });
 
 const entry={sequence:1,actionId:'a1',actorId:'p1',origin:{actorName:'同名旅人',input:'看看码头'},narrative:'守卫抬头。“说吧。”他放下笔。',status:'completed'};
@@ -60,6 +61,45 @@ test('matched quotations preserve literal source; incomplete quotes stay plain',
   assert.equal(root.querySelectorAll('img').length,0);assert.match(root.textContent,/<img src=x>/);
 });
 
+test('a quotation is spoken by the name before it, after it, or the previous paragraph\'s subject',()=>{
+  const names=['林澄','陶叔','明灯'];
+  assert.equal(speakerOf('林澄抬起头，问道：“见过信使吗？”',names),'林澄');
+  assert.equal(speakerOf('“好。”明灯点头。',names),'明灯');
+  // Someone's son speaking is not that someone.
+  assert.equal(speakerOf('不过林澄的小儿子皮普在一旁插嘴道：“我见过！”',names),null);
+  assert.equal(speakerOf('“你见过他吗？”她直接问道。',names,'驿站站长林澄抬起头，望向刚进门的明灯。'),'林澄');
+  // The subject, not a name the sentence mentions: the nearest sentence that names anyone.
+  assert.equal(speakerOf('明灯说是林澄派来的，神色松缓了些。她看了看脚踝“能走。”',names),'明灯');
+  // A sentence led by 她 names its object, not its speaker: the subject is named before it.
+  assert.equal(speakerOf('她停顿了一下，抬头看着明灯，语气直接：“你能去找找吗？”',names,'林澄听见明灯没见过人，眉头微蹙。'),'林澄');
+  // An unnamed subject is no one known, though someone was named sentences before.
+  assert.equal(speakerOf('明灯走进石屋。听见脚步声，年轻人扶着墙站起身，先开口问道：“你是谁？”',names),null);
+  // A name later in the sentence is who the unnamed speaker looks at.
+  assert.equal(speakerOf('一个上了年纪的摆渡人从候船屋里探出头来，打量了明灯一眼，开口说道：“进来歇歇脚。”',names),null);
+  assert.equal(speakerOf('这时，林澄看着明灯说：“去吧。”',names),'林澄');
+  assert.equal(speakerOf('林澄坐在门边，脚踝肿着。听见脚步声，她抬起头，开口问道：“你是谁？”',names),'林澄');
+  assert.equal(speakerOf('“能走。”他伸手搭在明灯的肩上，“有劳。”',names,'林澄松了口气，点点头。'),'林澄');
+  assert.equal(speakerOf('她抬起头，打量着来人，开口问道：“见过信使吗？”',names,'明灯来到驿站时，站长林澄正站在门厅里。'),'林澄');
+  assert.equal(speakerOf('听明灯答应帮忙寻找，林澄点了点头，向他道了谢：“那就拜托你了。”',names),'林澄');
+  assert.equal(speakerOf('只见林澄抬起头：“谁？”',names),'林澄');
+  assert.equal(speakerOf('雨很大。',names),null);
+  assert.equal(speakerOf('“谁？”',names),null);
+  // An unnamed subject keeps the line its own, whoever it stands near; a modifier ending in 的 still leads to the name.
+  assert.equal(speakerOf('领头的恶霸缩在明灯身后不远处，压低声音说道：“就是这扇门后面。”',names),null);
+  assert.equal(speakerOf('站在门边的林澄开口道：“进来。”',names),'林澄');
+  assert.equal(speakerOf('明灯话音落下，跪在地上的林澄低着头连连点头：“我绝不乱动。”',names),'林澄');
+  assert.equal(speakerOf('明灯和林澄刚一踏入洞窟，在无人开口的情况下，一阵笑声钻进了两人的脑海：“又回来了……”',names),null);
+  // 她 after someone unnamed is that someone, not whoever was named before them.
+  assert.equal(speakerOf('阴影里那个卓尔信使到这时才动。她往前半步，声音还是那样平：“定金也付过了。”',names,'林澄把地图卷好塞进衣襟。'),null);
+  // Two people talking in one paragraph are heard apart.
+  const two=document.createElement('div');
+  two.append(...storyParagraphs('林澄说：“定金付过了。”明灯扭过头去，只盯着门口：“钱我收了，走。”',{speakers:names.map(name=>({name,face:()=>''}))}));
+  assert.deepEqual([...two.querySelectorAll('.story-who')].map(n=>n.textContent),['林澄','明灯']);
+  const root=document.createElement('div');
+  root.append(...storyParagraphs('林澄抬起头。\n\n“你见过他吗？”她问。',{speakers:[{name:'林澄',face:()=>''}]}));
+  const said=root.querySelector('.story-said');
+  assert.equal(said.querySelector('.story-who').textContent,'林澄');assert.equal(root.querySelectorAll('.story-said').length,1);
+});
 test('prose hides paired bold markers without rewriting player input or interpreting HTML',()=>{
   const raw='伤势 **5/10**。他说：“**<img src=x>**”\n\n未闭合 **标记';
   const record={...entry,narrative:raw,privateText:'**仅本人**',origin:{...entry.origin,input:'**我的原话**'}};
@@ -105,37 +145,34 @@ test('portrait resolves actor id, never a duplicate name; missing/revoked seats 
   assert.equal(initial('👩‍🚀旅人'),'👩‍🚀','seals keep a whole grapheme');
 });
 
-test('authorized character reader exposes five read-only sections and source-specific casting',()=>{
-  const root=characterSheet(character,{elapsedSeconds:60});
-  assert.deepEqual(root.querySelector('.sheet-tabs').children.map(b=>b.textContent),['人物','状态','能力','法术','背包']);
-  assert.match(root.querySelector('.sheet-stat-band').textContent,/9 \/ 15/);
-  click(root,'技能与熟练');assert.match(root.querySelector('.sheet-reader').textContent,/奥秘\+5/);
-  click(root,'角色设定');assert.match(root.querySelector('.sheet-reader').textContent,/灰斗篷.*谨慎.*来自海港/);
-  click(root,'状态');assert.match(root.textContent,/生命骰（d6）/);click(root,'专注 · 祝福术');assert.match(root.querySelector('.sheet-reader').textContent,/2 分钟/);
+test('the host reads a seat with the player sheet: five sections and no owner operations',()=>{
+  const root=playerSheet(character,{elapsedSeconds:60});
+  assert.deepEqual(root.querySelector('.sheet-tabs').children.map(b=>b.textContent),['属性','动作','能力','法术','背包']);
+  assert.match(root.textContent,/9/);assert.match(root.textContent,/15/);
+  click(root,'动作');assert.match(root.textContent,/生命骰（d6）/,'resources are with the actions');
   click(root,'能力');assert.match(root.textContent,/奥术恢复/);
-  click(root,'法术');assert.match(root.querySelector('.sheet-reader').textContent,/权威说明/);assert.match(root.querySelector('.sheet-reader').textContent,/取得来源 · 物种特性/);
-  click(root,'背包');assert.equal(root.querySelector('.sheet-reader').hidden,true);
-  root.querySelector('.sheet-entry').dispatchEvent({type:'click'});assert.equal(root.querySelector('.sheet-reader').hidden,false);assert.match(root.querySelector('.sheet-reader').textContent,/已装备/);
+  click(root,'背包');assert.equal(root.querySelectorAll('.sheet-entry').length,1);
   assert.equal(root.querySelectorAll('input').length,0);assert.equal(root.querySelectorAll('select').length,0);
-  assert.doesNotMatch(root.textContent,/使用物品|卸下|保存纠错/);
-  const peer=characterSheet({...character,build:null});assert.doesNotMatch(peer.textContent,/角色设定|建卡选择/);
+  assert.equal(root.querySelectorAll('.sheet-item-actions,.sheet-operations:not([hidden])').length,0);
 });
 
-test('equipment reader uses authorized AC sources and real issues without deriving or writing effects',()=>{
-  const root=characterSheet({...character,equipmentStatus:{armor:'皮甲',current:'短剑＋盾牌',reserve:'短弓',
-    armorClassSources:['皮甲 11＋敏捷 2','防护披风 +1'],issues:['防护戒指未同调','<b>复杂能力尚未自动结算</b>']}});
-  click(root,'防御与装备');const body=root.querySelector('.sheet-reader');
-  assert.match(body.textContent,/皮甲 11＋敏捷 2/);assert.match(body.textContent,/防护披风 \+1/);
-  assert.match(body.textContent,/待处理：防护戒指未同调/);assert.match(body.textContent,/<b>复杂能力尚未自动结算<\/b>/);
-  assert.equal(body.querySelectorAll('b').length,0);assert.equal(body.querySelectorAll('button').length,0);
-  assert.doesNotMatch(characterSheet(character).textContent,/防御与装备/);
+test('without the owner\'s slot view the bag shows the server equipment summary as literal text',()=>{
+  const root=playerSheet({...character,equipmentStatus:{armor:'皮甲',current:'短剑＋盾牌',reserve:'短弓',
+    armorClassSources:['皮甲 11＋敏捷 2','防护披风 +1'],issues:['防护戒指未同调','<b>复杂能力尚未自动结算</b>']}},{section:'inventory'});
+  const head=root.querySelector('.sheet-section-head');
+  assert.match(head.textContent,/皮甲/);assert.match(head.textContent,/短剑＋盾牌/);
+  assert.match(head.textContent,/皮甲 11＋敏捷 2；防护披风 \+1/);
+  assert.match(head.textContent,/待处理：防护戒指未同调/);assert.match(head.textContent,/<b>复杂能力尚未自动结算<\/b>/);
+  assert.equal(head.querySelectorAll('button').length,0);
+  assert.doesNotMatch(playerSheet(character,{section:'inventory'}).querySelector('.sheet-section-head').textContent,/护甲/);
 });
 
 test('task strip shows only real tasks and errors, and a failed error read waits for explicit recovery',async()=>{
   document.body.replaceChildren();const owner=document.createElement('div'),column=document.createElement('aside');document.body.append(owner);owner.append(column);
   let requests=[],failure=false;
   const ctx={snapshot:snapshot(),read:async key=>{assert.equal(key,'model-requests');if(failure)throw Error('读取中断');return {requests,nextBefore:null};}};
-  const pane=createDrawerHost(column,owner),tasks=createHostTasks(ctx,{isDisposed:()=>false,pane});owner.append(tasks.element);
+  const pane={open:o=>{column.replaceChildren();o.render({body:column,foot:document.createElement('div'),errorSlot:document.createElement('div'),isDisposed:()=>false,close(){}});},currentKey:()=>''};
+  const tasks=createHostTasks(ctx,{isDisposed:()=>false,pane});owner.append(tasks.element);
   await tasks.refresh();assert.equal(tasks.element.hidden,true);assert.equal(tasks.element.querySelectorAll('.todo-row').length,0);
   assert.doesNotMatch(owner.textContent,/无待确认|没有待确认/);
   requests=[{id:1,finished:true,status:503,error:'上游失败',attempt:1}];await tasks.reloadErrors();
@@ -150,7 +187,7 @@ test('task strip shows only real tasks and errors, and a failed error read waits
   owner.dispatchEvent(new Event('dispose'));
 });
 
-test('story exposes failed log reads and recovers through the docked task pane',async()=>{
+test('story exposes failed log reads and recovers through a task window',async()=>{
   document.body.replaceChildren();const mount=document.createElement('div');document.body.append(mount);
   let failed=true;
   const ctx={snapshot:snapshot(),read:async(key,p)=>{
@@ -161,20 +198,19 @@ test('story exposes failed log reads and recovers through the docked task pane',
   }};
   try{
     await renderStory(mount,ctx);
-    assert.equal(mount.querySelector('.task-pane').hidden,true);
-    assert.match(mount.querySelector('[aria-label="主持事项"]').textContent,/错误日志读取失败/);
+    assert.equal(document.body.querySelector('dialog'),null);
+    assert.match(mount.querySelector('[aria-label="待处理"]').textContent,/错误日志读取失败/);
     failed=false;click(mount,'重试读取错误日志');await settle();
-    assert.equal(mount.querySelector('.task-pane').hidden,false);
-    assert.match(mount.querySelector('.task-pane').textContent,/失败请求列表/);
-    assert.equal(mount.querySelector('[aria-label="主持事项"]').hidden,true);
-    mount.querySelector('button[aria-label="关闭请求错误日志"]').dispatchEvent({type:'click'});
-    assert.equal(mount.querySelector('.task-pane').hidden,true);
+    assert.equal(document.body.querySelector('dialog').getAttribute('aria-label'),'失败的模型请求');
+    assert.equal(mount.querySelector('[aria-label="待处理"]').hidden,true);
+    document.body.querySelector('button[aria-label="关闭失败的模型请求"]').dispatchEvent({type:'click'});
+    assert.equal(document.body.querySelector('dialog'),null);
   }finally{mount.dispatchEvent(new Event('dispose'));}
 });
 
-test('the right pane switches between overview and one task without covering the story',async()=>{
+test('a host task opens in a window over the table and its row stays marked while open',async()=>{
   document.body.replaceChildren();const mount=document.createElement('div');document.body.append(mount);
-  const s=snapshot();s.id='switch';s.timelineId='t';s.party.members[0].review={status:'pending',revision:1};
+  const s=snapshot();s.id='switch';s.timelineId='t';s.pendingRulings=[{id:'r',text:'等待检定',status:'awaiting_roll',actorId:'p1'}];
   const overview={campaignId:'switch',timelineId:'t',version:1,party:[],scene:{id:'s',title:'码头',summary:'',npcs:[],records:[]},encounter:{version:1,encounter:null,roster:[]},board:null};
   const ctx={snapshot:s,hasPending:()=>false,read:async(key,p)=>{
     if(key==='activity')return {nextAfter:p.through,hasMore:false,entries:[entry]};
@@ -183,62 +219,20 @@ test('the right pane switches between overview and one task without covering the
   }};
   try{
     await renderStory(mount,ctx);
-    const page=mount.querySelector('.story-page'),side=mount.querySelector('.story-side'),overviewPane=mount.querySelector('.pane-overview');
-    assert.equal(side.hidden,false);assert.equal(overviewPane.hidden,false);assert.equal(mount.querySelector('.task-pane').hidden,true);
-    assert.equal(page.classList.contains('has-side'),true);
-    click(mount,'审阅');
-    assert.equal(overviewPane.hidden,true,'the task takes the overview\'s place');
-    assert.equal(mount.querySelector('.task-pane').hidden,false);assert.equal(document.body.querySelector('dialog'),null);
+    assert.ok(mount.querySelector('.pl-stage.is-host'),'the host reads the room on the game table');
+    const hostWin=mount.querySelector('[data-win="host"]'),overviewPane=hostWin.querySelector('.pane-overview');
+    click(mount,'查看');
+    const dialog=document.body.querySelector('dialog');assert.match(dialog.textContent,/等待检定/);
+    assert.equal(overviewPane.hidden,false,'the host window stays as it is');
     assert.equal(mount.querySelector('.todo-row').classList.contains('is-open'),true);
-    assert.ok(mount.querySelector('.msg-dm'),'the story stays readable beside the task');
-    mount.querySelector('.pane-back').dispatchEvent({type:'click'});
-    assert.equal(mount.querySelector('.task-pane').hidden,true);assert.equal(overviewPane.hidden,false);
+    [...dialog.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')?.startsWith('关闭等待掷骰')).dispatchEvent({type:'click'});
+    assert.equal(document.body.querySelector('dialog'),null);
     assert.equal(mount.querySelector('.todo-row').classList.contains('is-open'),false);
-    click(mount,'收起');assert.equal(side.hidden,true);assert.equal(page.classList.contains('has-side'),false);
-    click(mount,'审阅');assert.equal(side.hidden,false);assert.equal(overviewPane.hidden,true);
-    mount.querySelector('button[aria-label="关闭角色审核"]').dispatchEvent({type:'click'});
-    assert.equal(side.hidden,true,'closing the task restores the collapsed overview');
   }finally{mount.dispatchEvent(new Event('dispose'));}
 });
 
-test('redrawing the task strip does not silently kill an already-open review',async()=>{
-  document.body.replaceChildren();const owner=document.createElement('div'),column=document.createElement('aside');document.body.append(owner);owner.append(column);
-  const s=snapshot();s.party.members[0].review={status:'pending',revision:1};
-  const ctx={snapshot:s,hasPending:()=>false,read:async()=>({requests:[],nextBefore:null}),submit:()=>assert.fail('stale review must not submit')};
-  const pane=createDrawerHost(column,owner),tasks=createHostTasks(ctx,{isDisposed:()=>false,pane});owner.append(tasks.element);await tasks.refresh();
-  click(tasks.element,'审阅');assert.ok(column.querySelector('textarea'));
-  s.version++;await tasks.refresh();
-  click(column,'批准加入');await settle();assert.match(column.textContent,/资料已更新/);
-  owner.dispatchEvent(new Event('dispose'));assert.equal(column.hidden,true);
-});
 
-test('on-demand members opens an approved character without messages and never restores a permanent sidebar',async()=>{
-  document.body.replaceChildren();const mount=document.createElement('div');document.body.append(mount);
-  const s=snapshot();s.party.members[1].review={status:'approved'};
-  s.party.members.push({id:'revoked',revoked:true,character:{...character,name:'撤销角色'}},{id:'host',character:null});
-  const reads=[];
-  const ctx={snapshot:s,read:async(key,p)=>{
-    reads.push(key);if(key==='activity')return {nextAfter:p.through,hasMore:false,entries:[]};
-    if(key==='adventure-progress')return {runs:[]};if(key==='model-requests')return {requests:[],nextBefore:null};
-    if(key==='character-references')return references(s,p.actorId);
-    throw Error('unexpected '+key);
-  },submit:()=>assert.fail('readonly entry')};
-  try{
-    await renderStory(mount,ctx);assert.equal(mount.querySelector('.msg-speaker'),null);
-    click(mount,'队伍成员');let dialog=document.body.querySelector('dialog');
-    assert.doesNotMatch(dialog.textContent,/撤销角色/);assert.match(dialog.textContent,/已批准/);
-    dialog.querySelectorAll('button').find(b=>b.dataset.member==='p2').dispatchEvent({type:'click'});
-    dialog=document.body.querySelector('dialog');assert.match(dialog.textContent,/4 \/ 15/);
-    await settle();click(dialog,'能力');assert.match(dialog.textContent,/完整规则正文/);
-    click(dialog,'返回成员列表');dialog=document.body.querySelector('dialog');
-    assert.equal(dialog.querySelectorAll('button').filter(b=>b.dataset.member).length,2);
-    s.party.members[1].revoked=true;dialog.querySelectorAll('button').find(b=>b.dataset.member==='p2').dispatchEvent({type:'click'});
-    assert.equal(document.body.querySelector('dialog'),dialog,'stale entry cannot reopen a revoked character');
-    assert.equal(mount.querySelector('.task-pane').hidden,true);assert.equal(reads.filter(key=>key==='character-references').length,1);assert.ok(reads.every(key=>!['character','character-play','sheet','room'].includes(key)));
-  }finally{mount.dispatchEvent(new Event('dispose'));}
-});
-
-test('late rules respect dialog identity, preserve reading selection and expose retry on malformed response',async()=>{
+test('late rules respect dialog identity and preserve reading selection',async()=>{
   document.body.replaceChildren();const mount=document.createElement('div');document.body.append(mount);
   const s=snapshot(),pending=[];
   const ctx={snapshot:s,read:async(key,p)=>{
@@ -248,16 +242,13 @@ test('late rules respect dialog identity, preserve reading selection and expose 
   }};
   try{
     await renderStory(mount,ctx);mount.querySelector('.msg-speaker').dispatchEvent({type:'click'});
-    const old=document.body.querySelector('dialog');click(old,'能力');
-    click(mount,'队伍成员');let dialog=document.body.querySelector('dialog');
-    dialog.querySelectorAll('button').find(b=>b.dataset.member==='p2').dispatchEvent({type:'click'});
-    dialog=document.body.querySelector('dialog');click(dialog,'能力');
+    const read=()=>mount.querySelector('.pl-detail').children.at(-1),old=read();click(old,'能力');
+    mount.querySelector('.msg-speaker').dispatchEvent({type:'click'});
+    let dialog=read();assert.notEqual(dialog,old);click(dialog,'能力');
     pending[0].resolve({...references(s,'p1'),featureDetails:[{index:0,name:'过期名称',text:'旧内容',group:'职业能力',notice:''}]});await settle();
     assert.doesNotMatch(dialog.textContent,/过期名称|旧内容/);
-    pending[1].resolve({...references(s,'p2'),version:99});await settle();assert.match(dialog.textContent,/角色资料已更新/);
-    click(dialog,'重新读取规则资料');assert.equal(pending.length,3);
     const reader=dialog.querySelector('.sheet-reader');reader.scrollTop=42;
-    pending[2].resolve(references(s,'p2'));await settle();
+    pending[1].resolve(references(s,'p1'));await settle();assert.equal(pending.length,2);
     assert.equal(dialog.querySelector('.sheet-body').dataset.entry,'feature:0');
     assert.equal(dialog.querySelector('.sheet-reader').scrollTop,42);assert.match(dialog.textContent,/完整规则正文/);
   }finally{mount.dispatchEvent(new Event('dispose'));}
@@ -274,19 +265,19 @@ test('story removes permanent right cards, reads only authorized member and clos
     throw Error('unexpected '+key);
   }};
   try{
-    await renderStory(mount,ctx);assert.equal(mount.querySelector('.task-pane').hidden,true);
+    await renderStory(mount,ctx);assert.equal(document.body.querySelector('dialog'),null);
     assert.doesNotMatch(mount.textContent,/队伍状态|无待确认|房间与席位/);assert.ok(!reads.includes('room'));
-    mount.querySelector('.msg-speaker').dispatchEvent({type:'click'});assert.match(document.body.querySelector('dialog').textContent,/9 \/ 15/);
+    mount.querySelector('.msg-speaker').dispatchEvent({type:'click'});assert.match(mount.querySelector('.pl-detail').textContent,/9\/ 15/);
     errors=[{id:2,status:500,finished:true,error:'同版本错误',attempt:1}];timers.shift()();await settle();
-    assert.equal(mount.querySelector('.task-pane').hidden,true,'a reminder does not open the task pane');
-    assert.equal(mount.querySelector('[aria-label="主持事项"]').hidden,false);assert.match(mount.querySelector('[aria-label="主持事项"]').textContent,/1 个模型请求失败/);
-    const dialog=document.body.querySelector('dialog');click(dialog,'法术');
+    assert.equal(document.body.querySelector('dialog[aria-label="失败的模型请求"]'),null,'a reminder does not open the task');
+    assert.equal(mount.querySelector('[aria-label="待处理"]').hidden,false);assert.match(mount.querySelector('[aria-label="待处理"]').textContent,/1 个模型请求失败/);
+    const dialog=mount.querySelector('.pl-detail');click(dialog,'法术');
     ctx.snapshot.party.members[0].character.hitPoints=8;ctx.snapshot.version++;timers.shift()();await settle();
-    assert.equal(dialog.querySelector('.sheet-body').dataset.section,'spells');assert.equal(dialog.querySelector('.sheet-body').dataset.entry,'光亮术');
+    assert.equal(dialog.querySelector('.sheet-body').dataset.section,'spells');assert.equal(dialog.querySelector('.sheet-body').dataset.entry,'spell:light');
     assert.match(dialog.querySelector('.sheet-reader').textContent,/权威说明/);
     assert.equal(reads.filter(key=>key==='character-references').length,1,'HP sync does not refetch fixed rules');
     ctx.snapshot.party.members[0].revoked=true;ctx.snapshot.version++;timers.shift()();await settle();
-    assert.equal(document.body.querySelector('dialog'),null);assert.ok(reads.every(key=>!key.includes('character-play')));
+    assert.equal(mount.querySelector('.pl-detail').children.length,0);assert.ok(reads.every(key=>!key.includes('character-play')));
   }finally{mount.dispatchEvent(new Event('dispose'));globalThis.setTimeout=original;}
 });
 
@@ -299,20 +290,89 @@ test('a result the server only summarised is shown once, and never over a narrat
     initialResult:{status:'resolved',kind:'rest.hit_die',summary:'花费 1 颗生命骰：d10 [6] + CON 2，实际恢复 5 HP。',check:null}};
   const rows=document.createElement('div');rows.append(...storyMessages(die,snapshot()));
   assert.match(rows.querySelector('.msg-player').textContent,/再花 1 颗生命骰/);
-  assert.match(rows.querySelector('.msg-result').textContent,/实际恢复 5 HP/);
+  assert.match(rows.querySelector('.msg-result').textContent,/实际恢复 5点生命/);
   for(const quiet of [{...die,narrative:'米洛喘了口气。'},{...die,status:'awaiting_roll'}]){
     const r=document.createElement('div');r.append(...storyMessages(quiet,snapshot()));
     assert.equal(r.querySelector('.msg-result'),null);
   }
 });
 
-test('a wait on a teammate action names the teammate; the seat own wait and host waits do not',()=>{
+test('what was paid or used up is told once, by its own record',()=>{
+  const result={status:'resolved',kind:'party.pay',summary:'岚音 用掉 Rations ×7。',check:null};
+  const fed={...entry,status:'completed',narrative:'她撒了一路干粮。',initialResult:result,
+    steps:[{result,origin:{changes:[{operation:'inventory',actorId:'p1',key:'blanket',label:'Blanket',before:'0',after:'1'},{operation:'inventory',actorId:'p1',key:'gold-piece',label:'Gold Piece',before:'9',after:'5'}]}}]};
+  const root=document.createElement('div');root.append(...storyMessages(fed,snapshot()));
+  assert.equal(root.querySelectorAll('.msg-loot').length,0);
+  assert.deepEqual([...root.querySelectorAll('.msg-result')].map(n=>n.textContent),['岚音 用掉 口粮 ×7。']);
+});
+
+test('what a spell or a rest did is an event even when the host tells it',()=>{
+  for(const [kind,summary,shown] of [
+    ['character.execute','岚音施放Healing Word（class:cleric），消耗Spell Slots (1st) ×1：阿瓜恢复10HP（2d4 [4,4] +3）。',/岚音施放治愈真言（牧师）.*阿瓜恢复10点生命/],
+    ['party.rest.short','全队短休了 1 小时，短休能力已恢复。',/全队短休了 1 小时/]]){
+    const result={status:'resolved',kind,summary,check:null},root=document.createElement('div');
+    root.append(...storyMessages({...entry,status:'completed',narrative:'暖光渗进血污的衣襟。',initialResult:result,steps:[{result,origin:{changes:[]}}]},snapshot()));
+    assert.equal(root.querySelectorAll('.msg-result').length,1);assert.match(root.querySelector('.msg-result').textContent,shown);
+  }
+});
+
+test('arms given back are told once',()=>{
+  const result={status:'resolved',kind:'party.gear',summary:'岚音拿回了Shield、Mace。',check:null};
+  const back={...entry,status:'completed',narrative:'她夺回了锤子。',initialResult:result,
+    steps:[{result,origin:{changes:[{operation:'inventory',actorId:'p1',key:'mace',label:'Mace',before:'0',after:'1'}]}}]};
+  const root=document.createElement('div');root.append(...storyMessages(back,snapshot()));
+  assert.equal(root.querySelectorAll('.msg-loot').length,0);
+  assert.deepEqual([...root.querySelectorAll('.msg-result')].map(n=>n.textContent),['岚音拿回了盾牌、钉锤。']);
+});
+
+test('arms taken and hands bound are each an event, told or not',()=>{
+  const settled=(kind,summary)=>({result:{status:'resolved',kind,summary,check:null}});
+  const taken={...entry,status:'completed',narrative:'地精收走了锤子。',initialResult:settled('party.condition','岚音陷入束缚：双手被反绑。').result,
+    steps:[settled('party.gear','岚音的Shield、Mace被缴走了，在地精手里。'),settled('party.condition','岚音陷入束缚：双手被反绑。')]};
+  for(const one of [taken,{...taken,narrative:''}]){
+    const root=document.createElement('div');root.append(...storyMessages(one,snapshot()));
+    assert.deepEqual([...root.querySelectorAll('.msg-result')].map(n=>n.textContent),['岚音的盾牌、钉锤被缴走了，在地精手里。','岚音陷入束缚：双手被反绑。']);
+  }
+});
+
+test('who the table waits on stands in the player page top bar, not in the story; the host page names them',()=>{
   const seat={...snapshot(),party:{...snapshot().party,isHost:false,selfActorId:'p1'}};
   seat.party.members[1].character.name='林砚';
-  const line=(actorId,status)=>storyMessages({sequence:3,actionId:'a3',actorId,status,origin:{input:'后退两步'}},seat)
+  const line=(actorId,status,isHost=false)=>storyMessages({sequence:3,actionId:'a3',actorId,status,origin:{input:'后退两步'}},{...seat,party:{...seat.party,isHost}})
     .find(n=>n.classList.contains('msg-system'))?.textContent;
-  assert.equal(line('p2','awaiting_confirmation'),'等待林砚确认行动');
-  assert.equal(line('p2','awaiting_roll'),'等待林砚投掷');
-  assert.equal(line('p1','awaiting_confirmation'),'等待确认行动');
+  assert.equal(line('p2','awaiting_confirmation',true),'等待林砚确认行动');
+  assert.equal(line('p2','awaiting_roll',true),'等待林砚投掷');
+  assert.equal(line('p2','awaiting_roll'),undefined);
+  assert.equal(line('p1','awaiting_confirmation'),undefined,'the seat sees its own wait in the bar above its input');
   assert.equal(line('p2','awaiting_ruling'),'等待裁定');
+});
+
+test('a line break is a paragraph, and the quotation opening it belongs to the name right after it',()=>{
+  const root=document.createElement('div');root.append(...storyParagraphs('阿瓜睁开眼，胸口起伏转匀。\n“别动，喘匀了再说。”岚音没松手。\n铁锋点点头。',{speakers:[{name:'阿瓜'},{name:'岚音'},{name:'铁锋'}]}));
+  assert.equal(root.querySelector('.story-who').textContent,'岚音');assert.equal(root.querySelectorAll('.story-said').length,1);
+  assert.equal([...root.querySelectorAll('p')].at(-1).textContent,'铁锋点点头。');
+});
+
+test('a short bare quotation inside a sentence names something and stays narration',()=>{
+  const text='停在镇上最大的贸易站“巴森补给”门前。';
+  assert.ok(dialogueParts(text).every(p=>!p.dialogue));
+  assert.equal(speakerOf(text,['托比']),null);
+  for(const said of ['他大喊“救命”','托比说：“走”','“走吧。”托比说。','「第二段」'])assert.ok(dialogueParts(said).some(p=>p.dialogue),said);
+});
+
+test('a speaker is known by a part of their name and past a topic clause',()=>{
+  const names=['艾尔玛·巴森','托比','刚铎·寻岩者','南卓·寻岩者'];
+  assert.equal(speakerOf('提到镇上的麻烦，巴森摇了摇头，压低声音道：“除了刚铎的事，镇上最近也不太平。”',names),'艾尔玛·巴森');
+  // A part two people share names no one.
+  assert.equal(speakerOf('寻岩者点点头：“好。”',names),null);
+  assert.equal(speakerOf('年轻人站起身问道：“你见过信使吗？”',names),null);
+});
+
+test('a place reached while the host is still telling waits for the host\'s narration',()=>{
+  const walk={...entry,kind:'intent.request',status:'completed',narrative:'',narrativeSource:'harness',actionId:'a1',
+    initialResult:{status:'resolved',kind:'travel',summary:'沉睡的巨人是小镇东端一间摇摇欲坠的酒馆。',check:null}};
+  const live=document.createElement('div');live.append(...storyMessages(walk,snapshot(),[],undefined,undefined,undefined,{player:true,telling:true}));
+  assert.equal(live.querySelector('.msg-narrative'),null);
+  const done=document.createElement('div');done.append(...storyMessages(walk,snapshot(),[],undefined,undefined,undefined,{player:true}));
+  assert.match(done.querySelector('.msg-narrative').textContent,/沉睡的巨人/);
 });

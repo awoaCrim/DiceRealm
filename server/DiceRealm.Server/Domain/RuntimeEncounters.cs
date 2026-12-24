@@ -14,8 +14,9 @@ public sealed record RuntimeEncounter(string SceneId, string ContentVersion, str
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ObservationMapId { get; init; }
 }
+// Stats: the stat block the caller looked up for RulesId in the rules package.
 public sealed record EncounterPlacement(string RulesId, string Name, string Tactic, BoardPoint Position,
-    string? HidingCover = null, string? HidingReason = null);
+    string? HidingCover = null, string? HidingReason = null, MonsterStats? Stats = null);
 
 public static class RuntimeEncounters
 {
@@ -45,20 +46,17 @@ public static class RuntimeEncounters
         if (map.Status != "ready" || !map.Published || map.Edition != "player" || !map.CurrentScene)
             throw Unavailable("运行时遭遇必须绑定当前已发布玩家底图。");
         if (placements is null || placements.Length == 0 || placements.Length + PartyEngine.Characters(c).Count() > BoardCombat.MaximumUnits)
-            throw Unavailable("遭遇需要实际敌人；本引擎共支持2至7名参与者，不会省略队员。");
-        bool observationOnly = namingVersion >= 46 && grid is null && binding is null;
-        bool preservesScale = namingVersion >= 42;
-        if (!observationOnly && preservesScale && MapScale.TacticalGrid(map) != grid)
+            throw Unavailable("遭遇需要实际敌人；一场战斗共支持2至20名参与者，不会省略队员。");
+        bool observationOnly = grid is null && binding is null;
+        if (!observationOnly && MapScale.TacticalGrid(map) != grid)
             throw Unavailable("遭遇只能沿用该图实际尺度或等比例细分，不能另设五尺标尺。");
-        var layout = observationOnly ? null : BoardCombat.Layout(map with { Grid = grid!, Purpose = preservesScale ? map.Purpose : null });
+        var layout = observationOnly ? null : BoardCombat.Layout(map with { Grid = grid!, Purpose = map.Purpose });
         var cells = terrain ?? [];
         if (layout is null && cells.Length != 0)
             throw Unavailable("侦察准备不需要战术格位，terrain须为空；真实开战前再绑定实际战术布局。");
         if (cells.Length > 35 || cells.Any(cell => cell is null || cell.X < 0 || cell.X >= layout!.Width || cell.Y < 0 || cell.Y >= layout.Height ||
-            cell.Terrain is not ("blocked" or "difficult" or "half-cover" or "three-quarters-cover")) || cells.Select(cell => (cell.X, cell.Y)).Distinct().Count() != cells.Length)
+            !MapTerrain.Kinds.Contains(cell.Terrain)) || cells.Select(cell => (cell.X, cell.Y)).Distinct().Count() != cells.Length)
             throw Unavailable("战术地形须为当前标尺上的明确格位；不从图片自动推断，最多35个地形格。");
-        if (!preservesScale && !map.Grid.Uncalibrated && map.Grid.Type == "square" && map.Grid != grid)
-            throw Unavailable("已有明确标定时使用原标尺，不能通过遭遇重设距离。");
         title = WorldMemories.Text(title, 80);
         sourceId = WorldMemories.Text(sourceId, 120);
         quote = WorldMemories.Text(quote, 800, multiline: true);
@@ -70,16 +68,18 @@ public static class RuntimeEncounters
                 placement.HidingCover is null && placement.HidingReason is not null)
                 throw Unavailable("躲藏需要明确的四分之三/全掩护及当前脱离敌方视线的场景判断；黑暗/重度遮蔽未自动实现。");
             if (placement.HidingReason is not null) _ = WorldMemories.Text(placement.HidingReason, 500, multiline: true);
-            var profile = StandardMonsters.Find(placement.RulesId) ?? throw Unavailable("只能选择已验证的2024敌方规则来源，不能提交自定数值。");
-            if (placement.Tactic is not ("engage" or "withdraw") && !(placement.Tactic == "ranged" && profile.Id == "xmm:goblin-warrior"))
-                throw Unavailable("此来源没有对应执行策略。");
+            if (placement.Stats is not { } stats || !stats.Valid() || stats.Attacks.Length == 0)
+                throw Unavailable("只能选择规则包中带攻击数据的怪物（monster:…），不能提交自定数值。");
+            if (placement.Tactic is not ("engage" or "withdraw") && !(placement.Tactic == "ranged" && stats.Attacks.Any(a => a.Ranged)))
+                throw Unavailable("此怪物没有远程攻击，不能使用ranged策略。");
             if (placement.Position is not { } point || !double.IsFinite(point.X) || !double.IsFinite(point.Y) ||
                 point.X is < 0 or > 1 || point.Y is < 0 or > 1)
                 throw Unavailable("敌人位置须为当前底图上的有限归一坐标。");
             var cell = layout is null ? (X: -1, Y: -1) : BoardCombat.NormalizedToGrid(layout, point);
-            return new ContentEnemy("enemy-" + index, WorldMemories.Text(placement.Name, 80), cell.X, cell.Y,
-                profile.Hp, profile.Ac, profile.Speed, profile.Initiative, profile.Attack, 1, profile.Die, profile.Bonus,
-                placement.Tactic, profile.Id);
+            var enemy = StandardMonsters.FromStats("enemy-" + index, WorldMemories.Text(placement.Name, 80), cell.X, cell.Y, placement.RulesId, stats, placement.Tactic);
+            // Binding a layout keeps the foes as they were first saved.
+            if (binding?.Definition.Enemies[index] is { } saved) return saved with { X = enemy.X, Y = enemy.Y };
+            return EncounterFit.Prepared(c, enemy);
         }).ToArray();
         enemies = binding is null ? NpcNames.EncounterInstances(c, enemies, namingVersion) : enemies;
         if (layout is not null)
@@ -95,14 +95,12 @@ public static class RuntimeEncounters
                 occupied.Add(BoardCombat.NormalizedToGrid(layout, new(p.X, p.Y)));
                 occupants.Add($"{entity!.Id}（队员 {player.Character.Name}）");
             }
-            if (occupied.Distinct().Count() != occupied.Count || cells.Any(cell => cell.Terrain != "difficult" && occupied.Contains((cell.X, cell.Y))))
+            if (occupied.Distinct().Count() != occupied.Count || cells.Any(cell => MapTerrain.Solid(cell.Terrain) && occupied.Contains((cell.X, cell.Y))))
             {
-                if (namingVersion < 51)
-                    throw Unavailable("战术格位重叠或落在障碍上；须明确修正布置，不会自动挪动已有棋子。");
                 var conflicts = occupied.Select((point, index) => (point, occupant: occupants[index]))
                     .GroupBy(p => p.point).Where(group => group.Count() > 1)
                     .Select(group => $"格({group.Key.X},{group.Key.Y})单位重叠：{string.Join("、", group.Select(p => p.occupant))}").ToList();
-                conflicts.AddRange(cells.Where(cell => cell.Terrain != "difficult").SelectMany(cell =>
+                conflicts.AddRange(cells.Where(cell => MapTerrain.Solid(cell.Terrain)).SelectMany(cell =>
                     occupied.Select((point, index) => (point, occupant: occupants[index]))
                         .Where(p => p.point == (cell.X, cell.Y))
                         .Select(p => $"格({cell.X},{cell.Y}) {p.occupant} 占据不可站立地形 {cell.Terrain}")));
@@ -121,9 +119,7 @@ public static class RuntimeEncounters
                     int cover = CombatGeometry.Cover(geometry, new() { X = point.X, Y = point.Y }, enemy);
                     int required = placements[i].HidingCover == "total-cover" ? 99 : 5;
                     if (cover >= required) continue;
-                    throw Unavailable(namingVersion < 51
-                        ? "隐匿布置须有对应的战术掩护，不能只用文字绕过已知位置与地形。"
-                        : FormattableString.Invariant($"{occupants[i]} 格({enemy.X},{enemy.Y}) 对 {occupants[observer]} 格({point.X},{point.Y}) 掩护不足：实际cover={cover}，原隐匿要求={placements[i].HidingCover}。采用mapId={layout.MapId}, version={layout.MapVersion}, hash={layout.ContentHash}, image={layout.ImageWidth}x{layout.ImageHeight}, cellPixels={layout.Grid.CellPixels}, offset=({layout.Grid.OffsetX},{layout.Grid.OffsetY}), first=({layout.FirstColumn},{layout.FirstRow}), size={layout.Width}x{layout.Height}；按有效格心视线修正有依据的遮挡，不重掷隐匿或移动玩家。"));
+                    throw Unavailable(FormattableString.Invariant($"{occupants[i]} 格({enemy.X},{enemy.Y}) 对 {occupants[observer]} 格({point.X},{point.Y}) 掩护不足：实际cover={cover}，原隐匿要求={placements[i].HidingCover}。采用mapId={layout.MapId}, version={layout.MapVersion}, hash={layout.ContentHash}, image={layout.ImageWidth}x{layout.ImageHeight}, cellPixels={layout.Grid.CellPixels}, offset=({layout.Grid.OffsetX},{layout.Grid.OffsetY}), first=({layout.FirstColumn},{layout.FirstRow}), size={layout.Width}x{layout.Height}；按有效格心视线修正有依据的遮挡，不重掷隐匿或移动玩家。"));
                 }
             }
         }
@@ -133,12 +129,12 @@ public static class RuntimeEncounters
         return new(c.SceneId, c.Adventure!.Version, sourceId, quote, layoutReason, layout,
             new() { Id = "runtime-" + Guid.NewGuid(), Title = title, StartLabel = "进入战斗", Mode = StandardCombatEngine.Mode,
                 Nonlethal = false, Enemies = enemies, Cells = cells, Victory = new("本场敌对交锋结束；后续剧情、搜寻和奖励尚未处理。", []) })
-            { PreservesMapScale = preservesScale, ObservationMapId = observationOnly ? map.Id : null };
+            { PreservesMapScale = true, ObservationMapId = observationOnly ? map.Id : null };
     }
 
     // One-way binding: source identity and all live state survive; only grounded positions and terrain change.
     public static RuntimeEncounter BindLayout(Campaign c, MapAssetView map, string encounterId,
-        string layoutReason, EncounterPlacement[] placements, BattleCell[] terrain, int toolContractVersion = 46)
+        string layoutReason, EncounterPlacement[] placements, BattleCell[] terrain)
     {
         var original = Current(c);
         if (original?.Definition.Id != encounterId || original.ObservationMapId is null || original.Layout is not null ||
@@ -161,7 +157,7 @@ public static class RuntimeEncounters
             return p with { HidingCover = hidden?.Cover, HidingReason = hidden?.Reason };
         }).ToArray();
         var result = Prepare(c, map, MapScale.TacticalGrid(map), original.Definition.Title, original.SourceId,
-            original.Quote, layoutReason, grounded, terrain, namingVersion: toolContractVersion, binding: original);
+            original.Quote, layoutReason, grounded, terrain, binding: original);
         c.RuntimeEncounters![c.RuntimeEncounters.IndexOf(original)] = result;
         for (int i = 0; i < entities.Length; i++)
         {
@@ -181,8 +177,7 @@ public static class RuntimeEncounters
         {
             var p = placements[i];
             if (p.HidingCover is null) continue;
-            var profile = StandardMonsters.Find(p.RulesId)!;
-            int modifier = profile.Id == "xmm:goblin-warrior" ? 6 : profile.Dexterity;
+            int modifier = StandardMonsters.Skill(setup.Definition.Enemies[i], "stealth", "dexterity");
             int die = rules.RollDice(1, 20)[0];
             var check = new DiceCheck("dexterity", "Stealth", [die], die, modifier, die + modifier, 15, die + modifier >= 15, "normal");
             hidden.Add(new() { EntityId = ids[i], Cover = p.HidingCover, Reason = p.HidingReason!, Stealth = check, Hidden = check.Success });
@@ -212,7 +207,7 @@ public static class RuntimeEncounters
                 d.OnStart is { Length: 0 } && d.Cells is { Length: <= 35 } && d.When is { All.Length: 0, Any.Length: 0, None.Length: 0 } &&
                 d.Victory is { Effects.Length: 0 } && d.Enemies is { Length: > 0 and < BoardCombat.MaximumUnits } &&
                 d.Enemies.All(e => e is not null && StandardMonsters.Matches(e) && e.Name is { Length: > 0 and <= 80 } &&
-                    (e.Tactic is "engage" or "withdraw" || e.Tactic == "ranged" && e.RulesId == "xmm:goblin-warrior")) &&
+                    (e.Tactic is "engage" or "withdraw" || e.Tactic == "ranged" && StandardMonsters.CanShoot(e))) &&
                 d.Enemies.Select(e => e.Id).Distinct().Count() == d.Enemies.Length);
             var instances = c.Board?.Entities.Where(e => e?.Source?.EncounterId == d!.Id).ToArray() ?? [];
             Require(instances.Length == d!.Enemies.Length && d.Enemies.All(enemy =>
@@ -238,7 +233,7 @@ public static class RuntimeEncounters
                 Require(restored == l && d!.Enemies.All(e => e.X >= 0 && e.X < l.Width && e.Y >= 0 && e.Y < l.Height) &&
                     d.Enemies.Select(e => (e.X, e.Y)).Distinct().Count() == d.Enemies.Length &&
                     d.Cells.All(cell => cell is not null && cell.X >= 0 && cell.X < l.Width && cell.Y >= 0 && cell.Y < l.Height &&
-                        cell.Terrain is "blocked" or "difficult" or "half-cover" or "three-quarters-cover") &&
+                        MapTerrain.Kinds.Contains(cell.Terrain)) &&
                     d.Cells.Select(cell => (cell.X, cell.Y)).Distinct().Count() == d.Cells.Length);
                 EncounterConcealment.Validate(c, setup);
             }

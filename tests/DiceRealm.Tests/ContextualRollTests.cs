@@ -32,14 +32,7 @@ internal static class ContextualRollTests
     }
     private static async Task<CreatedCampaign> AddGuest(Host h, CreatedCampaign owner)
     {
-        var s = (await h.Get(owner.Snapshot.Id))!;
-        string Secret() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        var invite = new InviteRequest(Id(), s.Version, Secret());
-        await Post(h, s.Id, "invitations", invite);
-        var join = new JoinCampaignRequest(Id(), invite.InviteToken, Secret(), "Guest", CharacterEngine.Fighter, Build: FullCreationTests.Named("Guest", CharacterEngine.Wizard));
-        var response = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/join", join);
-        Check.Equal(HttpStatusCode.OK, response.StatusCode);
-        return await h.ApproveGuest(owner, (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!);
+        return await h.Guest(owner, FullCreationTests.Named("Guest", CharacterEngine.Wizard));
     }
 
     public static async Task DeferredActionAndRestart()
@@ -77,8 +70,11 @@ internal static class ContextualRollTests
         var staged = await Post(h, s.Id, "actions/propose", new ActionRequest(Id(), s.Version, "investigate")); s = staged.Snapshot; var hostRoll = Respond(s);
         Auth(h, guest.AccessToken); var guestView = (await h.Get(s.Id))!; Check.True(guestView.PendingRoll is null);
         Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/rolls/respond", hostRoll)).StatusCode);
-        // A real unrelated world version invalidates the immutable continuation, even if the caller supplies the new version.
+        // Another seat's move does not void it; a change of its own since does (here the host adjusting this character),
+        // even if the caller supplies the new version.
         guestView = (await h.Act(guestView, "observe")).Snapshot; Auth(h, owner.AccessToken); s = (await h.Get(s.Id))!;
+        Check.True(s.PendingRoll is { Available: true, Preview: not null } kept && kept.Version == s.Version);
+        s = (await HarnessTests.Post<ActionResponse>(h, s.Id, "characters/adjust", new AdjustCharacterRequest(Id(), s.Version, "player", "隔离验证", "夹具", [new("temporary-hp", "", 1)]))).Snapshot;
         Check.True(!s.PendingRoll!.Available); Check.True(s.PendingRoll.Preview is null); Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/rolls/respond", hostRoll with { ExpectedVersion = s.Version })).StatusCode);
         Check.Equal(0, dice.Count);
         var cancel = Respond(s, "cancel"); var cancelled = await Post(h, s.Id, "rolls/respond", cancel); Check.True(cancelled.Snapshot.PendingRoll is null);
@@ -128,7 +124,7 @@ internal static class ContextualRollTests
         var dice = new SequenceDice(18, 16, 2); await using var h = await Host.Start(dice: dice); var owner = await h.Create(); var guest = await AddGuest(h, owner);
         var s = (await h.Get(owner.Snapshot.Id))!; s = (await h.Act(s, "talk")).Snapshot; s = (await h.Act(s, "travel", "causeway")).Snapshot;
         s = (await Post(h, s.Id, "actions/propose", new ActionRequest(Id(), s.Version, "combat.start"))).Snapshot;
-        Check.Equal(0, dice.Count); Check.True(s.Combat is null); Check.True(s.PendingRoll!.Preview is null); var hostConfirm = Respond(s);
+        Check.Equal(0, dice.Count); Check.True(s.Combat is null); Check.Equal("Initiative", s.PendingRoll!.Preview!.Skill); var hostConfirm = Respond(s);
         var waiting = await Post(h, s.Id, "rolls/respond", hostConfirm); Check.Equal(0, dice.Count); Check.True(waiting.Snapshot.Combat is null); Check.True(!waiting.Snapshot.PendingRoll!.Available);
         Auth(h, guest.AccessToken); var guestView = (await h.Get(s.Id))!; Check.True(guestView.PendingRoll!.Available); Check.True(guestView.PendingRoll.Id != s.PendingRoll!.Id);
         var guestConfirm = Respond(guestView); var done = await Post(h, s.Id, "rolls/respond", guestConfirm);

@@ -1,0 +1,504 @@
+/* DiceRealm 共享组件：工作台与玩家页都用的组件，每个只在这里定义一次。
+   颜色、字号、圆角来自 game.css 的变量；页面样式（app.css、play/*.css）只写各自的布局。 */
+/* ── 文字与状态 ── */
+.hint{color:var(--text-2);font-size:var(--fs-sm)}
+.eyebrow{margin:0 0 4px;color:var(--text-3);font-size:var(--fs-sm)}
+.empty{padding:16px 0;color:var(--text-2)}
+.error-box{margin:12px 0;padding:12px 16px;border-radius:var(--cut-2);corner-shape:bevel;background:var(--danger-soft);color:var(--danger);font-size:var(--fs-sm)}
+.warning-text{padding:12px 16px;border-radius:var(--cut-2);corner-shape:bevel;background:var(--accent-soft);color:var(--accent)}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.875em;overflow-wrap:anywhere}
+pre{max-width:100%;max-height:420px;margin:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-sm)}
+.linkish{padding:0;border:0;background:none;color:var(--text-3);font-size:var(--fs-sm);text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line-strong)}
+.linkish:hover:not(:disabled){color:var(--text)}
+.linkish:disabled{opacity:.4}
+/* 标签只给要据此做决定的状态用。 */
+.tag,.status-tag{display:inline-flex;align-items:center;gap:4px;width:fit-content;padding:0 8px;border-radius:var(--cut-1);corner-shape:bevel;background:var(--surface-3);color:var(--text-2);font-size:var(--fs-sm);line-height:24px;white-space:nowrap}
+.tag.is-warn{background:var(--accent-soft);color:var(--accent)}
+.status-tag[data-state=ok]{color:var(--ok)}
+.status-tag[data-state=off]{color:var(--text-3)}
+.status-tag[data-state=error]{background:var(--danger-soft);color:var(--danger)}
+.status-tag[data-state=busy]{background:var(--accent-soft);color:var(--accent)}
+.kv{display:grid;grid-template-columns:minmax(80px,140px) minmax(0,1fr);gap:12px 24px;margin:0}
+.kv dt{padding-top:2px;color:var(--text-2);font-size:var(--fs-sm)}
+.kv dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.kv+.kv{margin-top:24px}
+
+/* ── 表单：零优先级，任何组件自己的类都能覆盖 ── */
+:where(input[type=text],input[type=search],input[type=password],input[type=number],input[type=url],input[type=email],select,textarea){width:100%;min-width:0;height:48px;padding:0 16px;border:1px solid var(--bronze);border-radius:var(--cut-2);corner-shape:bevel;background-color:var(--surface);color:var(--text);font:inherit;font-size:var(--fs-md);transition:border-color .16s var(--ease),background .16s var(--ease)}
+:where(textarea){height:auto;min-height:96px;padding:12px 16px;line-height:1.6;resize:vertical}
+:where(input,select,textarea):where(:hover){border-color:var(--bronze-lit)}
+:where(input,select,textarea):where(:focus){border-color:var(--accent)}
+/* 输入框聚焦时描边本身就是焦点提示，不再加外圈。 */
+:is(input,select,textarea):focus-visible{outline:none}
+:where(input,select,textarea):where(:disabled){opacity:.4}
+:where(input,textarea)::placeholder{color:var(--text-3)}
+:where(input[type=search])::-webkit-search-cancel-button{display:none}
+:where(input[type=checkbox],input[type=radio]){width:20px;height:20px;margin:0;accent-color:var(--accent)}
+:where(input[type=file]){max-width:100%;color:var(--text-2)}
+:where(input[type=file])::file-selector-button{margin-right:8px;padding:4px 12px;border:1px solid var(--bronze);border-radius:var(--cut-1);corner-shape:bevel;background:transparent;color:var(--text);font:inherit;cursor:pointer}
+.f{display:grid;align-content:start;gap:8px;margin:0 0 24px}
+.f:last-child{margin-bottom:0}
+.f>span{color:var(--text-2);font-size:var(--fs-sm);font-weight:500}
+.check{display:flex;align-items:center;gap:12px;min-height:32px;color:var(--text-2)}
+fieldset{min-width:0;margin:0 0 24px;padding:0;border:0}
+legend{margin-bottom:12px;padding:0;color:var(--text-2);font-size:var(--fs-sm);font-weight:500}
+.btn-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:16px 0 0}
+.btn-row:empty{display:none}
+.btn-danger{border-color:var(--danger);color:var(--danger)}
+.btn-danger:hover:not(:disabled){background:var(--danger-soft);border-color:var(--danger)}
+
+/* ── 页签：当前项用强调色 ── */
+.tabs,.page-tabs,.sheet-tabs,.trace-toolbar,.combat-tabs{display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px 8px;flex:none;margin:0 0 24px;border-bottom:1px solid var(--line)}
+:is(.tabs,.page-tabs,.sheet-tabs,.trace-toolbar,.combat-tabs) button{position:relative;height:40px;margin-bottom:-1px;padding:0 16px;border:0;border-radius:var(--cut-1);corner-shape:bevel;background:transparent;color:var(--text-2);font-size:var(--fs-md);font-weight:500;transition:color .16s var(--ease),background .16s var(--ease)}
+:is(.tabs,.page-tabs,.sheet-tabs,.trace-toolbar,.combat-tabs) button:hover:not(:disabled){background:var(--surface-2);color:var(--text);border-color:transparent}
+:is(.tabs,.page-tabs,.sheet-tabs,.trace-toolbar,.combat-tabs) button:is(.active,[aria-pressed=true],[aria-selected=true]){background:transparent;color:var(--accent)}
+:is(.tabs,.page-tabs,.sheet-tabs,.trace-toolbar,.combat-tabs) button:is(.active,[aria-pressed=true],[aria-selected=true])::after{content:"";position:absolute;left:16px;right:16px;bottom:0;height:2px;border-radius:2px;background:var(--accent)}
+.workspace-dialog .page-tabs{position:sticky;top:0;z-index:2;margin-bottom:32px;background:var(--surface);box-shadow:0 -16px 0 var(--surface)}
+/* 世界记录的种类：一组分段按钮，当前项是底色而不是下划线。 */
+.world-tabs{display:flex;flex-wrap:wrap;gap:4px}
+.world-tabs .btn{height:36px;padding:0 16px;border:0;border-radius:var(--cut-1);corner-shape:bevel;background:transparent;color:var(--text-2);font-size:var(--fs-sm);font-weight:500}
+.world-tabs .btn:hover:not(:disabled){background:var(--surface-2);color:var(--text)}
+.world-tabs .btn:is(.active,[aria-pressed=true],[aria-selected=true]){background:var(--accent-soft);color:var(--accent)}
+
+/* ── 窗口 ── */
+dialog.modal{width:min(560px,calc(100vw - 64px));max-height:calc(100vh - 64px);padding:0;border:6px solid transparent;border-image:var(--panel-frame);border-radius:var(--cut-4);corner-shape:bevel;background:var(--panel);background-origin:border-box;color:var(--text);box-shadow:var(--panel-lift);overflow:hidden}
+dialog.modal[open]{display:flex;flex-direction:column}
+dialog.modal::backdrop{background:var(--scrim-modal)}
+/* 弹窗浮上来：淡入、略微放大落定。 */
+dialog.modal[open]{animation:pop-in .24s var(--ease)}
+@keyframes pop-in{from{opacity:0;transform:translateY(12px) scale(.98)}}
+dialog.workspace-dialog-wide{width:min(1120px,calc(100vw - 64px))}
+/* 详情栏里的角色卡：名字一行、数值一行；六项属性排成两列。 */
+.pl-detail .sheet-head{grid-template-columns:80px minmax(0,1fr) 120px;grid-template-areas:"art id hp" "art stats stats";gap:12px 24px}
+.pl-detail .sheet-head>.art{width:80px;height:96px}
+.pl-detail .modal-head:has(.sheet-head){padding-bottom:20px}
+.pl-detail .sheet-abs{grid-template-columns:repeat(auto-fill,minmax(184px,1fr));gap:24px 16px}
+/* 阅读窗：角色、手记、执行步骤、战况。大小固定，内容在里面滚动。 */
+dialog.workspace-dialog:has(.trace-reader,.combat-reader){width:min(1120px,calc(100vw - 64px));height:min(840px,calc(100vh - 48px))}
+dialog.workspace-dialog:has(.character-sheet,.world-memory){width:min(960px,calc(100vw - 64px));height:min(720px,calc(100vh - 48px))}
+/* 阅读窗可以拖右下角调整大小。 */
+dialog.workspace-dialog:has(.character-sheet,.world-memory){resize:both;min-width:min(720px,calc(100vw - 32px));min-height:min(480px,calc(100vh - 32px));max-width:calc(100vw - 16px);max-height:calc(100vh - 16px)}
+.modal-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:16px;flex:none;min-height:72px;padding:20px 20px 16px 32px}
+/* 标题下一道两头淡出的金线（--panel-rule），窗口与卡片同一种。 */
+.modal-head::after{content:"";position:absolute;left:32px;right:32px;bottom:-4px;height:9px;background:var(--panel-rule);pointer-events:none}
+.modal-title{flex:1;min-width:0}
+.modal-head h3{flex:1;min-width:0;margin:0;font-family:var(--story);font-size:var(--fs-xl);font-weight:600;letter-spacing:.08em;color:var(--title)}
+/* 角色窗：名字与数值就是标题栏，拖它移动窗口。 */
+.modal-head:has(.sheet-head){min-height:88px;padding:20px 20px 0 32px}
+.modal-head:has(.sheet-head)+.workspace-dialog-body{padding-bottom:24px}
+.modal-head.dialog-drag-handle{cursor:grab;user-select:none;touch-action:none}
+.modal-head.dialog-drag-handle.dragging{cursor:grabbing}
+.modal-head.dialog-drag-handle button{cursor:pointer}
+/* 关闭：两笔画成的叉，和游戏桌上卡片的关闭一样。 */
+.close-button{position:relative;flex:none;width:40px;height:40px;padding:0;border:0;border-radius:var(--cut-1);corner-shape:bevel;background:transparent;color:var(--text-3);font-size:0}
+.close-button::before,.close-button::after{content:"";position:absolute;left:11px;top:19px;width:18px;height:1.5px;border-radius:1px;background:currentColor;transform:rotate(45deg)}
+.close-button::after{transform:rotate(-45deg)}
+.close-button:hover:not(:disabled),.close-button:focus-visible{background:rgba(255,244,224,.06);color:var(--text);outline:none}
+.workspace-dialog-body{display:flex;flex-direction:column;flex:1;min-height:0;padding:16px 32px 32px;overflow:auto;overscroll-behavior:contain}
+.workspace-dialog-body>*{flex:none;min-height:0}
+.workspace-dialog-body>:is(.character-sheet,.world-memory,.trace-reader,.combat-reader){flex:1}
+.workspace-dialog-body>.btn-row:last-child{justify-content:flex-end;margin-top:24px}
+
+/* ── 角色窗口 ── */
+.character-sheet{display:flex;flex-direction:column;flex:1;min-height:0}
+.sheet-head{display:grid;grid-template-columns:48px minmax(0,1fr) auto 144px;grid-template-areas:"art id stats hp";gap:0 24px;align-items:center;flex:none}
+/* 画框与队伍窗的头像同一种。 */
+.sheet-head>.art{grid-area:art;width:48px;height:48px;border:1px solid var(--bronze-lit);border-radius:var(--cut-2);box-shadow:0 0 0 2px #100C08,0 0 0 3px var(--bronze),0 4px 12px rgba(0,0,0,.5)}
+.sheet-head>.art.is-empty{font-size:var(--fs-2xl)}
+.sheet-identity{grid-area:id;min-width:0}
+.sheet-identity h2{overflow:hidden;font-family:var(--story);font-size:var(--fs-2xl);font-weight:600;line-height:1.3;letter-spacing:.08em;color:var(--title);white-space:nowrap;text-overflow:ellipsis}
+.sheet-identity p{margin-top:2px;overflow:hidden;font-size:var(--fs-sm);color:var(--text-2);white-space:nowrap;text-overflow:ellipsis}
+.sheet-hp{grid-area:hp;display:grid;gap:8px}
+.sheet-hp>div{display:flex;align-items:baseline;gap:8px;font-variant-numeric:tabular-nums}
+.sheet-hp strong{font-size:var(--fs-xl);font-weight:500;line-height:1;color:var(--ok)}
+.sheet-hp[data-level=hurt] strong{color:var(--accent)}
+.sheet-hp[data-level=grave] strong{color:var(--danger)}
+.sheet-hp span{font-size:var(--fs-sm);color:var(--text-2)}
+.sheet-hp em{margin-left:auto;font-style:normal;font-size:var(--fs-sm);color:var(--accent)}
+.sheet-hp small{display:none}
+.sheet-hp-bar{appearance:none;width:100%;height:8px;border:1px solid var(--bronze);border-radius:var(--cut-1);corner-shape:bevel;background:var(--surface-3);overflow:hidden}
+.sheet-hp-bar::-webkit-progress-bar{background:var(--surface-3)}
+.sheet-hp-bar::-webkit-progress-value{background:var(--hp-fill)}
+.sheet-hp-bar::-moz-progress-bar{background:var(--hp-fill)}
+.sheet-hp[data-level=hurt] .sheet-hp-bar::-webkit-progress-value{background:var(--hurt-fill)}
+.sheet-hp[data-level=hurt] .sheet-hp-bar::-moz-progress-bar{background:var(--hurt-fill)}
+.sheet-hp[data-level=grave] .sheet-hp-bar::-webkit-progress-value{background:var(--danger)}
+.sheet-hp[data-level=grave] .sheet-hp-bar::-moz-progress-bar{background:var(--danger)}
+.sheet-stats{grid-area:stats;display:flex;gap:24px}
+.sheet-tabs{margin:0}
+.sheet-stat{display:grid;gap:2px}
+.sheet-stat strong{font-size:var(--fs-lg);font-weight:500;line-height:1.2;font-variant-numeric:tabular-nums}
+.sheet-stat:first-child strong{color:var(--accent)}
+.sheet-stat span{font-size:var(--fs-sm);color:var(--text-2);white-space:nowrap}
+.sheet-page{display:flex;flex-direction:column;gap:24px;flex:1;min-height:0;margin:0 -16px;padding:20px 16px 0;overflow:auto;overscroll-behavior:contain}
+.sheet-page>*{flex:none}
+.sheet-operations[hidden],.sheet-custom[hidden],.sheet-section-head[hidden],.sheet-body[hidden]{display:none}
+.sheet-none{color:var(--text-2)}
+.sheet-block{display:grid;gap:12px;align-content:start}
+/* 分组的名字：铜色宋体小标题。 */
+:is(.sheet-block,.sheet-skills,.sheet-doll-group)>h4,.sheet-group{font-family:var(--story);font-size:var(--fs-sm);font-weight:600;letter-spacing:.12em;color:var(--bronze-lit)}
+.sheet-facts{display:grid;gap:8px}
+.sheet-fact{display:grid;grid-template-columns:72px minmax(0,1fr);gap:12px;align-items:baseline}
+.sheet-fact>span{font-size:var(--fs-sm);color:var(--text-2)}
+.sheet-fact>b{font-weight:400;overflow-wrap:anywhere;white-space:pre-wrap}
+.sheet-tags{display:flex;flex-wrap:wrap;gap:8px}
+.sheet-tags span{padding:4px 12px;border-radius:var(--cut-1);corner-shape:bevel;background:var(--surface-2);font-size:var(--fs-sm);color:var(--text-2)}
+.sheet-pips{display:inline-flex;gap:6px;align-items:center}
+.sheet-pips i{width:10px;height:10px;border:1px solid var(--bronze);background:#0C0907;transform:rotate(45deg)}
+.sheet-pips i.is-on{border-color:var(--accent);background:var(--accent);box-shadow:0 0 6px var(--accent-glow)}
+.sheet-count{font-variant-numeric:tabular-nums}
+
+/* 属性：六列，每列一块属性牌（图、名字、大字加值、属性值），下面一行豁免，再下面是归它的技能。 */
+.sheet-over{display:grid;gap:40px}
+.sheet-abs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:16px;align-items:start}
+.sheet-ab{display:grid;gap:12px;min-width:0}
+.sheet-ab-head{display:grid;grid-template-columns:auto minmax(0,1fr) 64px;grid-template-areas:"name name art" "mod score art";gap:4px 12px;align-items:center;padding:12px 16px;border:1px solid var(--bronze);border-radius:var(--cut-3);corner-shape:bevel;background:radial-gradient(circle at 84% 40%,rgba(226,169,75,.14),transparent 56%),var(--well)}
+.sheet-ab-head .art{grid-area:art;width:64px;height:64px;background:none}
+.sheet-ab-head>span:not(.art){grid-area:name;font-family:var(--story);font-size:var(--fs-lg);font-weight:600;letter-spacing:.08em;color:var(--title)}
+.sheet-ab-head>b{grid-area:mod;font-size:var(--fs-3xl,32px);font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+.sheet-ab-head>small{grid-area:score;align-self:end;padding-bottom:4px;font-size:var(--fs-sm);color:var(--text-3);font-variant-numeric:tabular-nums}
+.sheet-ab-rows{display:grid;gap:4px;padding:0 4px}
+.sheet-skill{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:8px;align-items:center;min-height:28px;color:var(--text-2)}
+.sheet-skill i{width:8px;height:8px;border:1px solid var(--bronze);transform:rotate(45deg)}
+.sheet-skill span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sheet-skill.is-on,.sheet-skill.is-expert{color:var(--text)}
+.sheet-skill.is-on i{border-color:var(--accent);background:var(--accent)}
+.sheet-skill.is-expert i{border-color:var(--accent);background:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.sheet-skill b{font-weight:500;font-variant-numeric:tabular-nums}
+.sheet-skill.is-save{padding-bottom:8px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+.sheet-over-foot{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:40px;align-items:start}
+.sheet-over-foot .sheet-fact{grid-template-columns:88px minmax(0,1fr)}
+.sheet-pill{padding:0 8px;border-radius:var(--cut-2);corner-shape:bevel;background:var(--surface-3);color:var(--text);font-size:var(--fs-sm);line-height:24px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sheet-pill.is-hit{background:var(--accent-soft);color:var(--accent)!important;font-weight:500}
+
+/* 状态与资源 */
+.sheet-condition{display:grid;gap:8px;padding:16px 20px;border-radius:var(--cut-2);corner-shape:bevel;background:var(--surface-2)}
+.sheet-condition>b{display:flex;justify-content:space-between;gap:16px;font-weight:500;color:var(--accent)}
+.sheet-condition>b small{font-weight:400;font-size:var(--fs-sm);color:var(--text-2)}
+.sheet-condition .rule-body{font-size:var(--fs-sm);gap:8px}
+.sheet-resource{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:56px;padding:8px 0;border-bottom:1px solid var(--line)}
+.sheet-resource:last-child{border-bottom:0}
+.sheet-resource>div{display:grid;gap:2px;min-width:0}
+.sheet-resource small{font-size:var(--fs-sm);color:var(--text-3)}
+/* 背包左栏：装备槽下的装备栏操作，按钮占满栏宽。 */
+.sheet-loadout{display:grid;gap:8px;margin-top:8px}
+.sheet-loadout .btn{width:100%;justify-content:center}
+
+/* 列表 + 阅读 */
+.sheet-section-head{display:grid;gap:24px}
+.sheet-band{display:flex;flex-wrap:wrap;gap:12px 48px;align-items:center}
+.sheet-band .sheet-fact{display:flex;gap:12px;align-items:center}
+.sheet-band .sheet-fact>b{font-weight:500;font-variant-numeric:tabular-nums}
+.sheet-body{display:grid;grid-template-columns:280px minmax(0,1fr);gap:40px;align-items:start;min-height:0}
+.sheet-entry-list{display:flex;flex-direction:column;gap:4px;min-width:0}
+.sheet-group{margin:16px 0 4px;padding:0 8px}
+.sheet-group:first-child{margin-top:0}
+.sheet-entry{corner-shape:bevel;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:4px 12px;height:auto;white-space:normal;width:100%;min-height:48px;padding:4px 12px 4px 4px;border:0;border-radius:var(--cut-2);background:transparent;color:var(--text);font-size:var(--fs-md);text-align:left;transition:background .16s var(--ease),color .16s var(--ease)}
+.sheet-entry:not(:has(.art)){padding-left:12px;min-height:40px}
+.sheet-entry .art{width:40px;height:40px}
+.sheet-entry:hover{background:var(--surface-2)}
+.sheet-entry.active{background:var(--accent-soft);color:var(--accent)}
+.sheet-entry.is-dim .sheet-entry-name{color:var(--text-3)}
+.sheet-entry.is-dim .art{opacity:.4}
+.sheet-entry.is-on .art{box-shadow:0 0 0 2px var(--accent)}
+.sheet-entry-name{flex:1 1 5em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 数量、手持写在名字那一行的右端，不压着下面的命中与伤害。 */
+.sheet-entry small{flex:none;font-size:var(--fs-sm);color:var(--text-3)}
+.sheet-entry:has(.sheet-entry-sub)>small{align-self:flex-start;padding-top:4px}
+.sheet-reader{display:grid;gap:20px;min-width:0;align-content:start}
+.sheet-reader-head{display:flex;align-items:center;gap:20px}
+.sheet-reader-head .art{width:64px;height:64px;border-radius:var(--cut-2);corner-shape:bevel}
+.sheet-reader-head h3{font-family:var(--story);font-size:var(--fs-xl);font-weight:400;letter-spacing:.04em}
+.sheet-entry-body{display:grid;gap:20px}
+.sheet-kicker{margin-top:-12px;font-size:var(--fs-sm);color:var(--text-2)}
+.sheet-summary{color:var(--text-2);line-height:1.8}
+.sheet-item-actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.sheet-item-actions:empty,.sheet-rule:empty{display:none}
+.sheet-rule{display:grid;gap:20px}
+.sheet-reader dd{white-space:pre-wrap}
+
+/* 背包：左栏是带名字的装备槽（手持、穿戴）与钱币负重，中间按类别分组的物品，右边详情；三栏各自滚动。 */
+.sheet-page:has(.sheet-body[data-section=inventory]){display:grid;grid-template-columns:232px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:16px 32px;overflow:hidden}
+.sheet-page:has(.sheet-body[data-section=inventory])>.sheet-section-head{grid-column:1;grid-row:1/3;align-content:start;gap:24px;overflow-y:auto;overscroll-behavior:contain}
+.sheet-page:has(.sheet-body[data-section=inventory])>.sheet-body{grid-column:2;grid-row:1;height:100%}
+.sheet-page:has(.sheet-body[data-section=inventory])>.sheet-operations{grid-column:2;grid-row:2;max-height:200px;overflow-y:auto;padding-top:16px;border-top:1px solid var(--line)}
+.sheet-page:has(.sheet-body[data-section=inventory])>.sheet-custom{grid-column:2;grid-row:1}
+.sheet-page:has(.sheet-body[data-section=inventory]) .sheet-band{flex-direction:column;align-items:flex-start;gap:8px}
+.sheet-doll{display:grid;gap:24px}
+.sheet-doll-group{display:grid;gap:4px}
+.sheet-doll-group>h4{margin-bottom:4px}
+.sheet-slot{display:grid;grid-template-columns:40px minmax(0,1fr);gap:12px;align-items:center;width:100%;height:auto;min-height:48px;padding:4px;border:0;border-radius:var(--cut-2);corner-shape:bevel;background:none;color:var(--text);text-align:left;white-space:normal}
+.sheet-slot .art{width:40px;height:40px;border:1px solid var(--bronze)}
+.sheet-slot:not(.is-full) .art img{opacity:.28}
+.sheet-slot-text{display:grid;gap:0;min-width:0}
+.sheet-slot-text small{font-size:12px;color:var(--text-3)}
+.sheet-slot-text span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sheet-slot:not(.is-full) .sheet-slot-text span{color:var(--text-3)}
+.sheet-slot:disabled{cursor:default}
+.sheet-slot.is-full:hover,.sheet-slot.is-full:focus-visible{background:var(--surface-2);outline:none}
+.sheet-slot.is-held .art{opacity:.45;filter:grayscale(1)}
+.sheet-slot.is-held .sheet-slot-text span{color:var(--text-3)}
+.sheet-slot.is-idle{opacity:.56}
+.sheet-body[data-section=inventory] .sheet-entry-list{min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.sheet-body[data-section=inventory] .sheet-entry.is-on small:first-of-type{color:var(--accent)}
+/* 武器一行两层：名字，其下命中与伤害；手持 / 数量在右。 */
+.sheet-entry-text{display:grid;gap:4px;flex:1;min-width:0;padding:4px 0}
+.sheet-entry-text .sheet-entry-name{flex:none}
+.sheet-entry-sub{display:flex;gap:6px}
+/* 列表限高滚动时，每行保持自身高度，不被压扁。 */
+.sheet-entry-list>*{flex:none}
+/* 属性页的「可直接执行」排在属性之后。 */
+.sheet-page:has(>.sheet-custom .sheet-over)>.sheet-operations{order:1}
+
+/* 背包没有详情栏：物品悬停看详情、右键（或单击）出菜单；名单两列。 */
+.sheet-body[data-pop="1"]{grid-template-columns:minmax(0,1fr);align-items:stretch}
+.sheet-body[data-pop="1"]>.sheet-reader{display:none}
+.sheet-body[data-pop="1"] .sheet-entry-list{display:flex;flex-direction:row;flex-wrap:wrap;gap:4px 16px;align-content:flex-start}
+.sheet-body[data-pop="1"] .sheet-entry-list>.sheet-entry{flex:0 0 calc(50% - 8px);width:auto}
+.sheet-body[data-pop="1"] .sheet-group{flex:0 0 100%}
+.sheet-body[data-pop="1"] .sheet-entry:focus-visible,.sheet-body[data-pop="1"] .sheet-entry:hover{background:var(--surface-2)}
+
+/* 动作页：状态与资源一行小牌；动作按类别成组的小牌，说明在悬停里。 */
+.sheet-actions{display:grid;gap:32px}
+.sheet-chips{display:flex;flex-wrap:wrap;gap:8px}
+.sheet-chip{display:inline-flex;align-items:center;gap:12px;height:40px;padding:0 16px;border:1px solid var(--bronze);border-radius:var(--cut-2);corner-shape:bevel;background:var(--well);font-size:var(--fs-sm);cursor:default}
+.sheet-chip:hover,.sheet-chip:focus-visible{border-color:var(--bronze-lit);outline:none}
+.sheet-chip.is-state{border-color:var(--accent-deep);color:var(--accent)}
+.sheet-chip.is-state b{font-weight:500}
+.sheet-chip small{color:var(--text-2);font-size:12px}
+.sheet-chip>.art{width:28px;height:28px;border:0;background:none}
+.sheet-block>h4:has(.pl-gem){display:flex;align-items:center;gap:8px}
+.sheet-acts{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:8px}
+.sheet-act{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 16px 8px 8px;border:1px solid var(--bronze);border-radius:var(--cut-2);corner-shape:bevel;background:linear-gradient(90deg,rgba(226,169,75,.08),transparent 64px),var(--well);cursor:default;transition:border-color .16s var(--ease),background .16s var(--ease)}
+.sheet-act:hover,.sheet-act:focus-visible{border-color:var(--bronze-lit);background:linear-gradient(90deg,rgba(226,169,75,.2),transparent),var(--well);outline:none}
+.sheet-act.is-spell{border-style:dashed}
+.sheet-act.is-spent{opacity:.5}
+.sheet-act>.art{width:40px;height:40px;border:0;background:none}
+.sheet-act>span:not(.art,.sheet-pips){flex:1;min-width:0}
+.sheet-act .sheet-pips i{width:8px;height:8px}
+
+/* 悬停卡片与右键菜单：浏览器顶层的 popover，盖在弹窗之上，不占页面空间。 */
+.pop-card,.pop-menu{position:fixed;inset:auto;margin:0;border:1px solid var(--panel-edge);corner-shape:bevel;background:var(--panel-raised);color:var(--text);box-shadow:var(--panel-shadow)}
+.pop-card{display:none;width:320px;max-height:min(480px,calc(100vh - 16px));overflow:hidden;padding:16px 20px;border-radius:var(--cut-3);pointer-events:none}
+/* 按住 Alt：卡片留住，指针可以进去滚动、拉右下角改大小、固定。固定后是一张独立的卡，拖顶边移动。 */
+.pop-card.is-held,.pop-card.is-pinned{overflow:auto;resize:both;min-width:200px;min-height:80px;max-width:min(720px,calc(100vw - 16px));pointer-events:auto}
+.pop-card.is-held{max-height:calc(100vh - 16px);border-color:var(--accent)}
+.pop-tools{position:absolute;top:8px;right:8px;display:flex;align-items:center}
+.pop-tools kbd{padding:0 6px;border:1px solid var(--panel-edge);border-radius:4px;color:var(--text-3);font:500 11px/18px var(--ui,inherit)}
+.pop-tools .pop-tool{display:none}
+.pop-card.is-held .pop-tools kbd{display:none}
+.pop-card.is-held .pop-tools .pop-tool{display:grid}
+.pop-tool{place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:var(--cut-1);corner-shape:bevel;background:none;color:var(--text-2)}
+.pop-tool:hover,.pop-tool:focus-visible{background:var(--accent-soft);color:var(--accent);outline:none}
+.pop-card>:first-child:not(.pop-tools,.pop-pinned-head){padding-right:36px}
+.pop-card.is-pinned{padding:0;max-height:calc(100vh - 16px);z-index:40}
+.pop-card.is-pinned:popover-open{display:grid;gap:0;grid-template-rows:auto minmax(0,1fr)}
+.pop-pinned-head{position:sticky;top:0;display:flex;justify-content:flex-end;padding:4px;background:var(--panel-raised);cursor:grab;touch-action:none}
+.pop-pinned-head:active{cursor:grabbing}
+.pop-pinned-head .pop-tool{display:grid}
+.pop-pinned-body{display:grid;gap:12px;align-content:start;padding:0 20px 20px}
+@media (hover:none){.pop-tools{display:none}}
+.pop-card.is-held.is-clipped{-webkit-mask-image:none;mask-image:none}
+.pop-card.is-clipped{-webkit-mask-image:linear-gradient(#000 calc(100% - 32px),transparent);mask-image:linear-gradient(#000 calc(100% - 32px),transparent)}
+.pop-card:popover-open{display:grid;gap:12px;align-content:start}
+.pop-card p{font-size:var(--fs-sm);line-height:1.7;color:var(--text-2)}
+.pop-card .pop-title{font-family:var(--story);font-size:var(--fs-lg);font-weight:600;letter-spacing:.04em;color:var(--title);line-height:1.4}
+.pop-card .pop-kicker{margin-top:-8px;color:var(--text-3);font-size:12px}
+.pop-chat,.pop-card .pop-chat{color:var(--accent)}
+.pop-head{display:flex;align-items:center;gap:12px}
+.pop-head .art{width:40px;height:40px}
+.pop-line{display:flex;justify-content:space-between;gap:12px}
+.pop-line b{color:var(--accent);font-weight:500;font-variant-numeric:tabular-nums}
+.pop-card .sheet-fact{grid-template-columns:64px minmax(0,1fr)}
+.pop-card .pop-facts{color:var(--accent);font-size:var(--fs-sm)}
+.pop-card .rule-body,.pop-card .sheet-rule{font-size:var(--fs-sm);gap:8px;color:var(--text-2)}
+.pop-menu{display:none;min-width:200px;padding:8px;border-radius:var(--cut-3)}
+.pop-menu:popover-open{display:grid;gap:2px}
+.pop-menu .btn{justify-content:flex-start;width:100%;height:40px;padding:0 12px;border:0;border-radius:var(--cut-1);corner-shape:bevel;background:none;box-shadow:none;font-weight:400}
+.pop-menu .btn:hover,.pop-menu .btn:focus-visible{background:var(--accent-soft);color:var(--accent);outline:none}
+.pop-menu .pco-note{padding:8px 12px;font-size:12px;color:var(--text-3)}
+.pop-menu-title{padding:8px 12px 4px;font-size:12px;color:var(--text-3)}
+
+/* ── 冒险手记：像一本摊开的笔记 ── */
+.workspace-dialog .view{display:flex;flex-direction:column;min-height:0}
+.world-memory{display:flex;flex-direction:column;gap:24px;min-width:0}
+.world-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px 24px}
+.world-search{display:flex;align-items:center;gap:8px;flex:1 1 320px;max-width:480px;min-width:0}
+.world-search>label,.world-result-status{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.world-search-input{display:flex;gap:8px;flex:1;min-width:0}
+.world-search-input{position:relative;align-items:center}
+.world-search-input .icon{position:absolute;left:12px;color:var(--text-3);pointer-events:none}
+.world-search-input input{flex:1;min-width:0;height:36px;padding-left:40px;border-radius:var(--cut-1);corner-shape:bevel;font-size:var(--fs-sm)}
+.world-memory .btn-ghost{opacity:0;transition:opacity .16s var(--ease),color .16s var(--ease)}
+.world-memory:hover .btn-ghost,.world-memory:focus-within .btn-ghost{opacity:1}
+.world-search .btn,.world-paging .btn{height:36px;padding:0 16px;font-size:var(--fs-sm);border-radius:var(--cut-1);corner-shape:bevel}
+.world-result-bar{display:flex;justify-content:flex-end;margin:0}
+.world-result-bar:has(.world-paging[hidden]){display:none}
+.world-paging{display:flex;gap:8px}
+.world-results{min-width:0}
+.world-results.world-catalog{display:grid;grid-template-columns:280px minmax(0,1fr);gap:32px}
+.world-record-list{display:flex;flex-direction:column;gap:4px;min-width:0;align-self:start}
+.world-record-choice{display:grid;gap:4px;width:100%;padding:12px 16px;border:0;border-radius:var(--cut-2);corner-shape:bevel;background:transparent;color:var(--text);text-align:left;transition:background .16s var(--ease)}
+.world-record-choice:hover{background:var(--surface-2)}
+.world-record-choice[aria-pressed=true]{background:var(--accent-soft)}
+.world-record-choice>strong{font-family:var(--story);font-size:var(--fs-md);font-weight:600;line-height:1.5}
+.world-record-choice[aria-pressed=true]>strong{color:var(--accent)}
+.world-record-choice>.small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--text-2);line-height:1.6}
+.world-record-choice .status-tag{padding:0;background:none;color:var(--text-3)}
+.world-record-detail{min-width:0;padding:0 16px}
+.world-record{display:grid;gap:16px;min-width:0}
+.world-record-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 24px}
+.world-record-name{font-family:var(--story);font-size:var(--fs-2xl);font-weight:600;line-height:1.4;letter-spacing:.04em;color:var(--title)}
+.world-record-labels{display:flex;gap:16px;font-size:var(--fs-sm);color:var(--text-2)}
+.world-record-status{color:var(--accent)}
+.world-record-summary{max-width:60ch;font-family:var(--story);font-size:var(--fs-lg);line-height:2;white-space:pre-wrap;overflow-wrap:anywhere}
+.world-record-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px;margin-top:8px}
+.world-record-scene{font-size:var(--fs-sm);color:var(--text-2)}
+.world-record-actions{display:flex;gap:8px;opacity:0;transition:opacity .16s var(--ease)}
+.world-record:hover .world-record-actions,.world-record:focus-within .world-record-actions{opacity:1}
+.world-record-actions .btn{height:36px;padding:0 16px;font-size:var(--fs-sm);border-radius:var(--cut-1);corner-shape:bevel}
+.world-correct{display:grid;gap:16px}
+.world-fields{display:grid}
+
+/* 卡片：一组内容，靠间距分开，不加底色与边框。剧本设定、当前地点、工作台各页的分组都用它。 */
+.card{display:grid;gap:16px;align-content:start;min-width:0;margin:0 0 48px}
+.card:last-child,.world-grid>.card{margin-bottom:0}
+.card>*{margin:0}
+.card>h3{display:flex;align-items:baseline;gap:12px;font-family:var(--story);letter-spacing:.08em;color:var(--title)}
+/* The journal's second part: what the host recorded, under the adventure's quests and people. */
+.world-recorded{margin-top:48px}
+.world-recorded>h3{margin-bottom:16px}
+.card>h3 .hint{font-size:var(--fs-sm);font-weight:400}
+.world-grid .card>h3~h3{font-family:var(--story);font-size:var(--fs-2xl);font-weight:400;line-height:1.4;letter-spacing:.04em}
+.world-grid .card>p{max-width:60ch;font-family:var(--story);font-size:var(--fs-lg);line-height:2}
+.world-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:48px}
+.goal-list,.obj-list,.plain,.people-list{list-style:none;margin:0;padding:0}
+.plain{display:grid;gap:4px}
+.goal-list{display:grid;gap:24px}
+.goal-list h4{display:flex;align-items:baseline;gap:12px;font-family:var(--story);font-size:var(--fs-lg)}
+.goal-list .tag{padding:0;background:none;color:var(--accent);font-family:var(--ui);font-weight:500}
+.goal-list li>p{margin-top:4px;color:var(--text-2);font-family:var(--story);font-size:var(--fs-md);line-height:1.8}
+.obj-list{display:grid;gap:8px;margin-top:12px}
+.obj-list li{color:var(--text)}
+.obj-list li.done{color:var(--ok)}
+.people-list{display:grid;gap:16px}
+.people-list p{margin-top:4px;font-family:var(--story);line-height:1.8}
+
+/* ── 剧情：叙事、发言、骰子与战斗记录 ── */
+.story-column{display:flex;flex-direction:column;flex:1;min-height:0}
+.story-older{flex:none;text-align:center}
+.story-older:not(:has(button:not([hidden]))){display:none}
+.story-column>[role=status]{flex:none;color:var(--danger);font-size:var(--fs-sm)}
+.story-column>[role=status]:empty,.story-column>p:empty{display:none}
+/* 叙事贴底：消息少时从输入框上方开始读；往下读了顶部才渐隐。 */
+.story-feed{flex:1;min-height:0;display:flex;flex-direction:column;overflow-y:auto;overscroll-behavior:contain;padding:32px 0 8px;scrollbar-width:none}
+.story-feed.is-scrolled{mask-image:linear-gradient(to bottom,transparent 0,#000 40px);-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 40px)}
+.story-feed::-webkit-scrollbar{display:none}
+.story-feed>*{flex-shrink:0}
+/* 剧情从上往下排，内容少时不在顶部留空。 */
+.story-empty{display:grid;justify-items:center;gap:8px;padding:48px 0;color:var(--text-3);text-align:center}
+.story-empty-title{font-family:var(--story);font-size:var(--fs-lg);color:var(--text-2)}
+.msg-group{display:flex;flex-direction:column}
+.msg{position:relative;margin-top:20px}
+.msg p{margin:0}
+.msg-time{position:absolute;right:0;top:-18px;color:var(--text-3);font-size:var(--fs-sm);font-variant-numeric:tabular-nums;opacity:0;transition:opacity .16s var(--ease)}
+.msg:hover .msg-time{opacity:1}
+/* 主持的游戏桌：同一角上已有「本轮步骤」，时刻让位。 */
+.msg-group:has(>:is(.progress-history,.progress-run)) .msg-time{display:none}
+.msg-dm .msg-c p,.msg-private .msg-c p{font-family:var(--story);font-size:var(--fs-lg);line-height:34px;color:var(--text)}
+.msg-dm .msg-c p+p,.msg-private .msg-c p+p{margin-top:12px}
+/* 玩家自己的话：一条靠线的引述。 */
+.say{padding-left:16px;border-left:2px solid var(--accent);color:var(--text-2);font-size:var(--fs-md);line-height:28px;white-space:pre-wrap}
+.msg-speaker{padding:0;border:0;background:none;color:var(--accent);font-weight:500}
+.msg-speaker:disabled{cursor:default}
+.colon{color:var(--text-3)}
+.msg-private .msg-c p{color:var(--private)}
+.msg-dm .msg-c p{color:#CFC8BC}
+/* 有人开口：说的话是聊天气泡，上面是名字（每人一种柔和的颜色），旁边是小圆头像，自己的在右边；气泡外的旁白照旧。 */
+.story-said{display:flex;align-items:flex-start;gap:12px;margin:16px 0}
+.story-said.is-self{flex-direction:row-reverse}
+.story-face{flex:none;display:grid;place-items:center;width:40px;height:40px;border:1px solid var(--bronze-lit);border-radius:var(--cut-2);corner-shape:bevel;overflow:hidden;
+  background:var(--niche);color:var(--text-2);font-size:16px;line-height:1}
+.story-face:empty::before{content:attr(data-initial)}
+.story-face img{width:100%;height:100%;object-fit:cover}
+.story-bubble{display:grid;justify-items:start;gap:4px;min-width:0;max-width:calc(100% - 52px)}
+.is-self>.story-bubble{justify-items:end}
+.story-who{font-family:var(--ui);font-size:var(--fs-sm);font-weight:600;line-height:20px;color:var(--tone,var(--text-2))}
+.msg-dm .msg-c .story-line{padding:8px 16px;border-radius:4px 16px 16px 16px;background:var(--surface-3);color:var(--text-2)}
+.msg-dm .msg-c .is-self .story-line{border-radius:16px 4px 16px 16px;background:var(--accent-soft)}
+.msg-dm .msg-c .story-dialogue{color:var(--text)}
+/* 值得停一下的名字：人物一种颜色，地点一种颜色，任务与线索虚线下划；同一段只标第一次，悬停看已知的情报。 */
+.msg-c .story-term{cursor:help}
+.msg-c .story-term[data-kind=person]{color:#E3BE7C}
+.msg-c .story-term[data-kind=place]{color:#9CC3D6}
+.msg-c .story-term[data-kind=thing]{text-decoration:underline dotted var(--text-3);text-underline-offset:5px}
+.story-said[data-tone="0"]{--tone:#D4B072}.story-said[data-tone="1"]{--tone:#9DBFA8}.story-said[data-tone="2"]{--tone:#A9BCD8}
+.story-said[data-tone="3"]{--tone:#CFA3A0}.story-said[data-tone="4"]{--tone:#BCA9D4}.story-said[data-tone="5"]{--tone:#D3BC98}
+.msg-player>.story-face{display:none}
+.secret-tag,.msg-label{margin-right:12px;font-family:var(--ui);font-size:var(--fs-sm);white-space:nowrap}
+.secret-tag{color:var(--private)}
+.msg-label{color:var(--text-3)}
+.msg-note,.msg-system{margin-top:8px;color:var(--text-3);font-size:var(--fs-sm)}
+.msg-system.msg-fight{margin-top:12px;color:var(--text-2)}
+.msg-loot{color:var(--ok)}
+.msg-share-row{display:flex;gap:8px;margin-top:4px}
+.msg-roll{margin-top:12px}
+.msg-roll+.msg-roll{margin-top:4px}
+.roll-line{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px 12px;min-height:40px;padding:4px 16px;border-radius:var(--cut-2);corner-shape:bevel;background:var(--well);box-shadow:var(--well-shadow);color:var(--text-2);font-size:var(--fs-sm);font-variant-numeric:tabular-nums}
+.roll-die{width:24px;height:25px}
+.msg-roll[data-outcome=success] .d20{--die:var(--ok)}
+.msg-roll[data-outcome=failure] .d20,.msg-battle[data-side=foe] .d20{--die:var(--danger)}
+.roll-name{color:var(--accent)}
+.msg-battle[data-side=foe] .roll-name{color:var(--danger)}
+.roll-label{color:var(--text)}
+.roll-sep{color:var(--text-3)}
+.roll-result{font-weight:600}
+.msg-roll[data-outcome=success] .roll-result{color:var(--ok)}
+.msg-roll[data-outcome=failure] .roll-result{color:var(--danger)}
+.msg-battle{display:grid;justify-items:start;gap:4px}
+.roll-damage{min-height:32px;margin-left:30px;background:none;padding:0 16px}
+.roll-total{color:var(--text);font-size:var(--fs-md);font-weight:600;font-variant-numeric:tabular-nums}
+.roll-math{font-variant-numeric:tabular-nums}
+.roll-label,.roll-dc,.roll-result{display:inline-flex;align-items:center;gap:8px}
+.roll-dc{gap:4px}
+.roll-line .glyph{width:16px;height:16px}
+.roll-line :is(.roll-label,.roll-dc) .glyph{color:var(--bronze-lit)}
+.roll-damage>.glyph{width:20px;height:20px;color:var(--danger)}
+.msg-combat{display:block;margin-top:12px;color:var(--text-2);font-size:var(--fs-sm)}
+.combat-entry-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;color:var(--text-3);font-size:var(--fs-sm)}
+.combat-entry-head strong{color:var(--danger);font-weight:500}
+.combat-prose{margin-top:4px;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg-combat-details{display:block;margin-top:4px;color:var(--text-3);font-size:var(--fs-sm)}
+.msg-combat .kv{margin-top:8px;gap:4px 12px;font-size:var(--fs-sm);font-variant-numeric:tabular-nums}
+.msg-player+.msg-player{margin-top:8px}
+.msg-speaker:hover:not(:disabled){text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line-strong)}
+/* 主持纠正过的叙事：一条靠线的批注。 */
+.narrative-correction-note{margin-top:8px;padding:8px 0 8px 12px;border-left:2px solid var(--accent);font-size:var(--fs-sm)}
+.narrative-correction-note h4{margin:0;color:var(--accent);font-size:var(--fs-sm)}
+.narrative-correction-note p{margin:4px 0 0}
+.msg-progress{margin-top:8px;color:var(--text-3);font-size:var(--fs-sm)}
+.reveal-rest{visibility:hidden}
+/* 剧情里一场战斗只占一行，点开在战斗页签里读。 */
+.msg-fight{display:flex;align-items:center;gap:12px;width:100%;margin:8px 0;padding:12px 24px;border:1px solid var(--bronze);border-radius:var(--cut-3);corner-shape:bevel;background:linear-gradient(90deg,transparent,rgba(226,169,75,.1) 50%,transparent),var(--well);color:var(--text);text-align:left;transition:border-color .16s var(--ease)}
+.msg-fight:hover,.msg-fight:focus-visible{border-color:var(--accent);outline:none}
+.msg-fight-name{flex:1;min-width:0;font-family:var(--story);font-size:var(--fs-lg);letter-spacing:.08em;color:var(--title)}
+.msg-fight-status{flex:none;color:var(--text-2);font-family:var(--story);font-size:var(--fs-md);letter-spacing:.08em}
+.msg-fight-status[data-status=active]{color:var(--accent)}
+.msg-fight-status[data-status=victory]{color:var(--ok)}
+.msg-fight-status[data-status=defeated]{color:var(--danger)}
+
+/* ── 工作台和玩家页弹窗共用的页面：页头（标题与操作同行）、目录式两栏 ── */
+.view-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 24px;margin-bottom:1.5rem}
+.view-heading{min-width:0}
+.view-title{margin:0;font-family:var(--story);font-size:var(--fs-2xl);font-weight:400;line-height:2.5rem}
+.view-actions{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}
+.workspace-dialog .view-title{display:none}
+.workspace-dialog .view-head:not(:has(.view-actions)){display:none}
+.catalog-shell{display:grid;grid-template-columns:clamp(13rem,24%,22rem) minmax(0,1fr);gap:0;min-height:30rem;margin:16px 0;border-radius:var(--cut-3);corner-shape:bevel;background:var(--surface)}
+.catalog-shell:has(>.catalog-nav[hidden]){min-height:0}
+.catalog-nav[hidden]+.catalog-main{grid-column:1/-1}
+.catalog-nav{display:flex;flex-direction:column;gap:2px;padding:12px 8px;overflow-y:auto;border-right:1px solid var(--line)}
+.catalog-main{min-width:0;min-height:0;padding:20px 24px;overflow-y:auto}
+/* A long list scrolls past; the chosen entry's detail stays in view beside it. */
+.catalog-nav:not([hidden])+.catalog-main{position:sticky;top:0;align-self:start;max-height:calc(100vh - 160px)}
+.catalog-main>*+*:not(.btn-row){margin-top:16px}

@@ -8,7 +8,6 @@ const payload=()=>({requestId:'same',expectedVersion:7,actorId:'guest',rationale
 test('adjustments whitelist bounded fields and share identical preview/commit payload',()=>{
  const p=prepare('characters/adjust-preview',payload());assert.equal(p.abilityScore,undefined);assert.equal(p.changes[0].maximum,undefined);
  assert.deepEqual(p,prepare('characters/adjust',payload()));assert.ok(requestPath('characters/adjust-preview',session).endsWith('/characters/adjust-preview'));
- assert.equal(requestPath('character-play/catalog',session),'/api/v1/character-play/catalog');
 });
 test('read-only preview uses POST, does not need a mutation receipt, validates response',async()=>{
  let request;const result={version:7,actorId:'guest',characterName:'Guest',changes:[],warnings:[]};

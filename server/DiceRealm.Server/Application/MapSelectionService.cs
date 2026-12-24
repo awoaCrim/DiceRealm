@@ -7,6 +7,16 @@ namespace DiceRealm.Server.Application;
 public sealed record SelectMapRequest(string RequestId, int ExpectedVersion, int ExpectedMapVersion);
 public sealed record SelectMapResponse(int Version, string SelectedMapId, bool Replayed);
 internal sealed record HarnessMapSelectArgs(string MapId, int MapVersion);
+internal sealed record HarnessPartyRestArgs(string Kind, string Until = "", string[]? Agreed = null);
+internal sealed record HarnessPartyAwardArgs(string Reason, int Experience, PartyAwardItem[]? Items);
+internal sealed record HarnessPartyTakenArgs(string SceneId, int Seconds, bool Escorted, string Reason);
+internal sealed record HarnessCombatYieldArgs(string UnitId, string Reason);
+internal sealed record HarnessCombatTruceArgs(string Reason);
+internal sealed record HarnessCombatReturnArgs(string Reason);
+internal sealed record HarnessAdventureReadArgs(string Id);
+internal sealed record HarnessEncounterSettleArgs(string EncounterId, string Foes, string Reason);
+internal sealed record HarnessSpellRecordArgs(string OptionId, string Reason, string? Target = null);
+internal sealed record HarnessItemEnhanceArgs(string ActorId, string ItemId, int Bonus, int Dice, int Die, string Reason);
 
 public sealed partial class GameService
 {

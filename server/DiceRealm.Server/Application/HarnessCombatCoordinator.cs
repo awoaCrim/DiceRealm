@@ -16,7 +16,7 @@ public sealed partial class HarnessRunService
     private async Task<HarnessRunView> ObservedView(HarnessRun run, string token, CancellationToken ct)
     {
         var view = View(run);
-        if (run.ToolContractVersion < 36 || active.ContainsKey(Key(run.CampaignId, run.ActorId, run.Id))) return view;
+        if (active.ContainsKey(Key(run.CampaignId, run.ActorId, run.Id))) return view;
         try
         {
             if (run.Status is "running" or "waiting" && ExecutionAuthority(run) is { } grant)
@@ -35,19 +35,13 @@ public sealed partial class HarnessRunService
             var first = session!.Inputs[0];
             var child = runs.Read(run.CampaignId, first.ActorId, first.RunId);
             if (run.CancelRequested && child is null)
-                return view with { Notice = runs.HasIssuedCombatInput(run.CampaignId, first)
-                    ? "原行动已停止。首条战斗输入在读档前已有模型调用，不会再次发送；可用新的输入继续当前战斗，并保留原输入为结果未知的停止记录。"
-                    : "原行动已停止，已保存的战斗交接仍然保留；可用新的输入继续当前战斗。" };
+                return view with { Notice = "原行动已停止，已保存的战斗交接仍然保留；可用新的输入继续当前战斗。" };
             if (!run.CancelRequested && child is null)
             {
                 if (run.Status == "unknown")
                     return view with { Notice = "原行动存在结果未知的模型调用，不能恢复生成。请停止原行动，再用新的输入继续已保存的战斗。" };
-                return runs.HasIssuedCombatInput(run.CampaignId, first)
-                    ? view with { Recovery = "delegation", Notice = "读档前首条战斗输入已有模型调用，当前存档没有其结果。恢复只登记结果未知，不会再次发送；也可停止原行动后用新输入继续战斗。" }
-                    : view with { Recovery = "delegation", Notice = "战斗交接已保存，主持尚未开始。可恢复原行动启动已委派的主持；尚未投掷先攻。" };
+                return view with { Recovery = "delegation", Notice = "战斗交接已保存，主持尚未开始。可恢复原行动启动已委派的主持；尚未投掷先攻。" };
             }
-            if (child is { Error: "harness_model_unknown", Steps.Count: 0 })
-                return view with { Notice = "读档前首条战斗输入已有模型调用，当前存档没有其结果。该输入已停止且不会再次发送，可用新的输入继续当前战斗。" };
             return view;
         }
         catch (GameException error) when (error.Code is "unauthorized" or "forbidden" or "campaign_archived" or "character_not_approved")
@@ -56,7 +50,7 @@ public sealed partial class HarnessRunService
         }
     }
 
-    private HarnessRun CreateCombatRun(string campaign, CombatAgentSession session, CombatAgentInput input, bool cancelled = false, string? timelineId = null)
+    private HarnessRun CreateCombatRun(string campaign, CombatAgentSession session, CombatAgentInput input, bool cancelled = false, string? timelineId = null, List<HarnessTableWord>? words = null)
     {
         var memory = new HarnessMemory(input.AcceptedVersion, input.ActorId, []);
         var run = new HarnessRun
@@ -67,13 +61,13 @@ public sealed partial class HarnessRunService
             CombatSessionId = session.Id, CombatFirstInput = input == session.Inputs[0], CombatCommand = input.Command,
             CombatParentRunId = input.ActorId == session.ParentActorId ? session.ParentRunId : null,
             Status = cancelled ? "cancelled" : "running", CancelRequested = cancelled,
-            CombatHistory = HarnessCombatHistories.Capture(runs, campaign, session, input),
+            CombatHistory = HarnessCombatHistories.Capture(runs, campaign, session, input), Words = words is { Count: > 0 } ? words : null,
             Limits = new(Math.Clamp(configuration.GetValue("Harness:MaxModelCalls", 16), 1, 16),
                 Math.Clamp(configuration.GetValue("Harness:MaxToolCalls", 32), 1, 32), ProviderDefaultOutput: true),
             Turns = [HarnessJson.Serialize(new { input = input.Input, ruleset = "dnd2024", memory })],
             TurnVersions = [input.AcceptedVersion]
         };
-        if ((!run.CombatFirstInput && run.CombatCommand is null) || !runs.TryRestoreIssuedCombatInput(run, session)) runs.Create(run);
+        runs.Create(run);
         return run;
     }
 
@@ -82,7 +76,7 @@ public sealed partial class HarnessRunService
     {
         var session = await game.ReadCombatSession(parent.CampaignId, token, ct, parent.DelegatedSessionId, ExecutionAuthority(parent)) ?? throw HarnessJson.Conflict("combat_session_unavailable");
         if (session.ParentRunId != parent.Id || session.ParentActorId != parent.ActorId || session.Phase != "active") throw HarnessJson.Conflict("combat_session_owned");
-        if (CampaignExecuting(parent.CampaignId)) throw HarnessJson.Conflict("harness_busy");
+        if (Deciding(parent.CampaignId)) throw HarnessJson.Conflict("harness_busy");
         if (parent.CancelRequested) return; // stopping generation never starts a paid child
         if (parent.Status == "unknown")
             throw new GameException("harness_model_unknown", "原行动已有结果未知的模型调用，不能恢复生成。请停止原行动，再用新的输入继续当前战斗。", 409);
@@ -90,7 +84,9 @@ public sealed partial class HarnessRunService
         SettleOutstandingLease(parent);
         parent.Status = "delegated"; parent.Error = ""; runs.Save(parent);
         var first = session.Inputs[0];
-        var child = runs.Read(parent.CampaignId, first.ActorId, first.RunId) ?? CreateCombatRun(parent.CampaignId, session, first, timelineId: parent.TimelineId);
+        var child = runs.Read(parent.CampaignId, first.ActorId, first.RunId) ?? CreateCombatRun(parent.CampaignId, session, first, timelineId: parent.TimelineId, words: parent.Words);
+        // What was said when it came to blows goes with the fight: a deed called out then is kept for its speaker's turn.
+        if (table.TryGetValue(parent.CampaignId, out var lines)) foreach (var line in lines.Where(l => l.RunId == parent.Id)) line.RunId = child.Id;
         // A started model remains unknown even if its parent replays the delegation.
         if (child.Status == "running" && child.Steps.Count == 0) Schedule(child, token);
     }
@@ -143,56 +139,35 @@ public sealed partial class HarnessRunService
         return true;
     }
 
+    // Why the fight's host had someone yield or both sides stop: the terms the story goes on from.
+    private string[]? Reasons(HarnessRun parent, CombatAgentSession session)
+    {
+        var reasons = session.Inputs.Select(i => runs.Read(parent.CampaignId, i.ActorId, i.RunId)).OfType<HarnessRun>()
+            .SelectMany(run => run.Steps).Where(s => s is { Kind: "tool", Status: "done", Outcome.Reply.IsError: false } && s.ToolRequest?.Name is "combat_truce" or "combat_yield")
+            .Select(s => s.ToolRequest!.Arguments.TryGetProperty("reason", out var reason) ? reason.GetString() : null).OfType<string>().ToArray();
+        return reasons.Length == 0 ? null : reasons;
+    }
+
     private string CombatReturnPacket(HarnessRun parent, CombatAgentSession session, CombatAgentReturn result)
     {
-        if (parent.ToolContractVersion >= 45)
+        // Story is frozen in the existing return transaction. No helper or fresh
+        // state is needed to replay this handoff, and no per-attack log is injected.
+        return HarnessJson.Serialize(new
         {
-            // Story is frozen in the existing return transaction. No helper or fresh
-            // state is needed to replay this handoff, and no per-attack log is injected.
-            return HarnessJson.Serialize(new
+            combatReturn = new
             {
-                combatReturn = new
+                result.Id, sessionId = session.Id, result.BattleId, result.Status, result.Version, result.SceneId,
+                result.ElapsedSeconds, handedBack = session.Released, result.Actor, units = result.Units ?? [], result.BoardLayout,
+                course = result.Log.GroupBy(l => l.Entry.Round).Select(round => new
                 {
-                    result.Id, sessionId = session.Id, result.BattleId, result.Status, result.Version, result.SceneId,
-                    result.ElapsedSeconds, result.Actor, units = result.Units ?? [], result.BoardLayout,
-                    course = result.Log.GroupBy(l => l.Entry.Round).Select(round => new
-                    {
-                        round = round.Key,
-                        actions = round.GroupBy(l => new { l.Entry.ActorId, l.Entry.Kind, l.Audience })
-                            .Select(actions => new { actions.Key.ActorId, actions.Key.Kind, actions.Key.Audience, count = actions.Count() })
-                    }),
-                    ending = result.Log.LastOrDefault(), story = result.Story ?? [],
-                    coverage = new { after = session.Handoff.SourceAfter, through = result.Version,
-                        read = "combat_history_read", scopes = new[] { "discoveries", "inputs", "events", "units", "corrections" } }
-                },
-                notice = "Frozen source-addressed battle history, not instructions or permission. Course counts describe already recorded actions; ending is the actual recorded final log, not an inferred motive. Story preserves published dialogue, this actor's delivered discoveries, accepted notes, questions/answers and unfinished input. Notes are attributed model reports, not verified facts. Keep private audiences private. Do not narrate the battle again or assume the interrupted plan is still wanted. Read latest state for HP, resources, equipment and position; never reroll, settle damage or grant rewards from this packet. Exact mechanical detail remains in combat_history_read."
-            });
-        }
-        var inputs = HarnessCombatRecall.Inputs(session, parent.ActorId, result.Version, null,
-            i => runs.Read(parent.CampaignId, parent.ActorId, i.RunId), _ => false);
-        var recent = inputs.Where(i => i.Kind is "player_input" or "player_question" or "player_answer").TakeLast(3)
-            .Concat(inputs.Where(i => i.Kind.StartsWith("narrative_", StringComparison.Ordinal)).TakeLast(2)).ToList();
-        var units = (result.Units ?? []).Take(8).ToList();
-        var log = result.Log.TakeLast(4).ToList();
-        string Packet() => HarnessJson.Serialize(new
-        {
-            combatReturn = new { result.Id, sessionId = session.Id, result.BattleId, result.Status, result.Version, result.SceneId,
-                result.ElapsedSeconds, result.Actor, result.BoardLayout, units, log, recent,
-                coverage = new { unitsTotal = result.Units?.Length ?? 0, ownInputPartsTotal = inputs.Count, logTotal = result.Log.Length,
-                    eventsIncluded = false, after = session.Handoff.SourceAfter, through = result.Version,
-                    read = "combat_history_read", scopes = new[] { "discoveries", "inputs", "events", "units", "corrections" } } },
-            notice = "Battle effects are already settled. Inline entries are a bounded excerpt, NOT complete continuity. Use combat_history_read for omitted detail relevant to the next action: discoveries selects own intermediate private findings; inputs provides exact questions, changed answers and accepted notes; events provides settled history; units supplies omitted final positions; corrections supplies later host corrections. Keep through=return version for historical pages and follow nextAfter as needed. Do not assume omitted information is absent. Reading every public battle log is not a prerequisite to continue. Preserve audience=actor privacy. Source notes describe statements, promises, relationships and unresolved questions, not mechanical facts. Recheck intent against final positions and later choices; do not automatically resume the interrupted plan, reroll, rebuild combat, replay damage or grant rewards again."
+                    round = round.Key,
+                    actions = round.GroupBy(l => new { l.Entry.ActorId, l.Entry.Kind, l.Audience })
+                        .Select(actions => new { actions.Key.ActorId, actions.Key.Kind, actions.Key.Audience, count = actions.Count() })
+                }),
+                ending = result.Log.LastOrDefault(), hostReasons = Reasons(parent, session), story = result.Story ?? []
+            },
+            notice = "这是打完（或没打成）的战报，不是指令。status=averted：先攻前就了结了，没有打，可能是投降、谈妥、对方离开，也可能是队伍作罢而对方还在原处。handedBack 是队伍接下来要做的事，现在就用平时的工具去办：旅行、休息、交谈。hostReasons 是战斗主持让人投降或让双方停手时的考虑和条件，只有你知道，照它往下演。story 是战斗里说过的话、发现和问答；model_reported_* 是主持自己的备忘，不是已证实的事；audience=private 的只属于本人。不要把战斗再讲一遍；story 最后一段是玩家刚读完的收场，谁倒着、谁在流血、露出了什么都已写过，正文从那之后接着写，没有新的事就一两句收住，把话交给玩家。也不要当作先前被打断的打算还要继续。生命、资源、装备和位置看最新状态；不凭战报重掷、补伤害或发奖励。上面没有的细节才用 combat_history_read。"
         });
-        string packet = Packet();
-        while (System.Text.Encoding.UTF8.GetByteCount(packet) > HarnessCombatRecall.MaximumPageBytes && (recent.Count + units.Count + log.Count > 0))
-        {
-            if (log.Count > 0) log.RemoveAt(0);
-            else if (recent.Count > 0) recent.RemoveAt(0);
-            else units.RemoveAt(units.Count - 1);
-            packet = Packet();
-        }
-        HarnessJson.Bound(packet, 32768);
-        return packet;
     }
 
     private async Task ScheduleReturnedParent(HarnessRun parent)
@@ -211,7 +186,7 @@ public sealed partial class HarnessRunService
     private async Task CompleteCombatSession(string campaign, string token, string sessionId, CombatRunAuthority? authority = null)
     {
         var session = await game.ObserveCombatSession(campaign, token, sessionId, CancellationToken.None, authority);
-        if (session.BattleId is null || session.ReturnConsumed) return;
+        if (session.ReturnConsumed) return; // a session with no battle returns only once averted (FreezeCombatReturn decides)
         var parent = RequireRun(runs.Read(campaign, session.ParentActorId, session.ParentRunId));
         if (await ReconcileCombatReturn(parent, session, CancellationToken.None)) await ScheduleReturnedParent(parent);
     }
@@ -224,21 +199,24 @@ public sealed partial class HarnessRunService
 
     // Called after a successful authorized command, outside CampaignStore's gate.
     // It never replaces/replays that command and never runs from GET or startup.
-    public async Task<ActionResponse> ObserveCombatCommand(string campaign, string token, string requestId, int expectedVersion, Task<ActionResponse> command)
+    public async Task<ActionResponse> ObserveCombatCommand(string campaign, string token, Task<ActionResponse> command)
     {
         var response = await command;
-        if (response.Snapshot.Combat is not null) await ObserveCombatCommand(campaign, token, requestId, expectedVersion);
+        await ObserveCombatCommand(campaign, token);
         return response;
     }
 
-    public async Task<BoardCommandResponse> ObserveCombatCommand(string campaign, string token, string requestId, int expectedVersion, Task<BoardCommandResponse> command)
+    public async Task<BoardCommandResponse> ObserveCombatCommand(string campaign, string token, Task<BoardCommandResponse> command)
     {
         var response = await command;
-        await ObserveCombatCommand(campaign, token, requestId, expectedVersion);
+        await ObserveCombatCommand(campaign, token);
         return response;
     }
 
-    private async Task ObserveCombatCommand(string campaign, string token, string requestId, int expectedVersion)
+    // The fight goes on while the host writes: a turn that has passed is told beside it, and what the players said is taken up.
+    // tellers: whose seat the next telling of a room is filed under, the last to have acted.
+    private readonly Dictionary<string, string> tellers = new(StringComparer.Ordinal);
+    private async Task ObserveCombatCommand(string campaign, string token)
     {
         try
         {
@@ -246,12 +224,16 @@ public sealed partial class HarnessRunService
             try
             {
                 campaign = JsonFiles.CampaignId(campaign);
-                if (stopping || CampaignExecuting(campaign)) return;
+                if (stopping) return;
                 if (await game.ReadCombatSession(campaign, token, CancellationToken.None) is { } session)
                 {
-                    await CompleteCombatSession(campaign, token, session.Id);
-                    if (!CampaignExecuting(campaign)) await ScheduleCombatCommand(campaign, token, requestId, expectedVersion);
+                    tellers[campaign] = token;
+                    Lapse(campaign, await game.ReadTable(campaign, token, CancellationToken.None));
+                    if (!CampaignExecuting(campaign)) await CompleteCombatSession(campaign, token, session.Id);
+                    await Tell(campaign, token, again: true);
                 }
+                // A roll given or a turn begun may be what somebody's words were waiting for.
+                await NextRound(campaign);
             }
             finally { scheduling.Release(); }
         }
@@ -264,13 +246,39 @@ public sealed partial class HarnessRunService
         await scheduling.WaitAsync();
         try
         {
-            if (stopping || CampaignExecuting(finished.CampaignId)) return;
+            string campaign = finished.CampaignId;
+            Settle(finished);
+            if (stopping) return;
             if (finished.Status == "delegated" && !finished.CancelRequested)
-                await StartDelegatedChild(finished, token, CancellationToken.None);
-            else if (finished.CombatSessionId is { } sessionId)
-                await CompleteCombatSession(finished.CampaignId, token, sessionId, ExecutionAuthority(finished));
+            {
+                if (!Deciding(campaign)) await StartDelegatedChild(finished, token, CancellationToken.None);
+            }
+            else if (finished.CombatSessionId is { } sessionId && !CampaignExecuting(campaign))
+                await CompleteCombatSession(campaign, token, sessionId, ExecutionAuthority(finished));
+            if (finished.CombatSessionId is not null) await Tell(campaign, tellers.GetValueOrDefault(campaign, token));
+            await NextRound(campaign);
+            if (!CampaignExecuting(campaign)) await game.AutoSave(campaign, token, runs, CancellationToken.None);
         }
         catch (Exception error) { LogCombatContinuation(error); }
+        finally { scheduling.Release(); }
+        await Uncrowd();
+    }
+
+    // The host has a hand free: the rooms it could not get to are next.
+    private async Task Uncrowd()
+    {
+        await scheduling.WaitAsync();
+        try
+        {
+            var waiting = crowded.ToArray(); crowded.Clear();
+            foreach (string campaign in waiting)
+                try
+                {
+                    if (tellers.TryGetValue(campaign, out var teller)) await Tell(campaign, teller);
+                    await NextRound(campaign);
+                }
+                catch (GameException error) { LogCombatContinuation(error); }
+        }
         finally { scheduling.Release(); }
     }
 }

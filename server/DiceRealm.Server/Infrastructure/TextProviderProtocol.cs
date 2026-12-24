@@ -8,22 +8,26 @@ namespace DiceRealm.Server.Infrastructure;
 internal sealed class TextProviderProtocol
 {
     private readonly HarnessProviderSettings settings;
+    private readonly string thinking;
     internal TextProviderProtocol(IConfiguration configuration)
     {
         string endpoint = configuration["TextAi:Endpoint"] ?? "https://api.openai.com/v1/chat/completions";
         settings = new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["HarnessAi:Endpoint"] = endpoint,
-            ["HarnessAi:BaseUrl"] = endpoint is "gemini" or "openai-chat" ? configuration["TextAi:BaseUrl"] : "",
+            ["HarnessAi:BaseUrl"] = HarnessProviderSettings.Named(endpoint) ? configuration["TextAi:BaseUrl"] : "",
             ["HarnessAi:Model"] = configuration["TextAi:Model"],
-            ["HarnessAi:ApiKey"] = configuration["TextAi:ApiKey"]
+            ["HarnessAi:ApiKey"] = configuration["TextAi:ApiKey"],
+            ["HarnessAi:ThinkingLevel"] = configuration["TextAi:ThinkingLevel"]
         }).Build());
+        thinking = settings.ThinkingLevel(false);
     }
     internal HarnessProviderSettings Settings => settings;
     internal string Model => settings.Model;
     internal bool Enabled => settings.Enabled;
     internal bool IsGemini => settings.IsGemini;
 
+    // The helper thinks as much as its own setting says, whatever the host itself is set to.
     internal HttpRequestMessage CreateRequest(string[] systemPrompts, string userText, bool jsonOutput = true)
     {
         object body;
@@ -35,7 +39,12 @@ internal sealed class TextProviderProtocol
             };
             if (systemPrompts.Length > 0)
                 gemini["systemInstruction"] = new { parts = systemPrompts.Select(text => new { text }).ToArray() };
-            if (jsonOutput) gemini["generationConfig"] = new { responseMimeType = "application/json" };
+            var generation = new Dictionary<string, object>
+            {
+                ["thinkingConfig"] = thinking == "off" ? new { thinkingBudget = 0 } : new { thinkingLevel = thinking }
+            };
+            if (jsonOutput) generation["responseMimeType"] = "application/json";
+            gemini["generationConfig"] = generation;
             body = gemini;
         }
         else
@@ -44,6 +53,7 @@ internal sealed class TextProviderProtocol
             messages.Add(new { role = "user", content = userText });
             var openAi = new Dictionary<string, object> { ["model"] = Model, ["messages"] = messages };
             if (jsonOutput) openAi["response_format"] = new { type = "json_object" };
+            if (thinking != "off") openAi["reasoning_effort"] = thinking;
             body = openAi;
         }
         var request = new HttpRequestMessage(HttpMethod.Post, settings.Resolve(IsGemini ? "gemini" : "openai-chat"));

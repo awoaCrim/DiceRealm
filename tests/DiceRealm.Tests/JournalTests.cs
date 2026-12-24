@@ -13,7 +13,7 @@ namespace DiceRealm.Tests;
 internal static class JournalTests
 {
     private static void Auth(Host h, string token) => h.Http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-    public static async Task LargeLegacyAndReplay()
+    public static async Task LargeHistoryAndReplay()
     {
         const string token = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         var root = Path.Combine(Path.GetTempPath(), "dicerealm-journal-" + Guid.NewGuid());
@@ -26,15 +26,12 @@ internal static class JournalTests
             c.Events.Add(new(Guid.NewGuid().ToString(), i, "observe", "Event " + i, "Atmosphere " + i, "authored", DateTimeOffset.UtcNow, i == 1 ? null : resolution));
             if (i > 1) c.Receipts.Add(new(i == 2 ? first.RequestId : Guid.NewGuid().ToString(), i == 2 ? JsonFiles.Hash(JsonSerializer.Serialize(first, JsonFiles.Options)) : "fixture", resolution));
         }
-        string path = Path.Combine(root, "campaigns", c.Id + ".json"); JsonFiles.Write(path, c); var original = File.ReadAllBytes(path);
         var dice = new SequenceDice(20); var h = await Host.Start(root, dice);
+        var store = h.App.Services.GetRequiredService<CampaignStore>(); store.Create(c);
         Auth(h, new string('b', 64));
         Check.Equal(HttpStatusCode.Unauthorized, (await h.Http.GetAsync($"/api/v1/campaigns/{c.Id}")).StatusCode);
-        Check.True(!File.Exists(Path.ChangeExtension(path, ".sqlite")), "Unauthorized access must not migrate");
         Auth(h, token); var s = (await h.Get(c.Id))!;
         Check.Equal(10006, s.Version); Check.Equal(100, s.Events.Length); Check.Equal(9907, s.Events[0].Sequence);
-        Check.True(original.SequenceEqual(File.ReadAllBytes(path)), "Migration preserves original JSON bytes");
-        var store = h.App.Services.GetRequiredService<CampaignStore>();
         await store.Access(c.Id, token, false, loaded => { Check.Equal(100, loaded.Events.Count); Check.Equal(0, loaded.Receipts.Count); return Task.FromResult(true); });
         var replay = (await (await h.Send(c.Id, first)).Content.ReadFromJsonAsync<ActionResponse>())!;
         Check.True(replay.Replayed); Check.Equal("Saved original result", replay.Resolution.Summary); Check.Equal(0, dice.Count);
@@ -46,10 +43,10 @@ internal static class JournalTests
         Check.Equal(HttpStatusCode.BadRequest, (await h.Http.GetAsync($"/api/v1/campaigns/{c.Id}/journal?after=0&limit=101")).StatusCode);
         await h.DisposeAsync(); await using var restarted = await Host.Start(root, dice); Auth(restarted, token);
         replay = (await (await restarted.Send(c.Id, first)).Content.ReadFromJsonAsync<ActionResponse>())!;
-        Check.True(replay.Replayed); Check.Equal(10007, replay.Snapshot.Version); Check.True(original.SequenceEqual(File.ReadAllBytes(path)));
+        Check.True(replay.Replayed); Check.Equal(10007, replay.Snapshot.Version);
         Check.Equal(HttpStatusCode.Conflict, (await restarted.Send(c.Id, first with { Kind = "talk" })).StatusCode);
     }
-    public static async Task AtomicRollbackAndInvalidMigration()
+    public static async Task AtomicRollback()
     {
         await using var h = await Host.Start(); var created = await h.Create(); var id = created.Snapshot.Id;
         var request = new ActionRequest(Guid.NewGuid().ToString(), 1, "observe");
@@ -74,12 +71,6 @@ internal static class JournalTests
         var s = (await h.Get(id))!; Check.Equal(2, s.Version); Check.True(!s.Facts.Contains("must-rollback"));
         var events = (await h.Http.GetFromJsonAsync<GameEvent[]>($"/api/v1/campaigns/{id}/events"))!; Check.Equal(2, events.Length);
         Check.True((await (await h.Send(id, request)).Content.ReadFromJsonAsync<ActionResponse>())!.Replayed);
-        var bad = TestContent.Campaign(name: "Invalid legacy", tokenHash: created.AccessToken, character: s.Character);
-        bad.Version = 2;
-        bad.Events.Add(new(Guid.NewGuid().ToString(), 1, "arrival", "", "", "system", DateTimeOffset.UtcNow, null));
-        var path = Path.Combine(h.Root, "campaigns", bad.Id + ".json"); JsonFiles.Write(path, bad); var original = File.ReadAllBytes(path);
-        Check.Equal(HttpStatusCode.Conflict, (await h.Http.GetAsync($"/api/v1/campaigns/{bad.Id}")).StatusCode);
-        Check.True(original.SequenceEqual(File.ReadAllBytes(path))); Check.True(!File.Exists(Path.ChangeExtension(path, ".sqlite")));
     }
     public static async Task ResetHistoryWindowsTerminateWithoutWriting()
     {
@@ -128,10 +119,7 @@ internal static class JournalTests
     public static async Task ArchiveRecapAndExport()
     {
         var h = await Host.Start(); var owner = await h.Create(); var s = owner.Snapshot;
-        var invite = new InviteRequest(Guid.NewGuid().ToString(), 1, new string('a', 64));
-        await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/invitations", invite);
-        var join = new JoinCampaignRequest(Guid.NewGuid().ToString(), invite.InviteToken, new string('b', 64), "Lyra", CharacterEngine.Fighter, Build: FullCreationTests.Named("Lyra", CharacterEngine.Wizard));
-        var guest = (await (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/join", join)).Content.ReadFromJsonAsync<CreatedCampaign>())!;
+        var guest = await h.Guest(owner, FullCreationTests.Named("Lyra", CharacterEngine.Wizard));
         s = (await h.Get(s.Id))!; s = (await h.Act(s, "talk")).Snapshot;
         var req = new ActionRequest(Guid.NewGuid().ToString(), s.Version, "observe");
         s = (await (await h.Send(s.Id, req)).Content.ReadFromJsonAsync<ActionResponse>())!.Snapshot;
@@ -143,10 +131,9 @@ internal static class JournalTests
         var archive = new ArchiveCampaignRequest(Guid.NewGuid().ToString(), s.Version, true);
         var results = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/archive", archive)));
         foreach (var r in results) Check.Equal(HttpStatusCode.OK, r.StatusCode);
-        s = (await h.Get(s.Id))!; Check.True(s.Archived); Check.Equal(archive.ExpectedVersion + 1, s.Version); Check.Equal(0, s.AvailableActions.Length); Check.True(!s.Party!.CanInvite);
+        s = (await h.Get(s.Id))!; Check.True(s.Archived); Check.Equal(archive.ExpectedVersion + 1, s.Version); Check.Equal(0, s.AvailableActions.Length);
         Check.Equal(HttpStatusCode.Conflict, (await h.Send(s.Id, new(Guid.NewGuid().ToString(), s.Version, "observe"))).StatusCode);
         Check.True((await (await h.Send(s.Id, req)).Content.ReadFromJsonAsync<ActionResponse>())!.Replayed);
-        Check.Equal(HttpStatusCode.Gone, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/scene-asset", new ReviseSceneAssetRequest(s.SceneAsset.Id, "new", "coast", [], []))).StatusCode);
         var recap = (await h.Http.GetFromJsonAsync<CampaignRecap>($"/api/v1/campaigns/{s.Id}/recap"))!;
         Check.Equal("server-facts", recap.Source); Check.Equal(2, recap.Party.Length); Check.True(recap.Archived); Check.Equal(0, recap.Branches.Length);
         var export = await h.Http.GetAsync($"/api/v1/campaigns/{s.Id}/journal/export"); Check.Equal(HttpStatusCode.OK, export.StatusCode);
@@ -154,7 +141,7 @@ internal static class JournalTests
         Check.Equal(s.Version + 1, lines.Length); using var header = JsonDocument.Parse(lines[0]);
         Check.Equal("campaign-transcript", header.RootElement.GetProperty("type").GetString());
         Check.Equal(s.Version, header.RootElement.GetProperty("snapshot").GetProperty("version").GetInt32());
-        foreach (var forbidden in new[] { owner.AccessToken, guest.AccessToken, invite.InviteToken, "tokenHash", "joinFingerprint", "receipts" }) Check.True(!text.Contains(forbidden));
+        foreach (var forbidden in new[] { owner.AccessToken, guest.AccessToken, "tokenHash", "joinFingerprint", "receipts" }) Check.True(!text.Contains(forbidden));
         for (int i = 1; i < lines.Length; i++) { using var e = JsonDocument.Parse(lines[i]); Check.Equal(i, e.RootElement.GetProperty("value").GetProperty("sequence").GetInt32()); }
         var root = h.Root; await h.DisposeAsync(); await using var restarted = await Host.Start(root); Auth(restarted, owner.AccessToken);
         s = (await restarted.Get(s.Id))!; Check.True(s.Archived);

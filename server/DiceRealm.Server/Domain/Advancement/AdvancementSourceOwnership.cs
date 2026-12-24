@@ -74,7 +74,11 @@ public static partial class AdvancementEngine
             var obsoleteLabels = AdvancementCatalog.Get().OptionalFeatures.Where(f => definitions.Contains(f.Id))
                 .SelectMany(f => new[] { f.Id, f.Name }).Concat(previous).ToHashSet();
             var revokedFeats = previous.Where(IsLesson).Select(LessonFeat).Where(id => !CurrentFeats.Contains(id)).ToHashSet();
-            return Character.Features.Where(f => !obsoleteLabels.Contains(f) && !revokedFeats.Contains(f)).Concat(Acquired.Select(f => f.Name))
+            // Feats are listed by id; creation listed its feats by name (Alert), which would list them twice. A class feature of the
+            // same name (Ability Score Improvement) stays: it is the feature that granted the feat.
+            var catalog = AdvancementCatalog.Get();
+            var featNames = CurrentFeats.Select(id => catalog.Feats.Single(f => f.Id == id).Name).Except(catalog.Features.Select(f => f.Name)).ToHashSet();
+            return Character.Features.Where(f => !obsoleteLabels.Contains(f) && !revokedFeats.Contains(f) && !featNames.Contains(f)).Concat(Acquired.Select(f => f.Name))
                 .Concat(CurrentFeats).Concat(classes.SelectMany(c => c.OptionalFeatures)).Distinct().ToArray();
         }
     }

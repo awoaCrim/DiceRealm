@@ -20,9 +20,13 @@ public sealed partial class HarnessRunService
     public Task<GameSaveResponse> SaveGame(string campaign, string token, SaveGameRequest request, CancellationToken ct) =>
         GameSaveGate(campaign, (id, busy) => game.SaveGame(id, token, request, busy, runs, ct), ct);
     public Task<GameSaveResponse> LoadGame(string campaign, string token, string saveId, LoadGameRequest request, CancellationToken ct) =>
-        GameSaveGate(campaign, (id, busy) => game.LoadGame(id, token, saveId, request, busy, runs, ct), ct);
+        GameSaveGate(campaign, async (id, busy) => { var loaded = await game.LoadGame(id, token, saveId, request, busy, runs, ct); Forget(id); return loaded; }, ct);
     public Task<GameSaveResponse> DeleteGameSave(string campaign, string token, string saveId, DeleteGameSaveRequest request, CancellationToken ct) =>
         GameSaveGate(campaign, (id, _) => game.DeleteGameSave(id, token, saveId, request, ct), ct);
+    public Task<bool> DeleteRoom(string campaign, CancellationToken ct) =>
+        GameSaveGate(campaign, async (id, busy) => { await game.DeleteRoom(id, busy, runs, ct); Forget(id); return true; }, ct);
     public Task<GameSaveResponse> RestartGame(string campaign, string token, RestartGameRequest request, CancellationToken ct) =>
-        GameSaveGate(campaign, (id, busy) => game.RestartGame(id, token, request, busy, runs, ct), ct);
+        GameSaveGate(campaign, async (id, busy) => { var begun = await game.RestartGame(id, token, request, busy, runs, ct); Forget(id); return begun; }, ct);
+    // What was being said belongs to the story that was left.
+    private void Forget(string campaign) { table.Remove(campaign); writing.Remove(campaign); lastStory.Remove(campaign); tellers.Remove(campaign); crowded.Remove(campaign); }
 }

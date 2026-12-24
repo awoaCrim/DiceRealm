@@ -6,11 +6,13 @@ using DiceRealm.Server.Infrastructure;
 namespace DiceRealm.Server.Application;
 
 public sealed partial class GameService(
-    CampaignStore store, RulesEngine rules, CombatEngine combat, CharacterEngine characters, CharacterPlayEngine characterPlay, GrowthEngine growth, RulingEngine rulings, AssetCatalog assets, SceneReferences references,
+    CampaignStore store, RulesEngine rules, CombatEngine combat, CharacterEngine characters, CharacterPlayEngine characterPlay, GrowthEngine growth, RulingEngine rulings, SceneArtCatalog sceneArt, NpcPortraitCatalog npcPortraits, SceneReferences references,
     IIntentInterpreter interpreter, INarrator narrator, ILogger<GameService> logger, IConfiguration configuration, ProviderBudget budget, IMapImageGenerator imageGenerator, MapCatalog mapCatalog, HarnessWorkspaceCatalog workspaces, LocalRulesCatalog localRules, AdventureLibrary adventureLibrary, PortraitCatalog portraitCatalog, HarnessRunStore historyRuns, PrivateStoryRetellings retellings)
 {
     private readonly TimeSpan textDeadline = TimeSpan.FromSeconds(Math.Clamp(configuration.GetValue("TextAi:TimeoutSeconds", 8), 1, 45));
 
+    // Campaigns whose host plays a character, made directly by the regression suite. Players and rooms
+    // come only through accounts (AccountEndpoints, RoomService); no HTTP route creates these.
     public CreatedCampaign Create(CreateCampaignRequest request) => CreateCore(request);
 
     private CreatedCampaign CreateCore(CreateCampaignRequest request, HarnessProfile? harness = null, bool initialSetup = false, string? ownerUserId = null)
@@ -19,6 +21,7 @@ public sealed partial class GameService(
         bool hostOnly = request.Build is null && request.Creation is null && request.CharacterName == ""
             && request.TemplateId == CharacterEngine.Fighter;
         var character = hostOnly ? null : CharacterEngine.CreateComplete(Text(request.CharacterName, 40, "characterName"), request.TemplateId, request.Creation, request.Build);
+        if (request.Adventure is not null) request = request with { Adventure = localRules.WithMonsters(request.Adventure) };
         if (request.Adventure is not null) ContentValidator.Validate(request.Adventure);
         if (request.Prompts is not null) ValidatePrompts(request.Prompts);
         var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
@@ -40,23 +43,29 @@ public sealed partial class GameService(
     }
 
     public Task<CampaignSnapshot> Get(string id, string token, CancellationToken cancellationToken = default) =>
-        store.Access(id, token, false, c => Task.FromResult(Snapshot(c)), cancellationToken);
-
-    public Task<SceneAsset> GetAsset(string id, string token, string assetId, CancellationToken cancellationToken = default) =>
         store.Access(id, token, false, c =>
         {
-            var current = assets.Ensure(c.Id, Adventure.Current(c));
-            return Task.FromResult(current.Id == assetId ? current : assets.Get(c.Id, assetId));
+            Seated(c);
+            return Task.FromResult(Snapshot(c));
         }, cancellationToken);
 
-    public Task<SceneAsset> ReviseAsset(string id, string token, ReviseSceneAssetRequest request, CancellationToken ct) =>
-        store.Access<SceneAsset>(id, token, false, c => { PartyEngine.RequireHost(c); throw AssetCatalog.Removed(); }, ct);
+    // Every seat with a character is at the table while its page reads, the owner's own character included.
+    private void Seated(Campaign c)
+    {
+        if (c.ActingActorId.Length > 0 && PartyEngine.HasCharacter(c) && SeatPresence.Saw(c.Id, c.ActingActorId)) { WantGround(c); PrepareNextDoor(c); }
+    }
 
-    public Task<SceneAsset> RetryAsset(string id, string token, string assetId, RetrySceneAssetRequest request, CancellationToken ct) =>
-        store.Access<SceneAsset>(id, token, false, c => { PartyEngine.RequireHost(c); throw AssetCatalog.Removed(); }, ct);
+    // Answers as soon as anything in the campaign changes after `seen`, or after the timeout.
+    public async Task<CampaignChange> WaitForChange(string id, string token, long seen, CancellationToken ct)
+    {
+        id = await store.Access(id, token, false, c => { Seated(c); return Task.FromResult(c.Id); }, ct);
+        return new(await CampaignChanges.Wait(id, seen, TimeSpan.FromSeconds(25), ct));
+    }
 
-    public Task<ReferenceImage> AssetReference(string id, string token, string assetId, CancellationToken ct) =>
-        store.Access(id, token, false, c => { PartyEngine.RequireHost(c); RequireActive(c); return Task.FromResult(assets.UseAsReference(c.Id, assetId)); }, ct);
+    public Task<string> SceneArtImage(string id, string token, string artId, string contentHash, CancellationToken ct) =>
+        store.Access(id, token, false, c => Task.FromResult(sceneArt.Image(artId, contentHash)), ct);
+    public Task<string> NpcPortraitImage(string id, string token, string artId, string contentHash, CancellationToken ct) =>
+        store.Access(id, token, false, c => Task.FromResult(npcPortraits.Image(artId, contentHash)), ct);
 
     public Task<ReferenceImage[]> References(string id, string token, CancellationToken ct) =>
         store.Access(id, token, false, c => { PartyEngine.RequireHost(c); return Task.FromResult(references.List(c.Id)); }, ct);
@@ -129,6 +138,8 @@ public sealed partial class GameService(
             if (request.Kind == "travel" && campaign.Opening is { PublicSequence: 0 })
                 throw new GameException("opening_required", "请先完成入场开场，再离开初始地点。", 409);
             PartyRest.RequirePlayerAction(request.Kind);
+            // Moving to another place is the whole party's: the AI host takes it from the story, or the DM seat.
+            if (request.Kind == "travel" && !PartyEngine.IsHost(campaign)) throw new GameException("travel_host_required", "前往别处由主持安排：在剧情里说出想去哪里。", 409);
             if (request.Kind == "natural") RequireLegacyInput(campaign);
             ContextualRolls.RequireNoPending(campaign);
             // After acquiring the transaction, disconnects must not interrupt a rolled action.
@@ -156,7 +167,7 @@ public sealed partial class GameService(
             }
             else
             {
-                if (!Adventure.Choices(campaign).Any(a => a.Kind == request.Kind && a.Target == request.Target))
+                if (!Adventure.PlayerChoices(campaign).Any(a => a.Kind == request.Kind && a.Target == request.Target))
                     throw new GameException("action_unavailable", "当前场景不能执行此行动。", 409);
                 intent = new(request.Kind, request.Target);
             }
@@ -164,7 +175,17 @@ public sealed partial class GameService(
             // New standard-mode rolls always use the consent lifecycle, including callers of
             // the historical direct action endpoint. Existing nonlethal receipts stay unchanged.
             bool standardConsent = intent is not null && StandardCombatEngine.RollDescription(campaign, intent) is not null;
-            var resolution = await PrepareAction(campaign, request, intent, deferRoll || standardConsent, systemAction, promptCalls);
+            // A Luck Point is spent before the dice; the rest only if the roll fails (RollAids).
+            if (request.Use is { Length: > 0 } && intent is not null && !standardConsent && StandardCombatEngine.AidedTest(campaign, intent) is { } test)
+            {
+                var offered = RollAids.Offered(campaign, campaign.ActingCharacter, test.Test, test.HasDc);
+                var use = request.Use.Where(u => offered.Any(o => o.Id == u)).Distinct().ToArray();
+                RollAids.Begin(campaign, campaign.ActingActorId, use, offered);
+                campaign.RollUse = use;
+            }
+            Resolution resolution;
+            try { resolution = await PrepareAction(campaign, request, intent, deferRoll || standardConsent, systemAction, promptCalls); }
+            finally { campaign.RollUse = []; }
             campaign.Receipts.Add(new(request.RequestId, fingerprint, resolution, campaign.ActingActorId));
             return new ActionResponse(Snapshot(campaign), ActionUnderstanding.ForViewer(campaign, resolution), false);
         }, cancellationToken);
@@ -181,8 +202,9 @@ public sealed partial class GameService(
             var choices = Adventure.Choices(campaign);
             var choice = ActionInformation.Build(campaign, choices).First(a => a.Kind == intent.Kind && a.Target == intent.Target);
             description += " 目标：" + choice.Details!.TargetLabel + "。消耗：" + choice.Details.Cost + "。";
+            string label = Revealed.RollLabel(campaign, choice);
             var roll = new PendingRoll { Id = Guid.NewGuid().ToString(), ActorId = campaign.ActingActorId,
-                Label = choice.Label, Description = description, Version = campaign.Version + 1,
+                Label = label, Description = description, Version = campaign.Version + 1,
                 Action = request, Intent = intent, PromptCalls = promptCalls.ToArray(), IntentId = intentId,
                 NpcNamingVersion = intent.Kind == "combat.start" && namingVersion >= NpcNames.Version ? NpcNames.Version : 0,
                 UseCurrentBoardMap = intent.Kind == "combat.start" && useCurrentBoardMap };
@@ -192,15 +214,17 @@ public sealed partial class GameService(
                 roll = new PendingRoll { Id = roll.Id, ActorId = roll.ActorId, Label = roll.Label, Description = roll.Description,
                     Version = roll.Version, Action = roll.Action, Intent = roll.Intent, PromptCalls = roll.PromptCalls, GroupId = roll.Id, IntentId = intentId,
                     NpcNamingVersion = roll.NpcNamingVersion, UseCurrentBoardMap = roll.UseCurrentBoardMap };
-                foreach (var (actor, _) in PartyEngine.Characters(campaign).Where(x => x.Id != campaign.ActingActorId && !GameLifecycle.Dead(campaign, x.Id)))
-                    campaign.PendingRolls.Add(new PendingRoll { Id = Guid.NewGuid().ToString(), ActorId = actor, Label = choice.Label,
+                // Only the teammates at the table are asked; one away goes along (ContextualRolls.AwaitingTeammates).
+                foreach (var (actor, _) in PartyEngine.Characters(campaign).Where(x => x.Id != campaign.ActingActorId && !GameLifecycle.Dead(campaign, x.Id) &&
+                    SeatPresence.Online(campaign.Id, x.Id)))
+                    campaign.PendingRolls.Add(new PendingRoll { Id = Guid.NewGuid().ToString(), ActorId = actor, Label = label,
                         Description = description, Version = roll.Version, GroupId = roll.Id });
             }
             campaign.PendingRolls.Add(roll);
-            var waiting = new Resolution("awaiting_roll", "roll.request", "等待投掷：" + choice.Label + "。尚未掷骰或结算消耗。", null, [], RollId: roll.Id, IntentId: intentId);
+            var waiting = new Resolution("awaiting_roll", "roll.request", "等待投掷：" + label + "。尚未掷骰或结算消耗。", null, [], RollId: roll.Id, IntentId: intentId);
             campaign.Version++;
             var scene = Adventure.Current(campaign);
-            var origin = new ActionOrigin(request.Text, choice.Label, request.Kind, intent.Target, campaign.ActingCharacter.Name,
+            var origin = new ActionOrigin(request.Text, label, request.Kind, intent.Target, campaign.ActingCharacter.Name,
                 scene.Id, scene.Title, [], campaign.ElapsedSeconds, campaign.ElapsedSeconds,
                 campaign.PendingIntents.FirstOrDefault(i => i.Id == intentId)?.Clarifications.ToArray());
             campaign.Events.Add(new(Guid.NewGuid().ToString(), campaign.Version, waiting.Kind, waiting.Summary, "", "system", DateTimeOffset.UtcNow,
@@ -220,16 +244,19 @@ public sealed partial class GameService(
         long originTime = campaign.ElapsedSeconds;
         var originScene = Adventure.Current(campaign);
         string originName = campaign.ActingCharacter.Name;
-        string originLabel = request.Kind == "natural" || intent is null ? "自由行动" : Adventure.Choices(campaign).FirstOrDefault(a => a.Kind == intent.Kind && a.Target == intent.Target)?.Label ?? intent.Kind;
+        string originLabel = request.Kind == "natural" || intent is null ? "自由行动" : Adventure.PlayerChoices(campaign).FirstOrDefault(a => a.Kind == intent.Kind && a.Target == intent.Target)?.Label ?? intent.Kind;
         PrepareBoardCombat(campaign, intent, useCurrentBoardMap);
         var resolution = intent is null ? Adjudicate(campaign, request.Text) : GrowthEngine.Kinds.Contains(intent.Kind)
             ? growth.Resolve(campaign, intent.Kind, intent.Target) : CharacterEngine.Kinds.Contains(intent.Kind)
             ? characters.Resolve(campaign, intent.Kind, intent.Target) : CombatEngine.Kinds.Contains(intent.Kind)
-            ? combat.Resolve(campaign, intent.Kind, intent.Target, namingVersion) : ContentRuntime.IsContentKind(intent.Kind)
+            ? combat.Resolve(campaign, intent.Kind, intent.Target, namingVersion) : Revivals.Kinds.Contains(intent.Kind)
+            ? Revivals.Resolve(campaign, intent.Kind, intent.Target) : ContentRuntime.IsContentKind(intent.Kind)
             ? ContentRuntime.Resolve(campaign, intent.Kind, intent.Target, rules) : Resolve(campaign, intent);
+        if (intent?.Kind == "combat.move" && request.Kind == "combat.move" && intentId == "") StandardCombatEngine.AcknowledgeWalk(campaign, resolution);
         if (rollId != "") resolution = resolution with { RollId = rollId };
         if (intentId != "") resolution = resolution with { IntentId = intentId };
         GrowthEngine.AfterAction(campaign, resolution);
+        resolution = ExperienceAwards.Settle(campaign, resolution);
         if (resolution.Status == "resolved")
             foreach (var (actor, ch) in PartyEngine.Characters(campaign).ToArray())
                 if (resolution.Kind is "travel" or "combat.start" || actor == campaign.ActingActorId && resolution.Kind is not ("rest.hit_die" or "rest.arcane" or "rest.recover"))
@@ -259,7 +286,7 @@ public sealed partial class GameService(
         if (!systemAction && !campaign.OfflineTrial && campaign.Harness is null) promptCalls.Add(new("narration", Binding(campaign.Prompts)!, narrative.Source));
         campaign.Version++;
         if (intentId.Length == 0 && rollId.Length == 0 && request.Text.Length == 0 &&
-            request.Kind is "equipment.equip" or "equipment.armor" && resolution.Status == "resolved")
+            request.Kind == "equipment.equip" && resolution.Status == "resolved")
         {
             campaign.StateOnlyVersions.Add(campaign.Version);
             return resolution;
@@ -275,8 +302,47 @@ public sealed partial class GameService(
             roll.Result = resolution; roll.ResultOrigin = origin; roll.Narrative = narrative.Text; roll.NarrativeSource = narrative.Source;
         }
         ActionUnderstanding.Complete(campaign, resolution, origin, narrative.Text, narrative.Source);
-        if (campaign.Harness is null) await PrepareAutomaticDeathSave(campaign, rollId);
+        await PrepareAutomaticDeathSave(campaign, rollId);
         return resolution;
+    }
+
+    // The place players stand in, the places one step away and the module's marked scenes are queued
+    // for painting (never awaited); the snapshot carries the current one only once it is finished.
+    private ArtView? SceneArtFor(Campaign campaign, SceneDefinition scene)
+    {
+        if (scene.Id.Length == 0) return null;
+        var current = SceneArt.Describe(scene);
+        if (!campaign.Archived && !campaign.OfflineTrial)
+            sceneArt.Ensure(campaign.Id, new[] { current }
+                .Concat(Adventure.Exits(campaign).Select(e => e.Target)
+                    .Concat(campaign.Adventure!.Scenes.Where(s => s.PreGenerate).Select(s => s.Id))
+                    .Where(id => id != scene.Id).Distinct().Select(id => SceneArt.Describe(Adventure.ForScene(campaign, id)))));
+        return sceneArt.View(current);
+    }
+
+    // Every NPC the players can know of is queued for a portrait (never awaited); the world view carries
+    // each one only once it is painted.
+    private WorldView? WithPortraits(Campaign campaign, WorldView? world)
+    {
+        if (world is null || campaign.Adventure is null) return world;
+        // A player sees people as the party knows them; the host's table keeps the whole record.
+        if (!PartyEngine.IsHost(campaign)) world = world with { Npcs = Revealed.People(campaign, world.Npcs).Select(n => n.Public()).ToArray() };
+        var specs = campaign.Adventure.Npcs.Where(n => world.Npcs.Any(v => v.Id == n.Id)).ToDictionary(n => n.Id, NpcPortraits.Describe);
+        if (!campaign.Archived && !campaign.OfflineTrial) npcPortraits.Ensure(campaign.Id, specs.Values);
+        return world with { Npcs = world.Npcs.Select(n => specs.TryGetValue(n.Id, out var spec) ? n with { Portrait = npcPortraits.View(spec) } : n).ToArray() };
+    }
+
+    // Every enemy the module's encounters (and the DM's) can field is painted ahead, so a fight opens with
+    // faces; a fight's enemies carry theirs once ready.
+    private CombatState? WithFoes(Campaign campaign, CombatState? combat)
+    {
+        if (campaign.Adventure is null) return combat;
+        var foes = campaign.Adventure.Scenes.Select(s => s.Encounter).Concat((campaign.RuntimeEncounters ?? []).Select(e => e.Definition))
+            .OfType<ContentEncounter>().SelectMany(e => e.Enemies).Select(NpcPortraits.DescribeEnemy).DistinctBy(s => s.Id);
+        if (!campaign.Archived && !campaign.OfflineTrial) npcPortraits.Ensure(campaign.Id, foes);
+        foreach (var unit in combat?.Units.Where(u => u.Team == "enemy") ?? [])
+            try { unit.Portrait = npcPortraits.View(NpcPortraits.DescribeEnemy(BoardCombat.EnemyProfile(campaign, unit))); } catch (GameException) { }
+        return combat;
     }
 
     private CampaignSnapshot Snapshot(Campaign campaign)
@@ -285,14 +351,18 @@ public sealed partial class GameService(
         foreach(var (actor,ch) in PartyEngine.Characters(campaign,includeRevoked:true).ToArray())
             PartyEngine.SetCharacter(campaign,actor,PlayResources.Ensure(ch));
         var scene = Adventure.Current(campaign);
-        var asset = assets.Ensure(campaign.Id, scene);
-        var choices = campaign.Archived ? [] : Adventure.Choices(campaign);
-        var options = ActionInformation.Build(campaign, choices);
+        var art = SceneArtFor(campaign, scene);
+        var choices = campaign.Archived ? [] : Revealed.Actions(campaign);
+        var options = StandardCombatEngine.WithOdds(campaign, ActionInformation.Build(campaign, choices));
         choices = choices.Select(a => options.First(o => o.Kind == a.Kind && o.Target == a.Target)).ToArray();
+        var map = Revealed.Map(campaign, Adventure.Map(campaign, PartyEngine.IsHost(campaign) && !campaign.Archived && !CombatEngine.InCombat(campaign) ? [.. choices, .. Journeys.Routes(campaign).Select(r => new ActionChoice("travel", r.Target, ""))] : choices));
+        (choices, options) = (Revealed.Ways(campaign, choices), Revealed.Ways(campaign, options));
         return new(campaign.Id, campaign.Name, campaign.Ruleset, campaign.Version, campaign.Chapter,
-            PartyEngine.HasCharacter(campaign) ? ProjectPortrait(campaign, campaign.ActingActorId, WearableEquipment.Project(campaign, campaign.ActingCharacter)) : null, new(scene.Id, scene.Title, scene.Summary, asset.Id, true),
-            choices, campaign.Events.TakeLast(100).Where(e => ActionUnderstanding.VisibleTo(campaign, e)).Select(e => ActionUnderstanding.ForViewer(campaign, e)).ToArray(), campaign.Facts.ToArray(),
-            campaign.VisitedScenes.ToArray(), campaign.PendingRulings.Select(r => ActionUnderstanding.ForViewer(campaign, r)).ToArray(), asset, Adventure.Map(campaign, choices), CombatVisibility.Project(campaign), campaign.ElapsedMinutes, StoryEngine.Snapshot(campaign), campaign.ElapsedSeconds, ProjectPortraits(campaign, PartyEngine.Snapshot(campaign)), campaign.Archived, ContentView(campaign), options, ContextualRolls.View(campaign), ActionUnderstanding.View(campaign), WorldMemories.View(campaign), campaign.AdventureCorrections.ToArray(), WorldMemories.Paging(campaign), campaign.SharedStories?.TakeLast(100).ToArray(), OpeningView(campaign), campaign.TimelineId, GameLifecycle.View(campaign));
+            PartyEngine.HasCharacter(campaign) ? ProjectPortrait(campaign, campaign.ActingActorId, WearableEquipment.Project(campaign, campaign.ActingCharacter)) : null, new(scene.Id, campaign.PlaceNames is null || PartyEngine.IsHost(campaign) ? scene.Title : Revealed.Place(campaign, scene.Id), scene.Summary, true, WorldClock.Minute(campaign), WorldClock.Minute(campaign) is int minute ? WorldClock.Part(minute) : null, WorldClock.Weather(campaign), WorldClock.Ambience(campaign), WorldClock.Day(campaign), SceneMusic.Track(campaign), SceneMusic.Mood(campaign)),
+            choices, campaign.Events.TakeLast(100).Where(e => ActionUnderstanding.VisibleTo(campaign, e)).Select(e => ActionUnderstanding.ForViewer(campaign, e)).ToArray(), PartyEngine.IsHost(campaign) ? campaign.Facts.ToArray() : [],
+            campaign.VisitedScenes.ToArray(), campaign.PendingRulings.Select(r => ActionUnderstanding.ForViewer(campaign, r)).ToArray(), art, map, WithFoes(campaign, CombatVisibility.Project(campaign)), campaign.ElapsedMinutes, WithPortraits(campaign, StoryEngine.Snapshot(campaign)), campaign.ElapsedSeconds, ProjectPortraits(campaign, PartyEngine.Snapshot(campaign)), campaign.Archived, ContentView(campaign), options, RollView(campaign), Revealed.Intent(campaign, ActionUnderstanding.View(campaign)), WorldMemories.View(campaign), campaign.AdventureCorrections.ToArray(), WorldMemories.Paging(campaign), campaign.SharedStories?.TakeLast(100).ToArray(), OpeningView(campaign), campaign.TimelineId, GameLifecycle.View(campaign), CombatFights.View(campaign), Revealed.Ask(campaign, ActionUnderstanding.Asked(campaign)),
+            CombatEngine.InCombat(campaign) && PartyEngine.HasCharacter(campaign) && RollAids.Offered(campaign, campaign.ActingCharacter, "ability", true) is { Length: > 0 } aids ? aids : null,
+            PartyHand.For(campaign, campaign.ActingActorId) is { Length: > 0 } handed ? handed : null, campaign.Helps?.ToArray());
     }
 
     private static Resolution Adjudicate(Campaign campaign, string text)
@@ -303,18 +373,58 @@ public sealed partial class GameService(
         return new("needs_adjudication", "adjudicate", reason, null, [], id);
     }
 
-    private static Resolution Resolve(Campaign campaign, Intent intent)
+    private Resolution Resolve(Campaign campaign, Intent intent)
     {
         if (intent.Kind == "observe") return new("resolved", "observe", Adventure.Current(campaign).Summary, null, []);
         if (intent.Kind != "travel") throw new GameException("action_unavailable", "此行动尚未支持。", 409);
-        var exit = Adventure.Exits(campaign).SingleOrDefault(e => e.Target == intent.Target)
-            ?? throw new GameException("action_unavailable", "当前路线已不可用。", 409);
-        CharacterEngine.Advance(campaign, exit.Seconds);
-        campaign.SceneId = exit.Target;
-        campaign.HarnessSceneNarration = null;
-        if (!campaign.VisitedScenes.Contains(exit.Target)) campaign.VisitedScenes.Add(exit.Target);
-        var scene = Adventure.Current(campaign);
-        return new("resolved", "travel", scene.Arrival.Length > 0 ? scene.Arrival : scene.Summary, null, ["scene:" + exit.Target]);
+        string origin = campaign.SceneId;
+        var resolution = Journeys.Walk(campaign, intent.Target);
+        var path = resolution.Changes.Select(change => change["scene:".Length..]).ToArray();
+        PlaceArrivingParty(campaign, path.Length > 1 ? path[^2] : origin);
+        PrepareEncounterMap(campaign);
+        return resolution;
+    }
+
+    // The engine sets the party down where the route it came by enters the place's map.
+    private void PlaceArrivingParty(Campaign campaign, string from)
+    {
+        campaign.CameFrom = from;
+        Companions.Arrived(campaign);
+        mapCatalog.Reached(campaign.Id, campaign.SceneId);
+        var maps = mapCatalog.List(campaign.Id, true, false, false, campaign.SceneId).Maps
+            .Where(m => m.CurrentScene && m.Status == "ready" && m.Published && m.Edition == "player").ToArray();
+        var map = maps.FirstOrDefault(m => m.Id == SharedBoard.SelectedMapId(campaign)) ?? maps.FirstOrDefault();
+        if (map is null) return;
+        var anchor = Entrance(campaign, map);
+        // The dead stay where they fell: nobody moves their piece, and it must not hold back the living.
+        var members = PartyEngine.Characters(campaign).Where(p => !GameLifecycle.Dead(campaign, p.Id)).ToArray();
+        if (members.Length == 0) return;
+        var footing = Footing(map);
+        var spawns = members.Select((member, i) =>
+        {
+            var at = MapExits.Arrival(anchor, i, members.Length);
+            if (footing?.At(at) is { } cell) at = footing.Centre(footing.Take(cell));
+            return new BoardSpawn("", "creature", new("player", member.Id), new(member.Character.Name), at.X, at.Y, member.Id);
+        }).ToArray();
+        SharedBoard.Execute(campaign, map, new(Guid.NewGuid().ToString(), campaign.Version, map.Id, "spawn", Spawns: spawns), narrator: true, controlPlayers: true, arrival: true);
+        ShowPieces(campaign, ContentRuntime.World(campaign).Npcs.Where(n => Companions.With(campaign, n.Id) && n.SceneId == campaign.SceneId)
+            .Select(n => (new BoardSource("npc", n.Id), n.PublicName)));
+    }
+
+    private static BoardPoint? Entrance(Campaign c, MapAssetView map) => map.Specification?.GenerationBasis?.Exits.FirstOrDefault(e => e.SceneId == c.CameFrom)?.Anchor;
+
+    // A map of this place that was drawn after the party got here has nobody of it yet: they stand where they came in.
+    // Reads show it at once; the next write keeps it.
+    private static void SettleParty(Campaign c, MapAssetView map)
+    {
+        if (c.Board is not { } board || CombatEngine.InCombat(c) || !map.CurrentScene || map.Status != "ready" || !map.Published || map.Edition != "player") return;
+        var pieces = PartyEngine.Characters(c).Where(p => !GameLifecycle.Dead(c, p.Id)).Select(p => board.Entities.FindIndex(e => e.ActorId == p.Id)).Where(i => i >= 0).ToArray();
+        if (pieces.Any(i => SharedBoard.PlacementOn(board.Entities[i], map.Id) is not null)) return;
+        for (int i = 0; i < pieces.Length; i++)
+        {
+            var at = MapExits.Arrival(Entrance(c, map), i, pieces.Length);
+            board.Entities[pieces[i]] = SharedBoard.WithPlacement(board.Entities[pieces[i]], new(map.Id, at.X, at.Y, true, []));
+        }
     }
 
     public static string Text(string? value, int max, string field)
@@ -329,6 +439,7 @@ public sealed partial class GameService(
             throw new GameException("invalid_input", "需要合法的 requestId 与 expectedVersion。");
         if (request.Kind is not ("observe" or "investigate" or "talk" or "travel" or "natural") && !CombatEngine.Kinds.Contains(request.Kind) && !ContentRuntime.IsContentKind(request.Kind) && !(CharacterEngine.Kinds.Contains(request.Kind) || GrowthEngine.Kinds.Contains(request.Kind)))
             throw new GameException("invalid_action", "未知的行动类型；复杂行动请使用 natural。");
+        if (request.Use is { Length: > 4 }) throw new GameException("invalid_input", "一次行动能用的资源太多。");
         if (request.Target is null || request.Text is null || request.Target.Length > 80 || request.Text.Length > 1000 ||
             request.Target.Any(char.IsControl) || request.Text.Any(char.IsControl))
             throw new GameException("invalid_input", "行动内容无效或过长。");
@@ -338,7 +449,7 @@ public sealed partial class GameService(
             if (request.Target.Length != 0) throw new GameException("invalid_input", "自然语言行动不能指定 target。");
         }
         else if (request.Text.Length != 0) throw new GameException("invalid_input", "按钮行动不能携带额外自然语言指令。");
-        if (request.Kind is not ("travel" or "combat.move" or "combat.attack" or "combat.cast" or "combat.react" or "combat.stabilize" or "combat.pick_up" or "combat.missile_allocate" or "rest.short") && !ContentRuntime.IsContentKind(request.Kind) && !(CharacterEngine.Kinds.Contains(request.Kind) || GrowthEngine.Kinds.Contains(request.Kind)) && request.Target.Length != 0)
+        if (request.Kind is not ("travel" or "combat.move" or "combat.attack" or "combat.cast" or "combat.react" or "combat.stabilize" or "combat.pick_up" or "combat.missile_allocate" or "combat.switch" or "combat.cover" or "rest.short") && !StandardCombatEngine.FeatureKinds.Contains(request.Kind) && !ContentRuntime.IsContentKind(request.Kind) && !(CharacterEngine.Kinds.Contains(request.Kind) || GrowthEngine.Kinds.Contains(request.Kind)) && request.Target.Length != 0)
             throw new GameException("invalid_input", "此行动不能指定 target。");
     }
 }

@@ -28,6 +28,6 @@ public sealed partial class GameService
             var board = map is null ? null : ProjectPortraits(c, SharedBoard.Project(c, map));
             return Task.FromResult(new DmOverviewView(c.Id, c.TimelineId ?? "", c.Version, party,
                 new(scene.Id, scene.Title, scene.Summary, npcs, records, ContentRuntime.Scene(c)?.Encounter),
-                EncounterRead(c, HarnessTools.CurrentVersion), board));
+                EncounterRead(c), board));
         }, ct);
 }

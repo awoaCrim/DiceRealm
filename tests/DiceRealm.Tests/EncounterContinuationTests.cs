@@ -11,13 +11,13 @@ namespace DiceRealm.Tests;
 internal static class EncounterContinuationTests
 {
     private static async Task<HarnessToolOutcome> Call(Host h, CreatedCampaign owner, string name, object args,
-        string? intent = null, MapAssetView? map = null, string? command = null, int contract = 47)
+        string? intent = null, MapAssetView? map = null, string? command = null)
     {
         var game = h.App.Services.GetRequiredService<GameService>();
         var auth = await game.AuthorizeHarness(owner.Snapshot.Id, owner.AccessToken, default);
-        var json = HarnessJson.Element(args);
+        var json = HarnessTests.Told(name, args);
         return await game.HarnessTool(owner.Snapshot.Id, owner.AccessToken, auth.ActorId, intent ?? Id(), "隔离实际行动", auth.Version,
-            command ?? Id(), HarnessJson.Fingerprint(json), new(name, json, "fixture"), [], default, auth.Profile, contract, contextAlreadyRead: true,
+            command ?? Id(), HarnessJson.Fingerprint(json), new(name, json, "fixture"), [], default, auth.Profile, contextAlreadyRead: true,
             suppliedBoardMap: map is null ? null : new(map.Id, map.Title, map.Version, map.ContentHash, map.ImageUrl, map.Width, map.Height, map.Grid));
     }
 
@@ -38,7 +38,7 @@ internal static class EncounterContinuationTests
             var owner = await Create(h, TestContent.Document with { InitialKnowledge = [new("objects", "clue", "两个独立目标", first + second + legacyQuote, "harbor", "host")] });
             var peer = await HarnessBoundaryTests.Guest(h, owner); string id = owner.Snapshot.Id;
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-            var spec = new HarnessCheckV44Args("wisdom", "Perception", "normal", "objects", first, Dc: 12);
+            var spec = new HarnessCheckV62Args("wisdom", "Perception", "objects", first, Dc: 12);
             string intent = Id();
             var passive = await Call(h, owner, "check_request", spec with { Passive = true }, intent);
             Check.Equal(0, dice.Count); Check.True(passive.Wait is null);
@@ -81,7 +81,7 @@ internal static class EncounterContinuationTests
             var privateHistory = await Call(h, peer, "checks_result", new { scope = "scene" });
             using var empty = JsonDocument.Parse(privateHistory.Reply.Content);
             Check.Equal(0, empty.RootElement.GetProperty("total").GetInt32());
-            var legacy = await Call(h, owner, "check_request", spec with { Quote = legacyQuote }, contract: 46);
+            var legacy = await Call(h, owner, "check_request", spec with { Quote = legacyQuote });
             await Post<ActionResponse>(h, id, "rolls/respond", new RollResponseRequest(Id(), legacy.Version, legacy.Wait!.Id, "roll"));
             await Refused(() => Call(h, owner, "check_request", spec with { Quote = legacyQuote, Reason = "换句话查看原纹理。" }), "check_already_requested");
             Check.Equal(5, dice.Count);
@@ -178,7 +178,7 @@ internal static class EncounterContinuationTests
         public async Task<HarnessCompletion> Execute(HarnessExecution execution, Func<HarnessCallback, CancellationToken, Task<JsonElement>> callback, CancellationToken ct)
         {
             async Task<HarnessToolReply> Invoke(int sequence, string name, object args) => HarnessJson.Read<HarnessToolReply>(await callback(
-                new($"0:tool:{sequence}", "tool", 0, sequence, HarnessJson.Element(new HarnessToolRequest(name, HarnessJson.Element(args), "injected-" + sequence))), ct));
+                new($"0:tool:{sequence}", "tool", 0, sequence, HarnessJson.Element(new HarnessToolRequest(name, HarnessTests.Told(name, args), "injected-" + sequence))), ct));
             await Invoke(0, "context_read", new { });
             var refused = await Invoke(1, "combat_delegate", new CombatDelegateArgs("runtime-" + Id(), "错误的提前委派", []));
             Check.True(refused.IsError); Check.True(refused.Content.Contains("encounter_setup_unavailable"));
@@ -191,7 +191,7 @@ internal static class EncounterContinuationTests
     {
         var dice = new SequenceDice(); var model = new Model((_, _) => throw new Exception("No model expected"));
         await using var h = await Host.Start(dice: dice, configure: Configure(model, new PrematureDelegate()));
-        var response = await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new CreateHarnessCampaignRequest("隔离越界工具调用", "Arden", TestContent.Document,
+        var response = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("隔离越界工具调用", "Arden", TestContent.Document,
             Preset with { CombatSystemPrompt = "隔离战斗主持" }, Build: FullCreationTests.Named("Arden", CharacterEngine.Fighter)));
         Check.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!; h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
@@ -239,9 +239,9 @@ internal static class EncounterContinuationTests
                     return Tool("map_select", new { mapId = tacticalMap, mapVersion });
                 }
                 if (call == 3) return Tool("token_spawn", new { mapId = tacticalMap, spawns = new[] {
-                    new { existingId = player, kind = "creature", source = new { kind = "existing" }, appearance = new { name = "本人" }, x = 1.5 / 24, y = 2.5 / 16 } } });
-                if (call == 4) return Tool("encounter_prepare", new HarnessEncounterPrepareV46(tacticalMap, source, quote, "按新局部图原实例和实际掩护绑定。",
-                    [new("xmm:goblin-warrior", "枯牙", "ranged", 5.5 / 24, 2.5 / 16)], [new(3, 2, "three-quarters-cover")], encounter));
+                    new { id = player, x = 1.5 / 24, y = 2.5 / 16 } } });
+                if (call == 4) return Tool("encounter_prepare", new HarnessEncounterPrepare(tacticalMap, source, quote, "按新局部图原实例和实际掩护绑定。",
+                    [new("monster:xmm:goblin-warrior", "枯牙", "ranged", 5.5 / 24, 2.5 / 16)], [new(3, 2, "three-quarters-cover")], encounter));
                 if (call == 5)
                 {
                     Check.True(request.Tools.Any(t => t.Name == "combat_delegate"));
@@ -260,7 +260,7 @@ internal static class EncounterContinuationTests
         try
         {
             var document = TestContent.Document with { InitialKnowledge = [new(source, "clue", "伏兵依据", quote, "harbor", "host")] };
-            var created = await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new CreateHarnessCampaignRequest("隔离战斗衔接", "Arden", document,
+            var created = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("隔离战斗衔接", "Arden", document,
                 Preset with { CombatSystemPrompt = battlePrompt }, Build: FullCreationTests.Named("Arden", CharacterEngine.Fighter)));
             Check.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
             var owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!;
@@ -273,11 +273,11 @@ internal static class EncounterContinuationTests
             var placed = await SharedBoardTests.BoardPost<BoardCommandResponse>(h, id, "board/commands", new BoardCommandRequest(Id(), (await h.Get(id))!.Version,
                 map.Id, "spawn", Spawns: [new("", "creature", new("player", actor), new("本人"), .1, .3, actor)], ExpectedMapVersion: map.Version));
             player = placed.Result.EntityIds.Single();
-            var prepared = await Call(h, owner, "encounter_prepare", new HarnessEncounterPrepareV46(map.Id, source, quote, "原图只供观察，不推算距离。",
-                [new("xmm:goblin-warrior", "枯牙", "ranged", .5, .3, "three-quarters-cover", "作者明确灌木后脱离视线。")], []), map: map);
+            var prepared = await Call(h, owner, "encounter_prepare", new HarnessEncounterPrepare(map.Id, source, quote, "原图只供观察，不推算距离。",
+                [new("monster:xmm:goblin-warrior", "枯牙", "ranged", .5, .3, "three-quarters-cover", "作者明确灌木后脱离视线。")], []), map: map);
             using (var parsed = JsonDocument.Parse(prepared.Reply.Content)) encounter = parsed.RootElement.GetProperty("encounter").GetProperty("definition").GetProperty("id").GetString()!;
             Check.Equal(1, dice.Count);
-            var spec = new HarnessCheckV44Args("wisdom", "Perception", "normal", source, quote, EncounterId: encounter);
+            var spec = new HarnessCheckV62Args("wisdom", "Perception", source, quote, EncounterId: encounter);
             string search = Id();
             await Call(h, owner, "check_request", spec with { Passive = true }, search);
             var pending = await Call(h, owner, "check_request", spec, search);

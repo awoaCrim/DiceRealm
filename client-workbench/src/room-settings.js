@@ -1,51 +1,81 @@
-import {h,card,pageHead,kv,errorBox} from './dom.js';
+import {h,pageHead,kv,errorBox,copyButton} from './dom.js';
+import {ruleName} from './rule-labels.js';
 import {newUuid} from './api.js';
+import {hosted,rememberHosted,inviteLink} from './room-invite.js';
+import {difficultyChoice} from './difficulty.js';
 
-// Shared room credentials admit new players; existing private seats remain unchanged.
+
+// Players sign in with their accounts and join with the room number and this shared password;
+// changing or closing it leaves existing seats alone.
 export async function renderRoomSettings(mount,ctx){
   if(!ctx.snapshot.party?.isHost)return;
-  const scope=ctx.scope;
+  const scope=ctx.scope,campaignId=ctx.connection?.()?.campaignId,storage=ctx.localStorage;
   let disposed=false,loading=false,submitting=false,metadata=null;
   const current=()=>!disposed&&ctx.scope===scope;
-  const details=h('div'),status=h('div',{'aria-live':'polite'});
-  const password=h('input',{type:'password',autocomplete:'new-password',required:true,minLength:8,maxLength:128,'aria-label':'共享密码'});
-  const enable=h('button.btn.btn-primary',{type:'submit','data-write':'true'},'设置密码并开启加入');
-  const disable=h('button.btn',{type:'button','data-write':'true',onclick:()=>configure(false)},'关闭新玩家加入');
-  const fields=h('fieldset.plain-fieldset',{},h('label.f',{},h('span',{},'共享密码（8–128 个字符）'),password),
-    h('p.small.muted',{},'密码不回显；关闭或换密码不影响已有玩家。'),h('div.btn-row',{},enable,disable));
+  const details=h('div.room-key'),status=h('div',{'aria-live':'polite'});
+  const password=h('input',{type:'password',autocomplete:'new-password',required:true,minLength:8,maxLength:128,'aria-label':'新密码'});
+  const enable=h('button.btn.btn-primary',{type:'submit','data-write':'true'},'开启加入');
+  const disable=h('button.btn',{type:'button','data-write':'true',onclick:()=>configure(false)},'关闭加入');
+  const fields=h('fieldset.plain-fieldset.room-join',{},h('label.f',{},h('span',{},'新密码'),password),h('div.btn-row',{},enable,disable));
+  const number=value=>value?value.slice(0,4)+' '+value.slice(4):'—';
   const form=h('form',{'aria-label':'邀请玩家设置'},fields);
   form.onsubmit=event=>{event.preventDefault();void configure(true);};
-  // What to tell players sits beside how to change it; the join steps are the reference below.
-  const members=(ctx.snapshot.party?.members||[]).filter(member=>!member.revoked&&member.character);
-  mount.append(h('div.view',{},pageHead('邀请玩家','把房间号和共享密码告诉玩家，他们在游戏端加入。'),
-    h('div.grid-2.room-grid',{},card('房间与队伍','',details,
-      h('h3',{},'已有玩家'),members.length?h('ul.room-members',{},...members.map(member=>h('li',{},
-        h('strong',{},member.character.name),h('span.small.muted',{},member.character.level+' 级'),
-        h('span.status-tag',{'data-state':member.review?.status==='approved'?'ok':'off'},({approved:'已通过',pending:'待审核',returned:'已退回'})[member.review?.status]||'尚未提交')))):
-        h('p.muted',{},'还没有玩家角色。')),
-      card('共享密码','',form,status,h('h3',{},'玩家怎么加入'),h('ol.steps',{},
-      h('li',{},'打开游戏端，在主页点「加入房间」。'),
-      h('li',{},'填写本服务器地址、房间号和共享密码。'),
-      h('li',{},'完成建卡并提交；角色出现在「剧情」页待你审核。'))))));
+  // The invitation is known only in a browser that set the password; the player page keeps the same record.
+  const invite=h('div.room-invite');
+  // Fights already laid out keep their foes; the next ones follow the new choice.
+  const difficulty=h('div.room-difficulty');
+  function drawDifficulty(){
+    difficulty.replaceChildren(difficultyChoice(metadata.difficulty,value=>{void command('difficulty',{difficulty:value},'已保存').then(()=>{if(current())void ctx.read('room').then(room=>{metadata=room;draw();controls();});});}));
+  }
+  // Revoking frees the seat; the character's record stays. The first click arms, the second sends.
+  const revokeButton=member=>{
+    const button=h('button.btn.btn-ghost.btn-sm.room-revoke',{type:'button','data-write':'true',onclick:()=>{
+      if(button.dataset.armed!=='true'){button.dataset.armed='true';button.textContent='确认撤销';return;}
+      void command('seats/revoke',{actorId:member.id},'已撤销');
+    },onblur:()=>{button.dataset.armed='';button.textContent='撤销席位';}},'撤销席位');
+    return button;
+  };
+  const archive=h('button.btn',{type:'button','data-write':'true',onclick:()=>{
+    const archived=ctx.snapshot.archived===true;void command('archive',{archived:!archived},archived?'已恢复':'已归档');
+  }});
+  const roster=h('ul.room-members');
+  function drawSeats(){
+    const members=(ctx.snapshot.party?.members||[]).filter(member=>!member.revoked&&member.character&&member.id!==ctx.snapshot.party?.selfActorId);
+    roster.hidden=!members.length;
+    roster.replaceChildren(...members.map(member=>h('li',{},
+      h('strong',{},member.character.name),h('span.small.muted',{},ruleName(member.character.className)+' '+member.character.level+' 级'),revokeButton(member))));
+    archive.textContent=ctx.snapshot.archived===true?'恢复房间':'归档房间';
+  }
+  drawSeats();
+  // One column: how to get in, who is in, and changing the way in.
+  mount.append(h('div.view.room-page',{},pageHead('邀请'),details,invite,roster,form,difficulty,h('div.btn-row.room-archive',{},archive),status));
   mount.addEventListener('dispose',()=>{disposed=true;password.value='';},{once:true});
   function controls(){
     const blocked=loading||submitting||!metadata||!!ctx.hasPending?.();
     fields.disabled=blocked;
+    for(const button of mount.querySelectorAll('.room-revoke,.room-archive button'))button.disabled=submitting||!!ctx.hasPending?.();
     password.disabled=ctx.snapshot.archived===true;
+    for(const option of difficulty.querySelectorAll('input'))option.disabled=blocked||ctx.snapshot.archived===true;
     enable.disabled=blocked||ctx.snapshot.archived===true;
     disable.disabled=blocked||!metadata?.enabled;
     enable.dataset.disabledBase=String(enable.disabled);
     disable.dataset.disabledBase=String(disable.disabled);
   }
   function draw(){
-    const members=(ctx.snapshot.party?.members||[]).filter(member=>!member.revoked&&member.character);
-    details.replaceChildren(h('p.small.muted.room-label',{},'房间号'),
-      h('p.room-number',{},metadata.roomNumber?h('span.mono',{},metadata.roomNumber):h('span.muted',{},'尚未开启，设置密码后生成')),
-      kv([['新玩家加入',h('span.status-tag',{'data-state':metadata.enabled?'ok':'off'},metadata.enabled?'已开启':'已关闭')],
-        ['已有玩家',members.length+' 人（角色仍需主持审核）']]));
-    enable.textContent=metadata.enabled?'更换共享密码':'设置密码并开启加入';disable.hidden=!metadata.enabled;
-    if(ctx.snapshot.archived)details.append(h('p',{},'此房间已归档，不能开启新加入；仍可关闭已开启的加入。'));
-    if(ctx.hasPending?.())details.append(h('p',{},'有未确认操作，请先在上方重试原请求。'));
+    const known=metadata.enabled&&campaignId&&storage?hosted(storage,campaignId):null,shown=known?.roomNumber===metadata.roomNumber?known:null;
+    details.replaceChildren(kv([['房间号',h('span.room-number',{},metadata.enabled?number(metadata.roomNumber):'已关闭加入')],
+      shown?['密码',h('span.mono',{},shown.password)]:null].filter(Boolean)));
+    drawDifficulty();
+    // Opening is the step that matters; changing the password of an open room is the occasional one.
+    enable.textContent=metadata.enabled?'更换密码':'开启加入';enable.classList.toggle('btn-primary',!metadata.enabled);disable.hidden=!metadata.enabled;
+    invite.replaceChildren(...(shown?[copyButton('复制邀请链接',inviteLink(ctx.origin,shown),{primary:true})]:[]));
+  }
+  async function command(endpoint,payload,done){
+    if(!current()||submitting||ctx.hasPending?.())return;
+    submitting=true;controls();status.replaceChildren();
+    try{await ctx.submit(endpoint,{requestId:newUuid(),expectedVersion:ctx.snapshot.version,...payload});if(current()){drawSeats();status.textContent=done;}}
+    catch(error){if(current())status.replaceChildren(errorBox(error.message));}
+    finally{submitting=false;if(current())controls();}
   }
   async function configure(enabled){
     if(!current()||submitting||loading||!metadata||ctx.hasPending?.())return;
@@ -61,8 +91,9 @@ export async function renderRoomSettings(mount,ctx){
     try{
       await ctx.submit('room-config',payload);accepted=true;
       if(!current())return;
-      password.value='';status.textContent=enabled?'加入设置已保存。把房间号与本次共享密码告诉新玩家即可。':'已关闭新玩家加入，已有玩家仍可继续。';
+      password.value='';status.textContent=enabled?'已保存':'已关闭加入';
       await ctx.refresh();
+      if(enabled&&campaignId&&storage){metadata=await ctx.read('room');if(!current())return;rememberHosted(storage,campaignId,{roomNumber:metadata.roomNumber,password:value});draw();}
     }catch(error){if(current())status.replaceChildren(errorBox((accepted?'设置已保存，但刷新失败：':'')+error.message));}
     finally{submitting=false;if(current())controls();}
   }

@@ -37,8 +37,14 @@ public static class ContentRuntime
         if (!CharacterReviews.CanAct(c) || !Choices(c).Any(a => a.Kind == kind && a.Target == target))
             throw new GameException("action_unavailable", "此剧本行动的条件、物品或权限不满足。", 409);
         var action = FindAction(c, kind, target)!;
-        DiceCheck? check = action.Check is { } spec ? rules.AbilityCheck(c.ActingCharacter, spec.Ability, spec.Skill, spec.Dc) : null;
-        return ApplyOutcome(c, action, check);
+        string[] use = RollAids.Take(c);
+        DiceCheck? check = action.Check is { } spec ? RollAids.Finish(c, c.ActingActorId,
+            rules.AbilityCheck(c.ActingCharacter, spec.Ability, spec.Skill, spec.Dc, advantage: use.Contains(RollAids.Luck)), use, rules) : null;
+        var result = ApplyOutcome(c, action, check);
+        if (check is { Success: false } && action.Check!.Fall is { } fall && action.Check.Dc - check.Total >= fall.Margin)
+            result = result with { Summary = result.Summary + $" 坠落{fall.Feet}尺：" + ExplorationHarm.Apply(c, c.ActingActorId,
+                new(new(Math.Min(20, fall.Feet / 10), 6, 0, "Bludgeoning"), false, ["Prone"], 0, 0), check, rules) };
+        return result;
     }
     internal static Resolution ApplyOutcome(Campaign c, ContentAction action, DiceCheck? check)
     {
@@ -104,17 +110,44 @@ public static class ContentRuntime
             }).ToArray(),
             d.Branches.Where(b => Matches(c, b.When)).Select(b => new BranchView(b.Id, b.Choice, b.Label)).ToArray());
     }
-    public static NpcView ProjectNpc(Campaign c, ContentNpc npc) => new(npc.Id, npc.Name,
-        npc.Locations.FirstOrDefault(l => Matches(c, l.When))?.SceneId ?? npc.SceneId,
-        npc.FactionId, Matches(c, npc.Met), npc.Summary);
+    public static NpcView ProjectNpc(Campaign c, ContentNpc npc)
+    {
+        string known = PublicName(c, npc);
+        string home = WrittenPlace(c, npc);
+        return new(npc.Id, npc.Name, Companions.Along(c, npc.Id, home) ?? home, npc.FactionId, Matches(c, npc.Met), npc.Summary) { KnownAs = known == npc.Name ? null : known, Introduction = npc.Introduction };
+    }
+    // Where the adventure has a person now. Someone who marched off with an encounter is where it is.
+    public static string WrittenPlace(Campaign c, ContentNpc npc) =>
+        c.EncounterMoves?.FirstOrDefault(m => Written(c, m.EncounterId)?.Enemies.Any(e => e.NpcId == npc.Id) == true)?.SceneId ??
+        npc.Locations.FirstOrDefault(l => Matches(c, l.When))?.SceneId ?? npc.SceneId;
+    // The name the party knows a person by now: the alias until their own name comes out.
+    public static string PublicName(Campaign c, ContentNpc npc) =>
+        npc.Alias is { } alias && npc.Named is { } named && !Matches(c, named) ? alias : npc.Name;
 
     public static ContentEncounter? FindEncounter(Campaign c, string id) =>
-        c.Adventure?.Scenes.Select(s => s.Encounter).FirstOrDefault(e => e?.Id == id) ??
+        Written(c, id) is { } written ? EncounterFit.Fit(c, written) :
         c.RuntimeEncounters?.Select(e => e.Definition).FirstOrDefault(e => e.Id == id);
-    public static ContentEncounter? SceneEncounter(Campaign c) => Scene(c)?.Encounter ?? RuntimeEncounters.Current(c)?.Definition;
+    // The written encounters whose foes stand where the party is: the place's own unless they went elsewhere, then those
+    // who came here (EncounterMove). A blow starts the first of them that is ready.
+    public static ContentEncounter[] WrittenHere(Campaign c)
+    {
+        var moves = c.EncounterMoves ?? []; var own = Scene(c)?.Encounter;
+        return [.. own is not null && moves.All(m => m.EncounterId != own.Id || m.SceneId == c.SceneId) ? new[] { own } : [],
+            .. moves.Where(m => m.SceneId == c.SceneId && m.EncounterId != own?.Id).Select(m => Written(c, m.EncounterId)).OfType<ContentEncounter>()];
+    }
+    public static ContentEncounter? Written(Campaign c, string id) => c.Adventure?.Scenes.Select(s => s.Encounter).FirstOrDefault(e => e?.Id == id);
+    public static bool Open(Campaign c, ContentEncounter e) => c.ReopenedEncounters?.Contains(e.Id) == true ||
+        (e.Repeatable || !c.SettledEncounters.Contains(e.Id)) && Matches(c, e.When);
+    public static ContentEncounter? SceneEncounter(Campaign c) => WrittenHere(c) is { Length: > 0 } written
+        ? written.FirstOrDefault(e => Open(c, e)) ?? written[0] : RuntimeEncounters.Current(c)?.Definition;
+    // The party ran from this fight or lost it and the survivors are still here: it can be taken up again (with the
+    // board, the survivors as they were left; the fallen stay fallen).
+    public static bool Unfinished(Campaign c, string encounterId) => c.AttemptedEncounters.Contains(encounterId) && !c.SettledEncounters.Contains(encounterId);
     public static ContentEncounter? AvailableEncounter(Campaign c)
     {
-        var encounter = Scene(c)?.Encounter ?? (RuntimeEncounters.Current(c) is { EngagementReason: not null, Layout: not null } runtime ? runtime.Definition : null);
-        return encounter is not null && (encounter.Repeatable || !c.AttemptedEncounters.Contains(encounter.Id)) && Matches(c, encounter.When) && CanApply(c, [..encounter.OnStart, ..encounter.Victory.Effects]) ? encounter : null;
+        if (CombatEngine.InCombat(c)) return null; // it is being fought
+        bool Ready(ContentEncounter e) => Open(c, e) && CanApply(c, [..e.OnStart, ..e.Victory.Effects]);
+        if (WrittenHere(c) is { Length: > 0 } written) return written.FirstOrDefault(Ready) is { } next ? EncounterFit.Fit(c, next) : null;
+        return RuntimeEncounters.Current(c) is { EngagementReason: not null, Layout: not null, Definition: var prepared } && Ready(prepared) ? prepared : null;
     }
 }

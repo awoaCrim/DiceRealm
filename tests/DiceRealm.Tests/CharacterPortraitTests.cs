@@ -22,6 +22,9 @@ internal static class CharacterPortraitTests
         public Task<byte[]> Generate(MapGenerationJob job, CancellationToken ct) => throw new Exception("Portrait must not be a map job");
         public Task<byte[]> Generate(ImageGenerationRequest image, CancellationToken ct)
         {
+            // Scene backdrops and NPC / enemy portraits share the adapter; these tests count players' portraits only.
+            if (image.Width == SceneArt.Width && image.Height == SceneArt.Height) return Task.FromResult(SharedBoardTests.MapPng(SceneArt.Width, SceneArt.Height));
+            if (image.Prompt.Contains("non-player character") || image.Prompt.Contains("hostile combatant")) return Task.FromResult(SharedBoardTests.MapPng(NpcPortraits.Size, NpcPortraits.Size));
             Requests.Enqueue(image);
             return Reply?.Invoke(image, ct) ?? Task.FromResult(SharedBoardTests.MapPng(Appearance(image.Prompt).Contains("银色短发") ? 256 : 320, 256));
         }
@@ -45,14 +48,10 @@ internal static class CharacterPortraitTests
         }
         throw new Exception("Portrait did not reach " + status);
     }
-    private static async Task<(CreatedCampaign Guest, JoinCampaignRequest Request)> InviteJoin(Host h, CreatedCampaign owner, CharacterBuild build)
+    private static async Task<(CreatedCampaign Guest, (string, JoinRoomRequest) Join)> InviteJoin(Host h, CreatedCampaign owner, CharacterBuild build)
     {
-        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-        var s = (await h.Get(owner.Snapshot.Id))!;
-        string invite = Token();
-        await Post<ActionResponse>(h, s.Id, "invitations", new InviteRequest(Id(), s.Version, invite));
-        var request = new JoinCampaignRequest(Id(), invite, Token(), build.Identity.Name, Build: build);
-        return (await Post<CreatedCampaign>(h, s.Id, "join", request), request);
+        var guest = await h.Guest(owner, build);
+        return (guest, h.LastJoin);
     }
 
     public static async Task JoinImagesPrivacyReuseAndRestart()
@@ -71,25 +70,24 @@ internal static class CharacterPortraitTests
             var firstPortrait = await WaitPortrait(h, id, firstActor, "ready");
             Check.Equal(1, images.Requests.Count);
             Check.Equal(firstPortrait.Id, first.Snapshot.Character!.Portrait!.Id);
-            var replays = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => Post<CreatedCampaign>(h, id, "join", firstRequest)));
+            var replays = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => h.Rejoin(firstRequest)));
             Check.True(replays.All(x => x.Snapshot.Character!.Portrait!.Id == firstPortrait.Id));
             // A second visual identity enters through the other production join path.
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
             await Post<ActionResponse>(h, id, "room", new ConfigureRoomRequest(Id(), (await h.Get(id))!.Version, true, "isolated-portrait-password"));
             var room = (await h.Http.GetFromJsonAsync<RoomView>($"/api/v1/campaigns/{id}/room"))!;
             var secondBuild = Build("Copper", "铜色卷发，雀斑，蓝色法袍。", wizard: true);
-            var joinRoom = new JoinRoomRequest(room.RoomNumber, "isolated-portrait-password", Id(), Token(), secondBuild);
-            var joined = await h.Http.PostAsJsonAsync("/api/v1/rooms/join", joinRoom);
+            var joinRoom = new JoinRoomRequest(room.RoomNumber, "isolated-portrait-password", Id(), secondBuild);
+            string player = h.Player("copper");
+            var joined = await h.JoinRoom(player, joinRoom);
             Check.Equal(HttpStatusCode.OK, joined.StatusCode);
-            var second = (await joined.Content.ReadFromJsonAsync<CreatedCampaign>())!;
+            var second = await Host.Joined(player, joined);
             string secondActor = second.Snapshot.Party!.SelfActorId;
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", second.AccessToken);
             var secondPortrait = await WaitPortrait(h, id, secondActor, "ready");
             Check.True(firstPortrait.Id != secondPortrait.Id && firstPortrait.ContentHash != secondPortrait.ContentHash);
             Check.Equal(2, images.Requests.Count);
-            Check.Equal(HttpStatusCode.NotFound, (await h.Http.GetAsync(firstPortrait.ImageUrl)).StatusCode);
-            Check.Equal(HttpStatusCode.NotFound, (await h.Http.GetAsync($"/api/v1/campaigns/{id}/{Route(firstActor)}")).StatusCode);
-            first = await h.ApproveGuest(owner, first); second = await h.ApproveGuest(owner, second);
+            first = await h.ReadGuest(first); second = await h.ReadGuest(second);
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", second.AccessToken);
             var peerImage = await h.Http.GetAsync(firstPortrait.ImageUrl);
             Check.Equal(HttpStatusCode.OK, peerImage.StatusCode);
@@ -140,8 +138,8 @@ internal static class CharacterPortraitTests
             var restarted = await WaitPortrait(h, id, firstActor, "ready");
             Check.Equal(firstPortrait.ContentHash, restarted.ContentHash);
             Check.Equal(HttpStatusCode.OK, (await h.Http.GetAsync(restarted.ImageUrl)).StatusCode);
-            Check.Equal(HttpStatusCode.OK, (await h.Http.PostAsJsonAsync("/api/v1/rooms/join", joinRoom)).StatusCode);
-            Check.Equal(firstPortrait.Id, (await Post<CreatedCampaign>(h, id, "join", firstRequest)).Snapshot.Character!.Portrait!.Id);
+            Check.Equal(HttpStatusCode.OK, (await h.JoinRoom(player, joinRoom)).StatusCode);
+            Check.Equal(firstPortrait.Id, (await h.Rejoin(firstRequest)).Snapshot.Character!.Portrait!.Id);
             Check.Equal(2, images.Requests.Count);
             // No source prompts, local receipt data or credentials enter a public portrait DTO.
             string publicJson = JsonSerializer.Serialize(restarted, JsonFiles.Options);
@@ -170,7 +168,7 @@ internal static class CharacterPortraitTests
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
             var unknown = await WaitPortrait(h, id, actor, "unknown");
             Check.Equal(1, images.Requests.Count); Check.True(unknown.FailureId.Length > 0);
-            await Post<CreatedCampaign>(h, id, "join", join);
+            await h.Rejoin(join);
             Check.Equal("unknown", (await WaitPortrait(h, id, actor, "unknown")).Status); Check.Equal(1, images.Requests.Count);
             Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/{Route(actor)}", new RequestCharacterPortrait(Id(), unknown.Id))).StatusCode);
             var retry = new RequestCharacterPortrait(Id(), unknown.Id, unknown.FailureId);
@@ -183,7 +181,7 @@ internal static class CharacterPortraitTests
         finally { await h.DisposeAsync(); }
     }
 
-    public static async Task DisabledRegistrationResubmitAndIoRecovery()
+    public static async Task DisabledRegistrationAndIoRecovery()
     {
         var images = new Images { Enabled = false }; await using var h = await Host.Start(images: images);
         var owner = await h.Create(); string id = owner.Snapshot.Id;
@@ -192,23 +190,12 @@ internal static class CharacterPortraitTests
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
         var unavailable = await WaitPortrait(h, id, actor, "unavailable"); Check.Equal(0, images.Requests.Count);
         images.Enabled = true;
-        await Post<CreatedCampaign>(h, id, "join", join);
+        await h.Rejoin(join);
         Check.Equal("unavailable", (await WaitPortrait(h, id, actor, "unavailable")).Status);
         Check.Equal(0, images.Requests.Count);
         await Post<CharacterPortraitResponse>(h, id, Route(actor), new RequestCharacterPortrait(Id(), unavailable.Id, unavailable.FailureId));
         var before = await WaitPortrait(h, id, actor, "ready"); Check.Equal(1, images.Requests.Count);
-        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-        var current = (await h.Get(id))!;
-        await Post<ActionResponse>(h, id, "characters/review", new ReviewCharacterRequest(Id(), current.Version, actor, 1, "return", "请补充外貌"));
-        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
-        var changedBuild = original with { Identity = original.Identity with { Appearance = "铜色卷发，绿色眼睛。" } };
-        var resubmit = new ResubmitCharacterRequest(Id(), (await h.Get(id))!.Version, 1, "已补充外貌。", original.Identity.Name, Build: changedBuild);
-        var changed = await Post<ActionResponse>(h, id, "character/resubmit", resubmit);
-        Check.Equal(guest.Snapshot.Character!.Id, changed.Snapshot.Character!.Id);
-        var after = await WaitPortrait(h, id, actor, "ready"); Check.True(before.Id != after.Id); Check.Equal(2, images.Requests.Count);
-        Check.True((await Post<ActionResponse>(h, id, "character/resubmit", resubmit)).Replayed);
-        Check.Equal(HttpStatusCode.NotFound, (await h.Http.GetAsync(before.ImageUrl)).StatusCode);
-        Check.Equal(2, images.Requests.Count);
+        Check.Equal(1, images.Requests.Count);
         // Disk failure AFTER Join must not turn the committed seat into a failed admission.
         var ioBuild = Build("Recovery", "紫色长发，黑色皮甲。");
         var spec = CharacterPortraits.Describe(BuildEvaluator.Create(ioBuild));
@@ -217,10 +204,10 @@ internal static class CharacterPortraitTests
         Check.Equal("failed", ioGuest.Snapshot.Character!.Portrait!.Status);
         Check.Equal("portrait_registration_failed", ioGuest.Snapshot.Character.Portrait.Error);
         Directory.Delete(obstacle); // Remove only this test's empty storage obstruction.
-        var recovered = await Post<CreatedCampaign>(h, id, "join", ioJoin);
+        var recovered = await h.Rejoin(ioJoin);
         Check.Equal(ioGuest.Snapshot.Character.Id, recovered.Snapshot.Character!.Id);
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", ioGuest.AccessToken);
-        _ = await WaitPortrait(h, id, ioGuest.Snapshot.Party!.SelfActorId, "ready"); Check.Equal(3, images.Requests.Count);
+        _ = await WaitPortrait(h, id, ioGuest.Snapshot.Party!.SelfActorId, "ready"); Check.Equal(2, images.Requests.Count);
     }
 
     private sealed class Wire : HttpMessageHandler

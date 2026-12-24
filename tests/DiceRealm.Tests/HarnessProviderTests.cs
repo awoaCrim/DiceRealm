@@ -120,8 +120,8 @@ internal static class HarnessProviderTests
         const string valid = """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"t1","type":"function","function":{"name":"context_read","arguments":"{}"}}]}}],"usage":{"prompt_tokens":17,"completion_tokens":8}}""";
         var wire = new Wire(valid); var provider = new OpenAiHarnessModel(new HttpClient(wire), config, budget);
         var request = new HarnessModelRequest(Preset.SystemPrompt, [new("user", "玩家原文"),
-            new("assistant", "", [new("previous", "rules_scope", HarnessJson.Element(new { }))]),
-            new("tool", "{\"ruleset\":\"dnd2024\"}", ToolCallId: "previous", Name: "rules_scope", IsError: false)], HarnessTools.All, 4096);
+            new("assistant", "", [new("previous", "encounter_read", HarnessJson.Element(new { }))]),
+            new("tool", "{\"ruleset\":\"dnd2024\"}", ToolCallId: "previous", Name: "encounter_read", IsError: false)], HarnessTools.All, 4096);
         var result = await provider.Complete(request, campaign, default);
         Check.Equal("context_read", result.ToolCalls.Single().Name); Check.Equal(17, result.InputTokens); Check.Equal(8, result.OutputTokens);
         Check.Equal("Bearer fake-never-live", wire.Authorization);

@@ -13,7 +13,7 @@ public sealed partial class HarnessRunService
         HarnessRun run, HarnessModelRequest request, HarnessExecutionFrame frame)
     {
         HarnessPreparedContext Project(HarnessExecutionFrame candidate) => HarnessContextCompactor.PreserveCurrent(
-            HarnessExecutionProtocol.Project(request, candidate, run.ToolContractVersion));
+            HarnessExecutionProtocol.Project(request, candidate));
         try { return (frame, Project(frame)); }
         catch (Exception error) when (HistoryTransportError(error))
         {
@@ -27,7 +27,7 @@ public sealed partial class HarnessRunService
             // Try a complete published brief. RequiredOnly is an internal placeholder;
             // it must never reach the provider without the remaining history restored.
             var brief = frame with { History = HarnessHistoryContexts.Build(frame.Version, run.ActorId,
-                frame.HistoryCapture, run.Input, frame.WorkingContext?.People ?? [], brief: true, toolContractVersion: run.ToolContractVersion) };
+                frame.HistoryCapture, run.Input, frame.WorkingContext?.People ?? [], brief: true) };
             try { return (brief, Project(brief)); }
             catch (Exception briefError) when (HistoryTransportError(briefError))
             {
@@ -45,7 +45,7 @@ public sealed partial class HarnessRunService
         if (request.ContextPolicy != HarnessContextCompactor.HistoryPolicy || frame?.History is not { } selected ||
             frame.HistoryCapture is not { } capture) return request;
         var history = frame.HistoryPreparationRequired ? HarnessHistoryContexts.Build(frame.Version, run.ActorId, capture,
-            run.Input, frame.WorkingContext?.People ?? [], toolContractVersion: run.ToolContractVersion) : selected;
+            run.Input, frame.WorkingContext?.People ?? []) : selected;
         if (!frame.HistoryPreparationRequired)
         {
             // Usage observes already completed requests, not model capacity. Never estimate
@@ -74,7 +74,7 @@ public sealed partial class HarnessRunService
                 (s.Round is not null || s.SceneId.Length > 0 && s.SceneId != frame.WorkingContext?.SceneId));
             if (boundary || growing)
                 foreach (var audience in history.Audiences)
-                    _ = historyManager.Prepare(run, token, capture, history, audience.Audience, authority);
+                    _ = historyManager.Prepare(run, token, capture, history, audience.Audience, authority, HarnessHistoryManager.WorthACall);
             // Background publication affects later slots only. This slot's selection stays frozen.
             return request;
         }
@@ -89,10 +89,10 @@ public sealed partial class HarnessRunService
         {
             var available = capture with { Published = [.. capture.Published, .. published] };
             var finalFrame = frame with { History = HarnessHistoryContexts.Build(frame.Version, run.ActorId, available,
-                run.Input, frame.WorkingContext?.People ?? [], brief: true, toolContractVersion: run.ToolContractVersion), HistoryPreparationRequired = false };
+                run.Input, frame.WorkingContext?.People ?? [], brief: true), HistoryPreparationRequired = false };
             try
             {
-                var candidate = HarnessExecutionProtocol.Project(request with { Messages = request.Messages[..^1] }, finalFrame, run.ToolContractVersion);
+                var candidate = HarnessExecutionProtocol.Project(request with { Messages = request.Messages[..^1] }, finalFrame);
                 var planned = HarnessContextCompactor.PreserveCurrent(candidate);
                 step.ExecutionFrame = finalFrame;
                 step.ContextPlan = planned.Plan;

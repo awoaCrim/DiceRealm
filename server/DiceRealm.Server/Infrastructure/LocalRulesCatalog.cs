@@ -5,8 +5,9 @@ using DiceRealm.Server.Domain;
 
 namespace DiceRealm.Server.Infrastructure;
 
+// Mechanics: a monster's stat block; null for summoned spirits (no CR) and in packs built before stat blocks.
 public sealed record LocalRuleEntry(string Id, string Category, string Name, string CanonicalName, string[] Aliases,
-    string Text, string Source, int Page, string SourceRevision, string SourceHash, string TranslationStatus);
+    string Text, string Source, int Page, string SourceRevision, string SourceHash, string TranslationStatus, MonsterStats? Mechanics = null);
 public sealed record LocalRulesCount(int SourceCount, int TranslatedCount);
 public sealed record LocalRulesCoverage(bool SourceComplete, bool TranslationComplete, string[] Missing,
     Dictionary<string, LocalRulesCount> Counts);
@@ -99,7 +100,8 @@ public sealed class LocalRulesCatalog(IConfiguration configuration)
                 e.Aliases is null || e.Aliases.Length > 16 || e.Aliases.Any(a => !Text(a, 160)) ||
                 e.Aliases.Distinct(StringComparer.Ordinal).Count() != e.Aliases.Length || !Text(e.Text, MaximumText, multiline: true) ||
                 !p.Sources.Contains(e.Source) || e.Page < 0 || e.SourceRevision != p.SourceRevision || !Hex(e.SourceHash, 64) ||
-                e.TranslationStatus != "translated" || e.Text.Contains("{@", StringComparison.Ordinal)) throw Corrupt();
+                e.TranslationStatus != "translated" || e.Text.Contains("{@", StringComparison.Ordinal) ||
+                e.Mechanics is not null && (e.Category != "monster" || !e.Mechanics.Valid())) throw Corrupt();
         }
         var coverage = p.Coverage;
         // No complete three-core source manifest has been independently verified yet.
@@ -116,6 +118,25 @@ public sealed class LocalRulesCatalog(IConfiguration configuration)
             !coverage.SourceComplete && coverage.Missing.Length == 0 ||
             coverage.TranslationComplete && (!coverage.SourceComplete || coverage.Missing.Length != 0 ||
                 coverage.Counts.Values.Any(c => c.SourceCount != c.TranslatedCount))) throw Corrupt();
+    }
+    // The stat block of a monster in the active package, by its rules id ("monster:xmm:bandit").
+    public (string Name, MonsterStats Stats)? Monster(string id)
+    {
+        if (!Id(id) || !id.StartsWith("monster:", StringComparison.Ordinal) || CaptureVersion() is not { } version) return null;
+        var entry = Read(version).Entries.SingleOrDefault(e => e.Id == id);
+        return entry?.Mechanics is { } stats ? (entry.Name, stats) : null;
+    }
+    // An adventure enemy that names a package monster ("monster:xmm:bandit") gets its stat block and numbers;
+    // the author's id, name, place, tactic, person, surrender and Hit Points, where the adventure gives its own, stay. Unknown ids are left for validation to refuse.
+    public AdventureDocument WithMonsters(AdventureDocument adventure)
+    {
+        bool Reference(ContentEnemy? e) => e is { Stats: null, RulesId: not null };
+        if (adventure.Scenes?.Any(s => s?.Encounter?.Enemies?.Any(Reference) == true) != true || CaptureVersion() is not { } version) return adventure;
+        var stats = Read(version).Entries.Where(e => e.Mechanics is not null).ToDictionary(e => e.Id, e => e.Mechanics!);
+        ContentEnemy Resolve(ContentEnemy e) => Reference(e) && stats.TryGetValue(e.RulesId!, out var s)
+            ? StandardMonsters.FromStats(e.Id, e.Name, e.X, e.Y, e.RulesId!, e.HitPoints > 0 ? s with { HitPoints = e.HitPoints } : s, e.Tactic) with { NpcId = e.NpcId, Yield = e.Yield } : e;
+        return adventure with { Scenes = adventure.Scenes.Select(s => s?.Encounter is not { Enemies: not null } e ? s!
+            : s with { Encounter = e with { Enemies = e.Enemies.Select(x => x is null ? x! : Resolve(x)).ToArray() } }).ToArray() };
     }
     private static GameException Corrupt() => new("rules_catalog_corrupt", "本地中文规则包无效或版本不匹配；已保留原文件，不会改用其他资料。", 409);
     private static GameException Unavailable() => new("rules_catalog_unavailable", "此运行绑定的本地中文规则包不可用；不会联网或使用英文资料回退。", 409);

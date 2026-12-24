@@ -11,9 +11,14 @@ namespace DiceRealm.Tests;
 
 internal static class AiSettingsTests
 {
-    private static AiProviderEdit Off => new(false, "openai-chat", "", "", "keep");
-    private static AiSettingsEdit Edit(long version, string model = "test-main", string key = "private-test-key") =>
-        new(Guid.NewGuid().ToString(), version, new(true, "openai-chat", "http://127.0.0.1:1/v1", model, "replace", key), Off);
+    // The helper is optional; the main model and the image service are always configured.
+    private static AiProviderEdit Off => new("openai-chat", "", "", "keep");
+    private static AiProviderEdit MainEdit(string model = "test-main", string key = "private-test-key") =>
+        new("openai-chat", "http://127.0.0.1:1/v1", model, "replace", key);
+    private static AiImageEdit Image => new("http://127.0.0.1:1/images/generations", "", "test-image", "replace", "private-image-key");
+    private static AiSettingsEdit With(long version, AiProviderEdit main, AiProviderEdit helper, string? thinking = null) =>
+        new(Guid.NewGuid().ToString(), version, main, helper, Image, thinking);
+    private static AiSettingsEdit Edit(long version, string model = "test-main", string key = "private-test-key") => With(version, MainEdit(model, key), Off);
     public static async Task ImageSettingsAndFrozenCalls()
     {
         var wire = new ImageHandler();
@@ -30,18 +35,15 @@ internal static class AiSettingsTests
             root = host.Root;
             var store = host.App.Services.GetRequiredService<AiConfigurationStore>();
             var generator = ActivatorUtilities.CreateInstance<ConfiguredImages>(host.App.Services);
-            Check.Equal("legacy-image", store.Read().Image!.Model); Check.True(generator.Enabled);
-            var old = new AiSettingsEdit(Guid.NewGuid().ToString(), 0, Off, Off);
-            Check.True(!JsonSerializer.Serialize(old, JsonFiles.Options).Contains("image"));
-            store.Save(old); Check.Equal("legacy-image", store.Read().Image!.Model);
-            var image = new AiImageEdit(true, "http://127.0.0.1:1/images/generations", "", "image-before", "replace", "private-image-before");
-            saved = new(Guid.NewGuid().ToString(), 1, Off, Off, image);
-            var view = store.Save(saved); Check.True(view.Image!.HasApiKey); Check.Equal(0, wire.Calls.Count);
+            Check.Equal("legacy-image", store.Read().Image.Model); Check.True(generator.Enabled);
+            var image = new AiImageEdit("http://127.0.0.1:1/images/generations", "", "image-before", "replace", "private-image-before");
+            saved = new(Guid.NewGuid().ToString(), 0, MainEdit(), Off, image);
+            var view = store.Save(saved); Check.True(view.Image.HasApiKey); Check.Equal(0, wire.Calls.Count);
             Check.True(!JsonSerializer.Serialize(view).Contains("private-image"));
             var job = new MapGenerationJob(Guid.NewGuid().ToString(), "", "lease", generator.CacheIdentity, AssetTests.Spec(), 1);
             var first = generator.Generate(job, default);
             await wire.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            store.Save(saved with { RequestId = Guid.NewGuid().ToString(), ExpectedVersion = 2, Image = image with { Model = "image-after", ApiKey = "private-image-after", SendResponseFormat = false } });
+            store.Save(saved with { RequestId = Guid.NewGuid().ToString(), ExpectedVersion = 1, Image = image with { Model = "image-after", ApiKey = "private-image-after", SendResponseFormat = false } });
             wire.Release.TrySetResult(); await first;
             try { await generator.Generate(job, default); throw new Exception("Changed provider identity accepted"); }
             catch (ImageGenerationException ex) { Check.Equal("image_provider_changed", ex.Code); }
@@ -50,17 +52,19 @@ internal static class AiSettingsTests
             Check.Equal(("image-before", "private-image-before", true), wire.Calls[0]);
             Check.Equal(("image-after", "private-image-after", false), wire.Calls[1]);
             Check.Equal(2, host.App.Services.GetRequiredService<ProviderBudget>().Read("image", "", true).Total);
-            store.Save(new(Guid.NewGuid().ToString(), 3, Off, Off));
-            Check.Equal("image-after", store.Read().Image!.Model);
-            Check.Equal(2L, store.Save(saved).Version); Check.Equal(4L, store.Read().Version);
-            Check.Throws<GameException>(() => store.Save(saved with { RequestId = Guid.NewGuid().ToString(), ExpectedVersion = 4, Image = image with { Endpoint = "https://invalid.test/?secret=1" } }));
+            var kept = image with { Model = "image-after", KeyAction = "keep", ApiKey = "", SendResponseFormat = false };
+            store.Save(new(Guid.NewGuid().ToString(), 2, MainEdit() with { KeyAction = "keep", ApiKey = "" }, Off, kept));
+            Check.Equal("image-after", store.Read().Image.Model); Check.True(store.Read().Image.HasApiKey);
+            Check.Equal(1L, store.Save(saved).Version); Check.Equal(3L, store.Read().Version);
+            Check.Throws<GameException>(() => store.Save(saved with { RequestId = Guid.NewGuid().ToString(), ExpectedVersion = 3, Image = image with { Endpoint = "https://invalid.test/?secret=1" } }));
+            // Neither required service can be left unconfigured.
+            Check.Throws<GameException>(() => store.Save(saved with { RequestId = Guid.NewGuid().ToString(), ExpectedVersion = 3, Image = image with { KeyAction = "clear", ApiKey = "" } }));
+            Check.Throws<GameException>(() => store.Save(saved with { RequestId = Guid.NewGuid().ToString(), ExpectedVersion = 3, Main = Off with { KeyAction = "clear" } }));
         }
         await using (var restarted = await Host.Start(root))
         {
             var store = restarted.App.Services.GetRequiredService<AiConfigurationStore>();
-            Check.Equal("image-after", store.Read().Image!.Model); Check.Equal(2L, store.Save(saved).Version);
-            store.Save(new(Guid.NewGuid().ToString(), 4, Off, Off, new(false, "", "", "", "clear")));
-            Check.True(!store.Read().Image!.HasApiKey && !store.Read().Image!.Enabled);
+            Check.Equal("image-after", store.Read().Image.Model); Check.Equal(1L, store.Save(saved).Version);
         }
     }
     private sealed class ImageHandler : HttpMessageHandler
@@ -143,12 +147,19 @@ internal static class AiSettingsTests
         Check.Equal(2, host.App.Services.GetRequiredService<ProviderBudget>().Read("text", "", true).Total);
         var tokens = host.App.Services.GetRequiredService<ProviderBudget>().ReadTokens("");
         Check.Equal(6L, tokens.TotalInput); Check.Equal(2L, tokens.TotalOutput); Check.Equal(2L, tokens.ReportedResponses);
-        store.Save(new(Guid.NewGuid().ToString(), 2, Off with { KeyAction = "clear" }, Off));
-        Check.True(!model.Enabled);
-        try { await model.Complete(request, "", CancellationToken.None); throw new Exception("Expected disabled provider rejection"); }
-        catch (HarnessModelNotSentException) { }
         Check.Equal(2, wire.Calls.Count);
         Check.True(wire.OutputCaps.All(cap => !cap));
+        // The DM model's thinking level starts from the environment and is then the operator's choice.
+        Check.Equal("off", store.Read().ThinkingLevel);
+        Check.True(wire.Effort.All(effort => effort is null), "off sends no reasoning effort");
+        store.Save(With(2, MainEdit("after", "secret-after"), Off, "medium"));
+        Check.Equal("medium", store.Read().ThinkingLevel);
+        await model.Complete(request, "", CancellationToken.None);
+        Check.Equal("medium", wire.Effort[^1]);
+        store.Save(With(3, MainEdit("after") with { KeyAction = "keep", ApiKey = "" }, Off));
+        Check.Equal("medium", store.Read().ThinkingLevel);
+        try { store.Save(With(4, MainEdit(), Off, "max")); throw new Exception("Expected an invalid thinking level"); }
+        catch (GameException ex) when (ex.Code == "invalid_ai_settings") { }
     }
     public static async Task ExplicitProbeAndHelper()
     {
@@ -174,7 +185,15 @@ internal static class AiSettingsTests
         Check.Equal(2, budget.Read("text", "", true).Total);
         var tokens = budget.ReadTokens(""); Check.Equal(2L, tokens.TotalInput); Check.Equal(1L, tokens.TotalOutput);
         Check.Equal(1L, tokens.ReportedResponses); Check.Equal(1L, tokens.UnreportedResponses);
-        store.Save(new(Guid.NewGuid().ToString(), 1, Off, Off));
+        // A refusal is told in the provider's own words, without the key it may repeat.
+        string key = MainEdit().ApiKey;
+        foreach (var (body, said) in new[] { ("{\"error\":{\"message\":\"model not found\\nfor " + key + "\"}}", "model not found for …"), ("<html>bad gateway</html>", "") })
+        {
+            probeWire.Refusal = new(System.Net.HttpStatusCode.NotFound) { Content = new StringContent(body) };
+            var refused = await test.Test(request with { RequestId = Guid.NewGuid().ToString() });
+            Check.Equal("failed", refused.Status); Check.Equal("供应商返回 HTTP 404" + (said == "" ? "。" : "：" + said), refused.Message);
+        }
+        store.Save(With(1, MainEdit(), Off));
         var offline = await text.Narrate(new("test", "hero", "observe", []), CancellationToken.None, prompts: TestContent.Prompts);
         Check.Equal("offline", offline.Source); Check.Equal(1, helperWire.Calls);
     }
@@ -190,7 +209,7 @@ internal static class AiSettingsTests
         {
             var store = host.App.Services.GetRequiredService<AiConfigurationStore>(); var before = store.Read();
             Check.True(before.Main.EndpointIsComplete); Check.Equal("http://127.0.0.1:1/custom-proxy", before.Main.BaseUrl);
-            store.Save(new(Guid.NewGuid().ToString(), 0, new(true, before.Main.Provider, before.Main.BaseUrl, before.Main.Model, "keep", EndpointIsComplete: true), Off));
+            store.Save(With(0, new(before.Main.Provider, before.Main.BaseUrl, before.Main.Model, "keep", EndpointIsComplete: true), Off));
             await host.App.Services.GetRequiredService<IHarnessModel>().Complete(new("test", [new("user", "ping")], [], 32), "", CancellationToken.None);
             Check.Equal("http://127.0.0.1:1/custom-proxy", wire.Calls[0].Uri); Check.Equal("legacy-secret", wire.Calls[0].Key);
         }
@@ -207,7 +226,7 @@ internal static class AiSettingsTests
             {
                 var record = sp.GetRequiredService<PreparationCatalog>().Find(campaign, requestId)!;
                 Check.Equal("unknown", record.Result.Status); Check.Equal("frozen-helper", record.Result.ProviderModel);
-                sp.GetRequiredService<AiConfigurationStore>().Save(new(Guid.NewGuid().ToString(), 1, Off, Off));
+                sp.GetRequiredService<AiConfigurationStore>().Save(With(1, MainEdit(), Off));
             }));
         }))
         {
@@ -216,7 +235,7 @@ internal static class AiSettingsTests
             var request = new PreparationRequest(requestId, new("潮雾笼罩旧港。", "整理港口。", "雾港", "frozen-prep", "1", true, 600), new("prep", "1", "作者原文"), true);
             var result = await host.App.Services.GetRequiredService<PreparationService>().Prepare(owner.Snapshot.Id, owner.AccessToken, request, CancellationToken.None);
             Check.Equal("ready", result.Status); Check.Equal("frozen-helper", result.ProviderModel); Check.Equal(1, prepWire.Calls);
-            Check.True(!store.Read().Helper.Enabled);
+            Check.Equal("", store.Read().Helper.Model);
         }
     }
     public static async Task NativeHelperProtocolAcrossConsumers()
@@ -229,9 +248,9 @@ internal static class AiSettingsTests
             builder.Services.AddHttpClient<OpenAiPreparation>().ConfigurePrimaryHttpMessageHandler(() => wire);
         });
         var store = host.App.Services.GetRequiredService<AiConfigurationStore>();
-        var helper = new AiProviderEdit(true, "gemini", "http://127.0.0.1:1/v1beta", "native-helper", "replace", "helper-secret");
-        store.Save(new(Guid.NewGuid().ToString(), 0, Off, helper));
-        Check.Equal("gemini", store.Read().Helper.Provider);
+        var helper = new AiProviderEdit("gemini", "http://127.0.0.1:1/v1beta", "native-helper", "replace", "helper-secret");
+        store.Save(With(0, MainEdit(), helper) with { HelperThinkingLevel = "high" });
+        Check.Equal("gemini", store.Read().Helper.Provider); Check.Equal("high", store.Read().HelperThinkingLevel);
         wire.Replies.Enqueue("OK");
         var probe = await host.App.Services.GetRequiredService<AiConnectionTester>().Test(new(Guid.NewGuid().ToString(), 1, "helper", true));
         Check.Equal("success", probe.Status);
@@ -239,13 +258,15 @@ internal static class AiSettingsTests
         var reply = await ActivatorUtilities.CreateInstance<ConfiguredText>(host.App.Services).Narrate(new("test", "hero", "observe", []), CancellationToken.None, prompts: TestContent.Prompts);
         Check.Equal("原生辅助叙事", reply.Text);
         var frozen = ActivatorUtilities.CreateInstance<ConfiguredPreparation>(host.App.Services).Capture();
-        store.Save(new(Guid.NewGuid().ToString(), 1, Off, Edit(0).Main));
+        store.Save(With(1, MainEdit(), MainEdit()));
         wire.Replies.Enqueue("{\"startSceneId\":\"harbor\",\"scenes\":[],\"routes\":[],\"knowledge\":[],\"questions\":[]}");
         string exactPrompt = "保持作者原文" + (char)13 + (char)10 + "不变";
         var proposal = await frozen.Generate(new("测试原文", "整理", exactPrompt), CancellationToken.None, "");
         Check.Equal("harbor", proposal.StartSceneId);
         Check.Equal(3, wire.Bodies.Count);
-        Check.True(!wire.Bodies[0].TryGetProperty("generationConfig", out _));
+        // The probe asks as the game asks: the helper's own thinking level goes with every call.
+        Check.True(wire.Bodies.All(b => b.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString() == "high"));
+        Check.True(!wire.Bodies[0].GetProperty("generationConfig").TryGetProperty("responseMimeType", out _));
         Check.Equal(TestContent.Prompts.Narration, wire.Bodies[1].GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString());
         Check.Equal(exactPrompt, wire.Bodies[2].GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString());
         foreach (var body in wire.Bodies.Skip(1))
@@ -291,11 +312,13 @@ internal static class AiSettingsTests
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<bool> OutputCaps { get; } = [];
+        public List<string?> Effort { get; } = [];
         public List<(string Model, string Key, string Uri)> Calls { get; } = [];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
             OutputCaps.Add(body.RootElement.TryGetProperty("max_tokens", out _));
+            Effort.Add(body.RootElement.TryGetProperty("reasoning_effort", out var effort) ? effort.GetString() : null);
             Calls.Add((body.RootElement.GetProperty("model").GetString()!, request.Headers.Authorization!.Parameter!, request.RequestUri!.AbsoluteUri));
             if (Calls.Count == 1) { Started.TrySetResult(); await Release.Task.WaitAsync(cancellationToken); }
             return new(HttpStatusCode.OK) { Content = new StringContent("{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"pong\"}}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}") };

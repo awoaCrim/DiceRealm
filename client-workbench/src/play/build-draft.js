@@ -106,6 +106,17 @@ export function owned(build,catalog){
   for(const p of build.purchases){add(p.id,p.quantity);remaining-=(catalog.equipment.find(e=>e.id===p.id)?.price??0)*p.quantity;}
   return {items,remaining};
 }
+// What a new character has on once its plans are picked: its weapons, the hardest-hitting melee one
+// first (the first ready weapon is the one in hand), and the best armor and shield it is trained for.
+export function readied(build,catalog){
+  const training=catalog.classes.find(c=>c.id===build.classId)?.armor||[],body={LA:'light',MA:'medium',HA:'heavy'};
+  const items=[...owned(build,catalog).items.keys()].map(id=>catalog.equipment.find(e=>e.id===id)).filter(Boolean);
+  const dice=e=>{const [,n,d]=/^(\d+)d(\d+)/.exec(e.damage)||[0,0,0];return n*(+d+1);};
+  const weapons=items.filter(e=>e.weaponCategory).sort((a,b)=>(a.kind==='R')-(b.kind==='R')||dice(b)-dice(a));
+  const armor=items.filter(e=>training.includes(body[e.kind])).sort((a,b)=>b.armorClass-a.armorClass)[0];
+  const shield=training.includes('shield')&&!weapons[0]?.properties.includes('2H')?items.find(e=>e.kind==='S'):null;
+  return [...weapons,armor,shield].filter(Boolean).map(e=>e.id);
+}
 export function money(cp){
   if(!cp)return '0 金币';
   const value=Math.abs(cp),parts=[];

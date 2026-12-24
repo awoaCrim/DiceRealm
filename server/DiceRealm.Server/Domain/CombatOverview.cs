@@ -49,8 +49,8 @@ public static class CombatOverviewProjection
     {
         if (c.Archived) return ("blocked", "战役已归档，不能继续投掷；请由主持人读档或重开。");
         if (GameLifecycle.Dead(c, roll.ActorId)) return ("blocked", "该角色已经死亡，不能继续投掷；仍可阅读或由主持人读档、重开。");
-        if (c.Version != roll.Version) return ("stale", "行动依据的状态已变化；不会自动重掷或结算，需要该席位放弃后重新选择。");
-        if (roll.Confirmed) return ("confirmed", "本人已确认，等待其他席位确认；全员确认前不会掷骰或开始结算。");
+        if (!ContextualRolls.InContext(c, roll)) return ("stale", "行动依据的状态已变化；不会自动重掷或结算，需要该席位放弃后重新选择。");
+        if (roll.Confirmed && ContextualRolls.AwaitingTeammates(c, roll)) return ("confirmed", "本人已确认，等待其他席位确认；全员确认前不会掷骰或开始结算。");
         return ("pending", "");
     }
 
@@ -58,7 +58,7 @@ public static class CombatOverviewProjection
     {
         if (c.Archived) return ("blocked", "战役已归档，不能继续确认行动；请由主持人读档或重开。");
         if (GameLifecycle.Dead(c, intent.ActorId)) return ("blocked", "该角色已经死亡，不能继续确认行动；仍可阅读或由主持人读档、重开。");
-        if (c.Version != intent.Version) return ("stale", "冒险状态已变化；不会自动执行，需要该席位放弃旧意图后重新描述。");
+        if (ContextualRolls.ChangedFor(c, intent.ActorId, intent.Version)) return ("stale", "冒险状态已变化；不会自动执行，需要该席位放弃旧意图后重新描述。");
         return ("pending", "");
     }
 

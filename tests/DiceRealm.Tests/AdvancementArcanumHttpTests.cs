@@ -14,7 +14,7 @@ internal static class AdvancementArcanumHttpTests
         try
         {
             var build = FullCreationTests.Complete("warlock", "dwarf", "soldier");
-            var create = await host.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("Arcanum isolated growth", build.Identity.Name,
+            var create = await host.Seed(Fixture.Campaign, new CreateCampaignRequest("Arcanum isolated growth", build.Identity.Name,
                 Adventure: TestContent.Document, Prompts: TestContent.Prompts, StartImmediately: true, Build: build));
             Check.Equal(HttpStatusCode.Created, create.StatusCode);
             var owner = (await create.Content.ReadFromJsonAsync<CreatedCampaign>())!;

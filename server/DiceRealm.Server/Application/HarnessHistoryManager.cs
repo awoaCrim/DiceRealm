@@ -7,12 +7,15 @@ namespace DiceRealm.Server.Application;
 public sealed class HarnessHistoryManager(GameService game, IHarnessHistorian historian,
     ILogger<HarnessHistoryManager> logger) : IHostedService, IDisposable
 {
+    // A helper call is paid for: finished passages go to the model as they are until there is this much text to digest.
+    public const int WorthACall = 4000;
+    public const int MaximumStanding = 8, KeptApart = 3;
     private readonly object gate = new();
     private readonly Dictionary<string, Task<HarnessHistorySummary?>> active = [];
     private readonly CancellationTokenSource stopping = new();
 
     internal Task<HarnessHistorySummary?> Prepare(HarnessRun run, string token, HarnessHistoryCapture capture,
-        HarnessHistoryContext context, string audience, CombatRunAuthority? authority)
+        HarnessHistoryContext context, string audience, CombatRunAuthority? authority, int least = 0)
     {
         var helper = historian.Capture();
         if (!helper.Enabled || stopping.IsCancellationRequested) return Task.FromResult<HarnessHistorySummary?>(null);
@@ -20,17 +23,21 @@ public sealed class HarnessHistoryManager(GameService game, IHarnessHistorian hi
         var covered = selected.Summaries.SelectMany(s => s.Sources).ToHashSet();
         // Even an unselectable mixed old summary is a published ancestor. A partial
         // replacement cannot publish with Replaces=[]; keep those groups raw instead.
-        if (run.ToolContractVersion >= 51)
-            covered.UnionWith(capture.Published.Where(s => s.Scope == capture.Scope && s.Audience == audience).SelectMany(s => s.Sources));
+        covered.UnionWith(capture.Published.Where(s => s.Scope == capture.Scope && s.Audience == audience).SelectMany(s => s.Sources));
         // Keep published baselines frozen. Each new summary adds only complete, closed,
         // uncovered groups for this audience; an old boundary cannot re-summarize them.
         var eligible = capture.Sources.Where(s => s.Audience == audience).GroupBy(s => s.Group)
             .Where(group => group.All(s => s.ClosedForSummary && !context.ProtectedOriginals.Contains(s.Source) &&
                 !covered.Contains(s.Source)))
             .SelectMany(group => group.Select(s => s.Source)).ToHashSet();
-        if (eligible.Count == 0)
+        if (capture.Sources.Where(s => eligible.Contains(s.Source)).Sum(s => s.Text.Length) < least) eligible = [];
+        // Once enough of them stand side by side, all but the latest become one chronicle that replaces them.
+        var standing = selected.Summaries.Select(s => capture.Published.Single(p => p.Id == s.Id)).OrderBy(s => s.Publication).ToArray();
+        var older = eligible.Count == 0 && standing.Length > MaximumStanding ? standing[..^KeptApart] : [];
+        if (eligible.Count == 0 && older.Length == 0)
             return Task.FromResult<HarnessHistorySummary?>(null);
-        var range = HarnessHistorySummaries.Freeze(capture.Scope, audience, capture.Sources, eligible.ToArray());
+        var range = HarnessHistorySummaries.Freeze(capture.Scope, audience, capture.Sources,
+            older.Length > 0 ? older.SelectMany(s => s.Sources).Distinct().ToArray() : eligible.ToArray());
         string key = run.CampaignId + "/" + capture.Scope + "/" + audience;
         lock (gate)
         {
@@ -51,16 +58,20 @@ public sealed class HarnessHistoryManager(GameService game, IHarnessHistorian hi
             ModelRequestScope.Current = new(run.CampaignId, run.Id, run.Input);
             try
             {
-                work = await game.BeginHarnessHistory(run, token, capture, range, helper.Identity, stopping.Token, authority);
+                // Whatever these had replaced is covered again, so it is named again.
+                string[] replaces = older.Length == 0 ? [] : capture.Published.Where(s => s.Scope == capture.Scope && s.Audience == audience && s.Sources.Any(range.Sources.Contains)).Select(s => s.Id).ToArray();
+                work = await game.BeginHarnessHistory(run, token, capture, range, helper.Identity, stopping.Token, authority, replaces);
                 if (work is null) return null;
                 var sources = capture.Sources.Where(s => range.Sources.Contains(s.Source)).ToArray();
-                var text = await helper.Summarize(sources, async ct =>
+                async Task Authorize(CancellationToken ct)
                 {
                     if (run.CancelRequested) throw new OperationCanceledException(ct);
                     await game.AuthorizeHarnessHistory(run, token, capture, range, ct, authority);
-                }, run.CampaignId, stopping.Token, run.ToolContractVersion);
+                }
+                var text = older.Length > 0 ? await helper.Consolidate(older, Authorize, run.CampaignId, stopping.Token)
+                    : await helper.Summarize(sources, Authorize, run.CampaignId, stopping.Token);
                 var candidate = new HarnessHistorySummary(Guid.NewGuid().ToString(), 1, 1, range.Scope,
-                    range.Audience, range.Sources, text.Detailed, text.Brief, []);
+                    range.Audience, range.Sources, text.Detailed, text.Brief, replaces);
                 var published = await game.PublishHarnessHistory(run, token, capture, range, candidate, stopping.Token, authority);
                 await game.FinishHarnessHistory(run, token, capture, work, true, "", stopping.Token, authority);
                 return published;

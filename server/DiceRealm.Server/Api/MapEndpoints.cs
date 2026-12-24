@@ -18,7 +18,7 @@ public static class MapEndpoints
             _ = await game.Get(id, credential, context.RequestAborted);
             // Batch placements and complete validated NPC builds can exceed the ordinary action body.
             var request = await ContentEndpoints.Read<BoardCommandRequest>(context, 128 * 1024, requireConstructorParameters: true);
-            return await runs.ObserveCombatCommand(id, credential, request.RequestId, request.ExpectedVersion,
+            return await runs.ObserveCombatCommand(id, credential,
                 game.BoardCommand(id, credential, request, context.RequestAborted));
         });
         api.MapGet("/campaigns/{id}/maps", (string id, bool? publishedOnly, HttpContext context, GameService game) => game.Maps(id, token(context), publishedOnly == true, context.RequestAborted));
@@ -26,8 +26,10 @@ public static class MapEndpoints
         api.MapGet("/campaigns/{id}/maps/{mapId}/image", async (string id, string mapId, HttpContext context, GameService game) =>
         {
             var image = await game.MapImage(id, token(context), mapId, context.RequestAborted);
-            context.Response.Headers.CacheControl = "private,no-store";
-            return Results.File(image.Path, "image/png", enableRangeProcessing: false);
+            // The address names the content, so the browser keeps it for good; a different hash is a new map.
+            bool named = context.Request.Query["contentHash"] == image.Hash;
+            context.Response.Headers.CacheControl = named ? "private,max-age=31536000,immutable" : "private,no-store";
+            return Results.File(WebpCopies.For(image.Path), "image/webp", enableRangeProcessing: false);
         });
         api.MapPost("/campaigns/{id}/maps", async (string id, HttpContext context, GameService game) =>
         {
@@ -63,6 +65,5 @@ public static class MapEndpoints
             var request = await ContentEndpoints.Read<ConfigureMapMarkersRequest>(context, 128 * 1024);
             return await game.ConfigureMapMarkers(id, credential, mapId, request, context.RequestAborted);
         });
-        api.MapPost("/campaigns/{id}/maps/{mapId}/grid", (string id, string mapId, ConfigureMapGridRequest request, HttpContext context, GameService game) => game.ConfigureMapGrid(id, token(context), mapId, request, context.RequestAborted));
     }
 }

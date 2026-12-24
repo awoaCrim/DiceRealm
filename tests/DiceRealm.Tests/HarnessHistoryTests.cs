@@ -30,6 +30,36 @@ internal static class HarnessHistoryTests
         catch (GameException ex) { Check.Equal(code, ex.Code); }
     }
 
+    // Forty gold paid twice is two payments; each thing is told where it happened, the words before what came of them.
+    public static Task EachOccurrenceHasItsOwnRefPlaceAndTurn()
+    {
+        var c = TestContent.Campaign("harbor", "两次付款"); c.Version = 40; string owner = c.ActingActorId;
+        var stay = Intent(owner, 10, "我去旅馆，付钱住一晚。"); stay.Version = 13; stay.Clarifications.Add(new("", "就住一晚。"));
+        stay.Continuity = [new("promise", "付了钱住了一夜。")]; stay.Narrative = "他们住下了。";
+        c.PendingIntents.Add(stay);
+        GameEvent Settled(int sequence, string kind, string summary, string[] changes, string began = "harbor") => new(Id(), sequence, kind, summary, "", "system", DateTimeOffset.UtcNow,
+            new("resolved", kind, summary, null, changes, IntentId: sequence < 10 ? "" : stay.Id), owner, Origin: new("", "", "", "", "甲", began, "", []));
+        var events = new[] { Settled(2, "travel", "到了港口。", ["scene:harbor"]), Settled(5, "party.pay", "甲 付出 40 金币。", []), Settled(10, "travel", "到了旅馆。", ["scene:inn"]),
+            Settled(11, "party.pay", "甲 付出 40 金币。", []), Settled(12, "story.advance", "剧情有了进展。", []), Event(stay, 13, "他们住下了。") };
+        var sources = HarnessHistorySources.Capture(c, events);
+        var paid = sources.Where(s => s.Text == "甲 付出 40 金币。").ToArray();
+        Check.Equal(2, paid.Length); Check.True(HarnessHistorySources.Ref(paid[0].Source) != HarnessHistorySources.Ref(paid[1].Source));
+        Check.Equal("harbor", paid[0].SceneId); Check.Equal("inn", paid[1].SceneId);
+        Check.Equal("harbor", sources.Single(s => s.Kind == "player_input").SceneId); Check.Equal("inn", sources.Single(s => s.Kind == "narration").SceneId);
+        // What the player answered is part of what they said, before everyone; the note of what was settled is not told again.
+        var told = HarnessProviderContext.Lean(sources).Where(s => s.Source.Sequence >= 10 && s.Text != "已记录").ToArray();
+        Check.Equal("player_input,player_answer,settled_result,settled_result,narration", string.Join(",", told.Select(s => s.Kind)));
+        Check.True(told.All(s => s.Audience == "public"));
+        // Of a fight the reader gets the blows and where a walk led, not each square and turn mark.
+        HarnessHistoryFragment Fought(string text) => paid[0] with { Text = text };
+        Check.Equal("甲移动至(3,2)。\n甲攻击乙：未命中。", HarnessProviderContext.Lean([Fought("第1轮 · 甲的回合。\n甲移动至(2,2)，消耗5尺。\n甲移动至(3,2)，消耗5尺。\n甲攻击乙：未命中。\n结束当前回合。")]).Single().Text);
+        Check.Equal(1, HarnessProviderContext.Lean([Fought("结束当前回合。\n第1轮 · 乙的回合。"), paid[1]]).Length);
+        // The host reads of an answer until a passage tells what came of it.
+        string[] Kinds(HarnessHistoryFragment[] from) => HarnessProviderContext.History(HarnessHistoryContexts.Build(c.Version, owner, new("", "exploration", from, []), "继续", []))["audiences"]!.AsArray()
+            .SelectMany(a => a!["raw"]!.AsArray()).Select(f => f!["kind"]!.GetValue<string>()).ToArray();
+        Check.True(!Kinds(sources).Contains("player_answer") && Kinds(sources).Contains("player_input")); Check.True(Kinds([.. sources.Where(s => s.Kind != "narration")]).Contains("player_answer"));
+        return Task.CompletedTask;
+    }
     public static Task SourcePartsClosureAndPublicAudience()
     {
         var c = TestContent.Campaign("harbor", "历史边界"); c.Version = 40;
@@ -66,21 +96,21 @@ internal static class HarnessHistoryTests
         Check.True(sources.Any(s => s.Text == mixed.Narrative)); // immutable original remains available
         Check.True(sources.Any(s => s.Kind == "published_correction_of_intent:" + shared.Id));
         var source = sources.Single(s => s.Source.Part == "narrative" && s.Source.Id == mixed.Id);
-        Check.Equal(source.Text, HarnessHistorySources.Expand(c.Version, sources, new(source.Source)).Text);
-        Error("harness_memory_unavailable", () => HarnessHistorySources.Expand(c.Version, sources, new(source.Source with { Revision = new string('0', 64) })));
+        Check.Equal(source.Text, HarnessHistorySources.Expand(c.Version, sources, new(HarnessHistorySources.Ref(source.Source))).Text);
+        Error("harness_memory_unavailable", () => HarnessHistorySources.Expand(c.Version, sources, new(HarnessHistorySources.Ref(source.Source with { Revision = new string('0', 64) }))));
         Error("harness_memory_unavailable", () => HarnessHistorySources.Expand(c.Version, sources,
-            new(new("event", mixed.Id, mixed.Sequence, "private:" + theirs, PrivateStories.Revision("PEER-PRIVATE-BODY")))));
+            new(HarnessHistorySources.Ref(new("event", mixed.Id, mixed.Sequence, "private:" + theirs, PrivateStories.Revision("PEER-PRIVATE-BODY"))))));
         var note = sources.Single(s => s.Kind == "model_reported_promise");
         Check.Equal(owner, note.Audience); Check.Equal(noted.Id, note.Source.Id);
-        Check.Equal("只在修桥后考虑，未答应。", HarnessHistorySources.Expand(c.Version, sources, new(note.Source)).Text);
+        Check.Equal("只在修桥后考虑，未答应。", HarnessHistorySources.Expand(c.Version, sources, new(HarnessHistorySources.Ref(note.Source))).Text);
         Check.True(sources.Any(s => s.Kind == "model_reported_open_question" && s.Audience == owner));
         var page = HarnessHistorySources.Search(c.Version, null, sources, new("可以考虑"));
         Check.True(page.Entries.Any(s => s.Source.Kind == "intent" && s.Source.Id == shared.Id));
         Check.Equal(0, HarnessHistorySources.Search(c.Version, null, sources, new("PEER-PRIVATE-BODY")).Total);
         var unicode = source with { Text = "甲😀乙", Source = source.Source with { Revision = PrivateStories.Revision("甲😀乙") } };
-        Check.Equal("甲", HarnessHistorySources.Expand(c.Version, [unicode], new(unicode.Source, Limit: 2)).Text);
-        Check.Equal("😀", HarnessHistorySources.Expand(c.Version, [unicode], new(unicode.Source, 1, 2)).Text);
-        Error("harness_invalid_payload", () => HarnessHistorySources.Expand(c.Version, [unicode], new(unicode.Source, 2)));
+        Check.Equal("甲", HarnessHistorySources.Expand(c.Version, [unicode], new(HarnessHistorySources.Ref(unicode.Source), Limit: 2)).Text);
+        Check.Equal("😀", HarnessHistorySources.Expand(c.Version, [unicode], new(HarnessHistorySources.Ref(unicode.Source), 1, 2)).Text);
+        Error("harness_invalid_payload", () => HarnessHistorySources.Expand(c.Version, [unicode], new(HarnessHistorySources.Ref(unicode.Source), 2)));
         return Task.CompletedTask;
     }
 
@@ -105,58 +135,42 @@ internal static class HarnessHistoryTests
             new("resolved", "combat.attack", "PUBLIC-MOVE\nOWN-RESULT-19\nPEER-SECRET", null, [], CombatLog: logs), owner);
         var events = admin.Concat(new[] { arrival, result, combat }).ToArray();
         string before = HarnessJson.Serialize(events);
-        var legacy = HarnessHistorySources.Capture(c, events, toolContractVersion: 50);
-        Check.True(legacy.Any(s => s.Text.Contains("ADMIN-")));
-        var current = HarnessHistorySources.Capture(c, events, toolContractVersion: 51);
+        var current = HarnessHistorySources.Capture(c, events);
         Check.True(current.All(s => !s.Text.Contains("ADMIN-")));
         Check.True(current.Any(s => s.Source.Id == arrival.Id && s.Text == arrival.Text));
         var precise = current.Single(s => s.Source.Id == result.Id);
         Check.True(precise.Text.Contains("\"total\":6") && precise.Text.Contains("\"dc\":10"));
-        Check.Equal(precise.Text, HarnessHistorySources.Expand(c.Version, current, new(precise.Source), 51).Text);
-        Check.Equal(0, HarnessHistorySources.Search(c.Version, null, current, new("ADMIN-"), 51).Total);
+        Check.Equal(precise.Text, HarnessHistorySources.Expand(c.Version, current, new(HarnessHistorySources.Ref(precise.Source))).Text);
+        Check.Equal(0, HarnessHistorySources.Search(c.Version, null, current, new("ADMIN-")).Total);
         Check.True(!HarnessJson.Serialize(current.Where(s => s.Audience == "public")).Contains("OWN-RESULT"));
         Check.True(!HarnessJson.Serialize(current).Contains("PEER-SECRET"));
         Check.True(current.Any(s => s.Audience == owner && s.Text.Contains("OWN-RESULT-19")));
         Check.Equal(before, HarnessJson.Serialize(events));
-        // Old mixed publication is retained but cannot pull excluded management back in.
-        var adminSource = legacy.First(s => s.Source.Id == admin[0].Id);
-        var storySource = legacy.Single(s => s.Source.Id == arrival.Id);
-        var mixed = new HarnessHistorySummary(Id(), 1, 1, "exploration", "public", [adminSource.Source, storySource.Source],
-            "ADMIN-MIXED", "ADMIN-MIXED", []);
-        var capture = new HarnessHistoryCapture("", "exploration", current, [mixed]);
-        var context = HarnessHistoryContexts.Build(c.Version, owner, capture, "继续冒险", [], toolContractVersion: 51);
-        HarnessHistoryContexts.Validate(context, c.Version, owner, "exploration", 51);
-        Check.True(context.Audiences.All(a => a.Summaries.Length == 0));
-        Check.True(context.Audiences.SelectMany(a => a.Raw).Any(s => s.Source == storySource.Source));
-        Check.True(!HarnessJson.Serialize(context).Contains("ADMIN-"));
-        Check.True(context.Notice.Contains("截至该段历史"));
-        Check.Equal(HarnessHistoryContexts.Notice, HarnessHistoryContexts.Build(c.Version, owner,
-            new("", "exploration", legacy, []), "", [], toolContractVersion: 50).Notice);
         return Task.CompletedTask;
     }
 
     public static async Task PublicPeerSearchAndExactExpansionThroughPi()
     {
         string expected = "来客声称认识看守；若桥修好才考虑带路，目前没有接受委托。";
-        HarnessHistorySource? found = null; string peerId = "";
+        string found = "", peerId = "";
         var model = new Model((n, request) =>
         {
             if (n == 1) return Tool("ctx_search", new { query = "来客" });
             if (n == 2)
             {
                 using var output = JsonDocument.Parse(request.Messages.Last(m => m.Name == "ctx_search").Content);
-                var page = Body<HarnessHistorySearchResult>(output.RootElement);
-                var fragment = page.Entries.Single(s => s.Text == expected);
-                Check.Equal(peerId, fragment.ActorId); Check.Equal("public", fragment.Audience);
-                found = fragment.Source;
-                return Tool("ctx_expand", new { source = found, limit = 10 });
+                var page = HarnessJson.Read<HarnessRecallTests.SentRow[]>(output.RootElement.GetProperty("entries"));
+                var fragment = page.Single(s => s.Text == expected);
+                Check.Equal("来客", fragment.ActorName);
+                found = fragment.Ref;
+                return Tool("ctx_expand", new { @ref = found, limit = 10 });
             }
             if (n == 3)
             {
                 using var output = JsonDocument.Parse(request.Messages.Last(m => m.Name == "ctx_expand").Content);
-                var body = Body<HarnessHistoryExpanded>(output.RootElement);
-                Check.Equal(expected[..10], body.Text); Check.Equal(10, body.NextOffset!.Value);
-                return Tool("ctx_expand", new { source = found, offset = body.NextOffset.Value });
+                Check.Equal(expected[..10], output.RootElement.GetProperty("text").GetString());
+                Check.Equal(10, output.RootElement.GetProperty("nextOffset").GetInt32());
+                return Tool("ctx_expand", new { @ref = found, offset = 10 });
             }
             using var last = JsonDocument.Parse(request.Messages.Last(m => m.Name == "ctx_expand").Content);
             Check.Equal(expected[10..], last.RootElement.GetProperty("text").GetString());
@@ -169,10 +183,7 @@ internal static class HarnessHistoryTests
             builder.Services.AddSingleton<IHarnessRuntime, PiHarnessRuntime>();
         }));
         var owner = await Create(h); string id = owner.Snapshot.Id;
-        var invite = new InviteRequest(Id(), owner.Snapshot.Version, new string('a', 64));
-        await Post<ActionResponse>(h, id, "invitations", invite);
-        var guest = await Post<CreatedCampaign>(h, id, "join", new JoinCampaignRequest(Id(), invite.InviteToken, new string('b', 64), "来客", Build: FullCreationTests.Named("来客")));
-        guest = await h.ApproveGuest(owner, guest); peerId = guest.Snapshot.Party!.SelfActorId;
+        var guest = await h.Guest(owner, "来客"); peerId = guest.Snapshot.Party!.SelfActorId;
         var store = h.App.Services.GetRequiredService<CampaignStore>();
         await store.Access(id, owner.AccessToken, true, c =>
         {

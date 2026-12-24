@@ -55,7 +55,7 @@ internal static class HarnessProviderRetry
             using var attemptTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             attemptTimeout.CancelAfter(settings.AttemptTimeout);
             try { return await send(attemptTimeout.Token); }
-            catch (Exception ex) when (attempt < settings.RetryCount && Retryable(ex, ct))
+            catch (Exception ex) when (attempt < settings.Retries((ex as TransientStatus)?.StatusCode) && Retryable(ex, ct))
             {
                 var delay = settings.RetryDelay(attempt + 1);
                 if (ex is TransientStatus { RetryAfter: { } required } && required > delay) delay = required;

@@ -87,7 +87,7 @@ internal static class HarnessProviderOptionsTests
             if (protocol == "gemini")
             {
                 var thinking = body.RootElement.GetProperty("generationConfig").GetProperty("thinkingConfig");
-                Check.Equal("high", thinking.GetProperty("thinkingLevel").GetString()); Check.True(thinking.GetProperty("includeThoughts").GetBoolean());
+                Check.Equal("low", thinking.GetProperty("thinkingLevel").GetString()); Check.True(thinking.GetProperty("includeThoughts").GetBoolean()); // exploration default
                 Check.True(!first.Text.Contains(Secret)); Check.Equal(10, first.OutputTokens);
                 var next = request with { Messages = [.. request.Messages, new("assistant", first.Text, first.ToolCalls), new("tool", tool, ToolCallId: first.ToolCalls[0].Id, Name: "context_read")], ProviderHistory = [new(first, first.ProviderContinuation)] };
                 await model.Complete(next, Id(), default);
@@ -99,9 +99,10 @@ internal static class HarnessProviderOptionsTests
             }
             else
             {
-                Check.Equal("high", body.RootElement.GetProperty("reasoning_effort").GetString());
+                Check.Equal("low", body.RootElement.GetProperty("reasoning_effort").GetString());
                 var next = request with { Messages = [..request.Messages, new("assistant", "", [new("previous", "context_read", HarnessJson.Element(new { query = "灯塔" }))]), new("tool", tool, ToolCallId: "previous", Name: "context_read")] };
-                await model.Complete(next, Id(), default);
+                // Begun on another model (a run waits through a whole fight): plain messages go on with the one chosen since.
+                await model.Complete(next with { PriorProviderIdentities = [new string('a', 64)] }, Id(), default);
                 using var follow = JsonDocument.Parse(wire.Bodies[1]);
                 Check.True(follow.RootElement.GetProperty("messages")[3].GetProperty("content").GetString()!.Contains("工具中文结果"));
                 Check.True(follow.RootElement.GetProperty("messages")[2].GetProperty("tool_calls")[0].GetProperty("function").GetProperty("arguments").GetString()!.Contains("灯塔"));
@@ -118,6 +119,78 @@ internal static class HarnessProviderOptionsTests
 
         }
     }
+    public static async Task ResponsesProtocolCarriesChatCompletions()
+    {
+        const string done = """{"type":"response.completed","response":{"status":"completed","output":[],"usage":{"input_tokens":21,"output_tokens":4}}}""";
+        static HttpResponseMessage Events(params string[] events) => new(HttpStatusCode.OK)
+        { Content = new StringContent(string.Concat(events.Select(e => "event: x\ndata: " + e + "\n\n")) + "data: [DONE]\n\n", Encoding.UTF8, "text/event-stream") };
+        var config = Config("openai-responses"); using var data = new DataDirectory(config); var budget = new ProviderBudget(data, config);
+        using var wire = new Wire((call, _, _) => Task.FromResult(call switch
+        {
+            // A relay that leaves the closing event's output empty, then one that opens with 200 and fails inside the stream.
+            1 => Events("""{"type":"response.output_item.done","item":{"type":"reasoning","summary":[]}}""",
+                """{"type":"response.output_item.done","item":{"type":"message","content":[{"type":"output_text","text":"先看看。"}]}}""",
+                """{"type":"response.output_item.done","item":{"type":"function_call","call_id":"call-1","name":"context_read","arguments":"{\"query\":\"灯塔\"}"}}""", done),
+            2 => Events("""{"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded"}}}"""),
+            3 => Events("""{"type":"response.output_text.delta","delta":"断"}"""),
+            _ => Events("""{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"完成"}]}],"usage":{"input_tokens":30,"output_tokens":5}}}""")
+        }));
+        using var http = new HttpClient(new OpenAiResponsesHandler { InnerHandler = wire });
+        var model = new OpenAiHarnessModel(http, config, budget);
+        var request = Request() with { Rules = "规则原文" };
+        var first = await model.Complete(request, Id(), default);
+        Check.Equal("先看看。", first.Text); Check.Equal("call-1", first.ToolCalls.Single().Id); Check.Equal(21, first.InputTokens); Check.Equal(4, first.OutputTokens);
+        using (var sent = JsonDocument.Parse(wire.Bodies[0]))
+        {
+            var body = sent.RootElement;
+            Check.True(body.GetProperty("stream").GetBoolean() && !body.GetProperty("store").GetBoolean() && !body.TryGetProperty("messages", out _));
+            Check.Equal("系统中文原文", body.GetProperty("instructions").GetString()); Check.Equal("low", body.GetProperty("reasoning").GetProperty("effort").GetString());
+            Check.Equal("developer", body.GetProperty("input")[0].GetProperty("role").GetString()); Check.Equal(4096, body.GetProperty("max_output_tokens").GetInt32());
+            Check.True(body.GetProperty("tools").EnumerateArray().All(t => t.GetProperty("type").GetString() == "function" && !t.GetProperty("strict").GetBoolean() && t.GetProperty("name").GetString() is { Length: > 0 }));
+        }
+        // Both failures are retried like an ordinary 429 and an ordinary broken connection.
+        var next = request with { Messages = [.. request.Messages, new("assistant", first.Text, first.ToolCalls), new("tool", "灯塔还亮着", ToolCallId: "call-1", Name: "context_read")] };
+        Check.Equal("完成", (await model.Complete(next, Id(), default)).Text); Check.Equal(4, wire.Calls);
+        using var follow = JsonDocument.Parse(wire.Bodies[^1]); var input = follow.RootElement.GetProperty("input");
+        Check.Equal("assistant", input[2].GetProperty("role").GetString()); Check.Equal("function_call", input[3].GetProperty("type").GetString());
+        Check.Equal("call-1", input[4].GetProperty("call_id").GetString()); Check.Equal("灯塔还亮着", input[4].GetProperty("output").GetString());
+        // Asked for JSON, the prompt that says so goes among the input messages; a request the provider calls invalid is not worth another try.
+        using var refusing = new Wire((_, _, _) => Task.FromResult(Events("""{"type":"response.failed","response":{"error":{"code":"upstream_error","type":"invalid_request_error"}}}""")));
+        using var asking = new HttpClient(new OpenAiResponsesHandler { InnerHandler = refusing });
+        using var refused = await asking.PostAsync("https://provider.example/v1/responses", new StringContent(
+            """{"model":"m","messages":[{"role":"system","content":"只输出 JSON"},{"role":"user","content":"来源"}],"response_format":{"type":"json_object"}}""", Encoding.UTF8, "application/json"));
+        Check.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        using (var sent = JsonDocument.Parse(refusing.Bodies.Single()))
+        {
+            var said = sent.RootElement.GetProperty("input"); Check.True(!sent.RootElement.TryGetProperty("instructions", out _) && said.GetArrayLength() == 2);
+            Check.Equal("developer", said[0].GetProperty("role").GetString()); Check.Equal("只输出 JSON", said[0].GetProperty("content")[0].GetProperty("text").GetString());
+        }
+        // Other protocols pass through untouched.
+        var plain = Config("openai-chat"); using var chatWire = new Wire((_, _, _) => Task.FromResult(OpenAi()));
+        using var chat = new HttpClient(new OpenAiResponsesHandler { InnerHandler = chatWire });
+        await new OpenAiHarnessModel(chat, plain, budget).Complete(Request(), Id(), default);
+        Check.True(chatWire.Bodies[0].Contains("\"messages\""));
+    }
+    // A relay may queue a request for good behind keep-alives: it is given up and sent again, and an answer once begun may take its time.
+    public static async Task AnAnswerThatNeverBeginsIsAskedForAgain()
+    {
+        const string answer = """{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"完成"}]}],"usage":{"input_tokens":30,"output_tokens":5}}}""";
+        static HttpResponseMessage Stream(Func<System.IO.Pipelines.PipeWriter, Task> write)
+        {
+            var pipe = new System.IO.Pipelines.Pipe(); _ = write(pipe.Writer);
+            var content = new StreamContent(pipe.Reader.AsStream()); content.Headers.ContentType = new("text/event-stream");
+            return new(HttpStatusCode.OK) { Content = content };
+        }
+        static async Task Say(System.IO.Pipelines.PipeWriter to, string text) => await to.WriteAsync(Encoding.UTF8.GetBytes(text));
+        var config = Config("openai-responses"); using var data = new DataDirectory(config); var budget = new ProviderBudget(data, config);
+        using var wire = new Wire((call, _, _) => Task.FromResult(call == 1 ? Stream(to => Say(to, ": PING\n\n")) : Stream(async to =>
+        {
+            await Say(to, ": PING\n\ndata: {\"type\":\"response.created\"}\n\n"); await Task.Delay(600);
+            await Say(to, "data: " + answer + "\n\n"); await to.CompleteAsync();
+        })));
+        using var http = new HttpClient(new OpenAiResponsesHandler { InnerHandler = new FirstAnswerHandler(TimeSpan.FromMilliseconds(300)) { InnerHandler = wire } });
+        Check.Equal("完成", (await new OpenAiHarnessModel(http, config, budget).Complete(Request(), Id(), default)).Text); Check.Equal(2, wire.Calls);
+    }
     public static async Task ConfigurationDefaultsOverridesAndValidation()
     {
         var config = Config(); using var data = new DataDirectory(config); var budget = new ProviderBudget(data, config);
@@ -126,6 +199,10 @@ internal static class HarnessProviderOptionsTests
         await new GeminiHarnessModel(http, config, budget).Complete(Request(), Id(), default);
         using var doc = JsonDocument.Parse(wire.Bodies.Single()); var thinking = doc.RootElement.GetProperty("generationConfig").GetProperty("thinkingConfig");
         Check.Equal("low", thinking.GetProperty("thinkingLevel").GetString()); Check.True(!thinking.GetProperty("includeThoughts").GetBoolean());
+        // A combat-session frame uses the fight's own level.
+        config["HarnessAi:CombatThinkingLevel"] = "medium";
+        await new GeminiHarnessModel(http, config, budget).Complete(Request() with { Combat = true }, Id(), default);
+        using (var fight = JsonDocument.Parse(wire.Bodies[^1])) Check.Equal("medium", fight.RootElement.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString());
         config["HarnessAi:ThinkingLevel"] = "off";
         await new GeminiHarnessModel(http, config, budget).Complete(Request(), Id(), default);
         using var off = JsonDocument.Parse(wire.Bodies[^1]); Check.Equal(0, off.RootElement.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("thinkingBudget").GetInt32());
@@ -133,12 +210,12 @@ internal static class HarnessProviderOptionsTests
         using var openWire = new Wire((_, _, _) => Task.FromResult(OpenAi())); using var openHttp = new HttpClient(openWire);
         await new OpenAiHarnessModel(openHttp, config, budget).Complete(Request(), Id(), default);
         using var open = JsonDocument.Parse(openWire.Bodies.Single()); Check.True(!open.RootElement.TryGetProperty("reasoning_effort", out _));
-        foreach (var (key, value) in new[] { ("ThinkingLevel", "invalid"), ("IncludeThoughts", "yes"), ("RetryCount", "-1"), ("RetryCount", "11"), ("RetryInitialDelayMilliseconds", "0"), ("RetryInitialDelayMilliseconds", "60001"), ("AttemptTimeoutSeconds", "0"), ("AttemptTimeoutSeconds", "601") })
+        foreach (var (key, value) in new[] { ("ThinkingLevel", "invalid"), ("CombatThinkingLevel", "invalid"), ("IncludeThoughts", "yes"), ("RetryCount", "-1"), ("RetryCount", "11"), ("RetryInitialDelayMilliseconds", "0"), ("RetryInitialDelayMilliseconds", "60001"), ("AttemptTimeoutSeconds", "0"), ("AttemptTimeoutSeconds", "601") })
         {
             var invalid = Config(); invalid["HarnessAi:" + key] = value;
             Check.Throws<InvalidOperationException>(() => new GeminiHarnessModel(http, invalid, budget));
         }
-        Check.Equal(2, wire.Calls); Check.Equal(1, openWire.Calls);
+        Check.Equal(3, wire.Calls); Check.Equal(1, openWire.Calls);
     }
     public static async Task DefaultThreeIncreasingRetriesAndDurableBudget()
     {
@@ -189,7 +266,22 @@ internal static class HarnessProviderOptionsTests
                 var result = await historian.Summarize(sources, _ => { authorized++; return Task.CompletedTask; }, campaign, default);
                 Check.Equal("尚未接受。", result.Detailed); Check.Equal("尚未接受。", result.Brief);
                 Check.Equal(4, wire.Calls); Check.Equal(4, authorized); Check.Equal(1, wire.Bodies.Distinct().Count());
+                // A summary only rewrites what it is given: it asks for little reasoning and names no length to count out.
+                using (var sent = JsonDocument.Parse(wire.Bodies[0]))
+                    if (protocol == "openai-chat")
+                    {
+                        Check.Equal("low", sent.RootElement.GetProperty("reasoning_effort").GetString());
+                        Check.True(!System.Text.RegularExpressions.Regex.IsMatch(sent.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!, "不超过 ?[0-9]+ ?字"));
+                    }
                 Check.Equal(4, new ProviderBudget(data, config).Read("text", campaign, true).Total);
+            }
+            // The short form left out is no reason to pay for the whole summary again.
+            string half = "{\"detailed\":\"尚未接受。\"}";
+            using (var wire = new Wire((_, _, _) => Task.FromResult(protocol == "gemini" ? Gemini(Text(half)) : Raw(HarnessJson.Serialize(new
+                { choices = new[] { new { finish_reason = "stop", message = new { content = half } } } })))))
+            {
+                var kept = await new ConfiguredHarnessHistorian(settings, new HistorianClients(wire), budget).Summarize(sources, _ => Task.CompletedTask, Id(), default);
+                Check.Equal(1, wire.Calls); Check.Equal("尚未接受。", kept.Brief);
             }
             string[] rejectedBodies = protocol == "gemini" ?
             [
@@ -282,6 +374,12 @@ internal static class HarnessProviderOptionsTests
         using (var wire = new Wire((_, _, _) => Task.FromResult(Raw("{}", HttpStatusCode.RequestTimeout))))
         using (var http = new HttpClient(wire))
         { await Failure(() => new OpenAiHarnessModel(http, config, budget).Complete(Request(), campaign, default)); Check.Equal(2, wire.Calls); }
+        // Out of capacity or away for a while: waited out, well past the retries a fault gets.
+        foreach (var (status, retries) in new[] { (HttpStatusCode.TooManyRequests, 9), (HttpStatusCode.ServiceUnavailable, 6) })
+        {
+            using var wire = new Wire((i, _, _) => Task.FromResult(i <= retries ? Raw("{}", status) : OpenAi())); using var http = new HttpClient(wire);
+            await new OpenAiHarnessModel(http, config, budget).Complete(Request(), campaign, default); Check.Equal(retries + 1, wire.Calls);
+        }
         config["HarnessAi:RetryCount"] = "3";
         var quotaConfig = Config(); quotaConfig["ProviderLimits:TextTotal"] = "1";
         using var quotaData = new DataDirectory(quotaConfig); var quota = new ProviderBudget(quotaData, quotaConfig);

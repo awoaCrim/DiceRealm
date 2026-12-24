@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using DiceRealm.Server.Application;
 using DiceRealm.Server.Domain;
 using DiceRealm.Server.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +21,158 @@ internal static class SharedBoardCombatTests
         (await Post<ActionResponse>(h, s.Id, "rolls/respond", new RollResponseRequest(Id(), s.Version, s.PendingRoll!.Id, "roll"))).Snapshot;
     private static Task<BoardView?> Board(Host h, string id, string map) => h.Http.GetFromJsonAsync<BoardView>($"/api/v1/campaigns/{id}/maps/{map}/board");
 
+    private sealed class TacticalImages : IMapImageGenerator
+    {
+        public bool Enabled => true;
+        public string CacheIdentity => "isolated-encounter-map";
+        public int Calls;
+        public Task<byte[]> Generate(MapGenerationJob job, CancellationToken ct) { Interlocked.Increment(ref Calls); return Task.FromResult(SharedBoardTests.MapPng(768, 512)); }
+    }
+
+    // Arriving where an authored fight waits draws its tactical map in the background, once; the fight is laid on it.
+    public static async Task ArrivalDrawsTheFightsMap()
+    {
+        var images = new TacticalImages(); Host h = await Host.Start(dice: new Dice(), images: images);
+        try
+        {
+            var document = StandardCombatTests.Document() with { StartSceneId = TestContent.Document.StartSceneId };
+            var response = await h.Seed(Fixture.Campaign, new CreateCampaignRequest("到达预生战术图", "Arden", Adventure: document,
+                Prompts: TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Arden")));
+            var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!; string id = owner.Snapshot.Id;
+            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
+            var s = (await h.Act(owner.Snapshot, "talk")).Snapshot;
+            s = (await h.Act(s, "travel", "causeway")).Snapshot; Check.Equal("causeway", s.Scene.Id);
+            string endpoint = $"/api/v1/campaigns/{id}/maps";
+            await AssetTests.Until(async () => (await h.Http.GetFromJsonAsync<MapLibraryView>(endpoint))!.Maps.Any(m => m.Status == "ready" && m.Published));
+            var map = (await h.Http.GetFromJsonAsync<MapLibraryView>(endpoint))!.Maps.Single();
+            Check.True(map.CurrentScene); Check.Equal(1, images.Calls);
+            s = (await h.Act((await h.Get(id))!, "travel", TestContent.Document.StartSceneId)).Snapshot;
+            s = (await h.Act(s, "travel", "causeway")).Snapshot;
+            await Task.Delay(200); Check.Equal(1, images.Calls);
+            s = await Confirm(h, (await h.Act(s, "combat.start")).Snapshot);
+            Check.Equal(map.Id, s.Combat!.BoardLayout!.MapId); Check.Equal(18, s.Combat.Width);
+        }
+        finally { await h.DisposeAsync(); }
+    }
+
+    // The engine lays out an authored encounter: on the place's tactical map the party stays put and the
+    // enemies take the encounter's layout turned toward the party; with no map the encounter's own grid.
+    public static async Task EngineLaysOutAuthoredEncounter()
+    {
+        var dice = new Dice(); Host h = await Host.Start(dice: dice);
+        try
+        {
+            AdventureDocument Document() { var d = StandardCombatTests.Document(); return d with { Scenes = d.Scenes.Select(s => s.Encounter is null ? s : s with
+                { Encounter = s.Encounter with { Enemies = [.. s.Encounter.Enemies, new("second", "第二名", 5, 4, 50, 12, 20, AttackBonus: 3, Tactic: "engage")] } }).ToArray() }; }
+            async Task<(CreatedCampaign Owner, string Id)> Seed(string name)
+            {
+                var response = await h.Seed(Fixture.Campaign, new CreateCampaignRequest(name, "Arden", Adventure: Document(),
+                    Prompts: TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Arden")));
+                var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
+                h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
+                return (owner, owner.Snapshot.Id);
+            }
+            var (owner, id) = await Seed("引擎布阵");
+            var maps = h.App.Services.GetRequiredService<MapCatalog>();
+            var map = maps.Create(id, new(Id(), ImportedMapTests.Spec()));
+            map = maps.Import(id, map.Id, new(Id(), map.Version), SharedBoardTests.MapPng(768, 512));
+            map = maps.ConfigureScenes(id, map.Id, new(Id(), map.Version, ["causeway"]), ["causeway"]);
+            map = maps.ConfigureGrid(id, map.Id, new(Id(), map.Version, new() { Type = "square", CellPixels = 64, OffsetX = 16, OffsetY = 0, Distance = 5, Units = "feet", Uncalibrated = false }, "tactical"));
+            map = maps.Publish(id, map.Id, new(Id(), map.Version, true, true));
+            var at = Point(9, 3);
+            await Post<BoardCommandResponse>(h, id, "board/commands", new BoardCommandRequest(Id(), owner.Snapshot.Version, map.Id, "spawn", Spawns:
+                [new("", "creature", new("player", "player"), new("self"), at.X, at.Y, "player")]));
+            var s = await Confirm(h, (await h.Act((await h.Get(id))!, "combat.start")).Snapshot);
+            Check.Equal(map.Id, s.Combat!.BoardLayout!.MapId); Check.Equal(11, s.Combat.Width);
+            var units = s.Combat.Units.ToDictionary(u => u.Name);
+            // The party stands on the right, so the layout that faces +x is turned to face -x.
+            var self = s.Combat.Units.Single(u => u.Id == "player"); Check.Equal((9, 3), (self.X, self.Y));
+            Check.Equal((8, 3), (units["标准遭遇夹具"].X, units["标准遭遇夹具"].Y));
+            Check.Equal((5, 1), (units["第二名"].X, units["第二名"].Y));
+            var board = (await Board(h, id, map.Id))!;
+            Check.True(Math.Abs(board.Tokens.Single(t => t.Name == "第二名").X - Point(5, 1).X) < 1e-9);
+
+            // The ground read off the picture: walls stop, a crate gives cover, nobody starts inside either, and a closed-off corner is no floor.
+            string[] rows = ["###########", "#....o....#", "#....o....#", "#.........#", "#..~~..-..#", "#.........#", "####...####", "#.#.....#.#"];
+            var layout = s.Combat.BoardLayout!; string Reply(string[] lines) => "好的：{\"rows\":[" + string.Join(",", lines.Select(l => "\"" + l + "\"")) + "]}";
+            Check.True(MapTerrain.Read("看不清", layout) is null && MapTerrain.Read(Reply(rows[1..]), layout) is null && MapTerrain.Read(Reply([.. rows.Select(_ => "###########")]), layout) is null);
+            var ground = MapTerrain.Read(Reply(rows), layout)!; Check.Equal("###.....###", ground.Rows[7]);
+            (owner, id) = await Seed("看图布阵");
+            map = maps.Create(id, new(Id(), ImportedMapTests.Spec())); map = maps.Import(id, map.Id, new(Id(), map.Version), SharedBoardTests.MapPng(768, 512));
+            map = maps.ConfigureScenes(id, map.Id, new(Id(), map.Version, ["causeway"]), ["causeway"]);
+            map = maps.ConfigureGrid(id, map.Id, new(Id(), map.Version, new() { Type = "square", CellPixels = 64, OffsetX = 16, OffsetY = 0, Distance = 5, Units = "feet", Uncalibrated = false }, "tactical"));
+            map = maps.Publish(id, map.Id, new(Id(), map.Version, true, true)); Check.True(maps.Terrain(map) is null);
+            var reader = new Model((call, asked) =>
+            {
+                Check.Equal("image/jpeg", asked.Messages.Single().Images.Single().MediaType); Check.True(asked.Messages[0].Content.Contains("11 列 × 8 行"));
+                return new(call == 1 ? "这张图看不清" : Reply(rows), [], 1, 1);
+            });
+            var surveyor = new MapSurveyor(maps, reader, Microsoft.Extensions.Logging.Abstractions.NullLogger<MapSurveyor>.Instance);
+            Check.True(await surveyor.Survey(id, map, default)); Check.Equal(2, reader.Calls); Check.True(maps.Terrain(map)!.Rows.SequenceEqual(ground.Rows));
+            Check.True(await surveyor.Survey(id, map, default)); Check.Equal(2, reader.Calls);
+            at = Point(10, 3); // in the wall
+            await Post<BoardCommandResponse>(h, id, "board/commands", new BoardCommandRequest(Id(), owner.Snapshot.Version, map.Id, "spawn", Spawns:
+                [new("", "creature", new("player", "player"), new("self"), at.X, at.Y, "player")]));
+            s = await Confirm(h, (await h.Act((await h.Get(id))!, "combat.start")).Snapshot);
+            var solid = s.Combat!.Cells.Where(cell => MapTerrain.Solid(cell.Terrain)).Select(cell => (cell.X, cell.Y)).ToHashSet();
+            Check.True(solid.Contains((10, 3)) && solid.Contains((7, 4)) && s.Combat.Cells.Count(cell => cell.Terrain == "difficult") == 2 && s.Combat.Units.All(u => !solid.Contains((u.X, u.Y))));
+            Check.Equal((9, 2), (s.Combat.Units.Single(u => u.Id == "player").X, s.Combat.Units.Single(u => u.Id == "player").Y));
+
+            // Dry floor before water, water before nothing; a wall never.
+            var footing = new MapFooting(layout, ground.Cells());
+            Check.Equal((2, 3), footing.Take((3, 4))); Check.Equal((3, 3), footing.Take((3, 4)));
+            var flooded = new MapFooting(layout, Enumerable.Range(0, layout.Height).SelectMany(y => Enumerable.Range(0, layout.Width).Select(x => new BattleCell(x, y, x == 0 ? "blocked" : "difficult"))));
+            Check.Equal((4, 4), flooded.Take((4, 4))); Check.Equal((1, 3), flooded.Take((0, 4)));
+
+            // No tactical map: the encounter's own grid, nothing waits for an image.
+            (owner, id) = await Seed("格位开战");
+            s = await Confirm(h, (await h.Act((await h.Get(id))!, "combat.start")).Snapshot);
+            Check.True(s.Combat!.BoardLayout is null); Check.Equal(7, s.Combat.Width);
+            Check.Equal((5, 4), (s.Combat.Units.Single(u => u.Name == "第二名").X, s.Combat.Units.Single(u => u.Name == "第二名").Y));
+        }
+        finally { await h.DisposeAsync(); }
+    }
+
+    // Pieces sharing a square or standing in the image's partial edge do not stop a fight: each takes the nearest
+    // open whole square (the first keeps its place), and the board shows them there.
+    public static async Task CrowdedPiecesTakeTheNearestOpenSquares()
+    {
+        var dice = new Dice(); Host h = await Host.Start(dice: dice);
+        try
+        {
+            var document = StandardCombatTests.Document("withdraw");
+            document = document with { Scenes = document.Scenes.Select(s => s.Encounter is null ? s : s with
+            { Encounter = s.Encounter with { OnStart = [], Victory = new("隔离遭遇结束", []) } }).ToArray() };
+            var response = await h.Seed(Fixture.Campaign, new CreateCampaignRequest("拥挤的开战位置", "Arden", Adventure: document,
+                Prompts: TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Arden")));
+            var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!; string id = owner.Snapshot.Id;
+            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
+            var maps = h.App.Services.GetRequiredService<MapCatalog>();
+            var map = maps.Create(id, new(Id(), ImportedMapTests.Spec()));
+            map = maps.Import(id, map.Id, new(Id(), map.Version), SharedBoardTests.MapPng(768, 512));
+            map = maps.ConfigureScenes(id, map.Id, new(Id(), map.Version, ["causeway"]), ["causeway"]);
+            map = maps.ConfigureGrid(id, map.Id, new(Id(), map.Version, new() { Type = "square", CellPixels = 64, OffsetX = 16, OffsetY = 0, Distance = 5, Units = "feet", Uncalibrated = false }, "tactical"));
+            map = maps.Publish(id, map.Id, new(Id(), map.Version, true, true));
+            string encounter = document.Scenes.Single(s => s.Id == "causeway").Encounter!.Id;
+            var shared = Point(3, 2); var edge = new BoardPoint(8.0 / 768, Point(0, 5).Y);
+            var created = await Post<BoardCommandResponse>(h, id, "board/commands", new BoardCommandRequest(Id(), owner.Snapshot.Version, map.Id, "spawn", Spawns:
+                [new("", "creature", new("player", "player"), new("self"), shared.X, shared.Y, "player"),
+                 new("", "creature", new("enemy", "guardian", encounter), new("同格 A"), shared.X, shared.Y),
+                 new("", "creature", new("enemy", "guardian", encounter), new("边缘 B"), edge.X, edge.Y)]));
+            string a = created.Result.EntityIds[1], b = created.Result.EntityIds[2];
+            var s = (await h.Get(id))!;
+            s = (await h.Act(s, "combat.start")).Snapshot; s = await Confirm(h, s);
+            var units = s.Combat!.Units;
+            Check.Equal((3, 2), (units.Single(u => u.Id == "player").X, units.Single(u => u.Id == "player").Y));
+            Check.Equal((2, 1), (units.Single(u => u.Id == a).X, units.Single(u => u.Id == a).Y));
+            Check.Equal((0, 5), (units.Single(u => u.Id == b).X, units.Single(u => u.Id == b).Y));
+            var board = (await Board(h, id, map.Id))!;
+            Check.True(Math.Abs(Point(2, 1).X - board.Tokens.Single(t => t.Id == a).X) < 1e-9 && Math.Abs(Point(2, 1).Y - board.Tokens.Single(t => t.Id == a).Y) < 1e-9);
+            Check.True(Math.Abs(Point(0, 5).X - board.Tokens.Single(t => t.Id == b).X) < 1e-9);
+        }
+        finally { await h.DisposeAsync(); }
+    }
+
     public static async Task ActualMapEncounterAndReentry()
     {
         var dice = new Dice(); Host h = await Host.Start(dice: dice);
@@ -28,7 +181,7 @@ internal static class SharedBoardCombatTests
             var document = StandardCombatTests.Document("withdraw");
             document = document with { Scenes = document.Scenes.Select(s => s.Encounter is null ? s : s with
             { Encounter = s.Encounter with { Repeatable = true, OnStart = [], Victory = new("隔离遭遇结束", []) } }).ToArray() };
-            var response = await h.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("共享棋盘战斗", "Arden", Adventure: document,
+            var response = await h.Seed(Fixture.Campaign, new CreateCampaignRequest("共享棋盘战斗", "Arden", Adventure: document,
                 Prompts: TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Arden")));
             Check.Equal(HttpStatusCode.Created, response.StatusCode);
             var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!; string id = owner.Snapshot.Id;
@@ -37,7 +190,7 @@ internal static class SharedBoardCombatTests
             var map = maps.Create(id, new(Id(), ImportedMapTests.Spec()));
             map = maps.Import(id, map.Id, new(Id(), map.Version), SharedBoardTests.MapPng(768, 512));
             map = maps.ConfigureScenes(id, map.Id, new(Id(), map.Version, ["causeway"]), ["causeway"]);
-            map = maps.ConfigureGrid(id, map.Id, new(Id(), map.Version, new() { Type = "square", CellPixels = 64, OffsetX = 16, OffsetY = 0, Distance = 5, Units = "feet", Uncalibrated = false }));
+            map = maps.ConfigureGrid(id, map.Id, new(Id(), map.Version, new() { Type = "square", CellPixels = 64, OffsetX = 16, OffsetY = 0, Distance = 5, Units = "feet", Uncalibrated = false }, "tactical"));
             map = maps.Publish(id, map.Id, new(Id(), map.Version, true, true));
             string encounter = document.Scenes.Single(s => s.Id == "causeway").Encounter!.Id;
             var startPoint = Point(1, 2); var aPoint = Point(3, 2); var bPoint = Point(8, 5);
@@ -61,9 +214,7 @@ internal static class SharedBoardCombatTests
             s = (await h.Get(id))!; Check.Equal(2, s.Combat!.Units.Single(u => u.Id == "player").X);
             Check.Equal(25, s.Combat.Units.Single(u => u.Id == "player").MovementRemaining); Check.Equal(3, dice.Count);
             Check.True((await Post<BoardCommandResponse>(h, id, "board/commands", move)).Replayed); Check.Equal(3, dice.Count);
-            var attacked = await h.Act(s, "combat.attack", a); s = attacked.Snapshot; Check.Equal("awaiting_roll", attacked.Resolution.Status);
-            Check.Equal(50, (await Board(h, id, map.Id))!.Tokens.Single(t => t.Id == a).HitPoints);
-            s = await Confirm(h, s);
+            var attacked = await h.Act(s, "combat.attack", a); s = attacked.Snapshot; Check.True(s.PendingRoll is null, "the blow falls with the click");
             var activeBoard = (await Board(h, id, map.Id))!; int hp = activeBoard.Tokens.Single(t => t.Id == a).HitPoints!.Value;
             Check.True(hp is > 0 and < 50); Check.Equal(50, activeBoard.Tokens.Single(t => t.Id == b).HitPoints);
             var detail = (await h.Http.GetFromJsonAsync<BoardTokenDetail>($"/api/v1/campaigns/{id}/board/tokens/{a}"))!;

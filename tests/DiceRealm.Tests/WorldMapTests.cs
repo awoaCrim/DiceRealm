@@ -57,7 +57,7 @@ internal static class WorldMapTests
             var write = await game.HarnessTool(id, guest.AccessToken, auth.ActorId, Id(), "核对船长消息", state.Version, Id(), Id(),
                 new("world_record", HarnessJson.Element(new NarrativeHarnessArgs("船长已启程，港口留下书信。",
                     [new("memory-npc", "npc", "船长的留言", "他已出发；此标记表示留言所在港口，并非实时位置。", "resolved", "harbor")])), "memory"),
-                [], default, auth.Profile, 6, offeredMemoryIds: ["memory-npc"]);
+                [], default, auth.Profile, contextAlreadyRead: true, offeredMemoryIds: ["memory-npc"]);
             publicMap = (await host.Http.GetFromJsonAsync<MapAssetView>(endpoint + "/" + map.Id))!;
             Check.Equal(automaticId, publicMap.AutomaticMarkers.Single().Id); Check.Equal("resolved", publicMap.AutomaticMarkers.Single().State);
             Check.Equal("船长的留言", publicMap.AutomaticMarkers.Single().Label); Check.Equal(map.Version, publicMap.Version);
@@ -91,26 +91,12 @@ internal static class WorldMapTests
         Check.Equal(0, MapMarkers.Automatic([player], removed, true).Length);
         return Task.CompletedTask;
     }
-    public static async Task WaitingCancellationStaleAndCorruptPreservation()
+    public static async Task CorruptSavePreserved()
     {
-        foreach (bool stale in new[] { false, true })
         {
-            var model = new Model((n, _) => n == 1 ? Tool("context_read") : Tool("world_route_propose", new WorldRouteProposal("", "", "mill", 180, true, true, "公开路线")));
+            var model = new Model((_, _) => throw new Exception("no provider"));
             await using var host = await Host.Start(configure: Configure(model));
-            var owner = await Create(host, TestContent.Document with { InitialKnowledge = [new("mill", "place", "旧磨坊", "公开路线的终点。", "", "public")] });
-            string id = owner.Snapshot.Id; var run = await Start(host, owner.Snapshot); run = await Settled(host, id, run.Id);
-            Check.Equal("waiting", run.Status); var state = (await host.Get(id))!;
-            if (stale)
-            {
-                state = (await host.Act(state, "observe")).Snapshot;
-                var rejected = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/intents/respond", new IntentResponseRequest(Id(), state.Version, run.Wait!.Id, "choose", "world-route"));
-                Check.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
-                Check.Equal("intent_context_changed", JsonDocument.Parse(await rejected.Content.ReadAsStringAsync()).RootElement.GetProperty("code").GetString());
-            }
-            state = (await Post<ActionResponse>(host, id, "intents/respond", new IntentResponseRequest(Id(), state.Version, run.Wait!.Id, "cancel"))).Snapshot;
-            Check.Equal("harbor", state.Scene.Id); Check.Equal(0L, state.ElapsedSeconds); Check.True(state.Map.Nodes.All(n => n.Title != "旧磨坊"));
-            var store = host.App.Services.GetRequiredService<CampaignStore>();
-            await store.Access(id, owner.AccessToken, false, c => { Check.True(c.WorldAtlas is null); return Task.FromResult(0); });
+            var owner = await Create(host); string id = owner.Snapshot.Id;
             // Temporary corruption injection simulates a future or damaged save. Reads reject,
             // do not repair/downgrade it, and still authenticate before reporting its contents.
             string path = Path.Combine(host.Root, "campaigns", id + ".sqlite");
@@ -126,7 +112,7 @@ internal static class WorldMapTests
             Check.Equal("invalid_world_atlas", JsonDocument.Parse(await invalid.Content.ReadAsStringAsync()).RootElement.GetProperty("code").GetString());
             host.Http.DefaultRequestHeaders.Authorization = new("Bearer", new string('f', 64));
             Check.Equal(HttpStatusCode.Unauthorized, (await host.Http.GetAsync($"/api/v1/campaigns/{id}")).StatusCode);
-            Check.True(before.SequenceEqual(File.ReadAllBytes(path))); Check.Equal(2, model.Calls);
+            Check.True(before.SequenceEqual(File.ReadAllBytes(path))); Check.Equal(0, model.Calls);
         }
     }
 }

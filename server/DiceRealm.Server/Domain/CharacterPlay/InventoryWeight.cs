@@ -3,14 +3,14 @@ namespace DiceRealm.Server.Domain;
 // Carried inventory only: equipped items are already in it, and pack weights include their contents.
 public static class InventoryWeight
 {
-    public static SheetWeightView Project(Character character, ContentItem[]? contentItems = null)
+    public static SheetWeightView Project(Character character)
     {
         decimal totalPounds = 0;
         long unknownCount = 0;
         foreach (var item in character.Inventory.Where(i => i.Quantity > 0))
         {
-            string? rulesId = item.RulesId ?? contentItems?.FirstOrDefault(i => i.Id == item.Id)?.RulesId;
-            decimal? weight = ItemMetadata.Find(item.Id, rulesId)?.WeightPounds;
+            // A magic weapon or armor weighs what its base item does.
+            decimal? weight = (item.Magic is { Base.Length: > 0 } m ? ItemMetadata.Find(m.Base, null) : ItemMetadata.Find(item.Id, item.RulesId))?.WeightPounds;
             if (weight is { } pounds) totalPounds += pounds * item.Quantity;
             else unknownCount += item.Quantity;
         }

@@ -13,19 +13,19 @@ public sealed record HarnessWorldSearchResult(int Version, string Scope, WorldMe
 public static class HarnessWorldSearch
 {
     public const int MaximumBytes = 24576;
-    public static HarnessWorldSearchResult Search(Campaign c, HarnessWorldSearchArgs args, int contractVersion = 6)
+    public static HarnessWorldSearchResult Search(Campaign c, HarnessWorldSearchArgs args)
     {
         if (args.Query is null || args.Query.Length > 120 || args.Query.Any(char.IsControl) ||
-            args.Kind is not ("" or "npc" or "quest" or "place" or "clue") || (args.Offset < 0 || args.Offset > (contractVersion >= 7 ? WorldMemories.MaximumEntries : 256)) || args.Limit is < 1 or > 6)
+            args.Kind is not ("" or "npc" or "quest" or "place" or "clue" or "deed") || (args.Offset < 0 || args.Offset > WorldMemories.MaximumEntries) || args.Limit is < 1 or > 6)
             throw Invalid();
         var words = args.Query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (words.Length > 8) throw Invalid();
-        int maximum = contractVersion >= 7 ? WorldMemories.MaximumEntries : 256;
+        int maximum = WorldMemories.MaximumEntries;
         var matches = WorldMemories.Read(c, words, args.Kind, args.Offset, Math.Min(args.Limit + 1, maximum - args.Offset)).Entries;
         var entries = matches.Take(args.Limit).ToList();
         HarnessWorldSearchResult Result() => new(c.Version, "shared_public_world", entries.ToArray(),
-            matches.Length > entries.Count ? args.Offset + entries.Count : null, contractVersion >= 23
-                ? "Keyword matches in indexed public world records only; host/hidden/unrevealed knowledge and unrecorded people/places are excluded. No match means unknown here, not nonexistent; travel/recruitment/mechanics are separate capabilities." : null);
+            matches.Length > entries.Count ? args.Offset + entries.Count : null,
+                "Keyword matches in indexed public world records only; host/hidden/unrevealed knowledge and unrecorded people/places are excluded. No match means unknown here, not nonexistent; travel/recruitment/mechanics are separate capabilities.");
         while (entries.Count > 1 && Encoding.UTF8.GetByteCount(HarnessJson.Serialize(Result())) > MaximumBytes)
             entries.RemoveAt(entries.Count - 1);
         var result = Result(); HarnessJson.Bound(result, MaximumBytes); return result;

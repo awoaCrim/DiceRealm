@@ -71,7 +71,7 @@ internal static class HarnessKnownInformations
     internal static void Validate(HarnessKnownInformation knowledge, int version, string? actor)
     {
         if (knowledge.ActorId != actor || string.IsNullOrEmpty(knowledge.ActorId) || knowledge.Entries is null ||
-            knowledge.Entries.Length > MaximumEntries || knowledge.Omitted < 0 || knowledge.Notice != Notice ||
+            knowledge.Entries.Length > MaximumEntries || knowledge.Omitted < 0 || string.IsNullOrEmpty(knowledge.Notice) ||
             knowledge.Entries.Any(e => e is null || !PrivateStories.ValidSource(e.Source) || e.Text is not { Length: > 0 and <= PrivateStories.MaximumText } ||
                 e.AtVersion < 1 || e.AtVersion > version || string.IsNullOrEmpty(e.ActorId) || e.ActorId.Length > 80 ||
                 e.Audience is not ("actor" or "public") || (e.Audience == "actor"

@@ -1,6 +1,7 @@
 namespace DiceRealm.Server.Domain;
 
-// Explicitly confirmed topology, separate from the immutable authored adventure and prose.
+// Ways the AI host has settled during play, over the immutable authored adventure: a way its text describes but its data lacks,
+// one that opened, fell in or was barred, or the way to a place found in play. The host's word stands over the authored exit.
 public sealed record WorldPlace(string Id, string MemoryId);
 public sealed record WorldRoute(string Id, string From, string To, int Seconds, bool Bidirectional, bool Open,
     int Revision, int OriginSequence, int UpdatedSequence, string ActorId, string Reason);
@@ -10,9 +11,8 @@ public sealed class WorldAtlas
     public List<WorldPlace> Places { get; init; } = [];
     public List<WorldRoute> Routes { get; init; } = [];
 }
-public sealed record WorldRouteProposal(string RouteId, string SceneId, string MemoryId, int Seconds, bool Bidirectional,
-    bool Open, string Reason);
-public sealed record WorldRoutePlan(WorldRoute Route, WorldPlace? Place, int PreviousRevision, int MemoryRevision);
+public sealed record WorldWay(string SceneId, string MemoryId, int Seconds, bool Bidirectional, bool Open);
+public sealed record WorldRouteRequest(WorldWay[] Ways, string Reason);
 public sealed record WorldRouteView(string Id, string From, string FromTitle, string To, string ToTitle, int Seconds,
     bool Bidirectional, bool Open, int Revision, string Reason, int UpdatedSequence);
 
@@ -43,8 +43,7 @@ public static class WorldRoutes
             if (r is null || !Guid.TryParseExact(r.Id, "D", out var id) || id == Guid.Empty || !nodes.Contains(r.From) || !nodes.Contains(r.To) || r.From == r.To ||
                 r.Seconds is < 1 or > 604800 || r.Revision < 1 || r.OriginSequence < 1 || r.UpdatedSequence < r.OriginSequence || r.UpdatedSequence > c.Version ||
                 r.ActorId != PartyEngine.HostId && !c.PartyMembers.Any(m => m.Id == r.ActorId) || BadText(r.Reason, 500) ||
-                !pairs.Add(string.CompareOrdinal(r.From, r.To) < 0 ? (r.From, r.To) : (r.To, r.From)) ||
-                c.Adventure?.Scenes.Any(s => s.Exits.Any(e => s.Id == r.From && e.Target == r.To || s.Id == r.To && e.Target == r.From)) == true)
+                !pairs.Add(string.CompareOrdinal(r.From, r.To) < 0 ? (r.From, r.To) : (r.To, r.From)))
                 throw InvalidState();
         }
         if (atlas.Routes.Select(r => r.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != atlas.Routes.Count) throw InvalidState();
@@ -78,18 +77,24 @@ public static class WorldRoutes
         }
         foreach (var place in c.WorldAtlas?.Places ?? [])
             if (PublicPlace(c, place.Id)) known.Add(place.Id);
+        foreach (var route in (c.WorldAtlas?.Routes ?? []).Where(r => r.Open))
+        {
+            if (visited.Contains(route.From) && c.Adventure.Scenes.Any(s => s.Id == route.To)) known.Add(route.To);
+            if (route.Bidirectional && visited.Contains(route.To) && c.Adventure.Scenes.Any(s => s.Id == route.From)) known.Add(route.From);
+        }
         known.Add(c.SceneId);
         return known;
     }
     public static ContentExit[] Exits(Campaign c, string from)
     {
         if (!ContentRuntime.Ready(c)) return [];
+        var settled = (c.WorldAtlas?.Routes ?? []).Where(r => r.From == from || r.Bidirectional && r.To == from)
+            .ToDictionary(r => r.From == from ? r.To : r.From, StringComparer.Ordinal);
         var authored = c.Adventure!.Scenes.FirstOrDefault(s => s.Id == from)?.Exits
-            .Where(e => ContentRuntime.Matches(c, e.When)).ToArray() ?? [];
-        var known = KnownScenes(c);
-        return [..authored, ..(c.WorldAtlas?.Routes ?? []).Where(r => r.Open && (r.From == from || r.Bidirectional && r.To == from))
-            .Select(r => new ContentExit(r.From == from ? r.To : r.From, new(), r.Seconds))
-            .Where(e => known.Contains(e.Target) && !authored.Any(a => a.Target == e.Target))];
+            .Where(e => ContentRuntime.Matches(c, e.When) && settled.GetValueOrDefault(e.Target) is not { Open: false }).ToArray() ?? [];
+        return [..authored, ..settled.Where(r => r.Value.Open && !authored.Any(a => a.Target == r.Key) &&
+                (r.Key == c.SceneId || c.Adventure.Scenes.Any(s => s.Id == r.Key) || PublicPlace(c, r.Key)))
+            .Select(r => new ContentExit(r.Key, new(), r.Value.Seconds))];
     }
     public static WorldRouteView[] View(Campaign c)
     {
@@ -112,106 +117,50 @@ public static class WorldRoutes
             .OrderBy(r => r.Source, StringComparer.Ordinal).ThenBy(r => r.From, StringComparer.Ordinal)
             .ThenBy(r => r.To, StringComparer.Ordinal).ThenBy(r => r.Id, StringComparer.Ordinal).ToArray();
     }
-    public static WorldRoutePlan Plan(Campaign c, WorldRouteProposal p, IReadOnlySet<string> readMemoryIds, IReadOnlySet<string> readSceneIds, int origin)
+    // Opens, changes or closes ways between here and elsewhere, all or none; nobody moves and no time passes.
+    public static Resolution Set(Campaign c, WorldRouteRequest request)
     {
-        Available(c);
-        if (p is null || p.RouteId is null || p.SceneId is null || p.MemoryId is null || p.RouteId.Length > 80 ||
-            p.SceneId.Length > 80 || p.MemoryId.Length > 80 || p.Seconds is < 1 or > 604800)
-            throw Invalid();
-        string reason = WorldMemories.Text(p.Reason, 500, multiline: true);
-        WorldRoute? old = null;
-        WorldPlace? place = null;
-        int memoryRevision = 0;
-        string from = c.SceneId, to;
-        if (p.RouteId.Length > 0)
+        if (c.Archived || !ContentRuntime.Ready(c) || CombatEngine.InCombat(c)) throw Invalid("现在不能改路线。");
+        if (request.Ways is not { Length: >= 1 and <= 8 } || request.Ways.Any(w => w is null)) throw Invalid("ways 写 1 到 8 条路。");
+        string reason = WorldMemories.Text(request.Reason, 500, multiline: true);
+        var places = (c.WorldAtlas?.Places ?? []).ToList(); var routes = (c.WorldAtlas?.Routes ?? []).ToList();
+        var settled = new List<WorldRoute>(); var lines = new List<string>();
+        foreach (var way in request.Ways)
         {
-            old = c.WorldAtlas?.Routes.FirstOrDefault(r => r.Id == p.RouteId);
-            if (p.SceneId != "" || p.MemoryId != "" || old is null || (old.From != c.SceneId && old.To != c.SceneId) ||
-                !readSceneIds.Contains(old.From) || !readSceneIds.Contains(old.To)) throw Invalid();
-            from = old.From; to = old.To;
+            var (to, title) = Destination(c, way, places);
+            if (settled.Any(r => r.To == to)) throw Invalid("同一个地点只写一次。");
+            int index = routes.FindIndex(r => r.From == c.SceneId && r.To == to || r.From == to && r.To == c.SceneId);
+            var old = index < 0 ? null : routes[index];
+            if (old is null && routes.Count >= MaximumRoutes) throw Invalid("新路线已到上限。");
+            var route = new WorldRoute(old?.Id ?? Guid.NewGuid().ToString(), c.SceneId, to, way.Seconds, way.Bidirectional, way.Open,
+                (old?.Revision ?? 0) + 1, old?.OriginSequence ?? c.Version + 1, c.Version + 1, c.ActingActorId, reason);
+            if (index < 0) routes.Add(route); else routes[index] = route;
+            settled.Add(route); lines.Add(way.Open ? "可以去" + title + "了。" : "去" + title + "的路不通了。");
         }
-        else if (p.MemoryId.Length > 0)
+        var atlas = c.WorldAtlas ??= new();
+        atlas.Places.Clear(); atlas.Places.AddRange(places); atlas.Routes.Clear(); atlas.Routes.AddRange(routes);
+        return new("resolved", "world.route", string.Concat(lines), null,
+            [.. settled.SelectMany(r => new[] { "route:" + r.Id, "route-revision:" + r.Revision })]);
+    }
+    private static (string Id, string Title) Destination(Campaign c, WorldWay way, List<WorldPlace> places)
+    {
+        if (way.Seconds is < 1 or > 604800) throw Invalid("耗时须为 1 到 604800 秒。");
+        string scene = way.SceneId ?? "", memoryId = way.MemoryId ?? "";
+        if (scene == "" == (memoryId == "")) throw Invalid("sceneId 和 memoryId 只填一个。");
+        if (memoryId == "")
         {
-            if (p.SceneId != "" || !readMemoryIds.Contains(p.MemoryId)) throw Invalid();
-            var memory = PublicMemory(c, p.MemoryId) is { Kind: "place" } found ? found : null;
-            if (memory is null || memory.SceneId != "") throw Invalid();
-            memoryRevision = memory.Revision;
-            place = c.WorldAtlas?.Places.FirstOrDefault(x => x.MemoryId == memory.Id);
-            if (place is null)
-            {
-                // A generic conflict reveals no private matching title or id.
-                if (c.Adventure!.Scenes.Any(s => s.Title.Equals(memory.Name, StringComparison.OrdinalIgnoreCase)) ||
-                    (c.WorldAtlas?.Places.Count ?? 0) >= MaximumPlaces) throw Invalid();
-                place = new("world-" + Guid.NewGuid().ToString("N"), memory.Id);
-            }
-            to = place.Id;
+            if (!c.Adventure!.Scenes.Any(s => s.Id == scene) && !PublicPlace(c, scene)) throw Invalid("没有「" + scene + "」这个地点，用剧本正文后面列出的地点 id。");
+            if (scene == c.SceneId) throw Invalid("队伍就在那里。");
+            return (scene, Adventure.ForScene(c, scene).Title);
         }
-        else
-        {
-            to = p.SceneId;
-            if (to == "" || !readSceneIds.Contains(to)) throw Invalid();
-        }
-        var route = new WorldRoute(old?.Id ?? Guid.NewGuid().ToString(), from, to, p.Seconds, p.Bidirectional, p.Open,
-            (old?.Revision ?? 0) + 1, old?.OriginSequence ?? origin, c.Version + 1, c.ActingActorId, reason);
-        var plan = new WorldRoutePlan(route, place, old?.Revision ?? 0, memoryRevision);
-        ValidatePlan(c, plan);
-        if (old is not null && old.Seconds == route.Seconds && old.Bidirectional == route.Bidirectional && old.Open == route.Open)
-            throw new GameException("world_route_unchanged", "路线没有变化，不需要再次确认。", 409);
-        return plan;
+        if (PublicMemory(c, memoryId) is not { Kind: "place", SceneId: "" } memory) throw Invalid("memoryId 要是一条公开的地点记录。");
+        if (places.FirstOrDefault(p => p.MemoryId == memory.Id) is { } known)
+            return known.Id != c.SceneId ? (known.Id, memory.Name) : throw Invalid("队伍就在那里。");
+        if (c.Adventure!.Scenes.FirstOrDefault(s => s.Title.Equals(memory.Name, StringComparison.OrdinalIgnoreCase)) is { } same)
+            throw Invalid("这个地点剧本里已经有了，用 sceneId=" + same.Id + "。");
+        if (places.Count >= MaximumPlaces) throw Invalid("新地点已到上限。");
+        var found = new WorldPlace("world-" + Guid.NewGuid().ToString("N"), memory.Id); places.Add(found);
+        return (found.Id, memory.Name);
     }
-    public static Resolution Apply(Campaign c, WorldRoutePlan plan, string intentId)
-    {
-        Available(c);
-        ValidatePlan(c, plan);
-        c.WorldAtlas ??= new();
-        if (plan.Place is { } place && !c.WorldAtlas.Places.Any(p => p.Id == place.Id)) c.WorldAtlas.Places.Add(place);
-        var route = plan.Route with { UpdatedSequence = c.Version + 1, ActorId = c.ActingActorId };
-        int index = c.WorldAtlas.Routes.FindIndex(r => r.Id == route.Id);
-        if (index < 0) c.WorldAtlas.Routes.Add(route); else c.WorldAtlas.Routes[index] = route;
-        return new("resolved", "world.route", Description(c, plan) + " 已更新世界路线；没有移动队伍、经过时间、生成图片或结算奖励。", null,
-            ["route:" + route.Id, "route-revision:" + route.Revision], IntentId: intentId);
-    }
-    public static string Description(Campaign c, WorldRoutePlan plan)
-    {
-        string Title(string id) => plan.Place?.Id == id
-            ? PublicMemory(c, plan.Place.MemoryId)?.Name ?? "未公开地点"
-            : Adventure.ForScene(c, id).Title;
-        var route = plan.Route;
-        return (route.Open ? "开通 " : "关闭 ") + Title(route.From) + (route.Bidirectional ? " ↔ " : " → ") + Title(route.To) +
-            "；每次旅行 " + route.Seconds + " 秒。依据：" + route.Reason;
-    }
-    private static void Available(Campaign c)
-    {
-        if (c.Archived || !ContentRuntime.Ready(c) || CombatEngine.Restricted(c) || !CharacterReviews.CanAct(c) || !PartyEngine.Ready(c))
-            throw new GameException("world_route_unavailable", "当前不能确认世界路线；请先处理战斗、角色状态或待处理事项。", 409);
-        ContextualRolls.RequireNoPending(c);
-        if (c.WorldAtlas?.SchemaVersion is not (null or 1)) throw Invalid();
-    }
-    private static void ValidatePlan(Campaign c, WorldRoutePlan plan)
-    {
-        var r = plan.Route;
-        var known = KnownScenes(c);
-        if (r.From == r.To || (r.From != c.SceneId && r.To != c.SceneId) || r.Seconds is < 1 or > 604800 ||
-            !Guid.TryParseExact(r.Id, "D", out _) || r.ActorId != c.ActingActorId) throw Invalid();
-        var existing = c.WorldAtlas?.Routes.FirstOrDefault(x => x.Id == r.Id);
-        if ((existing?.Revision ?? 0) != plan.PreviousRevision || r.Revision != plan.PreviousRevision + 1 ||
-            existing is not null && (existing.From != r.From || existing.To != r.To)) throw Invalid();
-        if (existing is null && (c.WorldAtlas?.Routes.Count ?? 0) >= MaximumRoutes) throw Invalid();
-        if (plan.Place is { } place)
-        {
-            var memory = PublicMemory(c, place.MemoryId) is { Kind: "place" } found ? found : null;
-            if (memory is null || memory.Revision != plan.MemoryRevision || memory.SceneId != "" ||
-                !place.Id.StartsWith("world-", StringComparison.Ordinal) || place.Id != r.To) throw Invalid();
-            if (c.WorldAtlas?.Places.Any(p => (p.Id == place.Id || p.MemoryId == place.MemoryId) && p != place) == true) throw Invalid();
-            if (c.WorldAtlas?.Places.Any(p => p.Id == place.Id) != true && ((c.WorldAtlas?.Places.Count ?? 0) >= MaximumPlaces ||
-                c.Adventure!.Scenes.Any(s => s.Title.Equals(memory.Name, StringComparison.OrdinalIgnoreCase)))) throw Invalid();
-            known.Add(place.Id);
-        }
-        if (!known.Contains(r.From) || !known.Contains(r.To)) throw Invalid();
-        // Even an authored currently closed or one-way edge must never be bypassed by a new pair.
-        bool Pair(string a, string b) => a == r.From && b == r.To || a == r.To && b == r.From;
-        if (c.Adventure!.Scenes.Any(s => s.Exits.Any(e => Pair(s.Id, e.Target))) ||
-            c.WorldAtlas?.Routes.Any(x => x.Id != r.Id && Pair(x.From, x.To)) == true) throw Invalid();
-    }
-    private static GameException Invalid() => new("invalid_world_route", "路线需关联本次读过的公开地点或独立地点记录，不能覆盖剧本路线、重复关系或失效依据。", 409);
+    private static GameException Invalid(string message) => new("invalid_world_route", message + "路线没有改动。", 409);
 }

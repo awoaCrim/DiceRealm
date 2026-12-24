@@ -39,7 +39,7 @@ cmd.Parameters.AddWithValue("$request", requestId);
 
 ## 兼容与迁移
 
-现状：授权后可将旧 Unity 原型 JSON 导入完整临时数据库，提交成功再发布，原 JSON 保留；不是旧网页存档迁移器。当前新建SQLite `user_version`为2；首次历史摘要/工作记录写入可迁移至3。旧1授权只读保留1，首次成功写路径明确迁移，未知版本拒绝。世界信息合同见下节及[存储说明](../../../docs/world-memory-storage.md)。
+现状：授权后可将旧原型 JSON 导入完整临时数据库，提交成功再发布，原 JSON 保留；不是旧网页存档迁移器。当前新建SQLite `user_version`为2；首次历史摘要/工作记录写入可迁移至3。旧1授权只读保留1，首次成功写路径明确迁移，未知版本拒绝。世界信息合同见下节及[存储说明](../../../docs/world-memory-storage.md)。
 
 新代码要求：
 
@@ -60,7 +60,7 @@ cmd.Parameters.AddWithValue("$request", requestId);
 
 ## 备份与验证边界
 
-正常停服后复制完整数据目录（包括额度和地图数据），保护客户端凭证；使用 backup-data.ps1。在线文件复制不自动等于一致备份。游戏内进度保存使用下述受锁保护的存档机制；它不替代含账户、费用与供应商配置的完整停服备份。
+正常停服后复制完整数据目录（包括额度和地图数据），保护客户端凭证。在线文件复制不自动等于一致备份。游戏内进度保存使用下述受锁保护的存档机制；它不替代含账户、费用与供应商配置的完整停服备份。
 
 不编辑运行中的存档、不删锁强行多开、不把阅读用 NDJSON 当可恢复备份。验证使用临时目录，至少覆盖保存前失败、提交后丢响应、同席位重放、另一席位隔离与重新启动。
 
@@ -77,12 +77,12 @@ Harness工作区由 `HarnessWorkspaceCatalog` 拥有：内容寻址原文先写�
 ## DM 进度档位与跨文件恢复
 
 - **范围/所有者**：`GameSaveService`协调调度门，`GameSaveCatalog`保存房间内档位/独立回执，`CampaignStore.GameSaves`捕获完整SQLite；详细字段和使用方法只维护在[存档协议](../../../docs/game-saves.md)。
-- **持久入口**：`game-saves/<campaign>/index.json`、不可变`payloads/<id>/manifest.json`及替换日志`restore.json`；`harness-issued/<campaign>/...`保留已外发槽位，不随读档回退。
+- **持久入口**：`game-saves/<campaign>/index.json`、不可变`payloads/<id>/manifest.json`及替换日志`restore.json`。运行记录不另设外发账本：读档后同一步重新请求模型。
 - **合同**：锁顺序为Harness scheduling→campaign gate→map catalog gate。正在执行的模型返回busy，持久等待可保存；SQLite Backup涵盖冷事件/回执/world行，连同本房间运行、地图、参考元数据和工作区一起恢复。不可变素材按引用复用；当前合法凭证/撤销/房间配置与费用不回退。替换前发布恢复档位，写日志，再替换与重建索引，最后原子提交控制receipt。启动在开放worker前按receipt选择after（已提交）或before（未提交）。
-- **拒绝/恢复**：损坏清单/缺文件为`game_save_corrupt`；未完成且未提交的恢复日志使房间返回`game_restore_incomplete`，重启完成恢复，不能开放半份进度。旧地图lease不可外发/Complete/Fail；恢复pending/generating明确unknown失败，不自动排图。future-issued运行保留unknown，不能删除ledger重发。
-- **正常/兼容/拒绝**：读档保留已撤销权限及新席位；旧缺timeline按初始分支兼容；拒绝只保存快照尾100条、回退账本或复制全目录覆盖当前账户。unknown委派父可整理真实return/consumed但不转running；缺失而已issued首子仅可从原session身份建终态占位，普通Create仍拒绝复用。
-- **验证**：`GameSaveTests`验证完整历史/私文/工作区/真实Pi等待与重启；`GameSaveRecoveryTests`验证坏清单零替换、提交前后恢复日志及旧地图lease；`GameSaveCombatTests`覆盖未来外发后回旧档的return与缺首子接续，均断言旧身份零新增外发。
-- **正误**：错误是将unknown当未发送、或因拒绝模型而阻断已结算战斗的交接；正确是保留已外发证据与终态，只整理原权威结果，玩家明确新输入使用新身份。
+- **拒绝/恢复**：损坏清单/缺文件为`game_save_corrupt`；未完成且未提交的恢复日志使房间返回`game_restore_incomplete`，重启完成恢复，不能开放半份进度。旧地图lease不可外发/Complete/Fail；恢复pending/generating明确unknown失败，不自动排图。存档时等待中的运行读回来仍在等待，照常续接。
+- **正常/兼容/拒绝**：读档保留已撤销权限及新席位；旧缺timeline按初始分支兼容；拒绝只保存快照尾100条或复制全目录覆盖当前账户。委派后还没有子运行的存档，读回来可用原 session 身份启动首个子运行。
+- **验证**：`GameSaveTests`验证完整历史/私文/工作区/真实Pi等待与重启；`GameSaveRecoveryTests`验证坏清单零替换、提交前后恢复日志及旧地图lease；`GameSaveCombatTests`覆盖读回旧档后的战斗交还与首个子运行接续。
+- **正误**：错误是读档后把等待中的行动当成“可能已经问过模型”而永久停住，玩家掷了骰子却没有人接话；正确是从存档那一刻继续。
 
 ## 派生历史摘要（schema3）
 

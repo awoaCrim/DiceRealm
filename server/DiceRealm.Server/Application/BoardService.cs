@@ -7,7 +7,12 @@ namespace DiceRealm.Server.Application;
 public sealed partial class GameService
 {
     public Task<BoardView> Board(string id, string token, string mapId, CancellationToken ct) =>
-        store.Access(id, token, false, c => Task.FromResult(ProjectPortraits(c, SharedBoard.Project(c, BoardMap(c, mapId)))), ct);
+        store.Access(id, token, false, c =>
+        {
+            var map = BoardMap(c, mapId);
+            SettleParty(c, map);
+            return Task.FromResult(ProjectPortraits(c, SharedBoard.Project(c, map)));
+        }, ct);
 
     public Task<BoardTokenDetail> BoardToken(string id, string token, string entityId, CancellationToken ct) =>
         store.Access(id, token, false, c =>

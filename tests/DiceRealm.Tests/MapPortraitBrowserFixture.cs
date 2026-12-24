@@ -47,14 +47,14 @@ internal static class MapPortraitBrowserFixture
             if (opening)
             {
                 if (!board.GetProperty("tokens").EnumerateArray().Any(t => t.GetProperty("actorId").GetString() == actor))
-                    return Tool("token_spawn", new { mapId = map, spawns = new[] { new { existingId = "", kind = "creature", source = new { kind = "player", id = actor }, appearance = new { name }, x = 1.5 / 12, y = 2.5 / 8, actorId = actor } } });
+                    return Tool("token_spawn", new { mapId = map, spawns = new[] { new { id = actor, x = 1.5 / 12, y = 2.5 / 8 } } });
                 return Tool("opening_commit", new OpeningNarrativeArgs(frame.GetProperty("opening").GetProperty("writePublic").GetBoolean()
-                    ? name + "来到道路边缘，四周的灌木被微风吹动。" : "", "你停下脚步，观察周围的道路。"));
+                    ? name + "来到道路边缘，四周的灌木被微风吹动。" : "", PrivateMessages: [new([actor], "你停下脚步，观察周围的道路。")]));
             }
             if (!request.Messages.Any(m => m.Name == "encounter_prepare"))
                 return Tool("encounter_prepare", new HarnessEncounterPrepare(map, "portrait-ambush", "隔离验收：灌木后有一名地精伏兵。",
-                    "隔离DM使用六十四像素战术方格。", new(64, 0, 0),
-                    [new("xmm:goblin-warrior", "地精伏兵 C", "ranged", 5.5 / 12, 2.5 / 8, "three-quarters-cover", "伏兵藏在灌木后，脱离角色视线。")],
+                    "隔离DM使用六十四像素战术方格。",
+                    [new("monster:xmm:goblin-warrior", "地精伏兵 C", "ranged", 5.5 / 12, 2.5 / 8, "three-quarters-cover", "伏兵藏在灌木后，脱离角色视线。")],
                     [new(3, 1, "three-quarters-cover"), new(3, 2, "three-quarters-cover"), new(3, 3, "three-quarters-cover")]));
             if (!request.Messages.Any(m => m.Name == "check_request"))
                 return Tool("check_request", new HarnessCheckArgs("wisdom", "Perception", "normal", "portrait-ambush", "隔离验收：灌木后有一名地精伏兵。",
@@ -62,7 +62,7 @@ internal static class MapPortraitBrowserFixture
             File.WriteAllText(statePath + ".narrative-waiting", "waiting for isolated fake narration");
             while (!File.Exists(statePath + ".narrative-ready")) await Task.Delay(100, ct);
             return Tool("world_record", new NarrativeHarnessArgs(name + "凝神望向路边的灌木，枝叶在风中轻响。", [],
-                Private: "你辨认出灌木后的地精伏兵 C。它握着一张短弓，正盯着道路。"));
+                PrivateMessages: [new([actor], "你辨认出灌木后的地精伏兵 C。它握着一张短弓，正盯着道路。")]));
         });
         await using var h = await Host.Start(root: resumeRoot, dice: dice, images: images, configure: Configure(model, extra: b =>
         {

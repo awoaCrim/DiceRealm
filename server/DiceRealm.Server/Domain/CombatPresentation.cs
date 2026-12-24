@@ -35,9 +35,9 @@ internal static class CombatPresentation
         var units = involved.Select(id => b.Units.FirstOrDefault(u => u.Id == id)).OfType<CombatUnit>().Select(u =>
         {
             var character = u.Standard is null && u.Team != "enemy" ? PartyEngine.CharacterFor(c, u.Id) : null;
-            var conditions = (u.Standard?.Conditions ?? character?.Conditions ?? u.BoardBody?.Conditions ?? []).ToArray();
+            var conditions = (u.Standard?.Conditions ?? character?.Conditions ?? []).ToArray();
             return new CombatUnitMoment(u.Id, u.X, u.Y, u.HitPoints,
-                u.Standard?.TemporaryHitPoints ?? character?.TemporaryHitPoints ?? u.BoardBody?.TemporaryHitPoints ?? 0,
+                u.Standard?.TemporaryHitPoints ?? character?.TemporaryHitPoints ?? 0,
                 conditions, u.Standard?.Dead ?? conditions.Contains("Dead"), u.Standard?.Stable ?? false, u.Withdrawn);
         }).ToArray();
         return new(b.Id, text, showActive ? active!.Id : "", units);

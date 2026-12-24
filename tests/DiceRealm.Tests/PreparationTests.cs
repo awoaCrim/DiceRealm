@@ -150,14 +150,7 @@ internal static class PreparationTests
     private static async Task<CreatedCampaign> Join(Host h, CreatedCampaign owner)
     {
         Auth(h, owner.AccessToken);
-        var s = (await h.Get(owner.Snapshot.Id))!;
-        var invite = new InviteRequest(Id(), s.Version, new string('a', 64));
-        var inviteResponse = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/invitations", invite);
-        Check.Equal(HttpStatusCode.OK, inviteResponse.StatusCode);
-        var join = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/join",
-            new JoinCampaignRequest(Id(), invite.InviteToken, new string('b', 64), "新队员", Build: FullCreationTests.Named("新队员")));
-        Check.Equal(HttpStatusCode.OK, join.StatusCode);
-        return (await join.Content.ReadFromJsonAsync<CreatedCampaign>())!;
+        return await h.Guest(owner, "新队员");
     }
 
     public static async Task ContractAndProjection()
@@ -397,8 +390,7 @@ internal static class PreparationTests
             new InitialKnowledgeEntry("fog-late", "npc", "守夜人", "抵达相邻地点后出现", "harbor", "arrival", "causeway")
         };
         var document = TestContent.Document with { InitialKnowledge = knowledge };
-        var create = await h.Http.PostAsJsonAsync("/api/v1/campaigns",
-            new CreateCampaignRequest("Knowledge", "Arden", CharacterEngine.Fighter, document, TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Arden")));
+        var create = await h.Seed(Fixture.Campaign, new CreateCampaignRequest("Knowledge", "Arden", CharacterEngine.Fighter, document, TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Arden")));
         Check.Equal(HttpStatusCode.Created, create.StatusCode);
         var owner = (await create.Content.ReadFromJsonAsync<CreatedCampaign>())!;
         var s = owner.Snapshot;
@@ -424,8 +416,7 @@ internal static class PreparationTests
 
         // Full adoption path: prepare a fresh blank campaign, import the draft, activate, then map.
         Auth(h, "");
-        var blank = (await (await h.Http.PostAsJsonAsync("/api/v1/campaigns",
-            new CreateCampaignRequest("Adopt", "Arden", CharacterEngine.Fighter, Prompts: TestContent.Prompts, Build: FullCreationTests.Named("Arden")))).Content.ReadFromJsonAsync<CreatedCampaign>())!;
+        var blank = (await (await h.Seed(Fixture.Campaign, new CreateCampaignRequest("Adopt", "Arden", CharacterEngine.Fighter, Prompts: TestContent.Prompts, Build: FullCreationTests.Named("Arden")))).Content.ReadFromJsonAsync<CreatedCampaign>())!;
         Auth(h, blank.AccessToken);
         fake.Next = _ => ValidProposal();
         var prepared = (await (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{blank.Snapshot.Id}/content/preparation", Request(Id())))
@@ -451,7 +442,7 @@ internal static class PreparationTests
         // LF-pinned values (JsonFiles.Options.NewLine). The earlier pins 66655d24…/9c633554… are the same
         // bytes with Windows CRLF; the same data must now hash identically on every OS.
         Check.True(!json.Contains('\r'), "fingerprint JSON never uses platform CRLF");
-        Check.Equal("2075f0444b49ddd904f3c3744b188a7cee5c61d439ccfd31392df056fa02c8c7", JsonFiles.Hash(json));
+        Check.Equal("01d55145f14e4e016685fa81ebf2ca843c22ee68e0e310c96899532209af0f00", JsonFiles.Hash(json));
         Check.Equal("0d8ac2e51323768c511b80988b3e66112fcee9940c24522605e05116a47c0813", JsonFiles.Hash(JsonSerializer.Serialize(TestContent.Prompts, JsonFiles.Options)));
 
         var knowledge = new[] { new InitialKnowledgeEntry("k1", "clue", "线索", "摘要", "harbor", "public") };

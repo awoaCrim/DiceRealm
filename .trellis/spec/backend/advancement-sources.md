@@ -40,7 +40,7 @@ Arcanum 记录必须对应当前 Warlock 等级实际应有的6..9环来源，�
 
 `AdvancementSourceOwnershipTests` 验初始戏法移交／替换／兼职、伤势消耗、旧 ghost 只在明确升级结果清理、两种无槽路线、当前特性标签；`AdvancementInvocationTests` 验不同绑定、资格、同时改戏法／绑定、重复和过量替换、旧单绑定 JSON 兼容。`AdvancementSourceOwnershipHttpTests` 验真实创建／preview 零副作用／重开／不同 UUID 竞态／后续升级／再次重开原回执及两份绑定保存。compiler 对固定完整原文断言，生成目录字节不变。最终原生客户端验收由六线集成负责。
 
-`AdvancementLessonTests` 验6类关键机制（重复不同 Origin、Tough 负差与0HP、后续 Mercy 固定同名技能、暂停／恢复独立 Scholar 专精、永久 Skilled 与临时 Skilled、MI/Lucky撤销和同周期消耗、工具／武器／坏来源）。`AdvancementLessonHttpTests` 真实升级1→6、次数实际调整、两次服务重开、同 UUID 并发与旧回执、实际 long rest 后再取得，并在自有已停库中注入缺失 ledger 验409与字节不改。来源元数据目录固定原文验证不联网，最终 Native Unity 的新成长业务仍由父集成验收。
+`AdvancementLessonTests` 验6类关键机制（重复不同 Origin、Tough 负差与0HP、后续 Mercy 固定同名技能、暂停／恢复独立 Scholar 专精、永久 Skilled 与临时 Skilled、MI/Lucky撤销和同周期消耗、工具／武器／坏来源）。`AdvancementLessonHttpTests` 真实升级1→6、次数实际调整、两次服务重开、同 UUID 并发与旧回执、实际 long rest 后再取得，并在自有已停库中注入缺失 ledger 验409与字节不改。来源元数据目录固定原文验证不联网。
 
 `AdvancementArcanumTests` 覆盖职业限定、一次同环替换、新取得共存、伤势/资源/旧步骤、JSON重开与坏所有权；`AdvancementArcanumHttpTests` 实际创建及升级1..13、预览零副作用、不同UUID竞态、两次重开原回执、坏记录409且库字节不改。compiler固定完整XPHB11取得／恢复／替换原文。
 

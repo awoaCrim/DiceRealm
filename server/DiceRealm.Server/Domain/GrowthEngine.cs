@@ -13,7 +13,7 @@ public sealed class GrowthEngine(IDice dice)
         var result = new List<ActionChoice>();
         if (c.ActingCharacter.ClassName == "Fighter" && c.ActingCharacter.Level >= 2 && c.ActingPendingAbilityCheck is not null && CharacterEngine.Value(c.ActingCharacter, "Second Wind") > 0)
             result.Add(new("character.tactical_mind", "", "Tactical Mind / 为刚才的失败检定加 1d10"));
-        if (c.ActingCharacter.Level != 1 || !ContentRuntime.SafeRest(c) || c.Adventure?.Level2Milestone is not { } milestone || !ContentRuntime.Matches(c, milestone)) return result.ToArray();
+        if (c.ActingCharacter.Level != 1 || c.Adventure?.Level2Milestone is not { } milestone || !ContentRuntime.Matches(c, milestone)) return result.ToArray();
         if (c.ActingCharacter.ClassName == "Fighter") result.Add(new("growth.level2", "fixed", "里程碑升至 Fighter 2 / 固定 HP"));
         if (c.ActingCharacter.ClassName == "Wizard")
             foreach (var skill in c.ActingCharacter.Skills.Where(s => new[] { "Arcana", "History", "Investigation", "Medicine", "Nature", "Religion" }.Contains(s)))

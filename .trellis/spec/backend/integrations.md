@@ -1,5 +1,9 @@
 # 内容、规则与外部集成
 
+## 工具契约只有63（2026-12-08）
+
+用户2026-12-08决定删除工具契约0..62：服务端只执行、只读取契约63的运行，不保留旧契约分支、旧目录或兼容回放；工具目录是一份数据（`HarnessToolCatalog.cs`）。以后改工具或帧就原地改63，并按需处理本机已存运行，不另开版本分支。本文件中“契约N起”的条目只记录现行行为的来历，其中关于旧契约冻结、回放、兼容的要求已失效。
+
 ## 产品方向与现有能力
 
 后续开发遵循 [输入优先、系统维护世界](../frontend/user-experience.md)：玩家表达行动，LLM和服务器承担日常叙事、互动、推进及对象识别/创建/关联/更新。人工DM主要负责角色审核批准、部分LLM无法可靠决定的问题和LLM出错后的纠正；不要求其逐项录入对象或批准每次普通决策。角色规则校验与人工审核批准是不同事实，不能相互冒充。当前有限意图候选和手动管理端点尚未完整实现这一目标，不能将它们的限制反写为必须人工维护的产品要求。
@@ -89,6 +93,18 @@ LLM负责理解、叙事及结构化变更提议，服务器负责规则、权�
 
 `HarnessStoryContext.ForVersion`拥有第三/第二人称与私人纯故事合同，不能修改旧常量导致保存帧失效。对白/分享引文保留原归属，不正则替换历史代词或删除机械审计。契约39–53缺独立战斗system的能力预检属于`ReadHarnessExecution`/`HarnessAgentContext`；`combatPromptReady=false`不提供委派，并给具体配置恢复提示，不能回退探索提示词、自动采用作者稿或重新掷骰。`HarnessCombatPromptTests`验证缺配置零战斗副作用、旧失败兼容、明确应用后恢复能力而不自动重发。
 
+### 规则书：每条规则只说一次（契约63）
+
+按用户2026-12-08给出的提示词质量分析，契约63把主持的常驻规则从帧和工具描述移到 `HarnessRuleBook`：探索、战斗各一本中文规则书，作为第二段 system（`HarnessModelRequest.Rules`，只由父进程的帧投影填写），导入的 system prompt 原文仍是第一段、逐字不变。
+
+- 每条规则只出现一次（信息与受众、叙事写法、隐藏单位、读状态共用）；探索的做法写成“局面 → 动作”的正向列表。
+- 工具描述只说明本工具做什么、参数怎么填，不写跨工具流程，不带 `vNN:` 补丁前缀或英文。
+- 按状态注入的只放在帧里：`workingContext.guidance` 换成服务端按当前遭遇/有无队友/有无地图生成的局面提示（`HarnessExecutionService.Situation`）；正在生成的开场 `opening.instruction` 换成 `HarnessRuleBook.Opening`。
+- 保存的帧不变（旧文字照常校验与回放），只在发给模型的投影里去掉已进规则书的字段（`HarnessProviderContext.Strip`）以及历史信封的 `memory.notice`。
+- system 第一段（冒险或战斗提示词）只写人设、基调和文风；机制、信息权限和工具用法只在规则书里。随程序提供的提示词按此编写。
+- 发给模型的历史只留模型用得上的内容：不发保护清单，不发只推进叙事的回执，结算结果只发一份；来源用 12 位 `ref`（正文 revision 前缀）指代，不发 id、版本和分组，`ctx_expand` 只收 `ref`。服务器自己的记账字段（revision 计数、作者、来源序号）不发给模型。
+- 验证提示词改动以 `model-requests.sqlite` 里的实际请求体为准，不以代码为准。
+
 ### 内置战斗主持提示词（契约54）
 
 按用户2026-11-03要求，战斗主持内置一套默认提示词。`HarnessCombatPrompts`从服务端嵌入的`content/prompts/dm-combat.md`解析独立战斗预设；未自定义时新战斗直接使用，已有自定义原文优先。只在战斗委派时冻结实际原文/版本/哈希，不改探索预设、在途战斗、旧Run或旧骰点。设置页显示默认原文，修改沿原保存链，清空并保存恢复默认；GET不写回、不调用模型。契约≤53保留原缺配置行为。验证见`HarnessCombatPromptTests`与`prompt-import.test.js`。
@@ -140,7 +156,7 @@ LLM负责理解、叙事及结构化变更提议，服务器负责规则、权�
 3. **权限与同意**：服务端计算可见/可控，当前不可见单位及旧隐藏位置不公开；完整审计只留私有回执。普通本人直接拖动无AI往返；AI提议玩家移动默认保存精确命令并走原本人确认，v28仅有下述整句本人摆位例外。主持不能代替其他玩家同意。
 4. **图像与兼容**：每个新模型槽位在同一公开投影下捕获底图字节、版本/hash、实例及操作，再冻结真实图像后外发；重试不重新截图。不能向模型发送GM底图，不能把签名原生历史或Node transcript改写为截图。旧0..26目录和回放冻结，图片失败明确可见。
 5. **战斗与拒绝**：原战斗使用同一实例、实际地图标定和位置，按真实已结算前缀回写。未知尺度/资料或不支持状态明确拒绝，不猜7×5位置；`OnStart`先预检，再在效果后重新取得机械状态。地图版本改变返回stale/refresh要求，不按新网格执行旧坐标。
-6. **回归**：`SharedBoard*Tests`覆盖真实HTTP、双版本、幂等/重启、隐私/历史、实际多模态bytes、真实Pi/fake、原战斗循环。Unity `SharedBoardTests`检查真实JsonUtility未知值、拖动只在结束提交、pending隔离、共享面板；fake不能代替在线模型理解质量。
+6. **回归**：`SharedBoard*Tests`覆盖真实HTTP、双版本、幂等/重启、隐私/历史、实际多模态bytes、真实Pi/fake、原战斗循环。fake不能代替在线模型理解质量。
 7. **正误**：错误为从叙事改HP、用请求目标冒充已结算位置或隐藏棋子后仍外发秘密底图；正确为领域结算、公开投影、冻结图像与原请求重试。
 
 ### 执行入口与有限本人摆位（契约28）
@@ -160,8 +176,8 @@ LLM负责理解、叙事及结构化变更提议，服务器负责规则、权�
 
 - 路线只读响应的 `scope=current_scene_authored_and_dynamic` 明示范围；`source` 区分作者出口/动态路线，`canTravel` 只表示当前出向可走。作者出口无维护ID、不承诺反向，动态路线的 `bidirectional/open` 与 `editable` 不互相代替；可维护不等于立即更新或旅行。已锁作者出口不返回，原 `View` 与动态路线确认规则不变。
 - v28输入词先取实际命中的合法公开已知实体名，再取动作动词后的字面对象，最后原片段；查询范围和数量仍有界，旧版本保留原排序。检索词、memory、发现叙事不产生facts；完整作者动作须符合玩家实际输入，观察不能冒充接近/搜索。纠正走既有主持 `StoryConsequences` 的内容声明事实/后果边界，不新增从memory开facts的工具。
-- `EncounterGuidance` 先判 `CombatEngine.InCombat`；否则检查本帧合法 `combat.start` 候选及当前遭遇，以 `BoardCombat.Prepare` 只读预检。可执行时提供准确候选入口，未覆盖时指向 `ruling_request`。`rules_scope` 仍只是规则可读性与执行范围，不代结算；未知NPC攻击须由主持裁定，不借外观、图标、custom或完整NPC构筑补出攻击规则，不切2014/2024。命中、落空、护甲挡下、成功闪避/撤离及零伤害结果均须有权威结算，不能由叙事先决定。
-- v28 `ruling_request(question)` 将已校验问题写入原 `PendingRuling.Reason`，与原等待/工具回执同事务；它只请求具体裁定，不代表攻击已完成。该引导不构成对自由正文的机械语义证明。
+- `EncounterGuidance` 先判 `CombatEngine.InCombat`；否则检查本帧合法 `combat.start` 候选及当前遭遇，以 `BoardCombat.Prepare` 只读预检。可执行时提供准确候选入口，未覆盖时如实说明缺口，由 AI 主持判断。未知NPC攻击由 AI 主持建立遭遇或判断，不借外观、图标、custom或完整NPC构筑补出攻击规则，不切2014/2024。命中、落空、护甲挡下、成功闪避/撤离及零伤害结果均须有权威结算，不能由叙事先决定。
+- 没有人类主持可等（契约69）：不提供任何等人裁定的工具或按钮；开战前战斗主持用 `combat_return` 交还场面，见 [harness-runtime.md](../../../docs/harness-runtime.md#没有人类主持可等契约69)。
 - 免二次确认仅覆盖原输入完整匹配有限句式、本人实例、精确中心/0..1坐标的一次 `move` 或单个本人 `player` 来源 `spawn`；无吸附/非空路径、战斗/角色受限/移动限制、本人待投掷/意图/裁定，同输入无已执行 `board.move/board.spawn/travel`。同一运行席位/原输入和当前地图版本必须匹配；模型不能自报consent或代其他玩家授权。其他情况保留原精确确认及领域规则。
 - 棋盘工具与视觉始终为当前公开玩家图/公开单位，不是隐藏GM棋子管理。规则字段本地化只属显示，不翻译人物名、自由正文或库存物品名，不改规则身份和机械值。
 
@@ -172,8 +188,7 @@ LLM负责理解、叙事及结构化变更提议，服务器负责规则、权�
 | `world_routes` 的offset不在0..2048或limit不在1..16 | `harness_invalid_payload`，无写入；锁出口过滤而非返回秘密条件 |
 | 目标模糊、命令坐标与整句不同、有路径/吸附/限制/等待或已执行动作 | 不取得直接摆位资格，保留原精确提议/确认或领域拒绝；未确认不改实际位置 |
 | 试图摆放/移动其他玩家；地图或场景变化 | 原 `forbidden`、`stale_board_map`/刷新要求或 `board_scene_mismatch`，不放宽身份和版本门禁 |
-| 无合法自动开战候选，或预检遇 `board_combat_*` | guidance明确 `ruling_request`，不暴露隐藏参与者/私有准备资料；不假称已完成攻击 |
-| `ruling_request` 问题空/超240字符或已有待投掷 | 原参数/待投掷校验；不产生半份裁定。旧版本不倒灌新Reason |
+| 无合法自动开战候选，或预检遇 `board_combat_*` | guidance如实说明缺口，不暴露隐藏参与者/私有准备资料；不假称已完成攻击 |
 
 #### 5. 正常 / 基线 / 拒绝例
 
@@ -234,7 +249,7 @@ v29仅调整 `HarnessTools`、`ReadHarnessExecution` 与 `rules_scope.note` 的�
 - **身份/兼容**：同实体跨图保留原HP/资源，只增加明确给定的各图落点；选图本身不传送，pending移动只投影Origin/Destination都属于本图的记录。新增可空字段省略null，旧0..41目录/帧/回执及已冻结战斗恢复不倒灌新条件，GET不批量校准旧图。新普通行动/v42的PendingIntent与开战PendingRoll保存UseCurrentBoardMap=true，确认/重启继承；缺省false保旧语义。
 - **拒绝**：unknown/未校准/区域/城镇不能直接进入新战术布局；非当前场景、未发布或版本过期的选择拒绝。MapCatalog统一解析实际View.Status=ready的当前图；非战斗失效选择回退最新合格图，活动战斗锁原图且失效不回退。新开战读解析后图的PlacementOn，缺图/站位分别报board_combat_map_required/board_combat_placement_required。自动图按场景+用途去重，原请求回执优先，不因城镇ready阻止局部图，也不因失败重排计费。
 - **例子**：100px/10ft派生50px/5ft，原100px仍10ft；没有可靠比例保持未知。补局部示意图在成品实际尺寸上保存本场DM范围，不能继承风格参考比例或假称原资料。
-- **验证**：`MapScaleTests/MapScaleHarnessTests`覆盖比例、同实例分图、HTTP权限/双版本/重启、实际Pi选图及成品尺寸；`HarnessExecutionProtocolTests`比较独立v41黄金。工作台两点校准和Unity真实头像交互另验。
+- **验证**：`MapScaleTests/MapScaleHarnessTests`覆盖比例、同实例分图、重启、实际Pi选图及成品尺寸；`HarnessExecutionProtocolTests`比较独立v41黄金。
 - **正误**：错误为把城镇distance从50改为5、复制旧归一坐标或客户端默认尺度；正确为逐图保存依据、同物理比例细分、按原实例给局部落点。
 
 ### 补图依据与来源
@@ -244,7 +259,7 @@ v29仅调整 `HarnessTools`、`ReadHarnessExecution` 与 `rules_scope.note` 的�
 3. **来源**：新库安装把`MapLibrarySource`作为内部参数落记录，不进Create请求指纹。旧记录只按同冒险文档hash、确定性安装ID、PNG hash和作者风格核验；查不到或无关坏包不给参考资格，不阻断无参考生图。源图须已发布player；实际仅description，不宣称上传PNG。
 4. **校验/错误**：客户端自填GenerationBasis/StyleReference拒绝；新字段可空并忽略null，旧图/回执仍可读。正常库启用对坏包继续严格拒绝；可选风格发现才跳过无法核验的包。
 5. **兼容/显示**：扩展示意身份与比例校准分开，默认none+uncalibrated，不把Distance默认5显示为可信尺度。校准不改变生成身份；公共摘要不含源图URL/完整prompt。棋盘图片沿同版capture/renderer进入下次模型请求，Notice说明布局来源，不额外付费通知。
-6. **验证**：AutomaticMapTests公开哨兵/分页/动态源/冻结依据，ImportedMapTests同冒险风格版本hash与零PNG参考，AdventureLibraryTests旧阶段恢复、旧原图零改写、无关坏包降级，Unity CartographyTests与工作台map-reader测试标注独立于校准；真实PNG质量需另看图。
+6. **验证**：AutomaticMapTests公开哨兵/分页/动态源/冻结依据，ImportedMapTests同冒险风格版本hash与零PNG参考，AdventureLibraryTests旧阶段恢复、旧原图零改写、无关坏包降级，工作台map-reader测试标注独立于校准；真实PNG质量需另看图。
 7. **正误**：错误是从model记录或同战役标题猜地理、把文字风格说成看过原图、改旧Create payload回填来源；正确是在行为所有者过滤并冻结证据、nullable元数据与独立安全投影。
 
 ### 当前场景地图状态（契约22）
@@ -265,7 +280,7 @@ v29仅调整 `HarnessTools`、`ReadHarnessExecution` 与 `rules_scope.note` 的�
 4. **错误/兼容**：旧响应标记false保持未知；缺/坏正文包仍返回已核元信息与真实notice，超长正文不截断、数值不丢。缺有效力量/体型或越出已核表只给未知容量；不增加超重惩罚或游戏写入。
 5. **例**：正常为精确药水ID返回单件0.5磅而数量4计2磅；基线为无新字段按旧文本读；拒绝为名叫Potion of Healing的自定义物被猜成魔法物品，或按稀有度生成售价。
 6. **回归**：`InventoryWeightTests`覆盖六体型/强健体魄、真实建卡力量字段、同源重量、coin与fractional cp、身份优先、纯读授权HTTP及SQLite字节不变；`CharacterRuleDetailsTests`覆盖缺/坏/超长正文、缺库存同调和真实维护包。生成器`--check`核同pin输出且不改原全文。
-7. **正误**：错误为Unity从中文正文拆价格或计算容量；正确为Domain共同数值来源，客户端只按typed facts画角标与比例。不把元信息读取当作能力取得或执行授权。
+7. **正误**：错误为客户端从中文正文拆价格或计算容量；正确为Domain共同数值来源，客户端只按typed facts画角标与比例。不把元信息读取当作能力取得或执行授权。
 
 ### 角色公开规则引用
 
@@ -284,7 +299,7 @@ v29仅调整 `HarnessTools`、`ReadHarnessExecution` 与 `rules_scope.note` 的�
 3. **事务**：本人库存身份沿`ItemMetadata.Find`优先显式RulesId；当前库存/内容冲突先在局部计划验证，整个变更才交原命令事务保存。只减一包、全部入库存，保留既有合并项的Name/Equipped/RulesId，特殊不同ID实例不吞并。
 4. **边界/兼容**：旧库存只读不展开；旧sheet无packs不造操作。命令接受省略/null/空choices，只拒非空附加选择；原回执指纹不能因新操作改变。400项/9999及身份冲突失败无半写，原权限/版本/可用性门禁继续适用，不额外审批。
 5. **计重**：拆包后由实际库存重新投影；套装标重与已知child合计可能不同。窃贼子物已知42磅、铃铛与10蜡烛未知，不能硬凑47.5或把未知变0。
-6. **回归**：`EquipmentPackTests`与生成器测试覆盖七包、多份、合并、别名/显式来源、冲突/边界、纯读、权限、并发同请求、回滚与重启；Unity `EquipmentPackUiTests`覆盖原按钮提交、失效、旧DTO与quiet；真实Player补实际HTTP取出及丢响应恢复。
+6. **回归**：`EquipmentPackTests`与生成器测试覆盖七包、多份、合并、别名/显式来源、冲突/边界、纯读、权限、并发同请求、回滚与重启。
 7. **正误**：错误为UI删除套装后自行添加物品、把查看当执行、给所有背包做通用容器框架；正确为服务端单份原子计划和原提交/恢复入口。
 
 ## 明确输入的准备供应商
@@ -311,17 +326,15 @@ Pi同批工具的`terminate`是“全部结果同意停止”，不能单靠最�
 7. **错误与正确**：错误是仅取消stdout读取，而await模型callback仍占gate至deadline；或用Task.WhenAny丢弃尚在提交的callback。正确是把child生命周期传入callback，模型所有者通过已有`Complete(...).WaitAsync(ct)`及时结束等待，工具callback仍被观察完成，已提交完整领域回执不丢。供应商忽略取消仍可能继续外发/计费，不承诺外部事务撤销。
 
 
-### Harness 原生供应商与可搬移运行包
+### Harness 原生供应商
 
-1. **适用范围**：修改Harness供应商选择、HTTP转换、原生续接或包启动。行为所有者是 `HarnessProviderSettings`、`GeminiHarnessModel`/`OpenAiHarnessModel` 与父协调器，不放到前端或Node SDK网络层。完整字段和使用例只维护在[运行指南](../../../docs/harness-runtime.md)。
+1. **适用范围**：修改Harness供应商选择、HTTP转换、原生续接。行为所有者是 `HarnessProviderSettings`、`GeminiHarnessModel`/`OpenAiHarnessModel` 与父协调器，不放到前端或Node SDK网络层。完整字段和使用例只维护在[运行指南](../../../docs/harness-runtime.md)。
 2. **签名**：`IHarnessModel.Complete(HarnessModelRequest,campaignId,ct)`不变；request的`ProviderHistory`、reply的`ProviderContinuation`只在进程内且`JsonIgnore`。私有`HarnessStep.ProviderContinuation`可选、null省略，与done/result一起原子保存，不改wire1/schema1或既有指纹。配置显式四项`HarnessAi:BaseUrl/ApiKey/Endpoint/Model`；旧完整OpenAI Endpoint仅在无BaseUrl时兼容。
-3. **合同**：Gemini原样system、parametersJsonSchema、有序parts及functionResponse；签名可在文本/空文本/函数上，不合并、不移动。新回复 `ParseParts(...,offered:request.Tools)` 只接受本次实际提供的工具，不能用冻结v15的 `HarnessTools.All` 代替；原生历史不套当前工具表，仍用已存调用ID、回复内容/参数及身份校验绑定原parts和签名。父进程只从当前已授权run收集done模型历史，逐项核对公共reply和端点+模型身份后恢复原生parts；不接受Node/HTTP提供元数据，不跨run缓存。thought内容不转为文本/日志/用户投影。每份元数据128KiB、完整run8MiB、完整外发体128KiB；缺usage保守估计，原生输出包含thought tokens。key只放header，鉴权构造也须在Reserve之前验证。安装/运行包独立，关闭继承的provider/Node注入环境，默认模型全关，只显式配置+启用才外发。
-4. **拒绝与错误**：配置/地址混用→`harness_model_endpoint`，非法header key→`harness_model_credentials`，原生历史错配/缺失/换端点或模型→`harness_model_contract`，均为受信外发前证据，HTTP/新预留为0；发送之后的截断、坏JSON、工具/usage校验失败仍unknown，不退款。安全诊断只含阶段/数值/字段kind/封闭finish类别/异常类型，禁止异常对象或原生parts。非法容器/重复JSON/不完整finish不能因为兼容null而一并放宽。
+3. **合同**：Gemini原样system、parametersJsonSchema、有序parts及functionResponse；签名可在文本/空文本/函数上，不合并、不移动。新回复 `ParseParts(...,offered:request.Tools)` 只接受本次实际提供的工具，不能用冻结v15的 `HarnessTools.All` 代替；原生历史不套当前工具表，仍用已存调用ID、回复内容/参数及身份校验绑定原parts和签名。父进程只从当前已授权run收集done模型历史，逐项核对公共reply和端点+模型身份后恢复原生parts；不接受Node/HTTP提供元数据，不跨run缓存。thought内容不转为文本/日志/用户投影。每份元数据128KiB、完整run8MiB、完整外发体128KiB；缺usage保守估计，原生输出包含thought tokens。key只放header，鉴权构造也须在Reserve之前验证。默认模型全关，只显式配置+启用才外发。
+4. **拒绝与错误**：配置/地址混用→`harness_model_endpoint`，非法header key→`harness_model_credentials`，原生历史（带签名）错配/缺失/换端点或模型→`harness_model_contract`（OpenAI协议无原生历史，换模型可续接），均为受信外发前证据，HTTP/新预留为0；发送之后的截断、坏JSON、工具/usage校验失败仍unknown，不退款。安全诊断只含阶段/数值/字段kind/封闭finish类别/异常类型，禁止异常对象或原生parts。非法容器/重复JSON/不完整finish不能因为兼容null而一并放宽。
 5. **正常、兼容、拒绝**：正常为带签名函数回复→保存→本人确认/重开→原回执重建→保留原签名/ID的原生续发；兼容为旧无元数据记录及旧OpenAI URL/指纹可读可重放；拒绝为丢签名降级、换模型强续原run、错误凭证零外发却被当成已计费unknown。旧二进制回退须匹配备份，不能删除新字段以伪装迁移。
-6. **必要测试**：[HarnessGeminiTests](../../../tests/DiceRealm.Tests/HarnessGeminiTests.cs)必须覆盖显式URI/header、签名文本/空文本与无原生ID、并行结果、有序parts、JsonIgnore旧JSON、0外发拒绝与发送后未知、真实Pi/fake native下本人零骰→同意一次→重启续接/重放；[HarnessProviderTests](../../../tests/DiceRealm.Tests/HarnessProviderTests.cs)保留null合法、其他容器/重复/length拒绝与日志隐私哨兵。包必须搬到项目外，从包内JS启动实际Pi/MCP并经业务API执行，不能用源码Entry定位冒充独立运行。
-7. **错误与正确**：错误：仅把OpenAI URL换成Gemini，或给ToolCall加signature后被SDK归一化丢弃；正确：在协议所有者保留原生分段，在可信父进程中绑定/持久化并恢复。错误：只成功publish就宣称交付；正确：隔离安装生产依赖、保留实际许可/未确认项、默认关闭供应商并通过可搬移运行验证；本地包不等于公开许可或部署。
-
-运行包的日常端口、旧文字供应商兼容、共享额度及接替边界见[运行包接替合同](runtime-packaging.md)。
+6. **必要测试**：[HarnessGeminiTests](../../../tests/DiceRealm.Tests/HarnessGeminiTests.cs)必须覆盖显式URI/header、签名文本/空文本与无原生ID、并行结果、有序parts、JsonIgnore旧JSON、0外发拒绝与发送后未知、真实Pi/fake native下本人零骰→同意一次→重启续接/重放；[HarnessProviderTests](../../../tests/DiceRealm.Tests/HarnessProviderTests.cs)保留null合法、其他容器/重复/length拒绝与日志隐私哨兵。
+7. **错误与正确**：错误：仅把OpenAI URL换成Gemini，或给ToolCall加signature后被SDK归一化丢弃；正确：在协议所有者保留原生分段，在可信父进程中绑定/持久化并恢复。
 
 ### 供应商UTF-8、思考与当前槽位重试
 
@@ -330,7 +343,7 @@ Pi同批工具的`terminate`是“全部结果同意停止”，不能单靠最�
 3. **合同**：UTF8只改外发投影；仅第一个系统input/ruleset/memory封装及tool JSON重新序列化，保留字符串原值、后续用户JSON、签名parts和旧指纹。只在活跃model槽位同正文重试，先取消/授权/版本/Run上限复核并持久增加ModelAttempts，再每次Reserve。失败输出的工具不执行，游戏效果不回滚或重做。历史摘要复用同一`Execute<T>`循环，默认额外3次；捕获配置/URI/body后冻结，首发与每次重试均先授权、再Reserve，每次独立超时与请求日志。`TextProviderProtocol`仍只拥有协议，不增加新的重试配置或假model请求。
 4. **错误**：暂态HTTP/传输或坏结构有限重试；非暂态4xx/安全拒绝/截断/超限不重试。取消/时限/额度提前终止；已经发过一次的槽位不能借后来的本地拒绝取得NotSent证明。重启、GET、旧unknown及原回执均不补发。
 5. **例**：正常缺candidates→1秒→有效文本→只执行有效回复；兼容四字段provider文件/旧哈希不变；拒绝正则反转义用户文本、重跑整个Run、退款失败外发。
-6. **回归**：`HarnessProviderOptionsTests`验证真实请求bytes与内部字符串、字面\u、思考/私有元数据、1/2/4间隔、逐次预算、已写工具恰好一次、真实Pi重启重放、取消/版本/时限/上限；其historian组验证两协议前三次失败（含空候选数组）后成功、正文冻结、逐次授权/计账及401/取消/撤权停止；辅助读取在结构解析前识别Gemini promptFeedback.blockReason、Chat length/content_filter/refusal，禁止把安全拒绝或截断误作坏JSON重试；`HarnessHistoryPipelineTests`验证持续503最多四次后仍保留原文、读档不重发；`package-launcher.mjs`验证默认与typed覆盖、拒错、包内503恢复与账本。
+6. **回归**：`HarnessProviderOptionsTests`验证真实请求bytes与内部字符串、字面\u、思考/私有元数据、1/2/4间隔、逐次预算、已写工具恰好一次、真实Pi重启重放、取消/版本/时限/上限；其historian组验证两协议前三次失败（含空候选数组）后成功、正文冻结、逐次授权/计账及401/取消/撤权停止；辅助读取在结构解析前识别Gemini promptFeedback.blockReason、Chat length/content_filter/refusal，禁止把安全拒绝或截断误作坏JSON重试；`HarnessHistoryPipelineTests`验证持续503最多四次后仍保留原文、读档不重发。
 7. **正误**：错误是改全局JsonSerializerOptions或让SDK隐式补发；正确是仅供应商边界投影，父持久尝试与权限门禁拥有每次额外外发。
 
 ### Harness 工具契约与重复读取
@@ -348,10 +361,10 @@ Pi同批工具的`terminate`是“全部结果同意停止”，不能单靠最�
 以下数值DC必须出现在引文的要求只属于历史31–34合同；新普通剧情检定按下节v44处理，真实隐匿对抗仍沿其专用入口。
 
 1. **范围**：`HarnessBoardIntent`、`HarnessCheckService`、工具回调与`NarrativeHarnessArgs.PublicText`。详细参数唯一归[运行协议](../../../docs/harness-runtime.md#自然移动场景检定与参数修正契约3134)。
-2. **签名**：新`check_request`复用`PendingRoll.SceneCheck`与`rolls/respond`；v34可选DC、world_record.paragraphs。均不增加公开任意状态接口，旧字段缺省兼容。
+2. **签名**：新`check_request`复用`PendingRoll.SceneCheck`与`rolls/respond`；v34可选DC。均不增加公开任意状态接口，旧字段缺省兼容。
 3. **合同**：移动语义由AIDM判断，服务端绑定本轮本人普通摆位；检定确认前零骰。真实来源引文只证明出处，数值DC还须明确出现，目标适用性不能由数字匹配推定。缺少必要对抗阈值先具体裁定，不先无效掷骰；无DC结果明确hasDc=false。相同任务不换阈值/主动被动重来。标准战斗入口和原版权边界不变。
 4. **拒绝**：未知引用/DC不在引文/非法技能/重复任务/角色受限→零游戏写；可修正反馈必须在事务退出后生成。权限、版本、IO不降级。段落混用、空/空白/null、拼接超长、旧版本传入拒绝；不全局反转义。
-5. **兼容**：0..33目录独立冻结；旧已保存数值检定继续原结果。段落输入和完成回执必须经同一个PublicText，不能只改提交而让RunStore因字符串形式不同拒绝合法结果。
+5. **兼容**：0..33目录独立冻结；旧已保存数值检定继续原结果。正文提交和完成回执必须经同一个PublicText；改它的归一规则时，RunStore 的校验要对已保存的旧正文用同一规则，否则旧运行整桌打不开。
 6. **验证**：`HarnessFlowRepairTests`检查真实Pi恢复/回执一次投掷、段落/字面路径、旧版拒绝及零写、数值来源、被动当前修正和取消重复；`HarnessExecutionProtocolTests`保留0..33黄金。真实模型的目标适用性和查询次数须另有实际请求证据，不能由fake推断。
 7. **正误**：错误是场景有伏兵文字便允许任意DC16、拿足迹DC10判伏兵，或叠加五份主持训诫；正确是参数合同在工具、当前缺口分流在workingContext、完整主持流程保留唯一六项检查，system原文不变。
 

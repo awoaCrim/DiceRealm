@@ -39,7 +39,7 @@ public static class WorldMemoryIndex
         }
         return result.ToArray();
     }
-    public static void ValidateLegacy(List<WorldMemoryEntry>? entries, int version)
+    public static void ValidateEntries(List<WorldMemoryEntry>? entries, int version)
     {
         if (entries is null || entries.Count > WorldMemories.MaximumEntries) throw Invalid();
         // Validate nullable deserialized fields before using them as dictionary/index keys.
@@ -52,7 +52,7 @@ public static class WorldMemoryIndex
         bool Text(string? s, int max, bool empty = false) => s is not null && s.Length <= max && (empty || !string.IsNullOrWhiteSpace(s)) &&
             !s.Any(ch => char.IsControl(ch) && ch is not ('\n' or '\r' or '\t'));
         if (e is null || !Text(e.Id, 64) || !char.IsAsciiLetterOrDigit(e.Id[0]) || !e.Id.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '.') ||
-            e.Kind is not ("npc" or "quest" or "place" or "clue") || !Text(e.Name, 80) || !Text(e.Summary, 800) ||
+            e.Kind is not ("npc" or "quest" or "place" or "clue" or "deed") || !Text(e.Name, 80) || !Text(e.Summary, 800) ||
             e.Status is not ("known" or "active" or "resolved") || !Text(e.SceneId, 80, true) ||
             e.Revision < 1 || e.OriginSequence < 0 || e.UpdatedSequence < e.OriginSequence || e.UpdatedSequence > version ||
             !Text(e.ActorId, 80) || !Text(e.Source, 80) || e.Visibility is not ("public" or "host" or "arrival") ||

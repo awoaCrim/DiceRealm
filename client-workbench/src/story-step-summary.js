@@ -2,7 +2,7 @@ import {ruleName} from './rule-labels.js';
 import {recordedCheckText} from './combat-log.js';
 
 const writes=new Set(['world_record','opening_commit','token_spawn','token_move','token_update','token_remove','map_select','map_request',
-  'encounter_prepare','encounter_engage','combat_continue','combat_delegate','actions_propose','world_route_propose']);
+  'encounter_prepare','encounter_engage','combat_delegate','actions_propose','world_route_set','story_advance']);
 const rolls=new Set(['check_request','checks_result']);
 const short=value=>typeof value==='string'?value.replace(/\s+/g,' ').trim().slice(0,72):'';
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value)?value:{};

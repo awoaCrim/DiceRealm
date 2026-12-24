@@ -29,6 +29,9 @@ public static class WearableCatalog
     // Keep it outside Items/ById: that registry also owns frozen magic-item acquisition.
     private static readonly WearableDefinition robe = new("robe", "equipment:xphb:robe", "长袍", "clothing", false, true,
         "普通衣物，不属于护甲，不提供护甲加值，也不需要同调。", 4m);
-    public static WearableDefinition? For(Item item) => ByRulesId(item.RulesId) ??
+    // An adventure item worn in a slot, or one that needs attunement, goes through the same wearing and attunement.
+    // Its effects come from MagicItems, not from this registry; a slot-less one (a staff) is attuned but not worn here.
+    public static WearableDefinition? For(Item item) => item.Magic is { } m ? m.Slot != "" || m.Attunement
+            ? new(item.RulesId ?? item.Id, item.RulesId ?? item.Id, item.Name, m.Slot, m.Attunement, true, m.Text) : null : ByRulesId(item.RulesId) ??
         ((item.RulesId is null ? item.Id == "robe" : item.RulesId is "equipment:xphb:robe" or "xphb:robe") ? robe : null);
 }

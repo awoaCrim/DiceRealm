@@ -57,7 +57,7 @@ test('the correction endpoints accept only a complete action response and stay u
 test('world category tabs show one kind at a time and members never see hidden records or correction forms',async()=>{
   const host={snapshot:snapshot(true)},guest={snapshot:snapshot(false)};
   const hostCard=worldMemoryCard(host);
-  assert.deepEqual(hostCard.querySelectorAll('[role=tab]').map(tab=>tab.textContent),['人物','任务','地点','线索']);
+  assert.deepEqual(hostCard.querySelectorAll('[role=tab]').map(tab=>tab.textContent),['人物','任务','地点','线索','事迹']);
   assert.ok(hostCard.textContent.includes('守卫'));assert.ok(!hostCard.textContent.includes('密信'));
   assert.equal(hostCard.querySelectorAll('.world-correct').length,1);
   await click(byText(hostCard,'线索'));
@@ -65,7 +65,7 @@ test('world category tabs show one kind at a time and members never see hidden r
   assert.ok(hostCard.textContent.includes('仅主持可见'));
   assert.ok(!hostCard.textContent.includes('守卫'));
   const empty=worldMemoryCard({snapshot:{...snapshot(false),worldMemory:[]}});
-  assert.equal(empty.querySelectorAll('[role=tab]').length,4);
+  assert.equal(empty.querySelectorAll('[role=tab]').length,5);
   assert.equal(empty.querySelectorAll('.world-record').length,0,'nothing is invented when the server sends no records');
 
   // Even if a snapshot wrongly carried hidden records, a member view must not render them.
@@ -202,7 +202,7 @@ test('world page shows recorded information, keeping host secrets and correction
   hostMount.dispatchEvent({type:'dispose'});assert.equal(document.body.querySelector('dialog'),null);
   const guest=drive(false,'live-b',undefined,4),guestMount=document.createElement('div');
   renderWorld(guestMount,guest.ctx);
-  assert.match(guestMount.textContent,/世界信息|冒险记录/);assert.doesNotMatch(guestMount.textContent,/密信/);
+  assert.match(guestMount.textContent,/记录/);assert.doesNotMatch(guestMount.textContent,/密信/);
   assert.equal(guestMount.querySelectorAll('button').some(b=>b.textContent==='纠正这条信息'),false);guestMount.dispatchEvent({type:'dispose'});
 });
 
@@ -227,10 +227,10 @@ test('confirmed correction drafts stay cleared when follow-up refresh fails or a
     const reason=byLabel(form,'更正理由');reason.value='有依据的修订';reason.dispatchEvent({type:'input'});
     await click(byText(form,'保存更正（保留旧记录）'));
     assert.deepEqual(errors,['snapshot disconnected']);
-    form.open=true;form.dispatchEvent({type:'toggle'});await settle();
+    await settle();
     const draft=new WorldMemoryDraft(scope,record,9);
     assert.equal(draft.dirty,false,'a confirmed old instance must not write its cleared draft back');
-    assert.ok(form.textContent.includes('更正已保存'));
+    assert.ok(form.textContent.includes('已保存'));
     clearCampaignDrafts(scope);
   }
 });

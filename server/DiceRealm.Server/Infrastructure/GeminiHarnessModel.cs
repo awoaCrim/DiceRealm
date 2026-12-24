@@ -172,20 +172,20 @@ public sealed class GeminiHarnessModel(HttpClient http, IConfiguration configura
             else throw Output();
         }
         if (assistant != request.ProviderHistory.Length || outstanding.Count != 0) throw Output();
-        var generation = new Dictionary<string, object> { ["candidateCount"] = 1, ["thinkingConfig"] = ThinkingConfig() };
+        var generation = new Dictionary<string, object> { ["candidateCount"] = 1, ["thinkingConfig"] = ThinkingConfig(request.Thinking ?? settings.ThinkingLevel(request.Combat)) };
         if (request.MaxTokens > 0) generation["maxOutputTokens"] = request.MaxTokens;
         return HarnessJson.Element(new
         {
-            systemInstruction = new { parts = new[] { new { text = request.System } } }, contents,
+            systemInstruction = new { parts = (request.Rules.Length > 0 ? new[] { request.System, request.Rules } : new[] { request.System }).Select(text => new { text }).ToArray() }, contents,
             tools = new[] { new { functionDeclarations = request.Tools.Select(t => new { name = t.Name, description = t.Description, parametersJsonSchema = t.InputSchema }).ToArray() } },
             generationConfig = generation
         });
     }
-    private Dictionary<string, object> ThinkingConfig()
+    private Dictionary<string, object> ThinkingConfig(string level)
     {
         var config = new Dictionary<string, object> { ["includeThoughts"] = settings.IncludeThoughts };
-        if (settings.ThinkingLevel == "off") config["thinkingBudget"] = 0;
-        else config["thinkingLevel"] = settings.ThinkingLevel;
+        if (level == "off") config["thinkingBudget"] = 0;
+        else config["thinkingLevel"] = level;
         return config;
     }
     private static bool SameCalls(HarnessToolCall[] a, HarnessToolCall[] b) =>
@@ -224,7 +224,7 @@ public sealed class GeminiHarnessModel(HttpClient http, IConfiguration configura
             // checked against a historical catalog: newer contracts add tools (board v27) that no
             // frozen version contains. Replayed native history passes no offer list; Build instead
             // matches it against the saved reply identity via SameCalls, so valid old calls stand.
-            if (name is null || offered is not null && !offered.Any(t => t.Name == name)) throw Output();
+            if (name is null || offered is not null && !HarnessToolShelf.Offers(offered, name)) throw Output();
             var args = call.TryGetProperty("args", out var arguments) ? arguments.Clone() : HarnessJson.Element(new { });
             if (args.ValueKind != JsonValueKind.Object) throw Output();
             string? nativeId = call.TryGetProperty("id", out var idValue) ? idValue.GetString() : null;

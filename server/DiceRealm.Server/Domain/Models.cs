@@ -5,7 +5,12 @@ namespace DiceRealm.Server.Domain;
 public sealed record Ability(string Name, int Score, int Modifier);
 public sealed record HarnessSceneNarrationState(string SceneId, int Version);
 public sealed record Item(string Id, string Name, int Quantity, bool Equipped,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RulesId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RulesId = null,
+    // An adventure's magic item carries its definition with it, and its own remaining charges.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MagicItemData? Magic = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Charges = null,
+    // Its holder keeps it for everybody: any teammate may take it (PartyHand).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Shared = false);
 public sealed record CharacterEquipmentStatus(string Armor, string Current, string Reserve, string[] Issues, string[] ArmorClassSources);
 public sealed record Resource(string Name, int Current, int Maximum, string Recovery = "long", string Description = "", string Source = "XPHB");
 public sealed record Character(
@@ -17,22 +22,70 @@ public sealed record Character(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CharacterAdvancement? Advancement = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConcentrationEffect? Concentration = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CharacterEquipmentStatus? EquipmentStatus = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CharacterPortraitView? Portrait = null);
-public sealed record ConcentrationEffect(string SpellId, string Source, long ExpiresAtSeconds);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CharacterPortraitView? Portrait = null,
+    // Hit Point maximum taken by Life Drain and the like; a Long Rest gives it back.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int DrainedHitPoints = 0,
+    // Hit Point maximum a spell adds while it lasts (Aid), already counted in MaxHitPoints.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int BoostedHitPoints = 0,
+    // At 0 Hit Points and not dead: the death saves so far, or Stable.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeathSaves? Dying = null,
+    // When it died (the campaign clock), for the spells that bring the dead back within a time.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long DiedAtSeconds = 0,
+    // Coming back from the dead (Raise Dead, Resurrection): a penalty to its D20 Tests, one less after each Long Rest.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int Ordeal = 0)
+{
+    // Exhaustion and the ordeal of coming back from the dead, taken from every D20 Test.
+    [JsonIgnore] public int D20Penalty => 2 * Exhaustion + Ordeal;
+}
+// WakesAt: when a stable character comes round, 1d4 hours after they became stable.
+public sealed record DeathSaves(int Successes, int Failures, bool Stable,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? WakesAt = null);
+// Slot: the level it was cast at, for what it does again on later turns (Call Lightning, Spiritual Weapon).
+public sealed record ConcentrationEffect(string SpellId, string Source, long ExpiresAtSeconds, int Slot = 0);
 public sealed record ActionDetails(string TargetLabel, string Cost, string Range, string Note = "", string UnavailableReason = "");
 // Area: where an area spell lands (cell, radius in cells, the units it reaches as this player sees them),
 // for the page's map preview. The choice's note stays the disclosure; the model's candidates omit it.
+// Aim: the one creature (unit id) a spell is aimed at, so the page lets the player pick it on the map.
+// Subject: the spell or item id the choice uses, so the page can show its picture.
+// Path: a walk's cells after the start, as the engine routes it, so the page can draw it before the click.
 public sealed record ActionChoice(string Kind, string Target, string Label, ActionDetails? Details = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ActionArea? Area = null);
-public sealed record ActionArea(int X, int Y, int Radius, string[] Targets);
-public sealed record SceneView(string Id, string Title, string Summary, string AssetId, bool Visited);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ActionArea? Area = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Aim = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Subject = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[][]? Path = null,
+    // HitChance: the attack's chance to hit in percent, shown on pointing at the target; HitWhy what it is made of, Damage
+    // a weapon's dice and where its bonus comes from.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? HitChance = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HitWhy = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Damage = null);
+// A square of cells around X,Y within Radius; with Cells, exactly those [x, y] cells (a cube or a cone).
+public sealed record ActionArea(int X, int Y, int Radius, string[] Targets,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[][]? Cells = null);
+// Minute: the time of day (minutes after midnight) when the script keeps a clock, Daypart its name (黄昏), Day the day of the adventure;
+// Weather and Ambience as the script names them for this place (WorldClock).
+public sealed record SceneView(string Id, string Title, string Summary, bool Visited,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Minute = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Daypart = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Weather = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Ambience = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Day = null,
+    // The music for what is going on here, and the mood the host gave it (SceneMusic).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Music = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mood = null);
+// The scene's finished backdrop (Application/SceneArt.cs); absent until it is painted.
+// A finished picture from an art catalog (a scene backdrop, an NPC portrait), fetched by id and content hash.
+public sealed record ArtView(string Id, string ContentHash, int Width, int Height);
 public sealed record DiceCheck(
     string Ability, string Skill, int[] Rolls, int Selected, int Modifier, int Total,
     int Dc, bool Success, string Mode, string Ruleset = "dnd2024", string Source = "XPHB", int[]? BonusRolls = null, string BonusSource = "", bool HasDc = true, string TestKind = "ability",
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[]? DifficultyClasses = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[]? DifficultyClasses = null,
+    // The d20s as first rolled, when Heroic Inspiration rerolled one (Rolls are the ones that count).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[]? Rerolled = null);
 public sealed record Resolution(
     string Status, string Kind, string Summary, DiceCheck? Check, string[] Changes,
-    string RulingId = "", CombatEntry[]? CombatLog = null, string ContentActionId = "", string RollId = "", string IntentId = "");
+    string RulingId = "", CombatEntry[]? CombatLog = null, string ContentActionId = "", string RollId = "", string IntentId = "",
+    // What the party earned by it (ExperienceAwards), a line each: told apart from the summary, which may be a place's own prose.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Awards = null);
 public sealed record GameEvent(
     string Id, int Sequence, string Kind, string Text, string Narrative,
     string NarrativeSource, DateTimeOffset CreatedAt, Resolution? Resolution, string ActorId = "player", PromptCallTrace[]? PromptCalls = null, ActionOrigin? Origin = null, string ReviewActorId = "", bool HostOnly = false, string PrivateText = "",
@@ -45,36 +98,35 @@ public sealed record PendingRuling(string Id, string Text, string Status, string
     string EffectsRequestId = "", CharacterChangeView[]? Effects = null, int OriginSequence = 0, StorySettlement? Story = null, string PrivateText = "",
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? BoardMoveId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PrivateStoryPart? PrivatePart = null);
-public sealed record SceneAsset(
-    string Id, string SceneId, string CampaignId, string LocationId, string SceneType,
-    string Title, string Summary, string Status, string PromptBase, string PromptVariant,
-    string[] ReferenceImages, string StyleProfile, string[] VisualConstraints,
-    string ImageUrl, string ContentHash, string FallbackAssetId, int Version,
-    string Error, int Attempts, DateTimeOffset? RetryAfter,
-    string ProviderIdentity = "", string LeaseId = "", string FailureId = "");
-public sealed record RetrySceneAssetRequest(string FailureId);
 public sealed record ReferenceImage(string Id, string Name, int ByteLength, DateTimeOffset CreatedAt);
-public sealed record ReviseSceneAssetRequest(
-    string ExpectedAssetId, string PromptVariant, string StyleProfile,
-    string[] VisualConstraints, string[] ReferenceImages);
 public sealed record MapNode(string Id, string Title, string State, bool CanTravel, string Hint, float X, float Y,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unlocated = false);
 public sealed record MapEdge(string From, string To);
 public sealed record ExplorationMap(string Title, MapNode[] Nodes, MapEdge[] Edges);
+public sealed record CampaignChange(long Seen);
 public sealed record CampaignSnapshot(
     string Id, string Name, string Ruleset, int Version, int Chapter,
     Character? Character, SceneView Scene, ActionChoice[] AvailableActions,
     GameEvent[] Events, string[] Facts, string[] VisitedScenes,
-    PendingRuling[] PendingRulings, SceneAsset SceneAsset, ExplorationMap Map, CombatState? Combat = null, int ElapsedMinutes = 0, WorldView? World = null, long ElapsedSeconds = 0, PartyView? Party = null, bool Archived = false, CampaignContentView? Content = null, ActionChoice[]? ActionOptions = null, PendingRollView? PendingRoll = null, PendingIntentView? PendingIntent = null, WorldMemoryEntry[]? WorldMemory = null, AdventureCorrection[]? AdventureCorrections = null,
+    PendingRuling[] PendingRulings, ArtView? SceneArt, ExplorationMap Map, CombatState? Combat = null, int ElapsedMinutes = 0, WorldView? World = null, long ElapsedSeconds = 0, PartyView? Party = null, bool Archived = false, CampaignContentView? Content = null, ActionChoice[]? ActionOptions = null, PendingRollView? PendingRoll = null, PendingIntentView? PendingIntent = null, WorldMemoryEntry[]? WorldMemory = null, AdventureCorrection[]? AdventureCorrections = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldMemoryPaging? WorldMemoryPaging = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SharedStory[]? SharedStories = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AdventureOpeningView? Opening = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TimelineId = null,
-    CampaignLifecycle? Lifecycle = null);
+    CampaignLifecycle? Lifecycle = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatFight[]? Fights = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PartyAsk? PartyAsk = null,
+    // In a fight: what this seat can set aside to spend on its own rolls.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RollAid[]? RollAids = null,
+    // What teammates put into this seat's hands lately, and who stands by whom for the next ability check (PartyHand).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PartyHanded[]? Handed = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PartyHelp[]? Helps = null);
 public sealed record CreateCampaignRequest(string Name, string CharacterName = "", string TemplateId = CharacterEngine.Fighter, AdventureDocument? Adventure = null, PromptBundle? Prompts = null, bool StartImmediately = false, CharacterCreationChoices? Creation = null, CharacterBuild? Build = null);
 public sealed record CreatedCampaign(string AccessToken, CampaignSnapshot Snapshot);
 public sealed record ActionRequest(
-    string RequestId, int ExpectedVersion, string Kind, string Target = "", string Text = "");
+    string RequestId, int ExpectedVersion, string Kind, string Target = "", string Text = "",
+    // What the seat would spend on the d20 of this action (RollAids); what does not fit the roll is left alone.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Use = null);
 public sealed record ActionResponse(CampaignSnapshot Snapshot, Resolution Resolution, bool Replayed,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SharedStory? SharedStory = null);
 public sealed record ActionReceipt(string RequestId, string Fingerprint, Resolution Resolution, string ActorId = "player",
@@ -108,6 +160,10 @@ public sealed class Campaign
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public RoomSettings? Room { get; set; }
     // Request-local actor context: never persisted or substituted into the leader character.
     [JsonIgnore] public string ActingActorId { get; set; } = PartyEngine.HostId;
+    // What the acting seat chose to spend on the fight roll it is confirming (RollAids); the roll takes it, never saved.
+    [JsonIgnore] public string[] RollUse { get; set; } = [];
+    // The host is moving on past the seat the fight waits on, whether or not it is at the table (GameService.SkipPlayer); never saved.
+    [JsonIgnore] public bool Skipping { get; set; }
     [JsonIgnore] public Character ActingCharacter
     {
         get => PartyEngine.CharacterFor(this, ActingActorId);
@@ -131,10 +187,38 @@ public sealed class Campaign
     public bool ContentActivated { get; set; }
     public List<string> CompletedContentActions { get; init; } = [];
     public List<string> AttemptedEncounters { get; init; } = [];
+    // Fights that are over for good: won, or settled without one. A fight lost or fled is still there to be taken up again.
+    public List<string> SettledEncounters { get; init; } = [];
+    // Written fights that had been let go (talked down, their reason gone) and that the host has open again: the foes are still
+    // here and it comes to blows after all.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? ReopenedEncounters { get; set; }
+    // Encounters the party has stood before and left without a fight: a later journey passes them by.
+    public List<string> FacedEncounters { get; init; } = [];
+    // Written encounters whose foes left their own place (a march with captives) and where they stand now.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<EncounterMove>? EncounterMoves { get; set; }
+    // The place the party came to this one from: a map of the place drawn later still knows which side it came in by.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? CameFrom { get; set; }
+    // Who goes with the party without being of it (Companions).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<Companion>? Companions { get; set; }
+    // What captors took off the party, by member, until someone gives it back (PartyGear).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<SeizedGear>? SeizedGear { get; set; }
+    // The dead left behind, by member, and where they lie; every other body travels with the party (Remains).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? RemainsAt { get; set; }
     public CombatState? Combat { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Difficulty { get; set; }
+    // Written encounters as this party meets them (EncounterFit), kept from the moment they are laid out.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<ContentEncounter>? FittedEncounters { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<RuntimeEncounter>? RuntimeEncounters { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<CombatAgentSession>? CombatAgentSessions { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public SharedBoardState? Board { get; set; }
+    // What the players call the places they have walked into: named by the host from what can be seen there, because the
+    // adventure's own titles (三猪小径伏击点, 陷阱大厅) say what is about to happen. Null until this campaign first needs one.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? PlaceNames { get; set; }
+    // The version of each seat's last operation on its own things, which leaves no event: the same seat's older request is stale.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, int>? OwnOperations { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<PartyHelp>? Helps { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public SceneMood? Mood { get; set; }
     // Authorized actual image metadata supplied by Application inside the campaign gate.
     [JsonIgnore] public MapAssetView? BoardMapContext { get; set; }
     // Explicit state-only versions in this transaction, never persisted as operation history.
@@ -144,8 +228,12 @@ public sealed class Campaign
     public PendingAbilityCheck? PendingAbilityCheck { get; set; }
     public int ElapsedMinutes { get; set; }
     public long ElapsedSeconds { get; set; }
+    // The clock when this transaction began, or at its last recorded step: what a step took is read from it.
+    [JsonIgnore] public long? ClockBefore { get; set; }
     public string SceneId { get; set; } = "";
     public List<string> Facts { get; init; } = [];
+    // Copper still owed for bringing a companion back; it stands only while the Revivals.Owed fact does.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public long RevivalDebt { get; set; }
     public List<string> VisitedScenes { get; init; } = [];
     public List<PendingRuling> PendingRulings { get; init; } = [];
     public List<PendingRoll> PendingRolls { get; init; } = [];

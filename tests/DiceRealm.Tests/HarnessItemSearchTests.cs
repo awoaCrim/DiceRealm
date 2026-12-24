@@ -15,8 +15,8 @@ internal static class HarnessItemSearchTests
     {
         Scenes = TestContent.Document.Scenes.Select(s => s.Id == "harbor" ? s with { Summary = text, Variants = [] } : s).ToArray()
     };
-    private static JsonElement Search(string query, LocalRulesPackage? package = null, int offset = 0, int limit = 24, int contract = 26)
-        => HarnessJson.Element(HarnessContextReads.Items(7, new("items", query, offset, limit), package, contract));
+    private static JsonElement Search(string query, LocalRulesPackage? package = null, int offset = 0, int limit = 24)
+        => HarnessJson.Element(HarnessContextReads.Items(7, new("items", query, offset, limit), package));
     private static JsonElement[] Entries(JsonElement result) => result.GetProperty("entries").EnumerateArray().ToArray();
     private static string Item(JsonElement entry) => entry.GetProperty("itemId").GetString()!;
     private static string Kind(JsonElement entry) => entry.GetProperty("match").GetProperty("kind").GetString()!;
@@ -51,6 +51,9 @@ internal static class HarnessItemSearchTests
             Check.True(result[0].GetProperty("match").GetProperty("text").GetString()!.Length > 0);
         }
         var exact = Entries(Search("rope", package)); Check.Equal("rope", Item(exact[0])); Check.Equal("exact", Kind(exact[0]));
+        // Several things in one question: each is found by its own name.
+        var several = Entries(Search("麻绳 grappling hook、睡垫", package)).Select(Item).ToArray();
+        Check.True(new[] { "rope", "grappling-hook", "bedroll" }.All(several.Contains), string.Join(",", several));
         Check.Equal(0, Entries(Search("zxqvbbnzzzz", package)).Length);
         Check.Equal(0, Entries(Search("。！？", package)).Length);
         Check.Equal(0, Entries(Search("绳索XYZ", package)).Length);
@@ -59,14 +62,6 @@ internal static class HarnessItemSearchTests
         Check.Equal("rope", Item(Entries(Search("rpoe"))[0])); // English identity works without a translation package.
         Check.Throws<GameException>(() => Search("\ud800", package));
         Check.Throws<GameException>(() => Search("rope", package, offset: 999));
-        foreach (int old in new[] { 23, 24, 25 })
-        {
-            Check.Equal(0, Entries(Search("rpoe", package, contract: old)).Length);
-            var original = Entries(Search("rope", package, contract: old));
-            Check.True(!original[0].TryGetProperty("match", out _) && !original[0].TryGetProperty("rulesId", out _));
-            Check.Equal(HarnessJson.Serialize(HarnessContextReads.Items(7, new("items", "rope", Limit: 24), package)),
-                Search("rope", package, contract: old).GetRawText());
-        }
         var first = Search("", package, limit: 7); var all = new List<string>(); int offset = 0;
         do
         {
@@ -124,7 +119,7 @@ internal static class HarnessItemSearchTests
                 Supplies: stock ? [new("", item, "", 3, "根", "allowed", source)] : null);
             return await game.HarnessTool(id, owner.AccessToken, auth.ActorId, Id(), "验证依据", version, Id(),
                 HarnessJson.Fingerprint(HarnessJson.Element(args)), new("world_record", HarnessJson.Element(args), "tool"), [], default, auth.Profile,
-                26, true, ["public-stock", "private-stock", "other-stock", "model-stock"]);
+                true, ["public-stock", "private-stock", "other-stock", "model-stock"]);
         }
         async Task Reject(StoryItemSource source, bool stock = false, WorldMemoryProposal[]? memories = null)
         {
@@ -157,14 +152,14 @@ internal static class HarnessItemSearchTests
         {
             await game.HarnessTool(id, owner.AccessToken, auth.ActorId, Id(), "修改记录", version, Id(),
                 HarnessJson.Fingerprint(HarnessJson.Element(rewrite)), new("world_record", HarnessJson.Element(rewrite), "rewrite"), [], default,
-                auth.Profile, 26, true, ["public-stock"]);
+                auth.Profile, true, ["public-stock"]);
             throw new Exception("Existing stock evidence must not be invalidated by a memory-only update");
         }
         catch (GameException e) { Check.Equal("invalid_story_items", e.Code); }
         Check.True(beforeRewrite.SequenceEqual(File.ReadAllBytes(database)));
         byte[] beforeRead = File.ReadAllBytes(database);
         _ = await game.HarnessTool(id, owner.AccessToken, auth.ActorId, Id(), "查物品", version, Id(), "unused",
-            new("context_read", HarnessJson.Element(new { scope = "items", query = "rpoe" }), "read"), [], default, auth.Profile, 26, true);
+            new("context_read", HarnessJson.Element(new { scope = "items", query = "rpoe" }), "read"), [], default, auth.Profile, true);
         Check.True(beforeRead.SequenceEqual(File.ReadAllBytes(database)), "Fuzzy search is pure read");
     }
 
@@ -176,7 +171,7 @@ internal static class HarnessItemSearchTests
             try
             {
                 var frame = HarnessExecutionProtocolTests.Frame(request);
-                Check.True(frame.GetProperty("workingContext").GetProperty("guidance").GetString()!.Contains("旧模型正文"));
+                Check.True(request.Rules.Contains("没有依据的物品描述"));
                 if (call == 1) return Tool("context_read", new { scope = "items", query = "rpoe" });
                 using var result = JsonDocument.Parse(request.Messages.Last(m => m.Role == "tool").Content);
                 if (call == 2)

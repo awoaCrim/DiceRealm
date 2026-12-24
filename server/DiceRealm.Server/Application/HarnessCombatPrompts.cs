@@ -4,14 +4,13 @@ namespace DiceRealm.Server.Application;
 
 public static class HarnessCombatPrompts
 {
-    public const int MinimumToolVersion = 54;
     public static readonly string Default = ReadDefault();
 
     // Resolve only when capturing/delegating a new battle. Saved sessions keep their profile.
-    public static HarnessPreset? Resolve(HarnessPreset preset, int contract) =>
+    public static HarnessPreset? Resolve(HarnessPreset preset) =>
         preset.CombatSystemPrompt is { } custom
             ? preset with { SystemPrompt = custom, CombatSystemPrompt = null }
-            : contract >= MinimumToolVersion ? new("dicerealm-combat", 1, Default) : null;
+            : new("dicerealm-combat", 3, Default);
 
     private static string ReadDefault()
     {

@@ -38,7 +38,11 @@ public sealed class AdventureSessionService(GameService game, HarnessRunService 
     public async Task<AdventureBoard> Board(string campaign, string token, CancellationToken ct)
     {
         var active = await runs.ListActive(campaign, token, ct);
-        return new(active.Runs.Select(AdventureSessions.View).ToArray()) { OthersActing = active.OthersActing.Length > 0 ? active.OthersActing : null };
+        return new(active.Runs.Select(AdventureSessions.View).ToArray()) { OthersActing = active.OthersActing.Length > 0 ? active.OthersActing : null,
+            OthersAsked = active.OthersAsked.Length > 0 ? active.OthersAsked : null, Latest = active.Latest,
+            Words = active.Words.Length > 0 ? active.Words : null, Writing = active.Writing.Length > 0 ? active.Writing : null,
+            Seats = active.Seats.Length > 0 ? active.Seats : null, Telling = active.Telling,
+            Signals = Infrastructure.TableSignals.Read(DiceRealm.Server.Infrastructure.JsonFiles.CampaignId(campaign)) is { Length: > 0 } signals ? signals : null };
     }
 
     public async Task<AdventureSessionView> Session(string campaign, string token, string sessionId, CancellationToken ct) =>

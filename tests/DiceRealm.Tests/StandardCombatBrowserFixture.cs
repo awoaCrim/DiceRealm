@@ -22,7 +22,7 @@ internal static class StandardCombatBrowserFixture
             {
                 using var doc = JsonDocument.Parse(r.Messages.Last(m => m.Name == "context_read").Content);
                 string id = doc.RootElement.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
-                    .Single(x => x.GetProperty("label").GetString()!.StartsWith("Shield /", StringComparison.Ordinal)).GetProperty("id").GetString()!;
+                    .Single(x => x.GetProperty("label").GetString()!.Split('（')[0] == RuleNames.Label("Shield")).GetProperty("id").GetString()!;
                 return Tool("actions_propose", new { candidateId = id });
             }
             if (n == 3) return Text("隔离战斗验证：Shield已消耗一次反应与一环法术位，挡住原攻击；没有掷伤害骰，移动已继续。重开不会再次消耗资源。");
@@ -46,7 +46,7 @@ internal static class StandardCombatBrowserFixture
                 s = (await h.Act(s, "combat.start")).Snapshot;
                 s = (await Post<ActionResponse>(h, s.Id, "rolls/respond", new RollResponseRequest(Id(), s.Version, s.PendingRoll!.Id, "roll"))).Snapshot;
                 s = (await h.Act(s, "combat.move", "0,2")).Snapshot;
-                Check.Equal("shield", s.Combat!.Standard!.Wait!.Kind); Check.Equal(3, dice.Count);
+                Check.Equal("reaction", s.Combat!.Standard!.Wait!.Kind); Check.Equal(3, dice.Count);
             }
             boots++;
             JsonFiles.Write(statePath, new { baseUrl = address, dataPath = root, processId = Environment.ProcessId, boots, campaignId = owner.Snapshot.Id });

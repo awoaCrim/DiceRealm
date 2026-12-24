@@ -18,7 +18,7 @@ public static class AdvancementRest
 
     public static ActionChoice[] DieChoices(Character c, bool start) => Dice(c).Select(pool => new ActionChoice(
         start ? "rest.short" : "rest.hit_die", DieTarget(c, pool.Sides, start),
-        (start ? "短休 1 小时并花 " : "在刚才短休中再花 ") + "1 颗 d" + pool.Sides + " 生命骰（剩余 " + pool.Current + "）")).ToArray();
+        (start ? "短休 1 小时并花 " : "花 ") + "1 颗 d" + pool.Sides + " 生命骰（剩余 " + pool.Current + "）")).ToArray();
 
     public static int DieSides(Character c, string target, bool start)
     {
@@ -59,13 +59,13 @@ public static class AdvancementRest
         var c = PlayResources.Ensure(campaign.ActingCharacter);
         var result = new List<ActionChoice>();
         if (recovery || c.Resources.Any(r => (r.Recovery is "short" or "short-one") && r.Current < r.Maximum))
-            result.Add(new("rest.short", "", "短休 1 小时 / 不花生命骰"));
+            result.Add(new("rest.short", "", "短休 1 小时"));
         bool heal = c.HitPoints < c.MaxHitPoints || recovery;
         if (heal) result.AddRange(DieChoices(c, true));
         var arcane = ArcaneChoices(c);
-        result.AddRange(arcane.Select(choice => new ActionChoice("rest.short", choice.Target, "短休 / 奥术回想恢复 " + choice.Label)));
+        result.AddRange(arcane.Select(choice => new ActionChoice("rest.short", choice.Target, "短休并用奥术回想恢复 " + choice.Label)));
         if (heal && Dice(c).Any(d => d.Sides == BuildRuntime.HitDie(c)) && arcane.Any(a => a.Target == "arcane"))
-            result.Add(new("rest.short", "hit_die_arcane", "短休 / 1 颗 d" + BuildRuntime.HitDie(c) + " 生命骰与奥术回想恢复 1 个 1 环位"));
+            result.Add(new("rest.short", "hit_die_arcane", "短休，花 1 颗 d" + BuildRuntime.HitDie(c) + " 生命骰并用奥术回想恢复 1 个 1 环位"));
         return result.ToArray();
     }
 

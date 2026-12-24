@@ -96,7 +96,7 @@ internal static class HarnessInventoryTests
             // Game committed but Run output lost: the original command must replay, even at an old version.
             var game = host.App.Services.GetRequiredService<GameService>();
             var receipt = await game.HarnessTool(id, guest.AccessToken, actor, run.IntentId, request.Text, request.ExpectedVersion,
-                tool.CommandId, "harness:" + tool.Fingerprint, tool.ToolRequest!, [], default, saved.Profile, 18, true, []);
+                tool.CommandId, "harness:" + tool.Fingerprint, tool.ToolRequest!, [], default, saved.Profile, true, []);
             Check.Equal(HarnessJson.Serialize(tool.Outcome), HarnessJson.Serialize(receipt));
             string root = host.Root; await host.DisposeAsync();
             host = await Host.Start(root, configure: Configure(model, extra: b => b.Configuration["Harness:Enabled"] = "false"));
@@ -115,24 +115,25 @@ internal static class HarnessInventoryTests
         string id = owner.Snapshot.Id;
         var game = host.App.Services.GetRequiredService<GameService>(); var auth = await game.AuthorizeHarness(id, owner.AccessToken, default);
         string database = Path.Combine(host.Root, "campaigns", id + ".sqlite"); byte[] bytes = File.ReadAllBytes(database);
-        async Task Reject(NarrativeHarnessArgs args, int version, string code)
+        var quoted = new StoryItemSource("current_scene", "harbor", "守港人递来一张湿透的航图");
+        StoryItemGrant Grant(string id, string name, int quantity) => new(id, name, quantity, quoted);
+        async Task Reject(NarrativeHarnessArgs args, string code)
         {
             try
             {
                 await game.HarnessTool(id, owner.AccessToken, auth.ActorId, Id(), "拿道具", auth.Version, Id(), Id(),
-                    new("world_record", HarnessJson.Element(args), "tool"), [], default, auth.Profile, version, true, []);
+                    new("world_record", HarnessJson.Element(args), "tool"), [], default, auth.Profile, true, []);
                 throw new Exception("Expected rejection");
             }
             catch (GameException error) { Check.Equal(code, error.Code); }
             Check.True(bytes.SequenceEqual(File.ReadAllBytes(database)));
         }
-        await Reject(new("无效", [], Items: [new("rope", "", 1)]), 17, "harness_invalid_payload");
-        await Reject(new("无效", [], Items: [new("not-a-real-item", "", 1)]), 18, "invalid_story_items");
-        await Reject(new("无效", [], Items: [new("rope", "重命名的神器", 1)]), 18, "invalid_story_items");
-        await Reject(new("无效", [], Items: [new("", "", 1)]), 18, "invalid_story_items");
-        await Reject(new("无效", [], Items: [new("rope", "", 1), new("rope", "", 1)]), 18, "invalid_story_items");
-        await Reject(new("无效", [new("invented", "clue", "线索", "不应该保存", "known", "harbor")], Items: [new("rope", "", 1)]), 18, "invalid_world_memory");
-        Check.True(!HarnessTools.ForVersion(17).Single(t => t.Name == "world_record").InputSchema.GetProperty("properties").TryGetProperty("items", out _));
+        await Reject(new("无效", [], Items: [new("rope", "", 1)]), "invalid_story_items");
+        await Reject(new("无效", [], Items: [Grant("not-a-real-item", "", 1)]), "invalid_story_items");
+        await Reject(new("无效", [], Items: [Grant("rope", "重命名的神器", 1)]), "invalid_story_items");
+        await Reject(new("无效", [], Items: [Grant("", "", 1)]), "invalid_story_items");
+        await Reject(new("无效", [], Items: [Grant("rope", "", 1), Grant("rope", "", 1)]), "invalid_story_items");
+        await Reject(new("无效", [new("invented", "clue", "线索", "不应该保存", "known", "harbor")], Items: [Grant("rope", "", 1)]), "invalid_world_memory");
         var original = owner.Snapshot.Character!.Inventory;
         await Settled(host, id, (await Start(host, owner.Snapshot, "纯叙事对照")).Id);
         Check.Equal(HarnessJson.Serialize(original), HarnessJson.Serialize((await host.Get(id))!.Character!.Inventory));

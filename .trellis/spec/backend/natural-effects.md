@@ -28,13 +28,13 @@
 
 ## 6. 必需断言
 
-保留 `NaturalActionTests` 的多职业Fighter等级、不同施法源、实际高环级、Life修正、无能力状态和不变预览。`NaturalActionHttpTests` 必须检查确认前0骰/0成本、外席不能确认、并发仅一次、cancel/stale无效果、原回执重开、原check不重掷与奖励不重复。`SheetEffectsAndRecordingCompatibility`须验证GET纯投影、精确item/source关联、新v12排除通用记录而v11保持、旧冻结命令原语义和目录golden。Unity真实JsonUtility覆盖effects缺失/null/合法，确认前0发送与多来源不默认第一条。扩充新目标必须有真实距离／视线与本人控制边界，不能只凭同场景默认触及。客户端通用选项可复用，但真实浏览器／Player验证不得互相替代。
+保留 `NaturalActionTests` 的多职业Fighter等级、不同施法源、实际高环级、Life修正、无能力状态和不变预览。`NaturalActionHttpTests` 必须检查确认前0骰/0成本、外席不能确认、并发仅一次、cancel/stale无效果、原回执重开、原check不重掷与奖励不重复。`SheetEffectsAndRecordingCompatibility`须验证GET纯投影、精确item/source关联、新v12排除通用记录而v11保持、旧冻结命令原语义和目录golden。扩充新目标必须有真实距离／视线与本人控制边界，不能只凭同场景默认触及。
 
 ## 显式装备组合与物品阅读
 
 1. **范围/签名**：`EquipmentLoadout.Read/Validate/View/Commit`是装备组合所有者，`PlayCatalog.ActiveWeapon/HeldItems/SetEquipment`复用它。`CharacterPlayState.Loadout`为可空/null省略的`CharacterLoadout`；字段、槽位投影和命令完整合同归[客户端协议](../../../docs/client-contract.md#character-use-and-host-adjustments)，不在客户端另算手部规则。
 2. **合同**：非空Loadout是唯一真相，ActiveWeaponId仅同步兼容桥。近远各主副手，当前组持握，另一组保留；同组同ID需两件，跨组需求取最大。2H/V双握副手只占用不复制库存；V按dmg2结算，Heavy检查真实H属性，不能把双握当Heavy。盾仅实际持握影响AC/Monk速度，所有入口（包括旧equipment.equip）通过Seconds推进穿脱时间。2H可释放一手作S，不自动满足M/focus或单手弹药装填。
-3. **读写/版本**：`operation=loadout`只接受服务端完整key、value1/normal/空choices，经原gate/版本/回执原子提交。null旧档只读推导，不迁移GET；旧quarterstaff无盾默认双握保持旧伤害。标准掉落记录具体slot，拾回实际物品/数量，非当前组不掉；仅active棋盘限制掉落物，闭幕棋盘保持历史。新模型槽位事实/候选仅v20，0..19目录与v19 self冻结。`CharacterRuleDetails`继续按目录身份读取ItemDetails，不靠同名获得能力。
+3. **读写/版本**：`operation=loadout`只接受服务端完整key、value1/normal/空choices，经原gate/版本/回执原子提交。null旧档只读推导，不迁移GET；旧quarterstaff无盾默认双握保持旧伤害。标准掉落记录具体slot，拾回实际物品/数量，非当前组不掉；仅active棋盘限制掉落物，闭幕棋盘保持历史；战斗结束时，没死的队员掉落或掷出的物品回到原来的槽位（已被占用就留在背包），被敌人拿走的由主持用party_gear记下。新模型槽位事实/候选仅v20，0..19目录与v19 self冻结。`CharacterRuleDetails`继续按目录身份读取ItemDetails，不靠同名获得能力。
 4. **错误矩阵**：缺物/训练/数量不足、2H或V双握副手冲突、非法slot/set/grip、失能/战斗中→不可选理由或loadout_unavailable/invalid_character_command，零部分写；扣库存不能留下悬空配置。未知物品正文明确缺口，不能从可读规则推出自动执行。
 5. **正常/基线/拒绝**：短剑主手+匕首副手+短弓远程可同时配置，切组只改变实际持握；副手非轻型可合法持有，不授权Light额外攻击。旧缺loadout安全读取与原回执重放；同一件匕首占当前组两手必须拒绝。远程/投掷/装填与Light额外攻击未由此自动实现。
 6. **验证**：`EquipmentLoadoutTests`覆盖手槽、数量、盾AC与时间、两用伤害、标准双掉落拾回、闭幕历史、旧入口时间、Heavy区别、HTTP拒绝零写/回执/重启、0..19 golden及真实Pi20候选/self；`ReadyWeaponsTests`与原自然/战斗/恢复测试保持旧边界。测试替换inventory时须同步真实Loadout，不能靠放松产品校验容忍夹具悬空引用。
@@ -47,7 +47,7 @@
 3. **合同**：普通wear不套SafeRest或队友pending；专注同调才消耗新3600秒、检查共享时钟阻塞，只恢复本人原短休资源/本人生命骰窗口。穿戴不自动同调、卸下不解除；0HP不等于死亡，缺库存不等于已满足离物距离/时间。缺失实物仍按同调记录提供unattune，不造库存。AC来源和数值同一公式；公开技能/豁免不能写回取得记录。issues用简短去重问题，完整未支持原因留item.notice，不合并物理实例。
 4. **拒绝**：额外value/mode/choices或非提供key→invalid_character_command；槽冲突/失能/不满足专注休息/3件或同类重复→不可用理由及wearable_unavailable/409。重放先于当前资格，拒绝零部分写；缺库存结束不额外要求接触。旧v0..20拒新获物目录，不能只靠schema阻挡。
 5. **正常/基线/拒绝**：正常穿靴直接生效、披风另作本人短休同调；旧无字段读取不迁移、原回执不重算；固定头槽冲突不能挤掉另一件，三戒指可同时穿戴但同类不可重复同调。
-6. **验证**：`WearableEquipmentTests`覆盖五项真实效果/死亡豁免/甲盾条件/同源AC、纯读与取得记录不变、失物和他人同实例同调、仅本人恢复、HTTP并发/重启/原请求及v0..20黄金基线。真实Pi/fake须验证直接wear与attunement本人确认两种流程；Unity须验证实例含冒号、图标用规则身份、普通换装零重复确认、缺库存状态解除和原请求恢复。
+6. **验证**：`WearableEquipmentTests`覆盖五项真实效果/死亡豁免/甲盾条件/同源AC、纯读与取得记录不变、失物和他人同实例同调、仅本人恢复、HTTP并发/重启/原请求及v0..20黄金基线。真实Pi/fake须验证直接wear与attunement本人确认两种流程。
 7. **正误**：错误是所有穿戴都要求安全休息，或同调后将能力永久加进BuildMechanics；正确是在各行为所属门禁判断、以权威实物/同调记录临时派生，并保留原事务和单一请求通道。
 
 ## 7. 反例

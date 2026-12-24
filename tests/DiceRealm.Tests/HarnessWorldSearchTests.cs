@@ -74,7 +74,7 @@ internal static class HarnessWorldSearchTests
         Check.True(HarnessWorldSearch.Search(c, new("missing")).NextOffset is null);
         Check.Equal(0, HarnessWorldSearch.Search(c, new("", Offset: 256)).Entries.Length);
         foreach (var args in new[] { new HarnessWorldSearchArgs(null!), new("", null!), new("", "NPC"), new("x\n"), new(new string('a', 121)),
-            new("a b c d e f g h i"), new("", Offset: -1), new("", Offset: 257), new("", Limit: 0), new("", Limit: 7) })
+            new("a b c d e f g h i"), new("", Offset: -1), new("", Offset: 8193), new("", Limit: 0), new("", Limit: 7) })
             Error("harness_invalid_payload", () => HarnessWorldSearch.Search(c, args));
         return Task.CompletedTask;
     }
@@ -86,16 +86,16 @@ internal static class HarnessWorldSearchTests
         var guest = await HarnessBoundaryTests.Guest(host, owner); // already approved by the shared fixture
         var game = host.App.Services.GetRequiredService<GameService>(); var auth = await game.AuthorizeHarness(id, owner.AccessToken, default);
         var state = (await host.Get(id))!; int version = state.Version;
-        Task<HarnessToolOutcome> Call(string name, object args, string[]? refs = null, int contract = 3, string? token = null, string? actor = null, int? cursor = null) =>
+        Task<HarnessToolOutcome> Call(string name, object args, string[]? refs = null, string? token = null, string? actor = null, int? cursor = null) =>
             game.HarnessTool(id, token ?? owner.AccessToken, actor ?? auth.ActorId, Id(), "调查公开世界", cursor ?? version, Id(), Id(),
-                new(name, args is JsonElement raw ? raw : HarnessJson.Element(args), "world"), [], default, auth.Profile, contract, offeredMemoryIds: refs);
+                new(name, args is JsonElement raw ? raw : HarnessJson.Element(args), "world"), [], default, auth.Profile, offeredMemoryIds: refs, contextAlreadyRead: true);
         var path = Path.Combine(host.Root, "campaigns", id + ".sqlite"); byte[] before = File.ReadAllBytes(path);
         var context = await Call("context_read", new { }); Check.True(context.OfferedMemoryIds is { Length: 32 });
         Check.True(!context.OfferedMemoryIds!.Contains(OldNpc));
         var found = await Call("world_search", new { query = "旧船长 copperkey" });
         Check.True(found.OfferedIds is null && found.Wait is null && !found.Reply.Stop);
         Check.True(found.OfferedMemoryIds!.SequenceEqual([OldNpc]));
-        var result = HarnessJson.Read<HarnessWorldSearchResult>(JsonDocument.Parse(found.Reply.Content).RootElement);
+        var result = HarnessTests.ReadReply<HarnessWorldSearchResult>(found.Reply.Content);
         Check.Equal(OldNpc, result.Entries.Single().Id);
         var args = new NarrativeHarnessArgs("将更新原对象。", [Update()]);
         await Error("invalid_world_memory", () => Call("world_record", args));
@@ -111,8 +111,6 @@ internal static class HarnessWorldSearchTests
         foreach (string raw in new[] { "{}", "{\"query\":\"\",\"actor\":\"other\"}", "{\"query\":\"\",\"query\":\"x\"}", "{\"query\":null}", "{\"query\":\"\",\"limit\":1.5}" })
             await Error("harness_invalid_payload", () => Call("world_search", JsonDocument.Parse(raw).RootElement));
         await Error("harness_invalid_payload", () => Call("world_record", new { narrative = "机械补丁", memory = new[] { Update() }, hp = 99 }, found.OfferedMemoryIds));
-        await Error("harness_tool_unavailable", () => Call("world_search", new { query = "" }, contract: 2));
-        await Error("invalid_world_memory", () => Call("world_record", args, found.OfferedMemoryIds, contract: 2));
         Check.True(before.SequenceEqual(File.ReadAllBytes(path)), "read or any rejected batch must not modify campaign storage");
         Check.Equal(0, model.Calls); Check.Equal(0, dice.Count);
         string guestActor = guest.Snapshot.Party!.SelfActorId;
@@ -133,10 +131,10 @@ internal static class HarnessWorldSearchTests
             "NOW-HIDDEN-SECRET", "NOW-HIDDEN-BODY", "active", true, "PRIVATE-DM-REASON"));
         await Error("stale_version", () => Call("world_record", args, fresh.OfferedMemoryIds, cursor: version)); version = hidden.Snapshot.Version;
         var hiddenRead = await Call("world_search", new { query = "SECRET" });
-        Check.Equal(0, HarnessJson.Read<HarnessWorldSearchResult>(JsonDocument.Parse(hiddenRead.Reply.Content).RootElement).Entries.Length);
+        Check.Equal(0, HarnessTests.ReadReply<HarnessWorldSearchResult>(hiddenRead.Reply.Content).Entries.Length);
         await Error("invalid_world_memory", () => Call("world_record", args, fresh.OfferedMemoryIds)); // public check still applies to supplied refs
         var revoked = await Post<ActionResponse>(host, id, "seats/revoke", new RevokeSeatRequest(Id(), version, guestActor)); version = revoked.Snapshot.Version;
-        await Error("unauthorized", () => Call("world_search", new { query = "" }, token: guest.AccessToken, actor: guestActor));
+        await Error("forbidden", () => Call("world_search", new { query = "" }, token: guest.AccessToken, actor: guestActor));
         var foreign = await Create(host, Document());
         await Error("unauthorized", () => Call("world_search", new { query = "" }, token: foreign.AccessToken));
     }
@@ -160,18 +158,19 @@ internal static class HarnessWorldSearchTests
                     Check.Equal(OldNpc, Output(request, "world_search").GetProperty("entries")[0].GetProperty("id").GetString());
                     return Tool("actions_propose", new { candidateId = useWorldId ? OldNpc : candidate });
                 }
-                Check.Equal(4, n); return Text("查阅船长记录后，按已有候选观察码头。");
+                Check.Equal(4, n);
+                if (useWorldId) Check.Equal("intent_option_unavailable", Output(request, "actions_propose").GetProperty("code").GetString());
+                return Text("查阅船长记录后，按已有候选观察码头。");
             });
             var dice = new SequenceDice(); await using var host = await Host.Start(dice: dice, configure: Configure(model));
             var owner = await Create(host, Document()); string id = owner.Snapshot.Id;
             var run = await Start(host, owner.Snapshot, "查阅旧船长记录后观察码头"); run = await Settled(host, id, run.Id);
-            Check.True(run.Status == (useWorldId ? "failed" : "completed"), run.Status + "/" + run.Error);
-            Check.Equal(useWorldId ? "intent_option_unavailable" : "", run.Error);
-            Check.Equal(useWorldId ? 3 : 4, model.Calls); Check.Equal(0, dice.Count);
+            Check.True(run.Status == "completed", run.Status + "/" + run.Error);
+            Check.Equal(4, model.Calls); Check.Equal(0, dice.Count);
             var state = (await host.Get(id))!;
             Check.Equal(useWorldId ? 0 : 1, state.Events.Count(e => e.Kind == "observe"));
             Check.Equal(HarnessJson.Serialize(owner.Snapshot.WorldMemory), HarnessJson.Serialize(state.WorldMemory));
-            if (useWorldId) Check.Equal(owner.Snapshot.Version, state.Version);
+            if (useWorldId) Check.Equal(owner.Snapshot.Version + 1, state.Version); // the narration, and nothing else
             var saved = host.App.Services.GetRequiredService<HarnessRunStore>().Read(id, PartyEngine.HostId, run.Id)!;
             var search = saved.Steps.Single(s => s.ToolName == "world_search").Outcome!;
             Check.True(search.OfferedIds is null && search.OfferedMemoryIds!.SequenceEqual([OldNpc]));
@@ -191,7 +190,7 @@ internal static class HarnessWorldSearchTests
                     Check.True(!response.RootElement.GetProperty("protocol").GetProperty("applied").GetBoolean());
                     return Tool("ask_player", new { question = "此引用已失效，下一步？" });
                 }
-                if (n == 1) return Tool(mode == "history" ? "memory_search" : "world_search", new { query = "旧船长" });
+                if (n == 1) return Tool(mode == "history" ? "ctx_search" : "world_search", new { query = "旧船长" });
                 if (n == 2 && mode is "wait" or "other-run") return Tool("ask_player", new { question = "下一步？" });
                 if (n == 2 && mode == "write") return Intermediate();
                 // OldNpc is outside the bounded automatic frame; replayed search must not regrant it.
@@ -255,7 +254,7 @@ internal static class HarnessWorldSearchTests
         var dice = new SequenceDice(); var host = await Host.Start(dice: dice, configure: configure);
         try
         {
-            var create = await host.Http.PostAsJsonAsync("/api/v1/campaigns/from-content", new CreateCampaignFromContentRequest("世界检索回归", "Arden", Document(), Preset.SystemPrompt, [], Build: FullCreationTests.Named("Arden")));
+            var create = await host.Seed(Fixture.Content, new CreateCampaignFromContentRequest("世界检索回归", "Arden", Document(), Preset.SystemPrompt, [], Build: FullCreationTests.Named("Arden")));
             Check.Equal(HttpStatusCode.Created, create.StatusCode); var owner = (await create.Content.ReadFromJsonAsync<CreatedCampaign>())!;
             host.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken); string id = owner.Snapshot.Id;
             var request = new AdventureActionRequest(Id(), owner.Snapshot.Version, "找旧船长核对地图，再整理早期委托。");
@@ -264,6 +263,9 @@ internal static class HarnessWorldSearchTests
             Check.Equal(5, model.Calls); Check.Equal(owner.Snapshot.Version + 1, run.Version); Check.Equal(0, dice.Count);
             var store = host.App.Services.GetRequiredService<HarnessRunStore>(); var saved = store.Read(id, PartyEngine.HostId, run.Id)!;
             Check.True(saved.OfferedMemoryIds is null); // waiting revokes even same-version frame/search references
+            // Only the newest step keeps what it was shown: a long run must not outgrow its file.
+            Check.Equal(saved.Steps.Last(s => s.Kind == "model").Id, saved.Steps.Single(s => s.ExecutionFrame is not null).Id);
+            foreach (var step in saved.Steps) step.Supersede();
             string prefix = HarnessJson.Serialize(saved.Steps); int prefixCount = saved.Steps.Count;
             string root = host.Root; await host.DisposeAsync(); host = await Host.Start(root, dice: dice, configure: configure);
             host.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
@@ -336,49 +338,4 @@ internal static class HarnessWorldSearchTests
         }
     }
 
-    public static async Task FrozenV2AndCorruptReferencePreservation()
-    {
-        Check.Equal("488b5eeb31b64448e403574ff6e6ed577e3eb03695275d3b241a01223c51ad25", HarnessJson.Fingerprint(HarnessJson.Element(HarnessTools.ForVersion(2))));
-        Check.True(!HarnessJson.Element(new HarnessToolOutcome(1, new("old"))).TryGetProperty("offeredMemoryIds", out _));
-        var model = new Model((n, request) =>
-        {
-            Check.True(request.Tools.All(t => t.Name != "world_search"));
-            if (n == 1) return Record(new WorldMemoryProposal("local-0", "clue", "港口记录0", "旧契约不强制新引用。", "known", "harbor"));
-            if (n == 2) return Tool("ask_player", new { question = "旧v2等待。" });
-            if (n == 3) return Tool("memory_search", new { query = "" });
-            Check.Equal(4, n); return Text("旧v2历史召回和恢复保持。");
-        });
-        var configure = Configure(model, extra: b => { b.Configuration["Harness:AgentHostPath"] = HarnessPiTests.Entry(); b.Services.AddSingleton<IHarnessRuntime, PiHarnessRuntime>(); });
-        var host = await Host.Start(configure: configure);
-        try
-        {
-            var owner = await Create(host, Document()); string id = owner.Snapshot.Id;
-            var game = host.App.Services.GetRequiredService<GameService>(); var auth = await game.AuthorizeHarness(id, owner.AccessToken, default);
-            var legacy = new HarnessRun { Id = Id(), IntentId = Id(), CampaignId = id, ActorId = auth.ActorId, Fingerprint = new string('a', 64), Input = "旧v2",
-                Profile = auth.Profile, Limits = new(), Version = owner.Snapshot.Version, ToolContractVersion = 2, Turns = [HarnessJson.Serialize(new { input = "旧v2", ruleset = "dnd2024" })] };
-            host.App.Services.GetRequiredService<HarnessRunStore>().Create(legacy);
-            await Post<HarnessRunView>(host, id, $"harness/runs/{legacy.Id}/resume", new HarnessResumeRequest(Id(), legacy.Version));
-            var run = await Settled(host, id, legacy.Id, 3000); Check.True(run.Status == "waiting", run.Status + "/" + run.Error);
-            var saved = host.App.Services.GetRequiredService<HarnessRunStore>().Read(id, auth.ActorId, legacy.Id)!;
-            Check.True(saved.OfferedMemoryIds is null && saved.Steps.All(s => s.Outcome?.OfferedMemoryIds is null));
-            string prefix = HarnessJson.Serialize(saved.Steps); int count = saved.Steps.Count; string root = host.Root;
-            await host.DisposeAsync(); host = await Host.Start(root, configure: configure); host.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-            await Post<HarnessRunView>(host, id, $"harness/runs/{run.Id}/resume", new HarnessResumeRequest(Id(), run.Version, "继续"));
-            run = await Settled(host, id, run.Id, 3000); Check.True(run.Status == "completed", run.Status + "/" + run.Error); Check.Equal(4, model.Calls);
-            saved = host.App.Services.GetRequiredService<HarnessRunStore>().Read(id, auth.ActorId, legacy.Id)!;
-            Check.Equal(prefix, HarnessJson.Serialize(saved.Steps.Take(count).ToList())); Check.Equal(2, saved.ToolContractVersion);
-            string file = Path.Combine(root, "harness", id, JsonFiles.Hash(auth.ActorId), "closed", legacy.Id[..2], legacy.Id + ".json");
-            string original = File.ReadAllText(file);
-            var invalid = new (int Version, string[] Refs)[] { (2, [OldNpc]), (3, [OldNpc, OldNpc]), (3, ["../file"]), (3, [""]), (3, Enumerable.Range(0, 257).Select(i => "id-" + i).ToArray()), (99, []) };
-            foreach (var entry in invalid)
-            {
-                var json = JsonNode.Parse(original)!.AsObject(); json["toolContractVersion"] = entry.Version; json["offeredMemoryIds"] = JsonSerializer.SerializeToNode(entry.Refs);
-                File.WriteAllText(file, json.ToJsonString()); string corrupt = File.ReadAllText(file);
-                Error("harness_corrupt_run", () => host.App.Services.GetRequiredService<HarnessRunStore>().Read(id, auth.ActorId, legacy.Id));
-                Check.Equal(corrupt, File.ReadAllText(file));
-            }
-            File.WriteAllText(file, original);
-        }
-        finally { await host.DisposeAsync(); }
-    }
 }

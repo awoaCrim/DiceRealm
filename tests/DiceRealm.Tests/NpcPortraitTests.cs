@@ -1,0 +1,65 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using DiceRealm.Server.Application;
+using DiceRealm.Server.Domain;
+using DiceRealm.Server.Infrastructure;
+
+namespace DiceRealm.Tests;
+
+internal static class NpcPortraitTests
+{
+    private sealed class Images : IMapImageGenerator
+    {
+        public bool Enabled => true;
+        public string CacheIdentity => "npc-portrait-test-v1";
+        public ConcurrentQueue<string> Portraits { get; } = new();
+        public TaskCompletionSource Gate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<byte[]> Generate(MapGenerationJob job, CancellationToken ct) => throw new Exception("A portrait is not a map job");
+        public async Task<byte[]> Generate(ImageGenerationRequest image, CancellationToken ct)
+        {
+            if (image.Width != NpcPortraits.Size) return SharedBoardTests.MapPng(image.Width, image.Height); // scene backdrops
+            Check.Equal(NpcPortraits.Size, image.Height);
+            Portraits.Enqueue(image.Prompt);
+            await Gate.Task.WaitAsync(ct);
+            return SharedBoardTests.MapPng(1024, 1024);
+        }
+    }
+
+    // An NPC the table knows of is painted in the background from the module's description; the world
+    // view carries the portrait once it is ready, served only to the room. Hidden NPCs are not painted.
+    // Every enemy the module's encounters can field is painted ahead, as the encounter names it.
+    public static async Task KnownNpcsPainted()
+    {
+        var images = new Images();
+        var npcs = TestContent.Document.Npcs;
+        var document = TestContent.Document with
+        {
+            Npcs = [npcs[0] with { Visible = new(), Appearance = "APPEARANCE_MARKER 灰发老人" }, npcs[1] with { Visible = new() { All = ["never"] } }, ..npcs[2..]]
+        };
+        await using var host = await Host.Start(images: images);
+        var response = await host.Seed(Fixture.Campaign, new CreateCampaignRequest("NPC 头像", "Arden", CharacterEngine.Fighter, document, TestContent.Prompts,
+            StartImmediately: true, Build: FullCreationTests.Named("Arden")));
+        Check.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
+        host.Http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", created.AccessToken);
+        var s = created.Snapshot;
+        Check.True(s.World!.Npcs.Single(n => n.Id == npcs[0].Id).Portrait is null); // Nothing waits for the painter.
+        await AssetTests.Until(() => Task.FromResult(images.Portraits.Count > 0));
+        images.Gate.SetResult();
+        var foes = document.Scenes.Select(x => x.Encounter).OfType<ContentEncounter>().SelectMany(e => e.Enemies).Select(e => e.Name).Distinct().ToArray();
+        Check.True(foes.Length > 0);
+        await AssetTests.Until(() => Task.FromResult(images.Portraits.Count >= 1 + foes.Length));
+        var people = images.Portraits.Where(x => x.Contains("non-player character")).ToArray();
+        Check.True(people.Single().Contains("APPEARANCE_MARKER") && !people.Single().Contains(npcs[1].Name));
+        var hostile = images.Portraits.Where(x => x.Contains("hostile combatant")).ToArray();
+        Check.True(foes.All(name => hostile.Any(x => x.Contains("\"" + name + "\""))));
+        await AssetTests.Until(async () => (await host.Get(s.Id))!.World!.Npcs.Single(n => n.Id == npcs[0].Id).Portrait is not null);
+        var portrait = (await host.Get(s.Id))!.World!.Npcs.Single(n => n.Id == npcs[0].Id).Portrait!;
+        var route = $"/api/v1/campaigns/{s.Id}/npc-portraits/{portrait.Id}?contentHash={portrait.ContentHash}";
+        Check.True(AssetTests.ServedMap(await host.Http.GetByteArrayAsync(route)));
+        host.Http.DefaultRequestHeaders.Authorization = null;
+        Check.Equal(HttpStatusCode.Unauthorized, (await host.Http.GetAsync(route)).StatusCode);
+    }
+}

@@ -73,7 +73,7 @@ internal static class HarnessReadTests
         snapshot = (await host.Get(id))!;
         await Post<ActionResponse>(host, id, "seats/revoke", new RevokeSeatRequest(Id(), snapshot.Version, guest.Snapshot.Party.SelfActorId));
         host.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
-        Check.Equal(HttpStatusCode.Unauthorized, (await host.Http.GetAsync(ActivePath(id))).StatusCode);
+        Check.Equal(HttpStatusCode.Forbidden, (await host.Http.GetAsync(ActivePath(id))).StatusCode);
         var foreign = await Create(host);
         Check.Equal(HttpStatusCode.Unauthorized, (await host.Http.GetAsync(ActivePath(id))).StatusCode);
         Check.Equal(4, model.Calls);
@@ -257,7 +257,7 @@ internal static class HarnessReadTests
             await Post<ActionResponse>(host, campaign, "seats/revoke", new RevokeSeatRequest(Id(), snapshot.Version, actor));
             Check.Equal(first.Id, (await host.Http.GetFromJsonAsync<AdventureProgress>(query))!.Runs.Single().Id);
             host.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
-            Check.Equal(HttpStatusCode.Unauthorized, (await host.Http.GetAsync(query)).StatusCode);
+            Check.Equal(HttpStatusCode.Forbidden, (await host.Http.GetAsync(query)).StatusCode);
             host.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
             // Exact history reads do not scan/parse unrelated cold runs on each request.
             var otherPath = originals.Keys.Single(p => Path.GetFileNameWithoutExtension(p) == finished[2].Id);

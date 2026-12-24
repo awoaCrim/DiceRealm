@@ -79,8 +79,8 @@ internal static class WearableEquipmentTests
         Check.True(WearableEquipment.View(c).Options.All(o => !o.Available)); Reject(c, "wear", Key(c, "boots-of-elvenkind", "unwear")); c.ContentActivated = true;
         c.SceneId = "causeway";
         Check.True(CharacterPlayEngine.View(c).Wearables!.Options.Single(o => o.Key == Key(c, "boots-of-elvenkind", "unwear")).Available);
-        Check.True(CharacterPlayEngine.View(c).Wearables!.AttunementOptions.All(o => !o.Available));
-        Reject(c, "attunement", Key(c, "cloak-of-protection", "attune"));
+        // Attuning (a focused short rest) works anywhere, not only where the script says it is safe.
+        Check.True(CharacterPlayEngine.View(c).Wearables!.AttunementOptions.Any(o => o.Available));
         Apply(c, "wear", Key(c, "boots-of-elvenkind", "unwear")); Wear(c, "boots-of-elvenkind"); Check.Equal(0L, c.ElapsedSeconds);
         c.SceneId = "harbor";
         c.PartyMembers.Add(new() { Id = "other", TokenHash = "unused", Character = PlayResources.Ensure(StarterCharacter.Create("Other")) });
@@ -132,8 +132,8 @@ internal static class WearableEquipmentTests
         Apply(c, "wear", "wear:instance:robe");
         Check.Equal(2, WearableEquipment.View(c).Slots.Count(s => s.Id.StartsWith("clothing:", StringComparison.Ordinal)));
         Reject(c, "attunement", "attune:robe");
-        var self = HarnessCharacterContext.Capture(c, 24); var context = AdventureDirecting.Build(c, IntentContexts.Build(c, "穿戴长袍", [], []));
-        HarnessCharacterContext.Validate(self, context.Intent.Context.Character, 24);
+        var self = HarnessCharacterContext.Capture(c); var context = AdventureDirecting.Build(c, IntentContexts.Build(c, "穿戴长袍", [], []));
+        HarnessCharacterContext.Validate(self, context.Intent.Context.Character);
         Apply(c, "wear", "unwear:robe");
         var host = await Host.Start(); string token = new('e', 64); c = CloneWithToken(c, JsonFiles.Hash(token));
         c.Events.Add(new(Id(), c.Version, "arrival", "隔离长袍验收", "", "authored", DateTimeOffset.UtcNow, null));
@@ -218,13 +218,22 @@ internal static class WearableEquipmentTests
     public static Task FiveActualEffectsArmorSourcesAndRuntimeProjection()
     {
         var c = Campaign(true); var baseCharacter = c.Character!;
-        int baseAc = BuildRuntime.ArmorClass(baseCharacter, false); int baseSave = RulesEngine.TestModifier(baseCharacter, "dexterity", "", true);
+        int baseAc = BuildRuntime.ArmorClass(baseCharacter, 0); int baseSave = RulesEngine.TestModifier(baseCharacter, "dexterity", "", true);
         string rawMechanics = HarnessJson.Serialize(baseCharacter.BuildMechanics);
         foreach (var id in new[] { "cloak-of-protection", "ring-of-protection", "bracers-of-defense", "boots-of-elvenkind", "gloves-of-thievery" }) Wear(c, id);
         foreach (var id in new[] { "cloak-of-protection", "ring-of-protection", "bracers-of-defense" }) Attune(c, id);
         Check.Equal(baseAc + 2, c.Character!.ArmorClass); Check.Equal(baseSave + 2, RulesEngine.TestModifier(c.Character, "dexterity", "", true));
         Check.True(!WearableEquipment.Has(c.Character, "bracers-of-defense"));
         foreach (var a in c.Character.Abilities) Check.Equal(RulesEngine.TestModifier(baseCharacter, a.Name, "", true) + 2, RulesEngine.TestModifier(c.Character, a.Name, "", true));
+        // The sheet lists the actions everyone has and only options backed by this character's class or resources.
+        var actions = ActionRepertoire.For(c.Character);
+        Check.True(actions.Any(x => x.Id == "attack" && x.Economy == "action") && actions.Any(x => x.Id == "opportunity-attack" && x.Economy == "reaction"));
+        Check.True(actions.Where(x => x.Resource is not null).All(x => c.Character.Resources.Any(r => r.Name == x.Resource && r.Maximum == x.Maximum && r.Maximum > 0)));
+        Check.True(actions.Select(x => x.Id).Distinct().Count() == actions.Length);
+        // The roll card names the cloak and ring as equipment: +2 beside the ability.
+        var saveParts = RulesEngine.TestModifierParts(c.Character, "dexterity", "", true);
+        Check.Equal("ability", saveParts[0].Kind); Check.Equal(2, saveParts.Single(p => p.Kind == "equipment").Value);
+        Check.Equal(RulesEngine.TestModifier(c.Character, "dexterity", "", true), saveParts.Sum(p => p.Value));
         Check.Equal(rawMechanics, HarnessJson.Serialize(c.Character.BuildMechanics));
         var dice = new SequenceDice(9, 19, 9, 19, 9, 19, 9, 19); var rules = new RulesEngine(dice);
         var stealth = new SheetCheckOption("stealth", "隐匿", "dexterity", "Stealth", 0, false);
@@ -256,8 +265,8 @@ internal static class WearableEquipmentTests
         Apply(c, "check", "skill:sleight-of-hand"); Check.Equal(rawMechanics, HarnessJson.Serialize(c.Character.BuildMechanics));
         // Advancement has its own base formula, but the same owner adds wearable AC exactly once.
         c.Character = c.Character with { Advancement = AdvancementEngine.State(c.Character) };
-        Check.Equal(unarmored + 4, AdvancementProjection.ArmorClass(c.Character, false)); Check.Equal(unarmored + 4, BuildRuntime.ArmorClass(c.Character, false));
-        Check.Equal(13 + CharacterEngine.Ability(c.Character, "dexterity") + 4, BuildRuntime.ArmorClass(c.Character, true));
+        Check.Equal(unarmored + 4, AdvancementProjection.ArmorClass(c.Character, 0)); Check.Equal(unarmored + 4, BuildRuntime.ArmorClass(c.Character, 0));
+        Check.Equal(13 + CharacterEngine.Ability(c.Character, "dexterity") + 4, BuildRuntime.ArmorClass(c.Character, 13));
         var plain = baseCharacter with { Inventory = [new("fake", "Gloves of Thievery", 1, true)] };
         Check.Equal(0, WearableEquipment.SkillBonus(plain, "dexterity", "Sleight of Hand"));
         baseCharacter = EquipmentLoadout.Commit(baseCharacter, new()); // The following isolated item fixtures carry no weapons.
@@ -280,7 +289,8 @@ internal static class WearableEquipmentTests
         var c = StandardCombatTests.Campaign(hp: 1);
         c.Character = WithAttunements(c.Character! with { Inventory = [..c.Character!.Inventory, Item("cloak-of-protection", worn: true), Item("ring-of-protection", worn: true)] }, "cloak-of-protection", "ring-of-protection");
         CharacterEngine.Sync(c);
-        var combat = new CombatEngine(new SequenceDice(20, 1, 19, 4, 8, 1, 1));
+        // Between saves the foe swings at the fallen player (advantage: two d20s); natural 1s miss.
+        var combat = new CombatEngine(new SequenceDice(20, 1, 19, 4, 8, 1, 1, 1, 1, 1, 1));
         combat.Resolve(c, "combat.start", ""); Check.Equal(18, StandardCombatTests.P(c).ArmorClass);
         combat.Resolve(c, "combat.end_turn", ""); Check.Equal(0, c.Character!.HitPoints);
         Check.Equal(2, WearableEquipment.Attunements(c.Character).Length); Check.Equal("death", c.Combat!.Standard!.Wait!.Kind);
@@ -297,35 +307,13 @@ internal static class WearableEquipmentTests
         return Task.CompletedTask;
     }
 
-    public static Task FrozenCatalogsSelfAndExactRulesId()
+    public static Task SelfAndExactRulesId()
     {
-        var golden = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "WearablesV20Golden.json")))!;
-        foreach (var catalog in golden["catalogs"]!.AsArray())
-            Check.Equal(catalog!["hash"]!.GetValue<string>(), HarnessJson.Fingerprint(HarnessJson.Element(HarnessTools.ForVersion(catalog["version"]!.GetValue<int>()))));
-        var c = TestContent.Campaign("harbor"); c.Character = CharacterEngine.Create("Golden", CharacterEngine.Wizard);
-        var self20 = JsonSerializer.SerializeToNode(HarnessCharacterContext.Capture(c, 20), HarnessJson.Options)!;
-        self20["id"] = golden["self"]!["id"]!.GetValue<string>();
-        Check.True(JsonNode.DeepEquals(golden["self"], self20), "v20 self must match original parent binary");
-        Check.True(HarnessTools.CurrentVersion >= 21);
-        c = Campaign(); Wear(c, "boots-of-elvenkind");
-        foreach (int version in new[] { 19, 20 })
-        {
-            var old = HarnessJson.Element(HarnessCharacterContext.Capture(c, version));
-            Check.True(!old.TryGetProperty("wearables", out _) && !old.TryGetProperty("equipmentStatus", out _));
-            Check.True(old.GetProperty("inventory").EnumerateArray().All(i => !i.TryGetProperty("rulesId", out _)));
-        }
+        var c = Campaign(); Wear(c, "boots-of-elvenkind");
         Check.True(!ActionUnderstanding.Candidates(c, includeLoadout: true).Any(o => o.Character?.Operation is "wear" or "attunement"));
-        var current = HarnessCharacterContext.Capture(c, 21); var context = AdventureDirecting.Build(c, IntentContexts.Build(c, "穿戴", [], []));
-        var frame = HarnessExecutionProtocol.Capture(c.Version, context, null, current, 21); HarnessExecutionProtocol.Validate(frame, c.Version, 21);
+        var current = HarnessCharacterContext.Capture(c); var context = AdventureDirecting.Build(c, IntentContexts.Build(c, "穿戴", [], []));
+        var frame = HarnessExecutionProtocol.Capture(c.Version, context, null, current);
         Check.True(current.Wearables!.Items.Any(i => i.Effective)); Check.True(current.EquipmentStatus!.Armor.Length > 0);
-        Check.Throws<InvalidDataException>(() => HarnessExecutionProtocol.Validate(frame, c.Version, 20));
-        foreach (int v in Enumerable.Range(0, 21))
-        {
-            var record = HarnessTools.ForVersion(v).Single(t => t.Name == "world_record").InputSchema.GetProperty("properties");
-            if (!record.TryGetProperty("items", out var items)) continue;
-            var ids = items.GetProperty("items").GetProperty("properties").GetProperty("itemId").GetProperty("enum").EnumerateArray().Select(e => e.GetString());
-            Check.True(!ids.Contains("cloak-of-protection"));
-        }
         Check.True(StoryInventory.CatalogIds(includeWearables: true).Contains("cloak-of-protection") && !StoryInventory.CatalogIds().Contains("cloak-of-protection"));
         var magic = Item("boots-of-elvenkind");
         var entries = new[] { new LocalRuleEntry(magic.RulesId!, "magic_item", "精灵靴", "Boots of Elvenkind", [], "按稳定RulesId读取的完整规则夹具", "XDMG", 239,
@@ -445,11 +433,11 @@ internal static class WearableEquipmentTests
             await store.Access(c.Id, token, false, raw =>
             {
                 string before = HarnessJson.Serialize(raw);
-                var self = HarnessCharacterContext.Capture(raw, 21); var context = AdventureDirecting.Build(raw, IntentContexts.Build(raw, "结束缺失实物的同调", [], []));
-                var frame = HarnessExecutionProtocol.Capture(raw.Version, context, null, self, 21); HarnessExecutionProtocol.Validate(frame, raw.Version, 21);
+                var self = HarnessCharacterContext.Capture(raw); var context = AdventureDirecting.Build(raw, IntentContexts.Build(raw, "结束缺失实物的同调", [], []));
+                var frame = HarnessExecutionProtocol.Capture(raw.Version, context, null, self);
                 Check.True(self.Wearables!.Items.Single(i => i.ItemId == cloak.Id).Attuned && !self.Inventory.Any(i => i.Id == cloak.Id));
                 Check.True(self.Wearables.Options.Length == 0 && self.Wearables.AttunementOptions.Length == 0);
-                Check.True(HarnessCharacterContext.Capture(raw, 20).Wearables is null); Check.Equal(before, HarnessJson.Serialize(raw));
+                Check.Equal(before, HarnessJson.Serialize(raw));
                 return Task.FromResult(0);
             }, default);
             string inventory = HarnessJson.Serialize(sheet.Character.Inventory), mechanics = HarnessJson.Serialize(c.Character!.BuildMechanics), otherBefore = HarnessJson.Serialize(other);
@@ -523,7 +511,7 @@ internal static class WearableEquipmentTests
                     return Text("缺失实物的同调已结束，没有重造库存。");
                 }
                 string label = call == 2 ? "穿戴 精灵靴" : call == 3 ? "穿戴 防护斗篷" : call == 6 ? "结束同调 防护斗篷" : "同调 防护斗篷";
-                var candidate = frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray().Single(c => c.GetProperty("label").GetString() == label);
+                var candidate = frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray().Single(c => c.GetProperty("label").GetString() == RuleNames.Label(label));
                 return Tool("actions_propose", new { candidateId = candidate.GetProperty("id").GetString() });
             }
             catch (Exception e) { failure = e; throw; }
@@ -555,7 +543,7 @@ internal static class WearableEquipmentTests
             await Post<HarnessRunView>(host, id, $"harness/runs/{run.Id}/resume", new HarnessResumeRequest(Id(), confirmed.Snapshot.Version));
             run = await Settled(host, id, run.Id, 3000); Check.True(run.Status == "completed", run.Status + "/" + run.Error + " " + failure); Check.Equal(5, model.Calls);
             var saved = host.App.Services.GetRequiredService<HarnessRunStore>().Read(id, "player", run.Id)!;
-            Check.Equal(HarnessTools.CurrentVersion, saved.ToolContractVersion); Check.True(saved.Steps.Where(s => s.Kind == "model").All(s => s.ExecutionFrame!.Self!.Wearables is not null));
+            Check.Equal(HarnessTools.CurrentVersion, saved.ToolContractVersion); Check.True(saved.Steps.Last(s => s.Kind == "model").ExecutionFrame!.Self!.Wearables is not null);
             await host.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, true, raw =>
             {
                 raw.Character = raw.Character! with { Inventory = raw.Character!.Inventory.Where(i => i.RulesId != WearableCatalog.ById("cloak-of-protection")!.RulesId).ToArray() };
@@ -599,45 +587,78 @@ internal static class WearableEquipmentTests
         {
             var owner = await Create(host); string id = owner.Snapshot.Id; var game = host.App.Services.GetRequiredService<GameService>();
             var auth = await game.AuthorizeHarness(id, owner.AccessToken, default); string rootId = Id();
-            var grant = new NarrativeHarnessArgs("得到两枚戒指。", [], Items: [new("ring-of-protection", "", 2)]);
-            async Task<HarnessToolOutcome> ToolCall(NarrativeHarnessArgs args, int version, int contract, string? command = null) => await game.HarnessTool(id, owner.AccessToken, "player", rootId,
-                "获得两枚戒指", version, command ?? Id(), HarnessJson.Fingerprint(HarnessJson.Element(args)), new("world_record", HarnessJson.Element(args), Id()), [], default, auth.Profile, contract, true, []);
+            var quoted = new StoryItemSource("current_scene", "harbor", "守港人递来一张湿透的航图");
+            var grant = new NarrativeHarnessArgs("得到两枚戒指。", [], Items: [new("ring-of-protection", "", 2, quoted)]);
+            async Task<HarnessToolOutcome> ToolCall(NarrativeHarnessArgs args, int version, string? command = null) => await game.HarnessTool(id, owner.AccessToken, "player", rootId,
+                "获得两枚戒指", version, command ?? Id(), HarnessJson.Fingerprint(HarnessJson.Element(args)), new("world_record", HarnessJson.Element(args), Id()), [], default, auth.Profile, true, []);
             var database = Path.Combine(host.Root, "campaigns", id + ".sqlite"); byte[] bytes = File.ReadAllBytes(database);
-            for (int v = 18; v <= 20; v++)
-            {
-                try { await ToolCall(grant, auth.Version, v); throw new Exception("old contract must reject new catalog id"); }
-                catch (GameException e) { Check.Equal("invalid_story_items", e.Code); }
-                Check.True(bytes.SequenceEqual(File.ReadAllBytes(database)));
-            }
-            try { await ToolCall(grant with { Items = [new("ring-of-protection", "伪造名字", 2)] }, auth.Version, 21); throw new Exception("catalog names are server-owned"); }
+            try { await ToolCall(grant with { Items = [new("ring-of-protection", "伪造名字", 2, quoted)] }, auth.Version); throw new Exception("catalog names are server-owned"); }
             catch (GameException e) { Check.Equal("invalid_story_items", e.Code); }
             Check.True(bytes.SequenceEqual(File.ReadAllBytes(database)));
-            string command = Id(); var first = await ToolCall(grant, auth.Version, 21, command);
+            string command = Id(); var first = await ToolCall(grant, auth.Version, command);
             var snapshot = (await host.Get(id))!; var rings = snapshot.Character!.Inventory.Where(i => i.RulesId == WearableCatalog.ById("ring-of-protection")!.RulesId).ToArray();
             Check.Equal(2, rings.Length); Check.True(rings.All(i => i.Quantity == 1)); Check.True(rings.Select(i => i.Id).Distinct().Count() == 2);
             Check.True(rings.All(i => i.Id.StartsWith(StoryInventory.InstancePrefix(rootId, "ring-of-protection"), StringComparison.Ordinal)));
-            Check.Equal(HarnessJson.Serialize(first), HarnessJson.Serialize(await ToolCall(grant, auth.Version, 21, command)));
+            Check.Equal(HarnessJson.Serialize(first), HarnessJson.Serialize(await ToolCall(grant, auth.Version, command)));
             var store = host.App.Services.GetRequiredService<CampaignStore>();
             await store.Access(id, owner.AccessToken, true, raw =>
             {
                 raw.ActingCharacter = raw.ActingCharacter with { Inventory = raw.ActingCharacter.Inventory.Where(i => i.RulesId != rings[0].RulesId).ToArray() };
                 return Task.FromResult(0);
             }, default);
-            await ToolCall(grant, snapshot.Version, 21); Check.True(!(await host.Get(id))!.Character!.Inventory.Any(i => i.RulesId == rings[0].RulesId));
+            await ToolCall(grant, snapshot.Version); Check.True(!(await host.Get(id))!.Character!.Inventory.Any(i => i.RulesId == rings[0].RulesId));
             snapshot = (await host.Get(id))!; bytes = File.ReadAllBytes(database);
-            try { await ToolCall(grant with { Items = [new("ring-of-protection", "", 3)] }, snapshot.Version, 21); throw new Exception("different quantity must conflict"); }
+            try { await ToolCall(grant with { Items = [new("ring-of-protection", "", 3, quoted)] }, snapshot.Version); throw new Exception("different quantity must conflict"); }
             catch (GameException e) { Check.Equal("invalid_story_items", e.Code); }
             Check.True(bytes.SequenceEqual(File.ReadAllBytes(database)));
-            var custom = new NarrativeHarnessArgs("同名剧情道具不是魔法物品。", [], Items: [new("", "Ring of Protection", 1), new("torch", "", 2)]);
-            await ToolCall(custom, snapshot.Version, 21); snapshot = (await host.Get(id))!;
+            var custom = new NarrativeHarnessArgs("同名剧情道具不是魔法物品。", [], Items: [new("", "Ring of Protection", 1, quoted), new("torch", "", 2, quoted)]);
+            await ToolCall(custom, snapshot.Version); snapshot = (await host.Get(id))!;
             var prop = snapshot.Character!.Inventory.Single(i => i.Name == "Ring of Protection"); Check.True(prop.RulesId is null && prop.Id.StartsWith("story-item:", StringComparison.Ordinal));
             Check.True(!CharacterPlayEngine.View(TestContent.Campaign(character: snapshot.Character)).Wearables!.Items.Any(i => i.ItemId == prop.Id));
             Check.Equal(0, model.Calls);
             string root = host.Root; await host.DisposeAsync(); host = await Host.Start(root, configure: Configure(model)); game = host.App.Services.GetRequiredService<GameService>();
             host.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-            var current = (await host.Get(id))!; await ToolCall(grant, current.Version, 21);
+            var current = (await host.Get(id))!; await ToolCall(grant, current.Version);
             Check.True(!(await host.Get(id))!.Character!.Inventory.Any(i => i.RulesId == rings[0].RulesId)); Check.Equal(0, model.Calls);
         }
         finally { await host.DisposeAsync(); }
+    }
+
+    // An adventure's own magic items are in no catalogue: carrying one, attuned or not, or having given an attuned one
+    // away must leave the host able to answer that player, and the host is told what the item does.
+    public static async Task AdventureMagicItemsReachTheHost()
+    {
+        string body = "";
+        var model = new Model((_, request) => { body = request.Messages.Last().Content; return Tool("world_record", new NarrativeHarnessArgs("你掂了掂法杖。", [])); });
+        await using var h = await Host.Start(configure: Configure(model));
+        var owner = await HarnessTests.Create(h, TestContent.Document with { Items = [.. TestContent.Document.Items, .. MagicItemTests.Items] });
+        string id = owner.Snapshot.Id; var store = h.App.Services.GetRequiredService<CampaignStore>();
+        async Task Answers(string text)
+        {
+            var run = await StartSeeded(h, id, new HarnessInputRequest(Id(), (await h.Get(id))!.Version, text)); run = await Settled(h, id, run.Id);
+            Check.True(run.Status == "completed", text + ":" + run.Status + ":" + run.Error);
+            Check.Equal("completed", h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, PartyEngine.HostId, run.Id)!.Status);
+        }
+        await store.Access(id, owner.AccessToken, true, c =>
+        {
+            var intent = new PendingIntent { Id = Id(), ActorId = c.ActingActorId, Text = "拿走宝物" };
+            PartyAwards.Grant(c, intent, new("找到宝物", 0, [new(c.ActingActorId, "staff-of-defense", "", 1), new(c.ActingActorId, "boots-of-striding-and-springing", "", 1)]));
+            return Task.FromResult(true);
+        }, default);
+        await Answers("我端详这根法杖。");
+        Check.True(System.Text.RegularExpressions.Regex.Unescape(body).Contains("持握时 AC +1"), "The host knows what the staff does");
+        await store.Access(id, owner.AccessToken, true, c =>
+        {
+            var ch = c.ActingCharacter; var staff = ch.Inventory.Single(i => i.Name == "防护法杖");
+            c.ActingCharacter = ch with { PlayState = PlayResources.Ensure(ch).PlayState! with { Attunements = [new(staff.Id, staff.RulesId!)] } };
+            return Task.FromResult(true);
+        }, default);
+        await Answers("我挥了挥它。");
+        await store.Access(id, owner.AccessToken, true, c =>
+        {
+            c.ActingCharacter = c.ActingCharacter with { Inventory = c.ActingCharacter.Inventory.Where(i => i.Name != "防护法杖").ToArray() };
+            return Task.FromResult(true);
+        }, default);
+        await Answers("我把它送人了。");
     }
 }

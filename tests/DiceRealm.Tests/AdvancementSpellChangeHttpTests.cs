@@ -11,7 +11,7 @@ internal static class AdvancementSpellChangeHttpTests
     {
         var dice = new SequenceDice(); var host = await Host.Start(dice: dice);
         var build = FullCreationTests.Complete("wizard", "elf", "sage") with { BaseScores = [13, 12, 14, 15, 10, 8], BackgroundBonuses = [0, 0, 0, 2, 1, 0] };
-        var create = await host.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("Spell growth persistence", build.Identity.Name,
+        var create = await host.Seed(Fixture.Campaign, new CreateCampaignRequest("Spell growth persistence", build.Identity.Name,
             Adventure: TestContent.Document, Prompts: TestContent.Prompts, StartImmediately: true, Build: build));
         Check.Equal(HttpStatusCode.Created, create.StatusCode);
         var owner = (await create.Content.ReadFromJsonAsync<CreatedCampaign>())!;

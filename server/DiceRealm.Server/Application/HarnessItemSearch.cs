@@ -12,20 +12,25 @@ public sealed record HarnessItemSearchEntry(string ItemId, string Name, string C
 // ownership, permission or an executable identity. No inferred aliases are persisted.
 public static class HarnessItemSearch
 {
-    public static object Read(int version, HarnessContextReadArgs args, LocalRulesPackage? package)
+    public static object Read(int version, HarnessContextReadArgs args, LocalRulesPackage? package, ContentItem[]? adventure = null)
     {
         HarnessContextReads.Validate(args);
         string query = Normalize(args.Query);
         string[] terms = Terms(args.Query);
         bool browse = string.IsNullOrWhiteSpace(args.Query);
-        var entries = HarnessContextReads.Catalog(package).Select(source =>
+        HarnessItemSearchEntry[] Ranked(Func<HarnessCatalogItem, LocalRuleEntry?, HarnessItemMatch?> matching) => HarnessContextReads.Catalog(package, adventure)
+            .Select(source => matching(source.Item, source.Rule) is { } match
+                ? new HarnessItemSearchEntry(source.Item.ItemId, source.Item.Name, source.Item.CanonicalName, source.Item.Aliases, source.Rule?.Id, match) : null)
+            .OfType<HarnessItemSearchEntry>().OrderByDescending(e => e.Match.Score).ThenBy(e => e.ItemId, StringComparer.Ordinal).ToArray();
+        var entries = Ranked((item, rule) => browse ? new HarnessItemMatch("browse", "", "", 0) : Match(item, rule, query, terms));
+        // Words that together name nothing are several things asked for at once ("麻绳 钉头锤 治疗药水"): each by its own name.
+        // A name in Latin letters may hold spaces of its own.
+        var things = System.Text.RegularExpressions.Regex.Split(args.Query, @"[、，,；;/\n]+|(?<=[\u3400-\u9fff])\s+|\s+(?=[\u3400-\u9fff])").Select(t => (Query: Normalize(t), Terms: Terms(t))).Where(t => t.Query.Length > 1).ToArray();
+        if (things.Length > 1 && !entries.Any(e => e.Match.Kind is "exact" or "partial" or "terms"))
         {
-            var item = source.Item;
-            var match = browse ? new HarnessItemMatch("browse", "", "", 0) : Match(item, source.Rule, query, terms);
-            return match is null ? null : new HarnessItemSearchEntry(item.ItemId, item.Name, item.CanonicalName,
-                item.Aliases, source.Rule?.Id, match);
-        }).Where(e => e is not null).Select(e => e!)
-            .OrderByDescending(e => e.Match.Score).ThenBy(e => e.ItemId, StringComparer.Ordinal).ToArray();
+            var each = Ranked((item, rule) => things.Select(t => Match(item, rule, t.Query, t.Terms, prose: false)).OfType<HarnessItemMatch>().MaxBy(m => m.Score));
+            if (each.Length > 0) entries = each;
+        }
         if (args.Offset > entries.Length) throw new GameException("harness_invalid_payload", "物品目录游标超出结果范围。");
         return new
         {
@@ -36,7 +41,7 @@ public static class HarnessItemSearch
         };
     }
 
-    private static HarnessItemMatch? Match(HarnessCatalogItem item, LocalRuleEntry? rule, string query, string[] terms)
+    private static HarnessItemMatch? Match(HarnessCatalogItem item, LocalRuleEntry? rule, string query, string[] terms, bool prose = true)
     {
         if (query.Length == 0) return null; // Punctuation is not a request to browse everything.
         var names = new[] { ("itemId", item.ItemId), ("name", item.Name), ("canonicalName", item.CanonicalName) }
@@ -64,7 +69,7 @@ public static class HarnessItemSearch
             Offer("terms", "names", string.Join(" / ", new[] { item.Name, item.CanonicalName }.Distinct()), 790);
         // Rules prose is lower priority than names and is never treated as an alias. Only
         // actual query terms match here (no edit distance over long rule paragraphs).
-        if (best is null && rule is not null && query.Length >= 2 && terms.Length > 0 &&
+        if (prose && best is null && rule is not null && query.Length >= 2 && terms.Length > 0 &&
             terms.All(t => rule.Text.Contains(t, StringComparison.OrdinalIgnoreCase)))
         {
             int at = terms.Select(t => rule.Text.IndexOf(t, StringComparison.OrdinalIgnoreCase)).Min();

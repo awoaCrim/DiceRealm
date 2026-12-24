@@ -7,12 +7,6 @@ public static class HarnessEndpoints
 {
     public static void MapHarness(this RouteGroupBuilder api, Func<HttpContext, string> token)
     {
-        api.MapPost("/harness/campaigns", async (HttpContext context, GameService game) =>
-        {
-            var request = await ContentEndpoints.Read<CreateHarnessCampaignRequest>(context, 1024 * 1024, requireConstructorParameters: true);
-            var result = game.CreateHarness(request);
-            return Results.Created("/api/v1/campaigns/" + result.Snapshot.Id, result);
-        });
         api.MapPost("/campaigns/{id}/harness/runs", async (string id, HttpContext context, HarnessRunService harness) =>
         {
             string credential = token(context);

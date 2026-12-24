@@ -15,9 +15,9 @@ const field=(form,label)=>form.querySelector(`[aria-label="${label}"]`);
 function input(el,value){el.value=value;el.dispatchEvent({type:'input'});}
 const send=form=>form.onsubmit({preventDefault(){}});
 
-test('ordinary response has one required text and optional collapsed additions, submits once without modal',async()=>{
+test('ordinary response has one required text and plain optional additions, submits once without modal',async()=>{
   const s=setup();
-  assert.equal(s.form.querySelector('details').open,false);
+  assert.equal(s.form.querySelector('details'),null);
   assert.equal(s.form.querySelectorAll('fieldset')[1].hidden,true);
   input(field(s.form,'给玩家的回应'),'可以看到路边的车辙。');
   send(s.form);send(s.form);await settle();

@@ -21,7 +21,11 @@ public sealed record CharacterPlayRequest(string RequestId, int ExpectedVersion,
 public sealed record SheetCheckOption(string Id, string Label, string Ability, string Skill, int Modifier, bool SavingThrow, bool Available = true, string Reason = "");
 public sealed record SheetEquipmentOption(string Id, string Name, bool Equipped, int Seconds, bool Available, string Reason, string Details = "", bool IsActive = false, bool CanActivate = false, string ActivateReason = "");
 public sealed record SheetSpellOption(string Id, string SpellId, string Name, string Source, string Ability, int AttackBonus, int SaveDc,
-    string Resource, int Remaining, string Details, bool Available, string Reason);
+    string Resource, int Remaining, string Details, bool Available, string Reason)
+{
+    // The ritual way of casting it, which takes ten minutes more.
+    [System.Text.Json.Serialization.JsonIgnore] public bool Ritual => Id.StartsWith("ritual/", StringComparison.Ordinal) || Id.EndsWith("/ritual", StringComparison.Ordinal);
+}
 public sealed record SheetPreparation(bool Available, string Reason, int Count, int MaxChanges, BuildOption[] Options, string[] Selected, string ClassId = "");
 public sealed record SheetRestChoice(string Key, string Label, int Count, BuildOption[] Options, string[] Selected, bool Available, string Reason);
 public sealed record SheetEffectOption(string Key, string Label, string ItemId, string SpellSource, ActionDetails Details);
@@ -44,7 +48,10 @@ public sealed record CharacterSheetView(int Version, bool Enabled, string Reason
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] SheetLoadoutView? Loadout = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] SheetWearablesView? Wearables = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] SheetWeightView? Weight = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] SheetPackOption[]? Packs = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] SheetPackOption[]? Packs = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] SheetActionEntry[]? Actions = null,
+    // The character's spells the server does not settle: the player describes them in chat and the DM rules.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? ChatSpells = null);
 public sealed record CharacterAdjustment(string Operation, string Key, int Value, string Name = "");
 public sealed record AdjustCharacterRequest(string RequestId, int ExpectedVersion, string ActorId, string Rationale, string RuleSource,
     CharacterAdjustment[] Changes, string RulingId = "");
@@ -52,3 +59,6 @@ public sealed record CharacterChangeView(string Operation, string Key, string La
 public sealed record AdjustmentPreview(int Version, string ActorId, string CharacterName, CharacterChangeView[] Changes, string[] Warnings);
 public sealed record PlaySpellInfo(string Id, string Name, int Level, int Page, string Casting, string Range, string Duration, string Components,
     bool Concentration, bool Ritual, string Summary);
+public sealed record RuleEntriesRequest(string[]? Ids, string? CampaignId = null, string? RoomNumber = null, string? Password = null);
+public sealed record RuleEntryView(string Id, string Category, string Name, string Text);
+public sealed record RuleEntriesView(bool Available, RuleEntryView[] Entries);

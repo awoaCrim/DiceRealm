@@ -32,14 +32,14 @@ internal static class CombatAgentRedelegationTests
             document = document with { Scenes = document.Scenes.Select(s => s.Encounter is null ? s :
                 s with { Encounter = s.Encounter with { Repeatable = true } }).ToArray() };
             string startLabel = document.Scenes.Single(s => s.Id == "causeway").Encounter!.StartLabel;
-            var model = new Model((call, request) =>
+            var model = CombatFlow.Script((call, request) =>
             {
                 var frame = HarnessExecutionProtocolTests.Frame(request);
                 var agent = frame.GetProperty("agent");
                 if (call is 1 or 3) return Tool("combat_delegate", new CombatDelegateArgs(agent.GetProperty("encounterId").GetString()!, "真实交锋。", []));
                 if (call is 2 or 4)
                     return Tool("actions_propose", new { candidateId = frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
-                        .Single(c => c.GetProperty("label").GetString() == startLabel).GetProperty("id").GetString()! });
+                        .Single(c => c.GetProperty("label").GetString() == RuleNames.Label(startLabel)).GetProperty("id").GetString()! });
                 Check.Equal(5, call);
                 return Tool("world_record", new NarrativeHarnessArgs("保留两次战斗结果。", []));
             });
@@ -47,13 +47,13 @@ internal static class CombatAgentRedelegationTests
             var h = await Host.Start(dice: dice, configure: Configure(model, runtime));
             try
             {
-                var created = await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new CreateHarnessCampaignRequest("委派恢复 " + stage, "Arden", document,
+                var created = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("委派恢复 " + stage, "Arden", document,
                     Preset with { CombatSystemPrompt = "独立战斗" }, Build: FullCreationTests.Named("Arden", CharacterEngine.Fighter)));
                 Check.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
                 var owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!;
                 string id = owner.Snapshot.Id, token = owner.AccessToken;
                 h.Http.DefaultRequestHeaders.Authorization = new("Bearer", token);
-                var parent = await StartHistorical(h, id, new(Id(), owner.Snapshot.Version, "应对交锋。"), 47);
+                var parent = await StartSeeded(h, id, new(Id(), owner.Snapshot.Version, "应对交锋。"));
                 parent = await Settled(h, id, parent.Id);
                 var session = await Current();
                 await Settled(h, id, session.Inputs[0].RunId);
@@ -62,7 +62,7 @@ internal static class CombatAgentRedelegationTests
                 Check.Equal("interrupted", parent.Status); Check.Equal("delegation", parent.Recovery);
                 session = await Current();
                 Check.True(h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, session.ParentActorId, session.Inputs[0].RunId) is null);
-                Check.Equal(3, model.Calls); Check.Equal(2, dice.Count);
+                Check.Equal(3, model.Scripted); Check.Equal(2, dice.Count);
                 if (stage == "hard")
                 {
                     var stale = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, session.ParentActorId, parent.Id)!;
@@ -72,7 +72,7 @@ internal static class CombatAgentRedelegationTests
                 if (stage == "cancel")
                 {
                     Check.True((await h.Http.PostAsync($"/api/v1/campaigns/{id}/harness/runs/{parent.Id}/cancel", null)).IsSuccessStatusCode);
-                    Check.Equal(3, model.Calls);
+                    Check.Equal(3, model.Scripted);
                 }
                 if (stage == "revoked")
                 {
@@ -91,13 +91,13 @@ internal static class CombatAgentRedelegationTests
                 var exact = (await h.Http.GetFromJsonAsync<AdventureProgress>($"/api/v1/campaigns/{id}/adventure/progress?actorId={session.ParentActorId}&actionId={session.ParentIntentId}"))!.Runs.Single();
                 Check.Equal(progress.Recovery, exact.Recovery); Check.Equal(progress.Notice, exact.Notice);
                 Check.True(h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, session.ParentActorId, session.Inputs[0].RunId) is null);
-                Check.Equal(3, model.Calls); Check.Equal(2, dice.Count);
+                Check.Equal(3, model.Scripted); Check.Equal(2, dice.Count);
                 var state = (await h.Get(id))!;
                 if (stage == "revoked")
                 {
                     var denied = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/harness/runs/{parent.Id}/resume", new HarnessResumeRequest(Id(), state.Version));
                     Check.Equal(System.Net.HttpStatusCode.Unauthorized, denied.StatusCode);
-                    Check.Equal(3, model.Calls); Check.Equal(2, dice.Count); continue;
+                    Check.Equal(3, model.Scripted); Check.Equal(2, dice.Count); continue;
                 }
                 string childId;
                 if (stage == "cancel")
@@ -113,7 +113,7 @@ internal static class CombatAgentRedelegationTests
                 }
                 var child = await Settled(h, id, childId);
                 Check.Equal("waiting", child.Status); Check.Equal("combat", child.Role); Check.Equal(parent.Id, child.ParentRunId);
-                Check.Equal(4, model.Calls); Check.Equal(2, dice.Count);
+                Check.Equal(4, model.Scripted); Check.Equal(2, dice.Count);
                 if (stage == "hard")
                 {
                     var resumed = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, session.ParentActorId, parent.Id)!;
@@ -121,7 +121,7 @@ internal static class CombatAgentRedelegationTests
                 }
                 await EndBattle(); parent = await Settled(h, id, parent.Id);
                 Check.Equal(stage == "cancel" ? "cancelled" : "completed", parent.Status);
-                Check.Equal(stage == "cancel" ? 4 : 5, model.Calls); Check.Equal(4, dice.Count);
+                Check.Equal(stage == "cancel" ? 4 : 5, model.Scripted); Check.Equal(4, dice.Count);
                 var saved = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, session.ParentActorId, parent.Id)!;
                 Check.Equal(2, saved.CombatReturns!.Count);
                 Check.True(await h.App.Services.GetRequiredService<CampaignStore>().Access(id, token, false,
@@ -129,15 +129,7 @@ internal static class CombatAgentRedelegationTests
 
                 Task<CombatAgentSession> Current() => h.App.Services.GetRequiredService<CampaignStore>().Access(id, token, false,
                     c => Task.FromResult(CombatAgentSessions.Current(c)!));
-                async Task EndBattle()
-                {
-                    var snapshot = (await h.Get(id))!;
-                    snapshot = (await Post<ActionResponse>(h, id, "rolls/respond", new RollResponseRequest(Id(), snapshot.Version, snapshot.PendingRoll!.Id, "roll"))).Snapshot;
-                    snapshot = (await h.Act(snapshot, "combat.disengage")).Snapshot;
-                    snapshot = (await h.Act(snapshot, "combat.move", "0," + snapshot.Combat!.Units.Single(u => u.Id == "player").Y)).Snapshot;
-                    snapshot = (await h.Act(snapshot, "combat.retreat")).Snapshot;
-                    Check.Equal("retreated", snapshot.Combat!.Status);
-                }
+                Task EndBattle() => CombatFlow.EndBattle(h, owner);
             }
             finally { await h.DisposeAsync(); }
         }
@@ -160,11 +152,12 @@ internal static class CombatAgentRedelegationTests
             var agent = frame.GetProperty("agent");
             if (agent.GetProperty("role").GetString() == "combat")
             {
+                if (CombatFlow.Narration(request) is { } narration) return narration;
                 childCalls++;
                 Check.True(request.System == "独立战斗提示词");
                 Check.Equal(0, request.ProviderHistory.Length);
                 string candidate = frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
-                    .Single(c => c.GetProperty("label").GetString() == startLabel).GetProperty("id").GetString()!;
+                    .Single(c => c.GetProperty("label").GetString() == RuleNames.Label(startLabel)).GetProperty("id").GetString()!;
                 return Tool("actions_propose", new { candidateId = candidate });
             }
             parentCalls++;
@@ -193,14 +186,14 @@ internal static class CombatAgentRedelegationTests
         var h = await Host.Start(dice: dice, configure: configure);
         try
         {
-            var created = await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new CreateHarnessCampaignRequest("两次委派隔离", "Arden", document,
+            var created = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("两次委派隔离", "Arden", document,
                 Preset with { CombatSystemPrompt = "独立战斗提示词" }, Build: FullCreationTests.Named("Arden", CharacterEngine.Fighter)));
             Check.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
             var owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!;
             string id = owner.Snapshot.Id, token = owner.AccessToken;
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", token);
             var input = new HarnessInputRequest(Id(), owner.Snapshot.Version, "我应对接连发生的交锋，随时重新判断处境。");
-            var parent = await StartHistorical(h, id, input, 47);
+            var parent = await StartSeeded(h, id, input);
             string[] sessions = new string[2], battleIds = new string[2];
             string firstReceipt = "";
             for (int battleIndex = 0; battleIndex < 2; battleIndex++)
@@ -225,6 +218,8 @@ internal static class CombatAgentRedelegationTests
                 sessions[battleIndex] = session.Id;
                 Check.Equal(JsonFiles.Hash(token), session.ParentCredentialHash);
                 Check.Equal(parent.Id, session.ParentRunId);
+                // The host asked before the fight: the answer is what the fight's host hears, the first words stay beside it.
+                Check.Equal("按当前情况应对。", session.Inputs[0].Input); Check.Equal(input.Text, session.Handoff.OriginalInput);
                 var child = await Settled(h, id, session.Inputs[0].RunId, 3000);
                 Check.True(child.Status == "waiting" && child.Wait?.Kind == "roll", child.Status + ":" + child.Error);
                 Check.Equal(battleIndex * 2, dice.Count);
@@ -243,16 +238,10 @@ internal static class CombatAgentRedelegationTests
                 {
                     string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, dice: dice, configure: configure);
                     h.Http.DefaultRequestHeaders.Authorization = new("Bearer", token);
-                    await h.Get(id); Check.Equal(34, model.Calls);
+                    await h.Get(id); Check.Equal(34, parentCalls + childCalls);
                 }
-                var state = (await h.Get(id))!;
-                state = (await Post<ActionResponse>(h, id, "rolls/respond", new RollResponseRequest(Id(), state.Version, state.PendingRoll!.Id, "roll"))).Snapshot;
-                battleIds[battleIndex] = state.Combat!.Id;
-                state = (await h.Act(state, "combat.disengage")).Snapshot;
-                var player = state.Combat!.Units.Single(u => u.Id == "player");
-                state = (await h.Act(state, "combat.move", "0," + player.Y)).Snapshot;
-                state = (await h.Act(state, "combat.retreat")).Snapshot;
-                Check.Equal("retreated", state.Combat!.Status);
+                await CombatFlow.EndBattle(h, owner);
+                battleIds[battleIndex] = (await h.Get(id))!.Combat!.Id;
             }
             parent = await Settled(h, id, parent.Id, 3000);
             if (parent.Status != "completed")
@@ -261,7 +250,7 @@ internal static class CombatAgentRedelegationTests
                 Console.WriteLine($"Return failure root={h.Root}, calls={model.Calls}, steps={diagnostic.Steps.Count}, turns={diagnostic.Turns.Count}, error={parent.Error}, lastStep={diagnostic.Steps.Last().Id}, lastStatus={diagnostic.Steps.Last().Status}, lastTool={diagnostic.Steps.Last().ToolName}");
             }
             Check.True(parent.Status == "completed", parent.Status + ":" + parent.Error);
-            Check.Equal(35, model.Calls); Check.Equal(33, parentCalls); Check.Equal(2, childCalls); Check.Equal(4, dice.Count);
+            Check.Equal(35, parentCalls + childCalls); Check.Equal(33, parentCalls); Check.Equal(2, childCalls); Check.Equal(4, dice.Count);
             Check.True(sessions[0] != sessions[1] && battleIds[0] != battleIds[1]);
             var final = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, PartyEngine.HostId, parent.Id)!;
             Check.Equal(2, final.CombatReturns!.Count); Check.Equal(2, final.Turns.Count(t => t.Contains("\"combatReturn\"")));
@@ -273,7 +262,7 @@ internal static class CombatAgentRedelegationTests
             Check.Equal("world_record", lastStep.Tool);
             Check.Equal(sessions[1], final.DelegatedSessionId);
             Check.True((await Post<HarnessRunView>(h, id, "harness/runs", input)).Replayed);
-            Check.Equal(35, model.Calls); Check.Equal(4, dice.Count);
+            Check.Equal(35, parentCalls + childCalls); Check.Equal(4, dice.Count);
             Check.True(await h.App.Services.GetRequiredService<CampaignStore>().Access(id, token, false,
                 c => Task.FromResult(c.CombatAgentSessions!.Count == 2 && c.CombatAgentSessions.All(s => s.ReturnConsumed))));
             Console.WriteLine("Repeated delegation: real Pi, 35 fake calls, 2 real authoritative battles/4 dice, same parent and immutable receipts, 66 steps/25 turns/22 answers; new interval only at saved return, restart and zero-call replay.");

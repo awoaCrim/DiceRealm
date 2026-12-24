@@ -27,13 +27,14 @@ internal static class StandardCombatHttpTests
         (await Read(await Roll(h, s, new(Id(), s.Version, s.PendingRoll!.Id, "roll")))).Snapshot;
     private static async Task<CreatedCampaign> Create(Host h, AdventureDocument document)
     {
-        var response = await h.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("标准战斗隔离测试", "Arden", Adventure: document, Prompts: TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Arden")));
+        var response = await h.Seed(Fixture.Campaign, new CreateCampaignRequest("标准战斗隔离测试", "Arden", Adventure: document, Prompts: TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Arden")));
         Check.Equal(HttpStatusCode.Created, response.StatusCode);
         var created = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!; Auth(h, created.AccessToken); return created;
     }
     public static async Task AutomaticDeathSaveStillNeedsOwnRoll()
     {
-        var dice = new SequenceDice(20, 1, 15, 4, 1, 20);
+        // Between saves the foe swings at the fallen player (advantage: two d20s); natural 1s miss.
+        var dice = new SequenceDice(20, 1, 15, 4, 1, 1, 1, 20);
         var h = await Host.Start(dice: dice);
         try
         {
@@ -52,16 +53,16 @@ internal static class StandardCombatHttpTests
             Check.True(before.SequenceEqual(File.ReadAllBytes(db))); Check.Equal(4, dice.Count);
             var confirm = new RollResponseRequest(Id(), s.Version, first, "roll");
             var resolved = await Read(await Roll(h, s, confirm)); s = resolved.Snapshot;
-            Check.Equal(5, dice.Count); Check.Equal(2, s.Combat!.Units.Single(u => u.Id == "player").Standard!.DeathFailures);
+            Check.Equal(7, dice.Count); Check.Equal(2, s.Combat!.Units.Single(u => u.Id == "player").Standard!.DeathFailures);
             Check.True(s.PendingRoll is { Available: true }, "An unconscious turn advances without another end-turn command");
             string next = s.PendingRoll!.Id; Check.True(next != first); Check.Equal(3, s.Combat.Round);
             var replay = await Read(await Roll(h, s, confirm)); Check.True(replay.Replayed);
-            Check.Equal(next, replay.Snapshot.PendingRoll!.Id); Check.Equal(5, dice.Count);
+            Check.Equal(next, replay.Snapshot.PendingRoll!.Id); Check.Equal(7, dice.Count);
             s = (await Read(await Roll(h, s, new(Id(), s.Version, s.PendingRoll.Id, "cancel")))).Snapshot;
-            Check.True(s.PendingRoll is null); Check.Equal("death", s.Combat!.Standard!.Wait!.Kind); Check.Equal(5, dice.Count);
-            s = (await h.Get(s.Id))!; Check.True(s.PendingRoll is null); Check.Equal(5, dice.Count);
+            Check.True(s.PendingRoll is null); Check.Equal("death", s.Combat!.Standard!.Wait!.Kind); Check.Equal(7, dice.Count);
+            s = (await h.Get(s.Id))!; Check.True(s.PendingRoll is null); Check.Equal(7, dice.Count);
             s = (await h.Act(s, "combat.death_save")).Snapshot;
-            s = await Confirm(h, s); Check.Equal(6, dice.Count); Check.Equal(1, s.Character!.HitPoints);
+            s = await Confirm(h, s); Check.Equal(8, dice.Count); Check.Equal(1, s.Character!.HitPoints);
             Check.True(s.PendingRoll is null && s.Combat!.Standard!.Wait is null);
         }
         finally { await h.DisposeAsync(); }
@@ -109,14 +110,7 @@ internal static class StandardCombatHttpTests
         {
             var owner = await Create(h, StandardCombatTests.Document("withdraw") with { StartSceneId = "harbor" });
             var s = owner.Snapshot;
-            var invite = new InviteRequest(Id(), s.Version, Secret());
-            await Read(await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/invitations", invite));
-            var join = new JoinCampaignRequest(Id(), invite.InviteToken, Secret(), "Guest", CharacterEngine.Fighter, Build: FullCreationTests.Named("Guest"));
-            h.Http.DefaultRequestHeaders.Authorization = null;
-            var joined = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/join", join);
-            Check.Equal(HttpStatusCode.OK, joined.StatusCode);
-            var guest = (await joined.Content.ReadFromJsonAsync<CreatedCampaign>())!;
-            guest = await h.ApproveGuest(owner, guest); Auth(h, owner.AccessToken);
+            var guest = await h.Guest(owner, "Guest"); Auth(h, owner.AccessToken);
             s = (await h.Get(s.Id))!; s = (await h.Act(s, "talk")).Snapshot; s = (await h.Act(s, "travel", "causeway")).Snapshot;
             // Even the old direct action endpoint cannot roll a NEW standard encounter.
             var start = new ActionRequest(Id(), s.Version, "combat.start");
@@ -133,34 +127,21 @@ internal static class StandardCombatHttpTests
             Auth(h, owner.AccessToken); s = (await h.Get(s.Id))!;
             var board = JsonSerializer.Serialize(s.Combat);
             var reaction = new ActionRequest(Id(), s.Version, "combat.react", "attack");
-            s = (await Read(await h.Send(s.Id, reaction))).Snapshot;
-            Check.True(s.PendingRoll is not null); Check.Equal(3, dice.Count); Check.Equal(board, JsonSerializer.Serialize(s.Combat));
-            string rollId = s.PendingRoll!.Id;
-            Auth(h, guest.AccessToken);
-            Check.Equal(HttpStatusCode.Conflict, (await Roll(h, s, new(Id(), s.Version, rollId, "roll"))).StatusCode);
-            Auth(h, owner.AccessToken);
-            s = (await Read(await Roll(h, s, new(Id(), s.Version, rollId, "cancel")))).Snapshot;
-            Check.Equal(board, JsonSerializer.Serialize(s.Combat)); Check.Equal(3, dice.Count);
-            s = (await Read(await h.Send(s.Id, reaction with { RequestId = Id(), ExpectedVersion = s.Version }))).Snapshot;
-            var confirmation = new RollResponseRequest(Id(), s.Version, s.PendingRoll!.Id, "roll");
             string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, dice); Auth(h, owner.AccessToken);
-            s = (await h.Get(s.Id))!; Check.Equal(confirmation.RollId, s.PendingRoll!.Id); Check.Equal(board, JsonSerializer.Serialize(s.Combat)); Check.Equal(3, dice.Count);
+            s = (await h.Get(s.Id))!; Check.Equal(board, JsonSerializer.Serialize(s.Combat)); Check.Equal(3, dice.Count);
             var raw = await h.Http.GetStringAsync($"/api/v1/campaigns/{s.Id}");
             Check.True(!raw.Contains("standardCombatFlow", StringComparison.OrdinalIgnoreCase));
-            var otherConfirmation = confirmation with { RequestId = Id() };
-            var race = await Task.WhenAll(Roll(h, s, confirmation), Roll(h, s, otherConfirmation));
+            var twin = reaction with { RequestId = Id() };
+            var race = await Task.WhenAll(h.Send(s.Id, reaction), h.Send(s.Id, twin));
             Check.Equal(1, race.Count(r => r.StatusCode == HttpStatusCode.OK)); Check.Equal(1, race.Count(r => r.StatusCode == HttpStatusCode.Conflict));
             var accepted = await Read(race.Single(r => r.StatusCode == HttpStatusCode.OK)); s = accepted.Snapshot;
-            var usedRequest = race[0].StatusCode == HttpStatusCode.OK ? confirmation : otherConfirmation;
+            var usedRequest = race[0].StatusCode == HttpStatusCode.OK ? reaction : twin; Check.True(s.PendingRoll is null);
             Check.Equal(4, dice.Count); Check.Equal(47, s.Combat!.Units.Single(u => u.Id == "guardian").HitPoints);
             Check.Equal(1, s.Combat.Log.Count(e => e.Kind == "opportunity_attack"));
-            // Always replay the proposal; if the original confirmation won, replay it as well.
-            var original = await Read(await h.Send(s.Id, reaction)); Check.True(original.Replayed && original.Resolution.Status == "awaiting_roll");
-            Check.Equal(4, dice.Count);
             string acceptedBoard = JsonSerializer.Serialize(s.Combat);
             await h.DisposeAsync(); h = await Host.Start(root, dice); Auth(h, owner.AccessToken);
             var afterRestart = (await h.Get(s.Id))!; Check.Equal(acceptedBoard, JsonSerializer.Serialize(afterRestart.Combat));
-            var replay = await Read(await Roll(h, afterRestart, usedRequest)); Check.True(replay.Replayed);
+            var replay = await Read(await h.Send(s.Id, usedRequest)); Check.True(replay.Replayed);
             Check.Equal(JsonSerializer.Serialize(accepted.Resolution), JsonSerializer.Serialize(replay.Resolution));
             Check.Equal(4, dice.Count);
         }
@@ -182,20 +163,19 @@ internal static class StandardCombatHttpTests
             string board = JsonSerializer.Serialize(s.Combat);
             await Read(await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/room", new ConfigureRoomRequest(Id(), s.Version, true, "fixture-after-battle")));
             var room = (await h.Http.GetFromJsonAsync<RoomView>($"/api/v1/campaigns/{s.Id}/room"))!;
-            var request = new JoinRoomRequest(room.RoomNumber, "fixture-after-battle", Id(), Secret(), FullCreationTests.Named("New arrival"));
-            h.Http.DefaultRequestHeaders.Authorization = null;
-            var response = await h.Http.PostAsJsonAsync("/api/v1/rooms/join", request);
+            var request = new JoinRoomRequest(room.RoomNumber, "fixture-after-battle", Id(), FullCreationTests.Named("New arrival"));
+            string player = h.Player("arrival");
+            var response = await h.JoinRoom(player, request);
             Check.Equal(HttpStatusCode.OK, response.StatusCode);
-            var guest = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
-            Check.Equal("pending", guest.Snapshot.Party!.Members.Single(m => m.Id == guest.Snapshot.Party.SelfActorId).Review!.Status);
+            var guest = await Host.Joined(player, response);
             Check.Equal(board, JsonSerializer.Serialize(guest.Snapshot.Combat));
-            Check.True(!guest.Snapshot.Combat!.Units.Any(u => u.Id == guest.Snapshot.Party.SelfActorId));
-            guest = await h.ApproveGuest(owner, guest);
+            Check.True(!guest.Snapshot.Combat!.Units.Any(u => u.Id == guest.Snapshot.Party!.SelfActorId));
+            guest = await h.ReadGuest(guest);
             Check.True(!guest.Snapshot.AvailableActions.Any(a => a.Kind.StartsWith("combat.", StringComparison.Ordinal)));
             string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, dice);
-            var replay = await h.Http.PostAsJsonAsync("/api/v1/rooms/join", request);
+            var replay = await h.JoinRoom(player, request);
             Check.Equal(HttpStatusCode.OK, replay.StatusCode);
-            var recovered = (await replay.Content.ReadFromJsonAsync<CreatedCampaign>())!;
+            var recovered = await Host.Joined(player, replay);
             Check.Equal(guest.Snapshot.Party!.SelfActorId, recovered.Snapshot.Party!.SelfActorId);
             Check.Equal(guest.Snapshot.Version, recovered.Snapshot.Version);
             Check.Equal(2, recovered.Snapshot.Party.Members.Length);

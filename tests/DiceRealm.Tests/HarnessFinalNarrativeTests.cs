@@ -11,6 +11,17 @@ internal static class HarnessFinalNarrativeTests
 {
     private const string FinalText = "“急，但你只有一个人也是实情。你打算去哪儿找帮手？”";
 
+    // A fight's run that signs off in plain words tells the table nothing; settled actions and real replies are kept.
+    public static Task SignOffsAreNoStory()
+    {
+        Check.True(GameService.SignsOff("已完成本段战斗叙事交付，当前已进入第2轮岚音的回合，交由玩家本人行动。", ["turn"]));
+        Check.True(GameService.SignsOff("（已将上述情况交付，等待岚音的下一步行动。）", []));
+        Check.True(!GameService.SignsOff("（已将上述情况交付。）", ["attack", "turn"]));
+        Check.True(!GameService.SignsOff(FinalText, []));
+        Check.True(!GameService.SignsOff("（低声）“快走。”（他挥了挥手）", []));
+        return Task.CompletedTask;
+    }
+
     public static async Task RealPiFinalStopsBatchAndSavesOnce()
     {
         var model = new Model((call, _) =>
@@ -18,7 +29,7 @@ internal static class HarnessFinalNarrativeTests
             Check.Equal(1, call);
             return new("", [
                 new("read-first", "context_read", HarnessJson.Element(new { scope = "items", query = "rpoe" })),
-                new("finish", "world_record", HarnessJson.Element(new NarrativeHarnessArgs(FinalText, [], Private: "本人看到的小记号。"))),
+                new("finish", "world_record", HarnessJson.Element(new NarrativeHarnessArgs(FinalText, [], PrivateMessages: [new([PartyEngine.HostId], "本人看到的小记号。")]))),
                 new("must-not-run", "ask_player", HarnessJson.Element(new QuestionHarnessArgs("这条不应执行。")))
             ], 10, 10);
         });
@@ -50,7 +61,7 @@ internal static class HarnessFinalNarrativeTests
             var page = (await h.Http.GetFromJsonAsync<ActivityPage>($"/api/v1/campaigns/{owner.Snapshot.Id}/activity"))!;
             Check.Equal(1, page.Entries.Length);
             Check.Equal(FinalText, page.Entries[0].Narrative);
-            Check.Equal("本人看到的小记号。", page.Entries[0].PrivateText);
+            Check.Equal("本人看到的小记号。", page.Entries[0].PrivateParts!.Single().Text);
             string original = HarnessJson.Serialize(saved);
             string root = h.Root;
             await h.DisposeAsync();

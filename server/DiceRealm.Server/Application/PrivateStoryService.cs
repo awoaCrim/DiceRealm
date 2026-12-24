@@ -16,6 +16,7 @@ public sealed partial class GameService
         if (request.Text is { } text && (string.IsNullOrWhiteSpace(text) || text.Length > PrivateStories.MaximumText ||
             text.Any(ch => char.IsControl(ch) && ch is not ('\n' or '\r'))))
             throw new GameException("invalid_story_text", "请填写要说出的内容，最多 1024 字。不要包含不允许的控制字符。");
+        if (request.To is not null && (request.Quick || request.Text is not null)) throw new GameException("invalid_story_text", "只告诉一个人时，原样转告。");
         string fingerprint = JsonFiles.Hash("adventure/story/share:" + JsonSerializer.Serialize(request, JsonFiles.Options));
         return request.Quick ? QuickRetelling(id, token, request, fingerprint, ct) :
             PublishPrivateStory(id, token, request, fingerprint, request.Text, null, ct);
@@ -63,6 +64,7 @@ public sealed partial class GameService
             RequireActive(c);
             GameLifecycle.RequireAction(c);
             bool retelling = words is not null;
+            if (request.To is { } to) return Task.FromResult(TellOne(c, request, fingerprint, ShareablePrivateStory(c, source).Text, to));
             if (request.Quick) _ = ShareablePrivateStory(c, source);
             var shared = c.SharedStories?.FirstOrDefault(s => s.Source == source &&
                 (retelling ? s.Publication == "retelling" && s.ActorId == c.ActingActorId && s.Text == words : s.Publication is null));
@@ -80,6 +82,20 @@ public sealed partial class GameService
             // A retelling changes no mechanical cursor, source publication or map knowledge.
             return Task.FromResult(new ActionResponse(Snapshot(c), result, false, shared));
         }, ct);
+
+    // Said to one teammate: a message of those two, in the place of a public statement.
+    private ActionResponse TellOne(Campaign c, SharePrivateStoryRequest request, string fingerprint, string text, string to)
+    {
+        if (to == c.ActingActorId || PartyEngine.Characters(c).FirstOrDefault(p => p.Id == to).Character is not { } mate)
+            throw new GameException("invalid_story_recipient", "只能告诉队友。", 400);
+        string words = $"{c.ActingCharacter.Name}告诉{mate.Name}：{text}";
+        var result = new Resolution("resolved", "story.share", $"告诉了{mate.Name}。", null, []);
+        c.Version++;
+        c.Events.Add(new(Guid.NewGuid().ToString(), c.Version, PartyHand.Kind, "", "", "player", DateTimeOffset.UtcNow, result, c.ActingActorId,
+            PrivateMessages: [new(Guid.NewGuid().ToString(), [to, c.ActingActorId], words.Length > PrivateStories.MaximumText ? words[..(PrivateStories.MaximumText - 1)] + "…" : words)]));
+        c.Receipts.Add(new(request.RequestId, fingerprint, result, c.ActingActorId));
+        return new(Snapshot(c), result, false);
+    }
 
     private PrivateStoryPart ShareablePrivateStory(Campaign c, PrivateStorySource source)
     {

@@ -15,24 +15,14 @@ public sealed record HarnessRulesReadResult(int Version, string CatalogVersion, 
 // maintenance package and never enter these results. Paging traverses the complete translation.
 public static class HarnessRules
 {
-    public static object Scope(LocalRulesCatalog catalog, string? rulesCatalogVersion, string ruleset, int toolContractVersion)
+    public static object Scope(LocalRulesCatalog catalog, string? rulesCatalogVersion, string ruleset)
     {
         // Bound availability describes the accepted edition, never the current active pointer.
         var package = rulesCatalogVersion is null ? null : catalog.Read(rulesCatalogVersion);
         return new { ruleset, mode = "implemented_operations_only",
             localRules = new { available = package is not null, catalogVersion = rulesCatalogVersion, language = "zh-CN",
                 sourceComplete = package?.Coverage.SourceComplete ?? false, translationComplete = package?.Coverage.TranslationComplete ?? false },
-            note = toolContractVersion >= 34
-                ? "This is execution/catalog metadata, not a rules search. Available tools and current encounter limitations are already in the execution frame. rules_search/rules_read query the pinned local catalog; missing entries remain unknown."
-                : toolContractVersion >= 31
-                ? "Rules are reference, not execution. Ordinary actor ability/skill checks use check_request; the server computes current modifiers, records passive Perception comparisons without dice, or waits for the actor before an active roll. Only use a supported grounded threshold, never invent enemy Stealth rolls. Ordinary explicit movement uses token_spawn/token_move without second consent; dice, combat, resources and other players remain separate. Complete the full compound action before final narration. Unsupported actual combat still needs a concrete host ruling; a missing encounter or a threat alone is not an attack. No 2014/2024 substitution."
-                : toolContractVersion >= 29
-                ? "Rules are reference, not execution. Ordinary conversation, visible details and established facts need no extra check or human approval. Use an offered action only when its full scope matches actual intent; missing intent/target uses ask_player. A missing encounter or a threat alone does not establish an attack. For an attack actually initiated, use offered combat.start or a concrete ruling_request, without inventing hit/miss, block, dodge or escape. Authored discoveries need matching action receipts; unperformed searches are not automatic correction requests. Human judgement is a last resort for actual unsupported mechanics or concrete corrections. No 2014/2024 substitution."
-                : toolContractVersion >= 28
-                ? "Rules reference never executes an attack or discovery. Use the current encounter guidance: offered combat.start or ruling_request when execution is unavailable. Never invent hit/miss/armor-block/dodge/escape results. An authored discovery must be resolved within the actual player input before claiming its fact; otherwise request a grounded ruling, not a repeat of an already announced action. No 2014/2024 substitution."
-                : toolContractVersion >= 12
-                ? "Use rules_search/rules_read for local Chinese details. Reading does not grant execution authority. Prefer offered executable actions or ordinary non-mechanical narrative. Ask the player for missing intent/target; human ruling is a last resort for a genuine unresolved mechanical ambiguity. Rest initiation belongs to the DM, not player actions. No remote or English fallback."
-                : "Use rules_search/rules_read for local Chinese details. Coverage may be incomplete. Reading does not grant eligibility or execution authority; only offered actions can execute. Unsupported mechanics require a ruling. No remote or English fallback." };
+            note = "This is execution/catalog metadata, not a rules search. Available tools and current encounter limitations are already in the execution frame. rules_search/rules_read query the pinned local catalog; missing entries remain unknown." };
     }
 
     public const int SearchBytes = 24 * 1024;

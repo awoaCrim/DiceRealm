@@ -11,7 +11,9 @@ public sealed record PrivateStoryPart(PrivateStorySource Source, string ActorId,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CanShare = null);
 public sealed record SharePrivateStoryRequest(string RequestId, PrivateStorySource Source,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Text = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Quick = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Quick = false,
+    // One teammate it is told to, as it stands, and nobody else.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? To = null);
 public sealed record SharedStory(int Sequence, int AtVersion, string ActorId, string ActorName, string Text, DateTimeOffset CreatedAt, PrivateStorySource Source,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Publication = null);
 public sealed record SharedStoryPage(int After, int NextAfter, bool HasMore, SharedStory[] Entries);
@@ -62,7 +64,7 @@ public static class PrivateStories
             if (message is null || message.RecipientIds is not { Length: > 0 and <= 4 } recipients ||
                 recipients.Any(id => id is null || !actors.Contains(id)) || recipients.Distinct(StringComparer.Ordinal).Count() != recipients.Length)
                 throw new GameException("harness_invalid_payload", "私人消息必须指定本战役真实、有效且不重复的获准角色席位。");
-            string text = ActionUnderstanding.NormalizePrivate(message.Text, MaximumText, "harness_invalid_payload");
+            string text = ActionUnderstanding.NormalizePrivate(message.Text is null ? message.Text! : WorldMemories.Breaks(message.Text), MaximumText, "harness_invalid_payload");
             if (text.Length == 0) throw new GameException("harness_invalid_payload", "无私人补充时省略消息，不保存空白或占位消息。");
             var discoveries = message.DiscoveryIds;
             if (discoveries is not null && (discoveries.Length > 32 || discoveries.Distinct(StringComparer.Ordinal).Count() != discoveries.Length ||

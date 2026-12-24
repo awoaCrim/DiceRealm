@@ -69,8 +69,7 @@ internal static class EquipmentPackTests
         var sourced = Campaign(new Item("opaque:pack", "改名", 1, false, "xphb:burglar-s-pack"));
         Check.True(CharacterPlayEngine.View(sourced).Packs!.Single().Available);
         Engine().Resolve(sourced, Command("unpack:opaque:pack")); Check.True(sourced.Character!.Inventory.Any(i => i.Id == "candle"));
-        var linked = Campaign(new Item("linked", "导入套装", 1, false));
-        linked.Adventure = linked.Adventure! with { Items = [new("linked", "套装", "equipment:xphb:burglar-s-pack")] };
+        var linked = Campaign(new Item("linked", "导入套装", 1, false, "equipment:xphb:burglar-s-pack"));
         Check.Equal("unpack:linked", CharacterPlayEngine.View(linked).Packs!.Single().Key);
         foreach (var other in new[] { new Item("candle", "别种规则", 1, false, "equipment:xphb:rope"),
             new("candle", "未知规则", 1, false, "missing"), new("oil", "超过上限", 9999, false),
@@ -98,12 +97,7 @@ internal static class EquipmentPackTests
     {
         await using var host = await Host.Start();
         var owner = await host.Create(); string id = owner.Snapshot.Id, path = "/api/v1/campaigns/" + id;
-        var invite = new InviteRequest(Guid.NewGuid().ToString(), owner.Snapshot.Version, new string('a', 64));
-        Check.Equal(HttpStatusCode.OK, (await host.Http.PostAsJsonAsync(path + "/invitations", invite)).StatusCode);
-        var build = FullCreationTests.Complete("cleric", "elf", "sage");
-        var joined = await host.Http.PostAsJsonAsync(path + "/join", new JoinCampaignRequest(Guid.NewGuid().ToString(), invite.InviteToken, new string('b', 64), build.Identity.Name, Build: build));
-        Check.Equal(HttpStatusCode.OK, joined.StatusCode);
-        var guest = await host.ApproveGuest(owner, (await joined.Content.ReadFromJsonAsync<CreatedCampaign>())!);
+        var guest = await host.Guest(owner, FullCreationTests.Complete("cleric", "elf", "sage"));
         await host.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, true, c =>
         {
             c.Character = c.Character! with { Inventory = [.. c.Character.Inventory, new("owner-only-pack", "套装", 1, false, "equipment:xphb:burglar-s-pack")] };

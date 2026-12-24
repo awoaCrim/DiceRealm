@@ -40,7 +40,7 @@ internal static class HarnessSupplyTests
     }
 
     private static StorySupplyProposal Stock(string permission = "allowed", int quantity = 3) =>
-        new("", "rope", "", quantity, "根（目录一件）", permission, new("current_scene", "harbor", "码头主人已清点三根绳索，并说明是否允许取用。"));
+        new("", "rope", "", quantity, "根（目录一件）", permission, new("current_scene", "harbor", "守港人递来一张湿透的航图"));
     private static StoryItemGrant Claim(string id, int quantity = 1) => new("rope", "", quantity, new("supply", id, "本轮明确取走并收下。"));
 
     public static async Task AtomicStockClaimsAndRestart()
@@ -54,19 +54,18 @@ internal static class HarnessSupplyTests
             var auth = await game.AuthorizeHarness(id, owner.AccessToken, default);
             int version = auth.Version;
             string database = Path.Combine(h.Root, "campaigns", id + ".sqlite");
-            async Task<HarnessToolOutcome> Record(NarrativeHarnessArgs args, string? intent = null, string? command = null, int? at = null, int contract = 25)
+            async Task<HarnessToolOutcome> Record(NarrativeHarnessArgs args, string? intent = null, string? command = null, int? at = null)
                 => await game.HarnessTool(id, owner.AccessToken, auth.ActorId, intent ?? Id(), "领取物资", at ?? version,
                     command ?? Id(), HarnessJson.Fingerprint(HarnessJson.Element(args)),
-                    new("world_record", HarnessJson.Element(args), "tool"), [], default, auth.Profile, contract, true, []);
-            async Task Reject(NarrativeHarnessArgs args, string code = "invalid_story_items", int contract = 25)
+                    new("world_record", HarnessJson.Element(args), "tool"), [], default, auth.Profile, true, []);
+            async Task Reject(NarrativeHarnessArgs args, string code = "invalid_story_items")
             {
                 byte[] before = File.ReadAllBytes(database);
-                try { await Record(args, contract: contract); throw new Exception("Expected rejection"); }
+                try { await Record(args); throw new Exception("Expected rejection"); }
                 catch (GameException error) { Check.Equal(code, error.Code); }
                 Check.True(before.SequenceEqual(File.ReadAllBytes(database)), "Rejected stock must not write root, inventory, narrative or receipt");
             }
             var initial = new NarrativeHarnessArgs("主人列出物资。", [], Supplies: [Stock("ask")]);
-            await Reject(initial, "harness_invalid_payload", contract: 24);
             var first = await Record(initial); version = first.Version;
             var store = h.App.Services.GetRequiredService<CampaignStore>();
             async Task<StorySupply> Saved() => await store.Access(id, owner.AccessToken, false, c => Task.FromResult(c.StorySupplies!.Single()));
@@ -166,7 +165,7 @@ internal static class HarnessSupplyTests
             try
             {
                 var frame = HarnessExecutionProtocolTests.Frame(request);
-                // Contract 56 runs always carry entry prose; frozen v25..55 gating is checked after the runs.
+                // Frames always carry entry prose.
                 var scene = frame.GetProperty("scenePresentation");
                 Check.Equal("included", scene.GetProperty("arrivalStatus").GetString());
                 Check.True(scene.GetProperty("arrival").GetString()!.Length > 0);
@@ -190,19 +189,16 @@ internal static class HarnessSupplyTests
         Check.Equal(4, model.Calls);
         var game = h.App.Services.GetRequiredService<GameService>();
         var snapshot = (await h.Get(id))!;
-        // Frozen v25..55 runs receive arrival only on entry, settled observation/travel or an explicit scene read.
-        var frozen = await game.ReadHarnessExecution(id, owner.AccessToken, PartyEngine.HostId, Id(), "问候", snapshot.Version, default, 55);
-        Check.Equal("", frozen.ScenePresentation!.Arrival);
         var route = await game.Act(id, owner.AccessToken, new(Id(), snapshot.Version, "talk"), default);
         var traveled = await game.Act(id, owner.AccessToken, new(Id(), route.Snapshot.Version, "travel", "causeway"), default);
-        var frameAfterTravel = await game.ReadHarnessExecution(id, owner.AccessToken, PartyEngine.HostId, Id(), "问候", traveled.Snapshot.Version, default, 25);
+        var frameAfterTravel = await game.ReadHarnessExecution(id, owner.AccessToken, PartyEngine.HostId, Id(), "问候", traveled.Snapshot.Version, default);
         Check.Equal("causeway", frameAfterTravel.ScenePresentation!.SceneId);
         Check.True(frameAfterTravel.ScenePresentation.Arrival.Length > 0);
         var database = Path.Combine(h.Root, "campaigns", id + ".sqlite"); var before = File.ReadAllBytes(database);
-        await game.ReadHarnessExecution(id, owner.AccessToken, PartyEngine.HostId, Id(), "再次读取", traveled.Snapshot.Version, default, 25);
+        await game.ReadHarnessExecution(id, owner.AccessToken, PartyEngine.HostId, Id(), "再次读取", traveled.Snapshot.Version, default);
         Check.True(before.SequenceEqual(File.ReadAllBytes(database)), "Frame reads never consume entry or change saves");
         var back = await game.Act(id, owner.AccessToken, new(Id(), traveled.Snapshot.Version, "travel", "harbor"), default);
-        var returned = await game.ReadHarnessExecution(id, owner.AccessToken, PartyEngine.HostId, Id(), "返回", back.Snapshot.Version, default, 25);
+        var returned = await game.ReadHarnessExecution(id, owner.AccessToken, PartyEngine.HostId, Id(), "返回", back.Snapshot.Version, default);
         Check.True(returned.ScenePresentation!.Arrival.Length > 0, "Returning to the last narrated scene still counts as an actual entry");
     }
 
@@ -226,8 +222,7 @@ internal static class HarnessSupplyTests
         Check.Throws<GameException>(() => StorySupplies.Plan(c, intent, null, [Claim(hidden.Id)], new HashSet<string>()));
         HarnessContextReads.RejectCatalogProps([("", "独特的手写纸条")], null);
         Check.Throws<GameException>(() => HarnessContextReads.RejectCatalogProps([("", PlayCatalog.ItemName("rope"))], null));
-        Check.Throws<GameException>(() => HarnessContextReads.Validate(new("supplies"), 24));
-        HarnessContextReads.Validate(new("supplies"), 25);
+        HarnessContextReads.Validate(new("supplies"));
         return Task.CompletedTask;
     }
 }

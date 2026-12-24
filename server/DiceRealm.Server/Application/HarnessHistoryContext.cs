@@ -13,37 +13,55 @@ public static class HarnessHistoryContexts
 {
     public const string Notice = HarnessHistorySources.Notice +
         " Published summaries are derived accounts, not independent evidence. Related original supplements refer to the same past occurrence; they are not repeated speech. ctx_search finds authorized full history and ctx_expand reads an exact source revision. Current input, unfinished native calls/results and latest state are not summarized.";
-    public static string NoticeForVersion(int toolContractVersion) => toolContractVersion >= 51 ? Notice + HarnessHistorySources.HistoricalStatusNotice : Notice;
+    public const string FullNotice = Notice + HarnessHistorySources.HistoricalStatusNotice;
     public static string Scope(string? sessionId) => sessionId is null ? "exploration" : "combat:" + sessionId;
 
     public static HarnessHistoryContext Build(int version, string actor, HarnessHistoryCapture capture, string input,
-        HarnessScenePerson[] people, bool brief = false, int toolContractVersion = 50)
+        HarnessScenePerson[] people, bool brief = false)
     {
         var sources = capture.Sources;
         // Keep the latest exchange as a whole, including another seat's reply. Relevance
         // adds earlier original context, without certifying that a negotiation is closed.
         string latestGroup = sources.MaxBy(s => s.Version)?.Group ?? "";
-        string recent = string.Join("\n", sources.Where(s => s.Group == latestGroup).Select(s => s.Text));
-        var names = people.Where(p => input.Contains(p.Name, StringComparison.OrdinalIgnoreCase) ||
-            recent.Contains(p.Name, StringComparison.OrdinalIgnoreCase)).Select(p => p.Name)
-            .Concat(sources.Select(s => s.ActorName).Where(name => name.Length > 0 && input.Contains(name, StringComparison.OrdinalIgnoreCase)))
+        // People of the story named now. The party's own names are in nearly every exchange, so naming a
+        // teammate is no reason to bring back everything they ever did; the summaries already hold that.
+        var party = sources.Select(s => s.ActorName).Where(name => name.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var names = people.Where(p => !party.Contains(p.Name) && input.Contains(p.Name, StringComparison.OrdinalIgnoreCase)).Select(p => p.Name)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         // Explicit quotations and named historical speakers are stronger than corpus frequency.
         var quotes = Regex.Matches(input, "“([^”]+)”|「([^」]+)」|『([^』]+)』|\"([^\"]+)\"|‘([^’]+)’")
             .SelectMany(match => match.Groups.Cast<Group>().Skip(1).Where(group => group.Success).Select(group => group.Value)).ToArray();
         var relevance = HarnessLongMemory.Relevance(input, sources.GroupBy(s => s.Group)
             .Select(group => string.Join("\n", group.Select(s => s.Text))));
-        var groups = sources.Where(s => !s.ClosedForSummary || s.Group == latestGroup || relevance(s.Text) > 0 ||
-                names.Any(name => s.ActorName.Equals(name, StringComparison.OrdinalIgnoreCase) || s.Text.Contains(name, StringComparison.OrdinalIgnoreCase)) ||
-                quotes.Any(quote => s.Text.Contains(quote, StringComparison.Ordinal)))
+        // A shared common word made almost every summarized exchange "related" and spread its
+        // originals; only the few most related exchanges come back in full.
+        var related = sources.GroupBy(s => s.Group).Select(g => (g.Key, Score: g.Max(s => relevance(s.Text)))).Where(g => g.Score > 0)
+            .OrderByDescending(g => g.Score).ThenBy(g => g.Key, StringComparer.Ordinal).Take(MaximumRelatedGroups).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        // A named person or a quoted line brings back the latest few exchanges with them, not all of them.
+        string[] Latest(Func<HarnessHistoryFragment, bool> match) => sources.Where(s => s.ClosedForSummary && match(s))
+            .GroupBy(s => s.Group).OrderByDescending(g => g.Max(s => s.Version)).Take(MaximumRelatedGroups).Select(g => g.Key).ToArray();
+        // A teammate named in the input brings back the latest few things they did or said there.
+        var speakers = party.Where(name => input.Contains(name, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var mentioned = names.SelectMany(name => Latest(s => s.Text.Contains(name, StringComparison.OrdinalIgnoreCase)))
+            .Concat(speakers.SelectMany(name => Latest(s => s.ActorName.Equals(name, StringComparison.OrdinalIgnoreCase))))
+            .Concat(quotes.SelectMany(quote => Latest(s => s.Text.Contains(quote, StringComparison.Ordinal)))).ToHashSet(StringComparer.Ordinal);
+        var groups = sources.Where(s => !s.ClosedForSummary || s.Group == latestGroup || related.Contains(s.Group) || mentioned.Contains(s.Group))
             .Select(s => s.Group).ToHashSet(StringComparer.Ordinal);
         var originals = sources.Where(s => groups.Contains(s.Group)).ToArray();
-        var tiers = capture.Published.ToDictionary(s => s.Id, _ => brief ? HarnessHistorySummaries.BriefTier : HarnessHistorySummaries.DetailedTier);
+        // Recent history in detail, older history in brief, as a table remembers it. What this input is about comes along
+        // in its own words above, so its summary need not say it at length again; ctx_expand opens any of them in full.
+        var recentSummaries = capture.Published.OrderByDescending(s => s.Publication).ThenBy(s => s.Id, StringComparer.Ordinal)
+            .Take(MaximumDetailedSummaries).Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
+        var tiers = capture.Published.ToDictionary(s => s.Id, s => brief || !recentSummaries.Contains(s.Id)
+            ? HarnessHistorySummaries.BriefTier : HarnessHistorySummaries.DetailedTier);
         return new(version, actor, capture.Scope, new[] { "public", actor }.Distinct(StringComparer.Ordinal).Select(audience =>
             HarnessHistorySummaries.Select(capture.Scope, audience, sources, capture.Published,
                 originals.Where(s => s.Audience == audience).Select(s => s.Source).ToArray(), tiers)).ToArray(),
-            originals.Select(s => s.Source).Distinct().ToArray(), NoticeForVersion(toolContractVersion));
+            originals.Select(s => s.Source).Distinct().ToArray(), FullNotice);
     }
+
+    public const int MaximumRelatedGroups = 2;
+    public const int MaximumDetailedSummaries = 3;
 
     public static HarnessHistoryContext RequiredOnly(HarnessHistoryContext history) => history with
     {
@@ -55,9 +73,9 @@ public static class HarnessHistoryContexts
         }).ToArray()
     };
 
-    public static void Validate(HarnessHistoryContext history, int version, string actor, string scope, int toolContractVersion = 50)
+    public static void Validate(HarnessHistoryContext history, int version, string actor, string scope)
     {
-        if (history.Version != version || history.ActorId != actor || history.Scope != scope || history.Notice != NoticeForVersion(toolContractVersion) ||
+        if (history.Version != version || history.ActorId != actor || history.Scope != scope || string.IsNullOrEmpty(history.Notice) ||
             history.ProtectedOriginals is null || history.ProtectedOriginals.Distinct().Count() != history.ProtectedOriginals.Length ||
             history.Audiences is null || !history.Audiences.Select(a => a.Audience).SequenceEqual(new[] { "public", actor }.Distinct(StringComparer.Ordinal)))
             throw new InvalidDataException("Invalid frozen historical context.");
@@ -103,8 +121,8 @@ public static class HarnessHistoryContexts
 
 public sealed partial class GameService
 {
-    private HarnessHistoryCapture CaptureHistory(Campaign c, string intentId, string? sessionId, int toolContractVersion = 50) => new(
-        c.TimelineId ?? "", HarnessHistoryContexts.Scope(sessionId), CaptureHistorySources(c, intentId, sessionId, toolContractVersion),
+    private HarnessHistoryCapture CaptureHistory(Campaign c, string intentId, string? sessionId) => new(
+        c.TimelineId ?? "", HarnessHistoryContexts.Scope(sessionId), CaptureHistorySources(c, intentId, sessionId),
         store.ReadHistorySummaries(c, HarnessHistoryContexts.Scope(sessionId)));
 
     internal Task<HarnessHistoryCapture> ReadHarnessHistory(HarnessRun run, string token, CancellationToken ct, CombatRunAuthority? authority = null) =>
@@ -112,7 +130,7 @@ public sealed partial class GameService
         {
             HarnessContext(c, run.ActorId, run.Version);
             RequireCombatOwner(c, run.Id, run.CombatSessionId);
-            return Task.FromResult(CaptureHistory(c, run.IntentId, run.CombatSessionId, run.ToolContractVersion));
+            return Task.FromResult(CaptureHistory(c, run.IntentId, run.CombatSessionId));
         }, ct, authority);
 
     internal Task<HarnessHistorySummary> PublishHarnessHistory(HarnessRun run, string token,
@@ -120,20 +138,20 @@ public sealed partial class GameService
         AccessHarness(run.CampaignId, token, false, c =>
         {
             ValidateHistoryAccess(c, run, capture, frozen);
-            var sources = CaptureHistorySources(c, run.IntentId, run.CombatSessionId, run.ToolContractVersion).Where(s => s.ClosedForSummary).ToArray();
+            var sources = CaptureHistorySources(c, run.IntentId, run.CombatSessionId).Where(s => s.ClosedForSummary).ToArray();
             return Task.FromResult(store.PublishHistorySummary(c, draft, frozen, sources));
         }, ct, authority);
 
     internal Task<HarnessHistoryWork?> BeginHarnessHistory(HarnessRun run, string token, HarnessHistoryCapture capture,
-        HarnessHistorySummaryRange range, string providerIdentity, CancellationToken ct, CombatRunAuthority? authority) =>
+        HarnessHistorySummaryRange range, string providerIdentity, CancellationToken ct, CombatRunAuthority? authority, string[]? replaces = null) =>
         AccessHarness(run.CampaignId, token, false, c =>
         {
             ValidateHistoryAccess(c, run, capture, range);
             _ = HarnessHistorySummaries.Freeze(range.Scope, range.Audience,
-                CaptureHistorySources(c, run.IntentId, run.CombatSessionId, run.ToolContractVersion).Where(s => s.ClosedForSummary).ToArray(), range.Sources);
+                CaptureHistorySources(c, run.IntentId, run.CombatSessionId).Where(s => s.ClosedForSummary).ToArray(), range.Sources);
             // Re-read before issuing work: a slot can carry a capture from before a
-            // background publication. This manager only publishes deltas (Replaces=[]).
-            if (run.ToolContractVersion >= 51 && store.ReadHistorySummaries(c, range.Scope).Any(summary =>
+            // background publication. A delta covers nothing told before; a chronicle covers exactly what it replaces.
+            if (store.ReadHistorySummaries(c, range.Scope).Any(summary => replaces?.Contains(summary.Id) != true &&
                 summary.Audience == range.Audience && summary.Sources.Any(range.Sources.Contains)))
                 return Task.FromResult<HarnessHistoryWork?>(null);
             return Task.FromResult(store.BeginHistoryWork(c, providerIdentity, range));
@@ -145,7 +163,7 @@ public sealed partial class GameService
         {
             ValidateHistoryAccess(c, run, capture, range);
             _ = HarnessHistorySummaries.Freeze(range.Scope, range.Audience,
-                CaptureHistorySources(c, run.IntentId, run.CombatSessionId, run.ToolContractVersion).Where(s => s.ClosedForSummary).ToArray(), range.Sources);
+                CaptureHistorySources(c, run.IntentId, run.CombatSessionId).Where(s => s.ClosedForSummary).ToArray(), range.Sources);
             return Task.FromResult(true);
         }, ct, authority);
 

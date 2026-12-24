@@ -22,7 +22,7 @@ public static partial class AdvancementEngine
                 || !Items(source.Skills, 18, id => build.Skills.Any(s => s.Name == id))
                 || !Items(source.Expertise, 18, id => build.Skills.Any(s => s.Name == id))
                 || !Items(source.Tools, 100, id => build.Equipment.Any(e => e.Id == id && e.Kind is "AT" or "INS" or "GS" or "T"))
-                || !Items(source.Weapons, 8, id => id is "simple" or "martial" or "improvised")) return false;
+                || !Items(source.Weapons, 16, id => id is "simple" or "martial" or "improvised" || build.Equipment.Any(e => e.Id == id && e.WeaponCategory == "martial"))) return false;
             if (source.Id != "permanent" && (source.Feats.Length != 1 || source.Id != LessonPrefix + source.Feats[0]
                 || !catalog.Feats.Any(f => f.Id == source.Feats[0] && f.Category == "O") || !ValidLessonContribution(state, source))) return false;
         }

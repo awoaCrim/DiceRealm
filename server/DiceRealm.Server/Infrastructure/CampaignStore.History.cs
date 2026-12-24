@@ -63,7 +63,7 @@ public sealed partial class CampaignStore
         string issuedPath = HistoryIssuedPath(c.Id);
         var issued = File.Exists(issuedPath) ? JsonFiles.Read<HistoryIssued>(issuedPath) : new(1, []);
         if (issued.SchemaVersion != 1 || issued.Work is null || issued.Work.Any(w => w is null ||
-            !Guid.TryParseExact(w.Id, "D", out _) || !AssetCatalog.IsHash(w.ProviderIdentity) || w.Range?.Sources is not { Length: > 0 }))
+            !Guid.TryParseExact(w.Id, "D", out _) || !JsonFiles.IsHash(w.ProviderIdentity) || w.Range?.Sources is not { Length: > 0 }))
             throw new InvalidDataException("Invalid history issued receipts.");
         bool Same(HarnessHistoryWork work) => work.ProviderIdentity == providerIdentity && work.Range.Scope == range.Scope &&
             work.Range.Audience == range.Audience && work.Range.Sources.ToHashSet().SetEquals(range.Sources);

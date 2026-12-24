@@ -16,7 +16,7 @@ internal static class AdvancementRestHttpTests
     {
         var dice = new SequenceDice(1, 2); var host = await Host.Start(dice: dice);
         var build = FullCreationTests.Complete("wizard", "human", "sage") with { BaseScores = [13, 12, 14, 15, 10, 8], BackgroundBonuses = [0, 0, 0, 2, 1, 0] };
-        var response = await host.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("Advanced rest receipt", build.Identity.Name,
+        var response = await host.Seed(Fixture.Campaign, new CreateCampaignRequest("Advanced rest receipt", build.Identity.Name,
             Adventure: TestContent.Document, Prompts: TestContent.Prompts, StartImmediately: true, Build: build));
         Check.Equal(HttpStatusCode.Created, response.StatusCode);
         var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
@@ -42,7 +42,7 @@ internal static class AdvancementRestHttpTests
         Check.True(both[0].Replayed != both[1].Replayed); s = both[0].Snapshot;
         Check.Equal(1, dice.Count); Check.Equal(0, CharacterEngine.Value(s.Character.Required(), "Hit Dice (d10)"));
         Check.Equal(2, CharacterEngine.Value(s.Character, "Hit Dice (d6)")); Check.Equal(60, s.ElapsedMinutes); Check.Equal(4, s.Character.HitPoints);
-        Check.True(both[0].Resolution.Summary.Contains("d10 [1]"));
+        Check.True(both[0].Resolution.Summary.Contains("d10（1）"));
         var extra = await Post(reopened, path + "/actions/propose", new ActionRequest(Guid.NewGuid().ToString(), s.Version, "rest.hit_die", ""));
         Check.Equal("awaiting_roll", extra.Resolution.Status); Check.Equal(1, dice.Count);
         var cancel = await Post(reopened, path + "/rolls/respond", new RollResponseRequest(Guid.NewGuid().ToString(), extra.Snapshot.Version, extra.Snapshot.PendingRoll!.Id, "cancel"));

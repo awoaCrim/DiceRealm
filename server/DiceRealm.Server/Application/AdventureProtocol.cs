@@ -18,7 +18,13 @@ public sealed record AdventureSessionView(string SessionId, string Phase, string
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     string? ParentSessionId = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    bool Opening = false);
+    bool Opening = false,
+    // While working: "understand" (reading the action), "check" (a check or the fight's rules) or "describe" (the narration).
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Stage = null,
+    // In a fight, only the telling of what is settled is left: the player goes on meanwhile.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool Telling = false);
 
 // Host-only progress includes the submitted action; step bodies are loaded separately.
 // Neither projection exposes provider continuation/thought metadata or private run internals.
@@ -28,17 +34,51 @@ public sealed record AdventureRunProgress(string Id, string ActorId, string Acto
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     string? Recovery = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    string? Notice = null);
+    string? Notice = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Error = null);
 public sealed record AdventureProgress(AdventureRunProgress[] Runs);
 public sealed record AdventureStepDetail(string RunId, string ActionId, string ActorId, int Number, string Kind,
     string Status, string Tool, System.Text.Json.JsonElement? Request, System.Text.Json.JsonElement? Response);
 
+// State: "heard" (the host is on it), "waiting" (for the host), "turn" (kept for the speaker's own turn in the fight).
+// Answer: said to the host's question about that action.
+public sealed record AdventureWord(string Id, string ActorId, string ActionId, string Text, string State, bool Answer = false);
+public sealed record AdventureQuestion(string ActorId, string Question);
+// What each seat is in the middle of, for the whole table to see. State: host (the host is on their words), asked (the host
+// waits for their answer), roll, initiative, consent (a yes or no to a teammate's proposal), choice, react, turn. What: for a
+// roll the skill or ability tested, for a reaction what it is; Done: initiative already confirmed.
+public sealed record AdventureSeat(string ActorId, string State,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] string? What = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Save = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Done = false);
+public sealed record AdventureWritingRequest(bool Writing);
 public sealed record AdventureBoard(AdventureSessionView[] Sessions)
 {
     // Teammates (actor ids) whose action the host is working on now, so a seat can see it before
     // sending into a busy host. Absent when there are none.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string[]? OthersActing { get; init; }
+    // What the host has asked teammates and still waits to hear: the whole table reads the question.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AdventureQuestion[]? OthersAsked { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AdventureSeat[]? Seats { get; init; }
+    // Everything said at the table that is not on record yet, this seat's words among it.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AdventureWord[]? Words { get; init; }
+    // What teammates are pointing at or signalling right now (TableSignals).
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Infrastructure.TableSignal[]? Signals { get; init; }
+    // Teammates writing something at this moment.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? Writing { get; init; }
+    // The host is writing down a turn of the fight that has passed; play goes on beside it.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Telling { get; init; }
+    // This seat's most recent action: a page holding an older, finished one lets it go.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Latest { get; init; }
 }
 
 public sealed record AdventureMemoryEntry(string ActionText, string Outcome, int OriginSequence, bool Corrected);
@@ -96,6 +136,8 @@ public sealed record CreateCampaignFromContentRequest(string Name, string Charac
 // 业务阶段投影。`unconfirmed` 表示已有模型步骤开始但没有可靠回执：禁止补发，也不回滚已提交效果。
 public static class AdventureSessions
 {
+    // Said, and waiting for the host to be free.
+    public const string Queued = "queued";
     public const string Working = "working";
     public const string Delegated = "delegated";
     public const string NeedsAnswer = "needsAnswer";
@@ -113,13 +155,17 @@ public static class AdventureSessions
 
     public static string Phase(HarnessRunView run) => run.Recovery == "blocked" ? Blocked : run.Recovery is "delegation" or "return" ? Ready : run.Status switch
     {
+        "queued" => Queued,
         "running" => Working,
         "delegated" => Delegated,
         "waiting" => run.Wait?.Kind == "player" ? NeedsAnswer : NeedsConfirmation,
         "interrupted" => HasUnconfirmedSteps(run) ? Unconfirmed : Ready,
-        "unknown" => Unconfirmed,
+        // The model never answered and nothing had been done yet: the words go back to the player as they were.
+        "unknown" => run.Opening || (run.Progress ?? []).Any(step => step.Kind == "tool" && step.Status == "done" && step.Version is not null && (step.Tool == "world_record" || Settles(step.Tool))) ? Unconfirmed : Failed,
         "cancelling" => Stopping,
         "cancelled" => Stopped,
+        // A run stopped because its character died or the game ended told everything there was; the end is the outcome.
+        "failed" when run.Error is "character_dead" or "game_over" => Done,
         "failed" => Failed,
         _ => Done
     };
@@ -128,10 +174,10 @@ public static class AdventureSessions
     // intentId/rollId 等内核协议字段展示给普通用户（原兼容 API 仍保留原文）。
     public static string ContextFailureNotice(string error) => error switch
     {
-        "harness_transport_limit" => "后续回应已暂停：本次资料超过服务端传输容量，未发送这一次模型请求。已保存的行动与骰点保留；请让管理员检查上下文处理，不要重复已执行的步骤。",
-        "harness_context_budget_unknown" => "后续回应已暂停：无法确认当前模型的输入容量。已保存的行动与骰点保留；请让管理员检查模型配置与计数支持，不要重复已执行的步骤。",
-        "harness_context_preparation_failed" => "后续回应已暂停：现有历史与当前行动资料暂时无法完整装入请求。已保存的行动与骰点保留；需要先完成上下文整理，不会自动重做行动。",
-        "harness_context_limit" => "后续回应已暂停：当前行动资料超过可用上下文容量。已保存的行动与骰点保留；请让管理员检查上下文处理，不要重复已执行的步骤。",
+        "harness_transport_limit" => "主持暂时无法回应：这次的资料太大，没能发给模型。已发生的事都保存着，请联系管理员。",
+        "harness_context_budget_unknown" => "主持暂时无法回应：模型配置有问题。已发生的事都保存着，请联系管理员。",
+        "harness_context_preparation_failed" => "主持暂时无法回应：冒险记录正在整理。已发生的事都保存着，稍后再试。",
+        "harness_context_limit" => "主持暂时无法回应：资料超出了模型能读的长度。已发生的事都保存着，请联系管理员。",
         _ => ""
     };
 
@@ -139,20 +185,39 @@ public static class AdventureSessions
     {
         if (run.Status == "failed" && ContextFailureNotice(run.Error) is { Length: > 0 } contextNotice) return contextNotice;
         if (run.Error == "combat_prompt_required")
-            return "战斗尚未交给独立主持：此房间缺少战斗主持提示词。请由主持在「主持要求 → 战斗主持」导入并保存应用，然后从当前局面重新发起行动。已保存的站位、遭遇与骰点保留，不会重建或重掷。";
-        if (run.Notice.Length == 0) return "";
+            return "这个房间还没有战斗主持提示词，战斗没法开始。站位和骰点都保存着，请联系管理员。";
+        // The provider broke off: what was settled stands, only the telling is missing, and any new words go on from it.
+        if (run.Notice.Length == 0 && run.Status == "unknown" && Phase(run) == Failed) return "主持没有回应，什么都还没有发生。原话已放回输入框，可以再发一次。";
+        if (run.Notice.Length == 0) return Phase(run) == Unconfirmed ? "主持中途断线，没能讲完。已经发生的事都保存着，再说一句就能接着演。" : "";
         if (run.Status == "delegated" || run.Recovery is not null) return run.Notice;
         return run.Wait?.Kind switch
         {
-            "roll" => "已停止后续生成；关联的投掷没有被撤销。请在本页「本人待投掷」的明确放弃入口处理，已提交的游戏效果和可能发生的供应商调用不会撤回。",
-            "intent" => "已停止后续生成；关联的来源选择没有被撤销。请在本页「本人待确认事项」的明确放弃入口处理，已提交的游戏效果和可能发生的供应商调用不会撤回。",
-            "ruling" => "已停止后续生成；已提交的主持裁定请求保留，请在主持裁定入口处理。已经提交的游戏效果不会撤回。",
-            _ => "已停止后续生成；已经提交的游戏效果和可能发生的供应商调用不会撤回。"
+            "roll" => "已停下，已经发生的事不会撤回。待投的骰子还在，可以投掷或取消。",
+            "intent" => "已停下，已经发生的事不会撤回。待选的事还在，可以选择或放弃。",
+            "ruling" => "已停下，已经发生的事不会撤回。交给主持的请求还在。",
+            _ => "已停下，已经发生的事不会撤回。"
         };
     }
 
     // 业务视图只保留用户回答/确认所需的内容；等待投掷或来源确认的机械细节仍以本人当前快照为准。
     public static AdventureSessionView View(HarnessRunView run) => new(run.Id, Phase(run), run.Wait?.Question ?? "",
         run.Wait is null || run.Wait.Kind == "player" ? null : new AdventureConfirmation(run.Wait.Kind, run.Wait.Id, run.Wait.Question),
-        run.Text, Notice(run), run.FirstCombatInput ? "" : run.Input, run.Replayed, run.IntentId, run.BattleSessionId, run.Role, run.ParentRunId, run.Opening);
+        run.Text, Notice(run), run.FirstCombatInput ? "" : run.Input, run.Replayed, run.IntentId, run.BattleSessionId, run.Role, run.ParentRunId, run.Opening, Stage(run), run.Telling);
+
+    // The tools that settle rules: a check, a proposed action, starting or running the fight.
+    private static readonly HashSet<string> Settling = ["check_request", "checks_result", "actions_propose", "encounter_engage", "combat_yield", "combat_condition", "combat_truce", "combat_delegate"];
+    public static bool Settles(string? tool) => tool is not null && Settling.Contains(tool);
+    // Where a working run is, from its steps: nothing settled yet is still reading the action; the last
+    // step settling rules is the check; a model call after one (or the narration being saved) is the telling.
+    public static string? Stage(HarnessRunView run)
+    {
+        if (run.Status != "running" || run.Recovery is not null) return null;
+        if (run.Telling) return "describe";
+        var steps = run.Progress ?? [];
+        if (steps.Length == 0) return "understand";
+        var last = steps[^1];
+        if (last.Kind == "final" || last.Tool is "world_record" or "opening_commit") return "describe";
+        if (!steps.Any(s => Settling.Contains(s.Tool))) return "understand";
+        return last.Kind == "model" ? "describe" : "check";
+    }
 }

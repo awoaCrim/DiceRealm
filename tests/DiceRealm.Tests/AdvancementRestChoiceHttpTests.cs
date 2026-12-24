@@ -11,7 +11,7 @@ internal static class AdvancementRestChoiceHttpTests
     {
         var dice = new SequenceDice(); var host = await Host.Start(dice: dice);
         var build = AdvancementRestChoiceTests.HighElfBuild();
-        var create = await host.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("Rest choice persistence", build.Identity.Name,
+        var create = await host.Seed(Fixture.Campaign, new CreateCampaignRequest("Rest choice persistence", build.Identity.Name,
             Adventure: TestContent.Document, Prompts: TestContent.Prompts, StartImmediately: true, Build: build));
         Check.Equal(HttpStatusCode.Created, create.StatusCode);
         var owner = (await create.Content.ReadFromJsonAsync<CreatedCampaign>())!;
@@ -26,15 +26,10 @@ internal static class AdvancementRestChoiceHttpTests
         var request = new CharacterPlayRequest(Guid.NewGuid().ToString(), s.Version, "rest-choice", AdvancementRestChoices.HighElf, Choices: ["acid-splash"]);
         Check.Equal(HttpStatusCode.Conflict, (await host.Http.PostAsJsonAsync(path + "/character/commands", request)).StatusCode);
         Check.Equal(s.Version, (await host.Get(s.Id))!.Version);
-        s = (await Post(host, "/invitations", new InviteRequest(Guid.NewGuid().ToString(), s.Version, new string('a', 64)))).Snapshot;
         var guestBuild = FullCreationTests.Complete("fighter", "dwarf", "soldier") with { Identity = new() { Name = "Rest guest" } };
-        var join = await host.Http.PostAsJsonAsync(path + "/join", new JoinCampaignRequest(Guid.NewGuid().ToString(), new string('a', 64), new string('b', 64), guestBuild.Identity.Name, Build: guestBuild));
-        Check.Equal(HttpStatusCode.OK, join.StatusCode);
-        var guest = (await join.Content.ReadFromJsonAsync<CreatedCampaign>())!;
+        var guest = await host.Guest(owner, guestBuild);
         s = (await host.Get(s.Id))!;
         string guestId = guest.Snapshot.Party!.SelfActorId;
-        var member = s.Party!.Members.Single(m => m.Id == guestId);
-        s = (await Post(host, "/characters/review", new ReviewCharacterRequest(Guid.NewGuid().ToString(), s.Version, guestId, member.Review!.Revision, "approve", "隔离验证"))).Snapshot;
         s = (await host.Rest(s, "long")).Snapshot;
         int restedVersion = s.Version; string originalBuild = JsonSerializer.Serialize(s.Character.Required().Build);
         var sheet = (await host.Http.GetFromJsonAsync<CharacterSheetView>(path + "/character/sheet"))!;

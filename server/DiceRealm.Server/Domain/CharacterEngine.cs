@@ -2,7 +2,9 @@ namespace DiceRealm.Server.Domain;
 
 public sealed record SpellView(string Id, string Name, int Level, bool Prepared, bool Automated, string CastingTime, string Summary, string Source = "XPHB");
 public sealed record Spellcasting(string Ability, int AttackBonus, int SaveDc, SpellView[] Spells);
-public sealed record TimedEffect(string Id, string Name, long ExpiresAtSeconds);
+// Hold: what a spell lends its character between fights (ExplorationSpells), the same hold a fight uses.
+public sealed record TimedEffect(string Id, string Name, long ExpiresAtSeconds,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] StandardHold? Hold = null);
 public sealed record SpellRoll(string SpellId, string TargetId, int SlotLevel, int[] DamageRolls, int Damage, string DamageType, string Source = "XPHB", string Ruleset = "dnd2024");
 
 // Two verified presets with bounded server-validated creation choices. Every selectable mutation is
@@ -10,13 +12,13 @@ public sealed record SpellRoll(string SpellId, string TargetId, int SlotLevel, i
 public sealed class CharacterEngine(IDice dice)
 {
     public const string Fighter = "human-fighter-soldier-2024", Wizard = "human-wizard-soldier-2024";
-    public static readonly string[] Kinds = ["character.cast", "equipment.equip", "equipment.armor", "rest.short", "rest.recover", "rest.long", "rest.wait", "rest.hit_die", "rest.arcane"];
+    public static readonly string[] Kinds = ["character.death_save", "character.recover_stable", "equipment.equip", "rest.short", "rest.recover", "rest.long", "rest.wait", "rest.hit_die", "rest.arcane"];
     public static readonly string[] WeaponIds = ["greatsword", "quarterstaff", "dagger"];
     public static int Ability(Character c, string name) => RulesEngine.AbilityModifier(c.Abilities.Single(a => a.Name == name).Score);
     public static int Value(Character c, string name) => c.Resources.FirstOrDefault(r => r.Name == name)?.Current ?? 0;
     public static string HitDie(Character c) => $"Hit Dice (d{BuildRuntime.HitDie(c)})";
     public static bool Armored(Character c) => BuildRuntime.Armored(c);
-    public static Item? Weapon(Character c) => PlayCatalog.ActiveWeapon(c) is { } item && WeaponIds.Contains(item.Id) ? item : null;
+    public static Item? Weapon(Character c) => PlayCatalog.ActiveWeapon(c) is { } item && WeaponIds.Contains(MagicItems.BaseId(item.Id)) ? item : null;
     public static void Change(Campaign c, string name, int delta) => c.ActingCharacter = c.ActingCharacter with
     { Resources = c.ActingCharacter.Resources.Select(r => r.Name == name ? r with { Current = Math.Clamp(r.Current + delta, 0, r.Maximum) } : r).ToArray() };
     public static void Sync(Campaign c)
@@ -24,21 +26,44 @@ public sealed class CharacterEngine(IDice dice)
         foreach (var (id, original) in PartyEngine.Characters(c, includeRevoked: true).ToArray())
         {
             var ch = WearableEquipment.EndOnDeath(original);
-            var effects = (ch.Effects ?? []).Where(e => e.ExpiresAtSeconds > c.ElapsedSeconds && !(e.Id == "mage-armor" && Armored(ch))).ToArray();
-            var updated = ch with { Effects = effects, Concentration = ConcentrationEffects.Current(c, ch), ArmorClass = BuildRuntime.ArmorClass(ch,effects.Any(e => e.Id == "mage-armor")),
+            var effects = (ch.Effects ?? []).Where(e => ExplorationSpells.Lasts(c, ch, e)).ToArray();
+            var ended = ExplorationHarm.Expired(ch, effects);
+            // Aid: the maximum and current Hit Points rise while it lasts, on the sheet or on the board, and the maximum falls back after.
+            var unit = CombatEngine.InCombat(c) ? PartyEngine.Unit(c, id) : null;
+            int boost = effects.Select(e => e.Hold?.Mods?.MaxHp ?? 0).Concat((unit?.Standard?.Holds ?? []).Select(h => h.Mods?.MaxHp ?? 0)).DefaultIfEmpty(0).Max();
+            if (boost != ch.BoostedHitPoints)
+            {
+                int max = ch.MaxHitPoints - ch.BoostedHitPoints + boost;
+                ch = ch with { MaxHitPoints = max, HitPoints = boost > ch.BoostedHitPoints ? ch.HitPoints + boost - ch.BoostedHitPoints : Math.Min(ch.HitPoints, max), BoostedHitPoints = boost };
+            }
+            // Healed above 0 the character wakes (in a fight still Prone); dead, there is nothing left to save.
+            if (ch.Dying is not null && (ch.HitPoints > 0 || GameLifecycle.Dead(ch)))
+                ch = ch with { Dying = null, Conditions = ch.HitPoints <= 0 ? ch.Conditions
+                    : CombatEngine.InCombat(c) ? ch.Conditions.Where(x => x != "Unconscious").ToArray() : ExplorationDying.Awake(ch.Conditions) };
+            // A roll asked of the dying, or of the stable one, is moot once they are neither: time or a companion got there first.
+            foreach (var roll in c.PendingRolls.Where(r => r.ActorId == id && r.Status == "pending" &&
+                (r.Intent?.Kind == "character.death_save" && ch.Dying is not { Stable: false } || r.Intent?.Kind == "character.recover_stable" && ch.Dying is not { Stable: true })))
+                roll.Status = "cancelled";
+            var updated = ch with { Effects = effects, Conditions = ch.Conditions.Where(x => !ended.Contains(x)).ToArray(), Concentration = ConcentrationEffects.Current(c, ch),
+                // Barkskin: at least this AC.
+                ArmorClass = Math.Max(BuildRuntime.ArmorClass(ch, BuildRuntime.SpellArmor(ch with { Effects = effects })), effects.Select(e => e.Hold?.Mods?.AcFloor ?? 0).DefaultIfEmpty(0).Max()),
                 BuildMechanics = ch.BuildMechanics is null ? null : ch.BuildMechanics with { Speed = BuildRuntime.Speed(ch),
                     CurrencyCp = (int)Math.Min(int.MaxValue,ch.Inventory.Sum(i=>(long)i.Quantity*(i.Id=="gold-piece"?100:i.Id=="silver-piece"?10:i.Id=="copper-piece"?1:0))) } }; 
             PartyEngine.SetCharacter(c, id, updated);
             // Closed combats are historical records. Only synchronize the live board.
             if (CombatEngine.InCombat(c) && PartyEngine.Unit(c, id) is { } p)
             {
-                p.ArmorClass = updated.ArmorClass; p.HitPoints = updated.HitPoints; p.MaxHitPoints = updated.MaxHitPoints;
+                // A spell cast in the fight (Mage Armor) holds on the unit until the fight gives it back.
+                p.ArmorClass = BuildRuntime.ArmorClass(updated, Math.Max(BuildRuntime.SpellArmor(updated), (p.Standard?.Holds ?? []).Select(h => h.Mods?.ArmorBase ?? 0).DefaultIfEmpty(0).Max())); p.HitPoints = updated.HitPoints; p.MaxHitPoints = updated.MaxHitPoints;
             }
         }
     }
     public static void Advance(Campaign c, long seconds)
     {
-        c.ElapsedSeconds = checked(Math.Max(c.ElapsedSeconds, (long)c.ElapsedMinutes * 60) + seconds);
+        long from = c.ElapsedSeconds;
+        c.ElapsedSeconds = checked(c.ElapsedSeconds + seconds);
+        MagicItems.Recharge(c, from, c.ElapsedSeconds);
+        ExplorationDying.ComeRound(c, from);
         c.ElapsedMinutes = checked((int)(c.ElapsedSeconds / 60));
         Sync(c);
     }
@@ -50,14 +75,16 @@ public sealed class CharacterEngine(IDice dice)
     }
     public static ActionChoice[] Choices(Campaign c)
     {
-        if (CombatEngine.InCombat(c) || c.ActingCharacter.HitPoints<=0 || c.ActingCharacter.Exhaustion>=6) return [];
+        if (CombatEngine.InCombat(c)) return [];
+        if (c.ActingCharacter.Dying is not null) return ExplorationDying.Choices(c);
+        if (c.ActingCharacter.HitPoints<=0 || c.ActingCharacter.Exhaustion>=6) return [];
         bool recovery = PartyEngine.NeedsRecovery(c);
         if (recovery) return ShortRestChoices(c, true);
         if (c.ActingCharacter.Conditions.Contains("Unconscious")) return [];
         ActionChoice[] extraDice = [];
         if (c.ActingCharacter.ShortRestDiceAvailable && c.ActingCharacter.HitPoints < c.ActingCharacter.MaxHitPoints)
             extraDice = c.ActingCharacter.Advancement is not null ? AdvancementRest.DieChoices(c.ActingCharacter, false)
-                : Value(c.ActingCharacter, HitDie(c.ActingCharacter)) > 0 ? [new("rest.hit_die", "", "在刚才短休中再花 1 颗生命骰")] : [];
+                : Value(c.ActingCharacter, HitDie(c.ActingCharacter)) > 0 ? [new("rest.hit_die", "", "花 1 颗生命骰")] : [];
         var choices = new List<ActionChoice>(extraDice);
         if (c.ActingCharacter.ShortRestDiceAvailable)
         {
@@ -67,24 +94,19 @@ public sealed class CharacterEngine(IDice dice)
                 && c.ActingCharacter.Resources.Any(r => r.Name == "Spell Slots (1st)" && r.Current < r.Maximum))
                 choices.Add(new("rest.arcane", "arcane", "奥术回想 · 恢复 1 个 1 环位"));
         }
-        if (c.ActingCharacter.Conditions.Contains("Prone")) return [new("rest.recover", "", StandardCombatEngine.IsStandard(c) ? "战斗外起身（不自动拾回装备）" : "起身，拾回并准备武器"), ..choices];
-        if (CanCast(c, "mage-armor")) choices.Add(new("character.cast", "mage-armor:self", "Mage Armor / 自身护甲（1 环）"));
+        if (c.ActingCharacter.Conditions.Contains("Prone")) return [new("rest.recover", "", "站起来"), ..choices];
         foreach (var item in c.ActingCharacter.Inventory.Where(i => WeaponIds.Contains(i.Id) && PlayCatalog.ActiveWeapon(c.ActingCharacter)?.Id != i.Id && i.Quantity > 0 && BuildRuntime.CanPrepareWeapon(c.ActingCharacter,i.Id) &&
             EquipmentLoadout.WithDropped(c.ActingCharacter, EquipmentLoadout.Legacy(c.ActingCharacter, i.Id, true), EquipmentLoadout.ActiveDrops(c)) == ""))
         {
             int seconds = EquipmentLoadout.Seconds(c.ActingCharacter, EquipmentLoadout.Legacy(c.ActingCharacter, item.Id, true));
             choices.Add(new("equipment.equip", item.Id, "准备 " + item.Name + (seconds > 0 ? "（" + seconds + " 秒）" : "")));
         }
-        if (c.ActingCharacter.ClassName == "Fighter" && BuildRuntime.CanToggleChain(c.ActingCharacter) && c.ActingCharacter.Inventory.Any(i => i.Id == "chain-mail" && i.Quantity > 0))
-            choices.Add(new("equipment.armor", Armored(c.ActingCharacter) ? "doff" : "don", Armored(c.ActingCharacter) ? "卸下 Chain Mail（5 分钟）" : "穿戴 Chain Mail（10 分钟）"));
-        if (ContentRuntime.SafeRest(c))
-        {
-            choices.AddRange(ShortRestChoices(c, false));
-            if (c.ActingCharacter.HitPoints >= 1 && c.ElapsedSeconds >= c.ActingCharacter.NextLongRestAtSeconds)
-                choices.Add(new("rest.long", "", "安全区域长休 / 8 小时"));
-            else if (c.ElapsedSeconds < c.ActingCharacter.NextLongRestAtSeconds)
-                choices.Add(new("rest.wait", "", "在安全区域度过长休间隔（无恢复）"));
-        }
+        // Starting a rest is the host's (PartyEngine keeps these from a player's own options); any place will do.
+        choices.AddRange(ShortRestChoices(c, false));
+        if (c.ActingCharacter.HitPoints >= 1 && c.ElapsedSeconds >= c.ActingCharacter.NextLongRestAtSeconds)
+            choices.Add(new("rest.long", "", "长休 8 小时"));
+        else if (c.ElapsedSeconds < c.ActingCharacter.NextLongRestAtSeconds)
+            choices.Add(new("rest.wait", "", "等到可以长休"));
         return choices.ToArray();
     }
     private static ActionChoice[] ShortRestChoices(Campaign c, bool recovery)
@@ -95,12 +117,12 @@ public sealed class CharacterEngine(IDice dice)
         bool arcane = Value(c.ActingCharacter, "Arcane Recovery") > 0 && c.ActingCharacter.Resources.Any(r => r.Name == "Spell Slots (1st)" && r.Current < r.Maximum);
         bool surge = c.ActingCharacter.Resources.Any(r => r.Name == "Action Surge" && r.Current < r.Maximum);
         var result = new List<ActionChoice>();
-        if (wind || surge || recovery) result.Add(new("rest.short", "", "短休 1 小时 / 不花生命骰"));
+        if (wind || surge || recovery) result.Add(new("rest.short", "", "短休 1 小时"));
         if (heal || (recovery && Value(c.ActingCharacter, HitDie(c.ActingCharacter)) > 0)) result.Add(new("rest.short", "hit_die", "短休并花 1 颗生命骰"));
         if (arcane)
         {
-            result.Add(new("rest.short", "arcane", "短休 / Arcane Recovery 恢复 1 环位"));
-            if (heal) result.Add(new("rest.short", "hit_die_arcane", "短休 / 生命骰与 Arcane Recovery"));
+            result.Add(new("rest.short", "arcane", "短休并用奥术回想恢复 1 环位"));
+            if (heal) result.Add(new("rest.short", "hit_die_arcane", "短休，花生命骰并用奥术回想"));
         }
         return result.ToArray();
     }
@@ -113,10 +135,6 @@ public sealed class CharacterEngine(IDice dice)
         string summary;
         switch (kind)
         {
-            case "character.cast":
-                Change(c, "Spell Slots (1st)", -1); MageArmor(c);
-                summary = "对自身施放 Mage Armor，消耗 1 个 1 环法术位；基础 AC 改为 13 + DEX，持续 8 小时，穿上护甲会提前结束。";
-                break;
             case "equipment.equip":
                 var beforeEquipment = c.ActingCharacter;
                 c.ActingCharacter = PlayCatalog.SetEquipment(c.ActingCharacter, target, true);
@@ -124,18 +142,18 @@ public sealed class CharacterEngine(IDice dice)
                 Advance(c, equipmentSeconds);
                 summary = "战斗外准备 " + Weapon(c.ActingCharacter)!.Name + "，按装备栏近战组合持握；经过 " + equipmentSeconds + " 秒。不自动执行投掷或双持额外攻击。";
                 break;
-            case "equipment.armor":
-                c.ActingCharacter = c.ActingCharacter with { Inventory = c.ActingCharacter.Inventory.Select(i => i.Id == "chain-mail" ? i with { Equipped = target == "don" } : i).ToArray() };
-                Advance(c, target == "don" ? 600 : 300);
-                summary = target == "don" ? "花费 10 分钟穿戴 Chain Mail，AC 16。" : "花费 5 分钟卸下 Chain Mail，恢复无甲 AC。";
-                break;
             case "rest.short": summary = ShortRest(c, target); break;
-            case "rest.hit_die": summary = "追加短休生命骰，不再经过一小时。" + SpendHitDie(c, target, false); break;
+            case "rest.hit_die": summary = c.ActingCharacter.Name + " 掷" + SpendHitDie(c, target, false); break;
             case "rest.arcane":
-                if (c.ActingCharacter.Advancement is not null) summary = AdvancementRest.Recover(c, target);
-                else { Change(c, "Arcane Recovery", -1); Change(c, "Spell Slots (1st)", 1); summary = "奥术回想已恢复 1 个 1 环位。"; }
-                summary += "使用刚才短休的恢复机会，未额外推进时间。";
+                if (c.ActingCharacter.Advancement is not null) summary = c.ActingCharacter.Name + " 用" + AdvancementRest.Recover(c, target);
+                else { Change(c, "Arcane Recovery", -1); Change(c, "Spell Slots (1st)", 1); summary = c.ActingCharacter.Name + " 用奥术回想恢复了 1 个 1 环位。"; }
                 break;
+            case "character.death_save":
+                var (said, saveCheck) = ExplorationDying.Save(c, new RulesEngine(dice));
+                Sync(c);
+                return new("resolved", kind, said, saveCheck, ["character:" + c.ActingCharacter.Id]);
+            case "character.recover_stable":
+                summary = ExplorationDying.Recover(c, new RulesEngine(dice)); break;
             case "rest.recover":
                 bool standard = StandardCombatEngine.IsStandard(c);
                 c.ActingCharacter = c.ActingCharacter with { Conditions = c.ActingCharacter.Conditions.Where(s => s != "Prone").ToArray() };
@@ -148,17 +166,17 @@ public sealed class CharacterEngine(IDice dice)
                     if (PartyEngine.Unit(c) is { } unit) unit.DroppedWeaponId = "";
                     if (PartyEngine.IsHost(c) && c.Combat is not null) c.Combat.DroppedWeaponId = "";
                 }
-                summary = recoverWeapon ? "已在战斗外起身并拾回掉落的武器，可以继续探索。" : "已在战斗外起身；当前装备保持不变。";
+                summary = c.ActingCharacter.Name + (recoverWeapon ? " 站了起来，捡回掉落的武器。" : " 站了起来。当前装备保持不变。");
                 break;
             case "rest.long":
                 Advance(c, 8 * 3600);
-                c.ActingCharacter = PlayResources.LongRest(c.ActingCharacter) with { HitPoints = c.ActingCharacter.MaxHitPoints, NextLongRestAtSeconds = c.ElapsedSeconds + 16 * 3600 };
-                summary = "在剧本指定的安全区域完成 8 小时长休；恢复全部 HP、生命骰和已记录的长休资源。" +
+                c.ActingCharacter = PlayResources.LongRest(c.ActingCharacter) with { HitPoints = c.ActingCharacter.MaxHitPoints + c.ActingCharacter.DrainedHitPoints, NextLongRestAtSeconds = c.ElapsedSeconds + 16 * 3600 };
+                summary = c.ActingCharacter.Name + " 长休了 8 小时，生命、生命骰和长休能力全部恢复。" +
                     (c.ActingCharacter.Species == "Human" ? "Human Resourceful 获得 Heroic Inspiration。" : "未自动安排物种特有的休息方式或其他能力使用。") + "须间隔 16 小时才能开始下次长休。";
                 break;
             default:
                 var remaining = c.ActingCharacter.NextLongRestAtSeconds - c.ElapsedSeconds; Advance(c, remaining);
-                summary = $"在安全区域度过 {remaining / 60} 分钟日常时光。未恢复 HP 或资源，下一次长休现在可以开始。"; break;
+                summary = $"{c.ActingCharacter.Name} 等了 {remaining / 60} 分钟，现在可以长休了。没有恢复生命或资源。"; break;
         }
         Sync(c);
         return new("resolved", kind, summary, null, ["character:" + c.ActingCharacter.Id]);
@@ -167,7 +185,7 @@ public sealed class CharacterEngine(IDice dice)
     {
         Advance(c, 3600); c.ActingCharacter = PlayResources.ShortRest(c.ActingCharacter);
         c.ActingCharacter = c.ActingCharacter with { ShortRestDiceAvailable = true };
-        string text = "安全短休结束，经过 1 小时。已按来源恢复短休资源；主持自定义计数器不自动恢复。";
+        string text = c.ActingCharacter.Name + " 短休了 1 小时，短休能力已恢复。";
         if (c.ActingCharacter.ClassName == "Fighter") text += "恢复 1 次 Second Wind（不超过上限）；已解锁的 Action Surge 恢复。";
         if (target.Contains("hit_die", StringComparison.Ordinal)) text += SpendHitDie(c, target, true);
         if (target.Contains("arcane", StringComparison.Ordinal))
@@ -176,7 +194,7 @@ public sealed class CharacterEngine(IDice dice)
             else
             {
                 Change(c, "Arcane Recovery", -1); Change(c, "Spell Slots (1st)", 1);
-                text += "Arcane Recovery 恢复 1 个 1 环位，此能力完成长休后才能再次使用。";
+                text += "奥术回想恢复 1 个 1 环位。";
             }
         }
         if (PartyEngine.NeedsRecovery(c))
@@ -192,7 +210,7 @@ public sealed class CharacterEngine(IDice dice)
         int sides = c.ActingCharacter.Advancement is null ? BuildRuntime.HitDie(c.ActingCharacter) : AdvancementRest.DieSides(c.ActingCharacter, target, start);
         int roll = Roll(sides); Change(c, "Hit Dice (d" + sides + ")", -1);
         int con = Ability(c.ActingCharacter, "constitution"), healed = Heal(c, Math.Max(1, roll + con));
-        return $"花费 1 颗生命骰：d{sides} [{roll}] + CON {con}，实际恢复 {healed} HP。";
+        return $"生命骰 d{sides}（{roll}）+ 体质 {con}，恢复 {healed} 点生命。";
     }
     public static bool CanCast(Campaign c, string id)
     {
@@ -200,16 +218,8 @@ public sealed class CharacterEngine(IDice dice)
         var spell = ch.Spellcasting?.Spells.FirstOrDefault(s => s.Id == id && s.Automated && (s.Prepared || s.Level == 0));
         if (spell is null || ch.Conditions.Contains("Unconscious") || Armored(ch) || !EquipmentLoadout.GestureHand(ch)) return false;
         if (spell.Level > 0 && Value(ch, "Spell Slots (1st)") == 0) return false;
-        // V/S and a free hand are available in the authored encounter. Only Mage Armor
-        // has M: XPHB p165 lets a Wizard use an Arcane Focus OR their spellbook
-        // for the spell's no-cost, unconsumed material.
-        return id != "mage-armor" || (!(ch.Effects ?? []).Any(e => e.Id == id && e.ExpiresAtSeconds > c.ElapsedSeconds) &&
-            ch.Inventory.Any(i => (i.Id == "quarterstaff" || i.Id == "spellbook") && i.Quantity > 0));
-    }
-    public static void MageArmor(Campaign c)
-    {
-        c.ActingCharacter = c.ActingCharacter with { Effects = [..(c.ActingCharacter.Effects ?? []).Where(e => e.Id != "mage-armor"), new("mage-armor", "Mage Armor", c.ElapsedSeconds + 8 * 3600)] };
-        Sync(c);
+        // V/S and a free hand are available in the authored encounter.
+        return true;
     }
     private int Roll(int sides)
     {
@@ -260,7 +270,7 @@ public sealed class CharacterEngine(IDice dice)
                 new("fire-bolt", "Fire Bolt", 0, true, true, "Action", "120 ft · ranged spell attack · 1d10 Fire; disadvantage in close combat"),
                 new("mage-hand", "Mage Hand", 0, true, false, "Action", "需 DM 裁定"), new("prestidigitation", "Prestidigitation", 0, true, false, "Action", "需 DM 裁定"),
                 new("magic-missile", "Magic Missile", 1, true, true, "Action", "120 ft · 3 darts · 1d4+1 Force each · no attack or save"),
-                new("mage-armor", "Mage Armor", 1, true, true, "Action", "Self in this build · AC 13+DEX · 8 hours · ends on donning armor"),
+                new("mage-armor", "Mage Armor", 1, true, false, "Action", "AC 13+DEX · 8 hours · ends on donning armor"),
                 new("shield", "Shield", 1, true, false, "Reaction", "需 DM 裁定，自动敌方回合尚不插入玩家反应窗口"),
                 new("sleep", "Sleep", 1, true, false, "Action", "需 DM 裁定，暂不自动结算专注与豁免"),
                 new("detect-magic", "Detect Magic", 1, false, false, "Action / Ritual", "已记录在法术书 · 需 DM 裁定"),

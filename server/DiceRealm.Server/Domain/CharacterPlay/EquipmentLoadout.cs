@@ -22,6 +22,20 @@ public static class EquipmentLoadout
         return new(ranged ? "" : item?.Id ?? "", shield, ranged ? item?.Id ?? "" : "", "", ranged ? "ranged" : "melee",
             item?.Id == "quarterstaff" && shield == "" ? "two" : "one");
     }
+    // A new character's hands: the first ready weapon in hand with a shield or, when that weapon is Light, a
+    // second Light melee weapon in the other (2024 Light: the extra Bonus Action attack); the first ready
+    // ranged weapon as the ranged set.
+    public static CharacterLoadout Initial(Character c)
+    {
+        var l = Read(c);
+        var ready = c.Inventory.Where(i => i.Equipped && i.Quantity > 0).Select(i => (Item: i, Data: PlayCatalog.Equipment(i.Id)))
+            .Where(x => x.Data?.WeaponCategory is { Length: > 0 }).ToArray();
+        if (l.MeleeOffHandId == "" && PlayCatalog.Equipment(l.MeleeMainHandId)?.Properties.Contains("L") == true)
+            l = l with { MeleeOffHandId = ready.FirstOrDefault(x => x.Data!.Kind == "M" && x.Data.Properties.Contains("L")
+                && (x.Item.Id != l.MeleeMainHandId || x.Item.Quantity > 1)).Item?.Id ?? "" };
+        if (l.RangedMainHandId == "") l = l with { RangedMainHandId = ready.FirstOrDefault(x => x.Data!.Kind == "R").Item?.Id ?? "" };
+        return Validate(c, l) == "" ? l : Read(c);
+    }
     public static bool TwoHands(CharacterLoadout l, string set) =>
         PlayCatalog.Equipment(Id(l, set + "-main"))?.Properties.Contains("2H") == true || set == "melee" && l.MeleeGrip == "two" && l.MeleeMainHandId != "";
     public static string Validate(Character c, CharacterLoadout l)
@@ -81,6 +95,25 @@ public static class EquipmentLoadout
         return c with { Inventory = c.Inventory.Select(i => assigned.Contains(i.Id) ? i with { Equipped = true } : removed.Contains(i.Id) ? i with { Equipped = false } : i).ToArray(),
             PlayState = c.PlayState! with { Loadout = l, ActiveWeaponId = Id(l, l.ActiveSet + "-main") } };
     }
+    // Arms that come back to a character go into the hands that are empty; nothing held is put away for them.
+    public static Character TakeUp(Character c, IEnumerable<string> ids)
+    {
+        var l = Read(c);
+        foreach (string id in ids)
+        {
+            string slot = PlayCatalog.Equipment(id)?.Kind switch { "S" => "melee-off", "R" => "ranged-main", _ => "melee-main" };
+            if (Id(l, slot) == "" && Set(l, slot, id) is var next && Validate(c, next) == "") l = next;
+        }
+        return Commit(c, l);
+    }
+    // What fell from their hands in a fight goes back where it was held.
+    public static Character Recover(Character c, StandardDroppedItem[] dropped)
+    {
+        var l = Read(c);
+        foreach (var item in dropped)
+            if (item.Slot is { } slot && Id(l, slot) == "" && Set(l, slot, item.Id) is var next && Validate(c, next) == "") l = next;
+        return TakeUp(Commit(c, l), dropped.Where(d => d.Slot is null).Select(d => d.Id));
+    }
     public static CharacterLoadout Legacy(Character c, string id, bool equip)
     {
         var l = Read(c); var e = PlayCatalog.Equipment(id);
@@ -139,7 +172,7 @@ public static class EquipmentLoadout
             string set = slot.Split('-')[0]; string occupied = slot.EndsWith("-off", StringComparison.Ordinal) && TwoHands(l, set) ? Id(l, set + "-main") : "";
             slots.Add(new(slot, Label(slot), occupied == "" ? Id(l, slot) : "", occupied, invalid == "" && l.ActiveSet == set));
         }
-        return new(l.ActiveSet, l.MeleeGrip, slots.ToArray(), options.ToArray(), invalid != "" ? invalid : "两套配置分别保留；仅当前组合持握。未自动执行双持额外攻击或远程攻击。");
+        return new(l.ActiveSet, l.MeleeGrip, slots.ToArray(), options.ToArray(), invalid);
     }
     private static string Label(string slot) => slot switch { "melee-main" => "近战主手", "melee-off" => "近战副手", "ranged-main" => "远程主手", _ => "远程副手" };
     public static (Character Character, int Seconds, string Summary) Apply(Character c, string key, string block = "", StandardDroppedItem[]? dropped = null)
@@ -147,7 +180,7 @@ public static class EquipmentLoadout
         var option = View(c, block, dropped).Options.SingleOrDefault(o => o.Key == key) ?? throw new GameException("invalid_character_command", "请选择服务端提供的装备选项。");
         if (!option.Available) throw new GameException("loadout_unavailable", option.Reason, 409);
         var next = Change(Read(c), key);
-        return (Commit(c, next), option.Seconds, c.Name + "：" + option.Label + "；当前" + (next.ActiveSet == "melee" ? "近战" : "远程") + "组合，近战主手" + (next.MeleeMainHandId == "" ? "空置" : TwoHands(next, "melee") ? "双手握持" : "单手握持") + "；经过 " + option.Seconds + " 秒。未自动攻击。");
+        return (Commit(c, next), option.Seconds, c.Name + "：" + option.Label + (option.Seconds > 0 ? "（" + option.Seconds + " 秒）" : "") + "。");
     }
     public static void RequireInventory(Character c)
     {

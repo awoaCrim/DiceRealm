@@ -130,7 +130,7 @@ internal sealed class BuildChoices(BuildCatalogData catalog, CharacterBuild buil
         string source = "class:" + cls.Id; string[] deps = ["$class"];
         if (cls.Features.Contains("Weapon Mastery"))
         {
-            var weapons = catalog.Equipment.Where(e => e.Price is not null && e.WeaponCategory != "" && e.Mastery.Length > 0);
+            var weapons = catalog.Equipment.Where(e => e.Price is not null && e.WeaponCategory != "" && e.Mastery.Length > 0 && e.Kind != "SCF");
             if (cls.Id == "barbarian") weapons = weapons.Where(e => e.Kind == "M");
             if (cls.Id == "rogue") weapons = weapons.Where(e => e.WeaponCategory == "simple" || e.Properties.Any(p => p is "F" or "L"));
             Masteries.AddRange(Choose(source + "/masteries", "choices", "武器精通（不赠送武器）", cls.Id == "fighter" ? 3 : 2,

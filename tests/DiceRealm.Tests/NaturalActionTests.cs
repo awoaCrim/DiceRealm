@@ -26,8 +26,7 @@ internal static class NaturalActionTests
     public static Task SheetEffectsAndRecordingCompatibility()
     {
         var c = Fixture("cleric");
-        c.Adventure = c.Adventure! with { Items = [..c.Adventure.Items, new("healing-draught", "Healing Draught", NaturalActions.HealingPotion)] };
-        c.Character = c.Character.Required() with { Inventory = [..c.Character.Required().Inventory, new("healing-draught", "Healing Draught", 1, false), new("red-liquid", "Potion of Healing", 1, false)] };
+        c.Character = c.Character.Required() with { Inventory = [..c.Character.Required().Inventory, new("healing-draught", "Healing Draught", 1, false, Magic: new("恢复 2d4+2 HP。", Potion: new(2, 4, 2))), new("red-liquid", "Potion of Healing", 1, false)] };
         string before = HarnessJson.Serialize(c);
         var sheet = CharacterPlayEngine.View(c); var choices = NaturalActions.Choices(c);
         Check.Equal(before, HarnessJson.Serialize(c)); Check.Equal(choices.Length, sheet.Effects!.Length);
@@ -43,9 +42,6 @@ internal static class NaturalActionTests
         Check.True(old.Any(a => a.Character?.Operation == "use"));
         Check.True(!current.Any(a => a.Character?.Operation is "use" or "spell" or "feature"));
         Check.True(current.Any(a => a.Character?.Operation == "execute")); Check.Equal(before, HarnessJson.Serialize(c));
-        Check.Equal("70e2203d3e22fa6c040d1c5d29eab59369e1a901837edbf0acfa2b3d20550849", HarnessJson.Fingerprint(HarnessJson.Element(HarnessTools.ForVersion(11))));
-        Check.True(HarnessTools.Supports(12));
-        Check.True(HarnessJson.Fingerprint(HarnessJson.Element(HarnessTools.ForVersion(12))) != HarnessJson.Fingerprint(HarnessJson.Element(HarnessTools.ForVersion(11))));
         return Task.CompletedTask;
     }
     public static Task AbilitiesItemsAndFrozenCommands()
@@ -67,22 +63,21 @@ internal static class NaturalActionTests
         Check.Equal(6, c.Character.Required().HitPoints); Check.Equal(3, dice.Count); Check.Equal(0, CharacterEngine.Value(c.Character.Required(), "Healing Hands"));
         Reject(c, engine, "healing-hands");
         c = Fixture(); c.Character = c.Character.Required() with { Inventory = [..c.Character.Required().Inventory, new("medicine", "治疗药水", 1, false)] };
-        Reject(c, engine, "item/medicine"); // a plausible name is not a rule identity
-        c.Adventure = c.Adventure! with { Items = [..c.Adventure.Items, new("medicine", "治疗药水", NaturalActions.HealingPotion)] };
-        ContentValidator.Validate(c.Adventure); engine.Resolve(c, Command("item/medicine"));
+        Reject(c, engine, "potion/medicine"); // a plausible name is not a rule identity
+        c.Character = c.Character.Required() with { Inventory = [..c.Character.Required().Inventory.Where(i => i.Id != "medicine"),
+            new("medicine", "治疗药水", 1, false, Magic: new("恢复 2d4+2 HP。", Potion: new(2, 4, 2)))] };
+        engine.Resolve(c, Command("potion/medicine"));
         Check.Equal(6, c.Character.HitPoints); Check.Equal(5, dice.Count); Check.True(!c.Character.Inventory.Any(i => i.Id == "medicine"));
-        Reject(c, engine, "item/medicine");
-        Check.Throws<GameException>(() => ContentValidator.Validate(c.Adventure with { Items = [new("false", "药水", "xdmg:potion-of-supreme-healing")] }));
-        Check.True(!HarnessJson.Serialize(new ContentItem("legacy", "旧物品")).Contains("rulesId"));
+        Reject(c, engine, "potion/medicine");
+        Check.Throws<GameException>(() => ContentValidator.Validate(c.Adventure! with { Items = [new("false", "药水", new("坏药水。", Potion: new(2, 7, 2)))] }));
+        Check.True(!HarnessJson.Serialize(new ContentItem("legacy", "旧物品")).Contains("magic"));
         c = Fixture(); before = HarnessJson.Serialize(c.Character.Required().Resources);
         engine.Resolve(c, new(Id(), 1, "use", c.Character.Inventory[0].Id));
         Check.Equal(before, HarnessJson.Serialize(c.Character.Resources)); Check.Equal(1, c.PendingRulings.Count); Check.Equal(5, dice.Count);
         c.Character = c.Character with { Conditions = ["Incapacitated"] }; Reject(c, engine, "second-wind");
-        Check.Equal("1adde70c276a586a72a1be091e7fd7af5f237ee07ebc2496cf0a69ad2a6426e4", HarnessJson.Fingerprint(HarnessJson.Element(HarnessTools.ForVersion(7))));
-        Check.True(HarnessTools.Supports(8));
         return Task.CompletedTask;
     }
-    private static Character Healer()
+    internal static Character Healer()
     {
         var build = FullCreationTests.Complete("cleric", "dwarf", "sage");
         build = build with { PreparedSpells = new[] { "cure-wounds", "healing-word" }.Concat(build.PreparedSpells).Distinct().Take(build.PreparedSpells.Length).ToArray() };
@@ -92,27 +87,26 @@ internal static class NaturalActionTests
     {
         var c = Fixture(); c.Character = Healer() with { HitPoints = 1 };
         var dice = new SequenceDice(2, 3); var engine = new CharacterPlayEngine(new(dice));
-        var cure = NaturalActions.Choices(c).First(o => o.Key.Contains("cure-wounds") && o.Resource == "Spell Slots (1st)");
+        var cure = NaturalActions.Choices(c).First(o => o.SpellSource.Contains("cure-wounds") && o.Resource == "Spell Slots (1st)");
         int modifier = CharacterEngine.Ability(c.Character, "wisdom");
         engine.Resolve(c, Command(cure.Key));
         Check.Equal(1 + Math.Max(0, 5 + modifier), c.Character.HitPoints); Check.Equal(2, dice.Count);
         Check.Equal(1, CharacterEngine.Value(c.Character, "Spell Slots (1st)")); Check.Equal(0, c.PendingRulings.Count);
         c.Character = c.Character with { HitPoints = 1, Inventory = c.Character.Inventory.Select(i => i.Id == "mace" ? i with { Equipped = true } : i).ToArray() };
-        Check.True(NaturalActions.Choices(c).Any(x => x.Key.Contains("cure-wounds"))); // one weapon is not both hands
+        Check.True(NaturalActions.Choices(c).Any(x => x.SpellSource.Contains("cure-wounds"))); // one weapon is not both hands
         if (!c.Character.Inventory.Any(i => i.Id == "shield")) c.Character = c.Character with { Inventory = [.. c.Character.Inventory, new("shield", "Shield", 1, false)] };
         c.Character = EquipmentLoadout.Commit(c.Character, EquipmentLoadout.Read(c.Character) with { MeleeMainHandId = "mace", MeleeOffHandId = "shield", MeleeGrip = "one" });
-        Check.True(!NaturalActions.Choices(c).Any(x => x.Key.Contains("cure-wounds")));
+        Check.True(NaturalActions.Choices(c).Any(x => x.SpellSource.Contains("cure-wounds"))); // outside a fight a hand can be freed
         c.Character = c.Character with { Conditions = ["Blinded"] };
-        Check.True(!NaturalActions.Choices(c).Any(x => x.Key.Contains("healing-word")));
+        Check.True(!NaturalActions.Choices(c).Any(x => x.SpellSource.Contains("healing-word")));
         var cleric = Healer();
         for (int i = 2; i <= 17; i++) cleric = AdvancementTests.Level(cleric, subclass: i == 3 ? "cleric:life" : "");
         cleric = PlayResources.LongRest(cleric) with { HitPoints = 1 }; c.Character = cleric;
-        var ninth = NaturalActions.Choices(c).First(o => o.Key.Contains("cure-wounds") && o.Resource == "Spell Slots (9th)");
-        Check.True(ninth.Maximize); Check.Equal(18, ninth.Dice); Check.Equal(8, ninth.Die);
-        Check.Equal(CharacterEngine.Ability(cleric, "wisdom") + 11, ninth.Bonus);
+        var ninth = NaturalActions.Choices(c).First(o => o.SpellSource.Contains("cure-wounds") && o.Resource == "Spell Slots (9th)");
+        int bonus = CharacterEngine.Ability(cleric, "wisdom") + 11; Check.True(ninth.Note.StartsWith($"恢复{144 + bonus}生命", StringComparison.Ordinal), ninth.Note);
         engine.Resolve(c, Command(ninth.Key)); Check.Equal(2, dice.Count); // Supreme Healing does not roll
         Check.Equal(0, CharacterEngine.Value(c.Character, "Spell Slots (9th)"));
-        Check.Equal(Math.Min(cleric.MaxHitPoints, 1 + 144 + ninth.Bonus), c.Character.HitPoints);
+        Check.Equal(Math.Min(cleric.MaxHitPoints, 1 + 144 + bonus), c.Character.HitPoints);
         // Restoration cures exactly the selected condition, not all recorded conditions.
         c.Character = c.Character with { Conditions = ["Blinded", "Poisoned"], PlayState = c.Character.PlayState! with { PreparationOpen = true, PreparedClasses = [] } };
         // Life Domain grants Lesser Restoration; it must not occupy a class preparation slot.

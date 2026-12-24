@@ -15,7 +15,18 @@ public sealed record HarnessSceneContext(string SceneId, int Version, HarnessSce
 // Sources[0] supplies Summary; the other identity sources and RelatedEvidenceIds do not
 // get silently rewritten into a synthesized personality, promise or relationship.
 public sealed record HarnessScenePerson(string Id, string Name, string Summary, int SummaryLength,
-    bool SummaryTruncated, int SourceTotal, HarnessSceneSource[] Sources, string[] RelatedEvidenceIds);
+    bool SummaryTruncated, int SourceTotal, HarnessSceneSource[] Sources, string[] RelatedEvidenceIds)
+{
+    // What the party calls them while their name is not out (see the rule on knownAs).
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? KnownAs { get; init; }
+    // Goes with the party (Companions), wherever it goes.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? WithParty { get; init; }
+    // Belonged here, and the story has since given them this other place (a captive just freed): they go there with the party or on their own.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? NowAt { get; init; }
+}
 
 public sealed record HarnessSceneSource(string Origin, string Id, string Source, string Nature,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Revision = null,
@@ -44,10 +55,8 @@ public sealed record HarnessSceneDmCoverage(int ImportedCandidates, int Checked,
 
 public static class HarnessSceneContexts
 {
-    public const int MinimumToolVersion = 23;
     public const int MaximumPeople = 8;
-    // Server-written guidance: the fixed v44+ text plus encounter notes already reached ~1000
-    // characters, and v58's authored-encounter note put a real room's frame past the old cap.
+    // Server-written guidance bound.
     public const int MaximumGuidance = 2000;
     public const int MaximumPersonSources = 8;
     public const int MaximumPersonSummary = 400;
@@ -62,7 +71,7 @@ public static class HarnessSceneContexts
     private const string GuidanceText = "局部记录，空查询或未加载不证明不存在。人物摘要来自Sources[0]，相关原文见RelatedEvidenceIds。authored为作者资料，model_record/host_record为非机械记录，不认证获物、期限或招募能力；未知保持未知。DM-only仅供推理，不是玩家已知。处境和出口见context；未列候选不等于无法尝试。People.id仅为工作身份，写入须用公开原ID。";
     private const string CoverageNote = "PublicRecordsTotal只统计公开索引；各查询Total可重叠。Read为加载量，IncludedIds为实际提供记录，未提供的不算已知。人物仅本场景；无地点记录按姓名/字面词匹配。DM-only仅当前场景导入host名单的有效同ID版本。";
 
-    public static HarnessSceneContext Build(Campaign c, AdventureContext context, int toolContractVersion = MinimumToolVersion)
+    public static HarnessSceneContext Build(Campaign c, AdventureContext context)
     {
         ArgumentNullException.ThrowIfNull(c);
         ArgumentNullException.ThrowIfNull(context);
@@ -78,11 +87,12 @@ public static class HarnessSceneContexts
             return read;
         }
 
-        var npcs = StoryEngine.Snapshot(c).Npcs.Where(n => n.SceneId == sceneId).ToArray();
+        var gone = (c.Adventure?.Npcs ?? []).Where(n => n.Locations.Select(l => l.SceneId).Append(n.SceneId).Contains(sceneId)).Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        var npcs = StoryEngine.Snapshot(c).Npcs.Where(n => n.SceneId == sceneId || gone.Contains(n.Id)).ToArray();
         var localNpcs = Read("current_scene_npcs", "npc", [], sceneId, MaximumSceneNpcRead);
         var localRecords = Read("current_scene_records", "", [], sceneId, MaximumSceneEvidence);
         var identities = npcs.Select(n => new PersonRecord(n.Name, n.Summary,
-                new HarnessSceneSource("static_npc", n.Id, "adventure", "authored")))
+                new HarnessSceneSource("static_npc", n.Id, "adventure", "authored"), n.KnownAs))
             .Concat(localNpcs.Page.Entries.Select(e => new PersonRecord(e.Name, e.Summary, Source(e))));
         var considered = identities.GroupBy(x => NameKey(x.Name), StringComparer.Ordinal).Select(group =>
         {
@@ -97,7 +107,9 @@ public static class HarnessSceneContexts
             string summary = Excerpt(primary.Summary, MaximumPersonSummary);
             return new HarnessScenePerson(PersonId(primary.Source), primary.Name.Trim(), summary,
                 primary.Summary.Length, summary.Length < primary.Summary.Length, sources.Length,
-                sources.Take(MaximumPersonSources).ToArray(), []);
+                sources.Take(MaximumPersonSources).ToArray(), []) { KnownAs = ordered.Select(x => x.KnownAs).FirstOrDefault(k => k is not null),
+                    WithParty = ordered.Any(x => Companions.With(c, x.Source.Id)) ? true : null,
+                    NowAt = npcs.FirstOrDefault(n => primary.Source.Origin == "static_npc" && n.Id == primary.Source.Id && n.SceneId != sceneId) is { } left ? Adventure.PlaceName(c, left.SceneId) : null };
         }).ToArray();
         var people = considered.OrderByDescending(p => input.Contains(p.Name, StringComparison.OrdinalIgnoreCase))
             .ThenByDescending(p => p.Sources[0].Origin == "static_npc")
@@ -106,7 +118,7 @@ public static class HarnessSceneContexts
 
         foreach (var person in people)
             Read("unlocated_npc", "", [person.Name], "", MaximumRelatedRead);
-        var terms = toolContractVersion >= 28 ? PrioritizedInputTerms(input, context, npcs.Select(n => n.Name)) : InputTerms(input);
+        var terms = MatchedInputTerms(c, input, context, npcs.Select(n => n.Name).Concat(npcs.Select(n => n.KnownAs).OfType<string>()));
         foreach (string term in terms.Take(MaximumInputTerms))
             Read("unlocated_input", "", [term], "", MaximumRelatedRead);
 
@@ -264,7 +276,19 @@ public static class HarnessSceneContexts
         if (char.IsHighSurrogate(text[limit - 1]) && char.IsLowSurrogate(text[limit])) limit--;
         return text[..limit];
     }
-    private static string[] PrioritizedInputTerms(string input, AdventureContext context, IEnumerable<string> people)
+    // Literal bigrams such as 我搜/搜一 used up the four queries. Named terms still come first;
+    // the rest are only the input's words and bigrams that some public unlocated record contains.
+    private static string[] MatchedInputTerms(Campaign c, string input, AdventureContext context, IEnumerable<string> people)
+    {
+        var named = NamedInputTerms(input, context, people).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var found = InputTerms(input).Where(term => !named.Any(name => name.Contains(term, StringComparison.OrdinalIgnoreCase)))
+            .Take(MaximumTermProbes)
+            .Where(term => WorldMemories.Read(c, [term], limit: 0, host: false, scenes: [""]).Total > 0)
+            .OrderByDescending(term => term.Length);
+        return named.Concat(found).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+    private const int MaximumTermProbes = 48;
+    private static IEnumerable<string> NamedInputTerms(string input, AdventureContext context, IEnumerable<string> people)
     {
         // Retrieval hints only. Public names are already supplied to this run; neither
         // these terms nor user-supplied destinations establish discovery or authority.
@@ -274,7 +298,7 @@ public static class HarnessSceneContexts
             .ThenBy(name => input.IndexOf(name, StringComparison.OrdinalIgnoreCase));
         var targets = Regex.Matches(input, @"(?:前往|走向|寻找|拜访|询问|查看)[\s：:]*(?<target>[\p{L}\p{N}]{2,40})", RegexOptions.CultureInvariant)
             .Select(match => match.Groups["target"].Value);
-        return names.Concat(targets).Concat(InputTerms(input)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return names.Concat(targets);
     }
     private static string[] InputTerms(string input)
     {
@@ -292,7 +316,7 @@ public static class HarnessSceneContexts
         return terms.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
     private static bool ValidEvidence(HarnessSceneEvidence? e, HarnessSceneContext context, bool dmOnly) =>
-        e is not null && Id(e.Id) && (e.Kind is "npc" or "quest" or "place" or "clue") && Text(e.Name, 80) &&
+        e is not null && Id(e.Id) && (e.Kind is "npc" or "quest" or "place" or "clue" or "deed") && Text(e.Name, 80) &&
         Text(e.Summary, 800, multiline: true) && (e.Status is "known" or "active" or "resolved") &&
         (dmOnly ? e.Visibility == "host" && e.SceneId == context.SceneId
             : (e.Visibility is "public" or "arrival") && (e.SceneId == "" || e.SceneId == context.SceneId)) &&
@@ -311,6 +335,6 @@ public static class HarnessSceneContexts
     private static bool Text(string? text, int maximum, bool multiline = false) => !string.IsNullOrWhiteSpace(text) &&
         text.Length <= maximum && !text.Any(ch => char.IsControl(ch) && !(multiline && ch is '\n' or '\r' or '\t'));
     private static InvalidDataException Invalid() => new("Invalid harness scene working context.");
-    private sealed record PersonRecord(string Name, string Summary, HarnessSceneSource Source);
+    private sealed record PersonRecord(string Name, string Summary, HarnessSceneSource Source, string? KnownAs = null);
     private sealed record MemoryRead(string Scope, string Kind, string SceneId, string[] Words, WorldMemorySlice Page);
 }

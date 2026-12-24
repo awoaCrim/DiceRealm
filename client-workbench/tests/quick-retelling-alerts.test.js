@@ -27,10 +27,9 @@ test('quick retelling is one direct submit without a dialog or source text, bloc
   }finally{mount.dispatchEvent(new Event('dispose'));}
 });
 
-test('quick wire accepts only same actor/source generated retelling and leaves legacy requests unchanged',async()=>{
+test('quick wire accepts only same actor/source generated retelling',async()=>{
   const request=prepare('story-share',{requestId:'quick',source,quick:true});assert.deepEqual(request,{requestId:'quick',source,quick:true});
   assert.throws(()=>prepare('story-share',{requestId:'quick',source,quick:true,text:'mixed'}));
-  assert.equal('quick' in prepare('story-share',{requestId:'legacy',source}),false);
   const value=snapshot(),receipt={snapshot:value,replayed:false,resolution:{kind:'story.share',status:'resolved'},sharedStory:{sequence:1,actorId:'self',source,publication:'retelling',text:'生成文字'}};
   const api=createApi({fetchImpl:async()=>new Response(JSON.stringify(receipt),{status:200,headers:{'Content-Type':'application/json'}})});
   const session={baseUrl:'http://localhost:5180',campaignId:'campaign',accessToken:'fixture'};
@@ -41,27 +40,28 @@ test('quick wire accepts only same actor/source generated retelling and leaves l
   }
 });
 
-test('combat details retain expansion and summary focus through background redraws',async()=>{
+test('the combat record button keeps focus through background redraws and opens its records in a window',async()=>{
   document.body.replaceChildren();const value=snapshot();value.opening=null;
   const entry={sequence:2,actorId:'self',narrativeSource:'harness',narrative:'已保存叙述',initialResult:{combatLog:[{sequence:1,kind:'damage',presentation:{combatId:'battle',text:'受到6点伤害'}}]}};
   const ctx={snapshot:value,read:async(_,p)=>({nextAfter:p.through,hasMore:false,entries:[entry]})};
   const feed=createStoryFeed(ctx,{isDisposed:()=>false});document.body.append(feed.element);await feed.loadLatest(4);
-  let details=feed.element.querySelector('.msg-combat-details');details.open=true;details.querySelector('summary').focus();
-  feed.refreshShared();details=feed.element.querySelector('.msg-combat-details');assert.equal(details.open,true);
-  assert.equal(document.activeElement,details.querySelector('summary'));
-  details.open=false;feed.updateProgress([]);assert.equal(feed.element.querySelector('.msg-combat-details').open,false);
+  let button=feed.element.querySelector('.msg-combat-details');button.focus();
+  feed.refreshShared();button=feed.element.querySelector('.msg-combat-details');
+  assert.equal(document.activeElement,button);
+  button.dispatchEvent({type:'click'});const dialog=document.body.querySelector('dialog');
+  assert.match(dialog.textContent,/6点伤害/);
 });
 
-test('only same activity harness prose folds combat records, and missing narration keeps the fallback',()=>{
+test('the host folds engine records after the narration, and missing narration keeps the plain line',()=>{
   const value=snapshot();value.opening=null;
   const event={sequence:7,round:1,kind:'damage',actorId:'self',text:'audit',presentation:{combatId:'battle',text:'琳受到6点伤害。'}};
   const entry={sequence:2,actorId:'self',narrativeSource:'harness',narrative:'箭矢命中，你受了伤。',initialResult:{combatLog:[event]}};
   const nodes=storyMessages(entry,value),details=nodes.find(n=>n.classList.contains('msg-combat-details'));
-  assert.ok(details);assert.equal(details.hasAttribute('open'),false);assert.match(details.textContent,/6点伤害/);
+  assert.ok(details);assert.equal(details.tagName,'BUTTON');assert.doesNotMatch(details.textContent,/6点伤害/);
   assert.ok(nodes.indexOf(details)>nodes.findIndex(n=>n.classList.contains('msg-dm')));
   for(const change of [{narrative:''},{narrativeSource:'system'}]){
-    const fallback=storyMessages({...entry,...change},value);assert.equal(fallback.some(n=>n.classList.contains('msg-combat-details')),false);
-    assert.ok(fallback.some(n=>n.textContent.includes('6点伤害')));
+    const fallback=storyMessages({...entry,...change},value);
+    assert.ok(fallback.some(n=>!n.classList.contains('msg-combat-details')&&n.textContent.includes('6点伤害')));
   }
 });
 

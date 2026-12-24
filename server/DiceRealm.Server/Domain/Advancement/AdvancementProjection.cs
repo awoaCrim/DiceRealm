@@ -40,6 +40,7 @@ public static class AdvancementProjection
                 case "fighter":
                     Set("Second Wind", T("Second Wind"), "short-one");
                     if (cls.Level >= 2) Set("Action Surge", cls.Level >= 17 ? 2 : 1, "short");
+                    if (cls.SubclassId == "fighter:battle-master") Set(Maneuvers.Dice, Maneuvers.Count(cls.Level), "short");
                     if (cls.Level >= 9) Set("Indomitable", cls.Level >= 17 ? 3 : cls.Level >= 13 ? 2 : 1);
                     break;
                 case "monk": Set("Focus Points", T("Focus Points"), "short"); break;
@@ -106,7 +107,7 @@ public static class AdvancementProjection
         int mod = ability == "" ? 0 : CharacterEngine.Ability(c, BuildCatalog.AbilityName(ability));
         return c with
         {
-            Resources = resources.ToArray(), ArmorClass = ArmorClass(c, (c.Effects ?? []).Any(e => e.Id == "mage-armor")), 
+            Resources = resources.ToArray(), ArmorClass = ArmorClass(c, BuildRuntime.SpellArmor(c)), 
             BuildMechanics = m with
             {
                 Saves = saves, Skills = skills, SpellGrants = grants, Speed = Speed(c),
@@ -119,12 +120,12 @@ public static class AdvancementProjection
             },
             PlayState = (c.PlayState ?? new CharacterPlayState(1, [])) with { PreparedSpells = firstState.PreparedSpells.ToArray() },
             Spellcasting = allSpells.Length == 0 ? null : new(ability == "" ? "multiple" : BuildCatalog.AbilityName(ability), ability == "" ? 0 : c.ProficiencyBonus + mod,
-                ability == "" ? 0 : 8 + c.ProficiencyBonus + mod, allSpells.Select(s => new SpellView(s.Id, s.Name, s.Level, Prepared(s.Id), false, "见来源规则", "按职业来源取得；主动效果需使用支持的执行能力或主持裁定。")).ToArray())
+                ability == "" ? 0 : 8 + c.ProficiencyBonus + mod, allSpells.Select(s => new SpellView(s.Id, s.Name, s.Level, Prepared(s.Id), false, PlayCatalog.Spells.FirstOrDefault(p => p.Id == s.Id)?.Casting ?? "", PlayCatalog.Spells.FirstOrDefault(p => p.Id == s.Id)?.Summary ?? "")).ToArray())
         };
     }
 
-    public static int ArmorClass(Character c, bool mageArmor) => ArmorClassCalculation(c, mageArmor).Value;
-    public static ArmorClassCalculation ArmorClassCalculation(Character c, bool mageArmor)
+    public static int ArmorClass(Character c, int spellBase) => ArmorClassCalculation(c, spellBase).Value;
+    public static ArmorClassCalculation ArmorClassCalculation(Character c, int spellBase)
     {
         var states = AdvancementEngine.State(c).Classes;
         var equipped = BuildRuntime.Equipped(c);
@@ -133,7 +134,7 @@ public static class AdvancementProjection
             unarmored = c.Advancement!.Steps.Select(s => s.ClassId).FirstOrDefault(id => id is "barbarian" or "monk") ?? c.Build.ClassId;
         // Multiple unarmored formulas do not stack and multiclassing cannot acquire it twice.
         var basis = BuildEvaluator.ArmorClassCalculation(unarmored, CharacterEngine.Ability(c, "dexterity"), CharacterEngine.Ability(c, "constitution"),
-            CharacterEngine.Ability(c, "wisdom"), c.BuildMechanics!.Feats.Contains("defense"), equipped, mageArmor);
+            CharacterEngine.Ability(c, "wisdom"), c.BuildMechanics!.Feats.Contains("defense"), equipped, spellBase);
         if (!equipped.Any(e => e.Kind is "LA" or "MA" or "HA") && states.Any(s => s.SubclassId == "sorcerer:draconic"))
         {
             int dex = CharacterEngine.Ability(c, "dexterity"), charisma = CharacterEngine.Ability(c, "charisma");
@@ -165,7 +166,7 @@ public static class AdvancementProjection
         var monk = states.SingleOrDefault(s => s.ClassId == "monk");
         if (monk is not null && !BuildRuntime.Armored(c) && !shield)
             speed += AdvancementCatalog.Table(AdvancementCatalog.Get().Classes.Single(x => x.Id == "monk").Tables, "Unarmored Movement", monk.Level);
-        bool heavy = c.Inventory.Any(i => i.Equipped && i.Quantity > 0 && BuildCatalog.Get().Equipment.Any(e => e.Id == i.Id && e.Kind == "HA"));
+        bool heavy = c.Inventory.Any(i => i.Equipped && i.Quantity > 0 && BuildCatalog.Get().Equipment.Any(e => e.Id == MagicItems.BaseId(i.Id) && e.Kind == "HA"));
         if (states.Any(s => s.ClassId == "barbarian" && s.Level >= 5) && !heavy) speed += 10;
         if (c.BuildMechanics!.Feats.Contains("speedy")) speed += 10;
         if (c.BuildMechanics.Feats.Contains("boon-of-speed")) speed += 30;

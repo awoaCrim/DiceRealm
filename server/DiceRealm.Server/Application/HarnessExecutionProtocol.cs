@@ -18,8 +18,6 @@ public sealed record HarnessExecutionFrame(string Kind, int Contract, int Versio
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     bool? DetailedSelf = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    HarnessWorkingMemory? WorkingMemory = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     HarnessScenePresentation? ScenePresentation = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     bool? HasImportedSkills = null,
@@ -42,7 +40,34 @@ public sealed record HarnessExecutionFrame(string Kind, int Contract, int Versio
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     HarnessHistoryContext? History = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    HarnessReadPreload? ReadPreload = null)
+    HarnessReadPreload? ReadPreload = null,
+    // v62: the acting character's living teammates, so a hazard can name who it catches.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    HarnessPartyMember[]? Party = null,
+    // The dead members and how the adventure can still bring them back (Revivals.Way); null when nobody has died.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    HarnessFallen[]? Fallen = null,
+    // Set once a run is nearly out of requests: this many are left, this one included.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? CallsLeft = null,
+    // The adventure's own text for where the party is; null for an adventure that brings none.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    HarnessAdventureBook? Book = null,
+    // What else was said at the table, to be answered in the same round; null when only the input was.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    HarnessTable? Table = null,
+    // What the players read as the name of this place where it is not the adventure's title (Revealed.Place).
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? PlaceName = null,
+    // What the party is known for (world memory of kind deed).
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string[]? Deeds = null,
+    // The travel candidates that lead where the players have no name for yet (Revealed.Nameless).
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string[]? NamelessWays = null,
+    // What this very round has to begin with: the last words the model reads.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Next = null)
 {
     // Same-gate sources/catalog for preparation only. The final selection above is persisted.
     [System.Text.Json.Serialization.JsonIgnore]
@@ -56,55 +81,158 @@ public sealed record HarnessExecutionFrame(string Kind, int Contract, int Versio
 // Only the current visited scene's public presentation, never source text or image prompts.
 public sealed record HarnessScenePresentation(string SceneId, string Title, string CurrentSummary, string Arrival, string Notice,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    string? ArrivalStatus = null);
+    string? ArrivalStatus = null, bool SafeRest = false,
+    // The world clock and the place's weather (WorldClock), when the script keeps them.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Clock = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Weather = null);
+
+// Gear: what they hold now and the armor they wear, so that no telling puts a shield in a hand that has none.
+public sealed record HarnessPartyMember(string ActorId, string Name, int HitPoints, int MaxHitPoints, string[] Conditions,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? Gear = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Pronouns = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Darkvision = null)
+{
+    public static HarnessPartyMember[] Capture(Campaign c) => PartyEngine.Characters(c)
+        .Where(p => p.Id != c.ActingActorId && !GameLifecycle.Dead(p.Character))
+        .Select(p => new HarnessPartyMember(p.Id, p.Character.Name, p.Character.HitPoints, p.Character.MaxHitPoints, p.Character.Conditions, GearOf(p.Character),
+            p.Character.Build?.Identity.Pronouns is { Length: > 0 } pronouns ? pronouns : null, SeesInDark(p.Character))).ToArray();
+    public static bool SeesInDark(Character ch) => ch.Features.Contains("Darkvision");
+    // Nothing in hand and nothing worn are said outright; left out, the host fills them in.
+    private static string[] GearOf(Character ch)
+    {
+        string[] Names(IEnumerable<Item> items, string none) => items.DistinctBy(i => i.Id).Select(i => RuleNames.Name(i.Name)).DefaultIfEmpty(none).ToArray();
+        bool out_ = ch.Conditions.Contains("Unconscious");
+        return [.. Names(out_ ? [] : EquipmentLoadout.Held(ch).Select(h => h.Item), out_ ? "手里的东西掉在身边" : "两手空着"),
+            .. Names(ch.Inventory.Where(i => i.Equipped && PlayCatalog.Equipment(i.Id)?.Kind is "LA" or "MA" or "HA"), "没穿护甲")];
+    }
+}
+
+public sealed record HarnessFallen(string ActorId, string Name, string Revival)
+{
+    // Where the body lies when it is not with the party.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string? Remains { get; init; }
+    public static HarnessFallen[]? Capture(Campaign c) => PartyEngine.Characters(c).Where(p => GameLifecycle.Dead(p.Character))
+        .Select(p => new HarnessFallen(p.Id, p.Character.Name, Revivals.Way(c, p.Character)) { Remains = Domain.Remains.Place(c, p.Id) }).ToArray() is { Length: > 0 } fallen ? fallen : null;
+}
 
 public static class HarnessExecutionProtocol
 {
     public const int Version = 15;
-    public const int MinimumMapToolVersion = 22;
     public static HarnessExecutionFrame Capture(int version, AdventureContext context, JsonElement? combat,
-        HarnessCharacterContext? self = null, int toolContractVersion = Version, SceneMapStatus? map = null,
-        HarnessSceneContext? workingContext = null, bool? detailedSelf = null, HarnessWorkingMemory? workingMemory = null,
-        HarnessScenePresentation? scenePresentation = null, bool? hasImportedSkills = null, HarnessSupplyContext? supplies = null, HarnessBoardContext? board = null, HarnessAgentContext? agent = null) =>
+        HarnessCharacterContext? self = null, SceneMapStatus? map = null,
+        HarnessSceneContext? workingContext = null, bool? detailedSelf = null,
+        HarnessScenePresentation? scenePresentation = null, bool? hasImportedSkills = null, HarnessSupplyContext? supplies = null, HarnessBoardContext? board = null, HarnessAgentContext? agent = null, bool hasChapters = false) =>
         new("execution_state", Version, version, "ready", context, combat,
-            HarnessTools.ForVersion(toolContractVersion >= HarnessCharacterContext.MinimumToolVersion ? toolContractVersion : Version).Where(t => (toolContractVersion < 36 || HarnessAgentContexts.Allows(t.Name, agent?.Role == "combat")) &&
+            HarnessTools.All.Where(t => HarnessAgentContexts.Allows(t.Name, agent?.Role == "combat") &&
                 (agent?.Command is null || HarnessCombatCommands.Allows(t.Name)) && (t.Name switch
             {
                 "opening_commit" => false,
-                "combat_delegate" => (toolContractVersion < 39 || agent?.CombatPromptReady == true) &&
-                    (toolContractVersion < 47 || agent?.EncounterId is not null),
-                "skills_list" or "skills_read" => toolContractVersion < 24 || hasImportedSkills == true,
+                "combat_delegate" => agent?.CombatPromptReady == true && agent.EncounterId is not null,
+                "skills_list" or "skills_read" => hasImportedSkills == true,
                 "actions_propose" => context.Intent.Candidates.Length > 0,
-                "combat_continue" => agent?.Narration?.CanContinue == true,
-                "ask_player" or "ruling_request" => agent?.Narration is not { Pending: true } and not { CanContinue: true },
+                "combat_yield" or "combat_condition" => agent?.Narration is not { Pending: true },
+                "combat_truce" => combat is { } standing && standing.TryGetProperty("status", out var still) && still.GetString() == "active",
+                "combat_return" => !(combat is { } fight && fight.TryGetProperty("status", out var going) && going.GetString() == "active"),
+                "ask_player" => agent?.Narration is not { Pending: true },
                 "world_record" => context.CanNarrate,
-                "map_request" => toolContractVersion >= 42 ? map is { GenerationEnabled: true, SceneId.Length: > 0 }
-                    : toolContractVersion < MinimumMapToolVersion || map is { Status: "missing", GenerationEnabled: true },
+                "adventure_read" => hasChapters,
+                "map_request" => map is { GenerationEnabled: true, SceneId.Length: > 0 },
                 "map_select" => board?.Maps is { Length: > 0 },
+                HarnessToolShelf.Look or "token_read" or "token_spawn" or "token_move" or "token_update" or "token_remove" => board?.State is not null,
                 _ => true
-            })).Select(t => t.Name).ToArray(), self, map, workingContext, detailedSelf, workingMemory, scenePresentation, hasImportedSkills, supplies, board, Agent: agent);
+            })).Select(t => t.Name).ToArray(), self, map, workingContext, detailedSelf, scenePresentation, hasImportedSkills, supplies, board, Agent: agent);
 
-    public static HarnessModelRequest Project(HarnessModelRequest request, HarnessExecutionFrame frame, int toolContractVersion = Version)
+    // A host that circles on preparations would run out of requests and leave the players with nothing: near the end only what finishes the round is on offer.
+    public static HarnessExecutionFrame Closing(HarnessExecutionFrame frame, int left)
     {
-        Validate(frame, frame.Version, toolContractVersion);
-        var tools = request.Tools.Where(t => frame.AvailableTools.Contains(t.Name, StringComparer.Ordinal)).Select(t => toolContractVersion >= 36 ? HarnessAgentContexts.Present(t, frame.Agent?.Role == "combat", toolContractVersion) : t).Select(t =>
+        if (left > 3) return frame;
+        string[] finishing = frame.AvailableTools.Where(t => t is "world_record" or "opening_commit" or "actions_propose" or "ask_player").ToArray();
+        return frame with { CallsLeft = left, AvailableTools = frame.Agent?.Role != "combat" && finishing.Any(t => t is "world_record" or "opening_commit") ? finishing : frame.AvailableTools };
+    }
+
+    public static HarnessModelRequest Project(HarnessModelRequest request, HarnessExecutionFrame frame)
+    {
+        Validate(frame, frame.Version);
+        var allowed = request.Tools.Where(t => frame.AvailableTools.Contains(t.Name, StringComparer.Ordinal)).Select(t => HarnessAgentContexts.Present(t, frame.Agent?.Role == "combat")).ToArray();
+        bool showsMap = HarnessToolShelf.ShowsMap(frame, request.Messages);
+        // An entrance places one person and tells the scene: the whole map says all of it, the close-up is for moving about.
+        if (frame is { Opening: not null, Board: { } whole }) frame = frame with { Board = whole with { Images = whole.Images.Where(i => i.Kind == "overview").ToArray() } };
+        // A place without a name yet is named with the passage that shows it; one that has a name keeps it.
+        void Named(JsonObject schema)
         {
-            if (t.Name != "actions_propose") return t;
+            if (schema["properties"]?["placeName"] is null) return;
+            if (frame.PlaceName != Revealed.Unfamiliar) { schema["properties"]!.AsObject().Remove("placeName"); return; }
+            var required = schema["required"] as JsonArray ?? []; required.Add("placeName"); schema["required"] = required;
+        }
+        var tools = HarnessToolShelf.Show(allowed, frame, request.Messages).Select(t =>
+        {
+            // v62: the teammates a hazard can name are exactly this frame's party.
+            if (t.Name == "check_request" && frame.Party is { } party)
+            {
+                var check = JsonNode.Parse(t.InputSchema.GetRawText())!.AsObject();
+                var teammates = check["properties"]!["teammates"]!.AsObject();
+                if (party.Length == 0) check["properties"]!.AsObject().Remove("teammates");
+                else teammates["items"]!["enum"] = new JsonArray(party.Select(p => JsonValue.Create(p.ActorId)).ToArray<JsonNode?>());
+                return t with { InputSchema = HarnessJson.Element(check) };
+            }
+            if (t.Name == "world_record")
+            {
+                // Only who is at the table this round can be named, and where nobody is the fields are not there.
+                var record = JsonNode.Parse(t.InputSchema.GetRawText())!.AsObject(); var fields = record["properties"]!.AsObject();
+                var speakers = (frame.Table?.Words?.Select(w => w.Name) ?? []).Concat(frame.Agent is { Role: "combat", Command: null } || frame.Table?.Beside == true ? [frame.Self!.Name] : [])
+                    .Where(name => frame.Agent?.Role == "combat" || frame.Table?.Beside == true || name != frame.Self!.Name).Distinct(StringComparer.Ordinal).ToArray();
+                foreach (var (field, names) in new[] { ("left", speakers), ("answered", frame.Table?.Asked?.Select(a => a.Name).Distinct(StringComparer.Ordinal).ToArray() ?? []) })
+                    if (names.Length == 0) fields.Remove(field);
+                    else if (fields[field]?["items"] is JsonObject items) items["enum"] = new JsonArray(names.Select(n => JsonValue.Create(n)).ToArray<JsonNode?>());
+                Named(record);
+                if (frame.Table?.Proposal is null) fields.Remove("agree");
+                if (frame.Table?.Beside == true) foreach (string field in new[] { "items", "supplies", "companions", "settled", "complete" }) fields.Remove(field);
+                return t with { InputSchema = HarnessJson.Element(record) };
+            }
+            if (t.Name == "opening_commit")
+            {
+                var opening = JsonNode.Parse(t.InputSchema.GetRawText())!.AsObject(); Named(opening);
+                return t with { InputSchema = HarnessJson.Element(opening) };
+            }
+            if (t.Name is not ("actions_propose" or "party_rest")) return t;
             var schema = JsonNode.Parse(t.InputSchema.GetRawText())!.AsObject();
+            string[] along = frame.Table?.Words?.Select(w => w.Name).Where(name => name != frame.Self!.Name).Distinct(StringComparer.Ordinal).ToArray() ?? [];
+            if (along.Length == 0) schema["properties"]!.AsObject().Remove("agreed");
+            else if (schema["properties"]!["agreed"]?["items"] is JsonObject agreed) agreed["enum"] = new JsonArray(along.Select(n => JsonValue.Create(n)).ToArray<JsonNode?>());
+            if (t.Name == "party_rest") return t with { InputSchema = HarnessJson.Element(schema) };
+            if (frame.NamelessWays is null) schema["properties"]!.AsObject().Remove("placeName");
             schema["properties"]!["candidateId"]!["enum"] = new JsonArray(frame.Context.Intent.Candidates.Select(c => JsonValue.Create(c.Id)).ToArray<JsonNode?>());
             return t with { InputSchema = HarnessJson.Element(schema) };
         }).ToArray();
         // This frame is appended only to this provider request, never to the SDK transcript.
         // It is a structured server projection, not a replacement system prompt.
-        var messages = toolContractVersion >= 23 ? HarnessProviderContext.Messages(request.Messages, frame) : request.Messages;
-        return request with { Tools = tools, Messages = [.. messages, new("user", HarnessProviderJson.Serialize(toolContractVersion >= 23 ? (object)HarnessProviderContext.Frame(frame, toolContractVersion) : frame))
-            { Images = frame.Board?.Images.Select(i => new HarnessImage(i.MediaType, i.Base64)).ToArray() ?? [] }] };
+        var messages = HarnessProviderContext.Messages(request.Messages, frame);
+        // The standing rules follow the adventure's system prompt; they are fixed for the run's role.
+        var rules = HarnessRuleBook.For(frame.Agent?.Role == "combat") + (frame.Book is { } book ? (frame.Agent?.Role == "combat" ? "" : "\n\n" + HarnessRuleBook.Book) + "\n\n" + book.Text : "");
+        return request with { Rules = rules, Tools = tools, Combat = frame.Agent?.Role == "combat", Messages = [.. messages, new("user", HarnessProviderJson.Serialize(HarnessProviderContext.Frame(frame, showsMap)))
+            // A fight is told from positions and terrain in the frame; the painted map would read as cover that is not there.
+            { Images = showsMap ? frame.Board?.Images.Select(i => new HarnessImage(i.MediaType, i.Base64)).ToArray() ?? [] : [] }] };
     }
 
-    public static bool RequiresFrame(string tool) => tool is "combat_continue" or "opening_commit" or "combat_delegate" or "encounter_prepare" or "encounter_engage" or "check_request" or "actions_propose" or "world_record" or "world_route_propose" or "map_request" or "map_select" or "ruling_request" or "token_spawn" or "token_move" or "token_update" or "token_remove";
+    // The writes that rest on what the frame showed (positions, offered ids, dice). What was done to the party (bound, disarmed,
+    // led off, paid, rewarded, rested), a cast put on record and an encounter settled by its id name members and things that do not go stale, so those may follow one another in a single reply.
+    public static bool RequiresFrame(string tool) => tool is "combat_yield" or "combat_condition" or "combat_truce" or "combat_return" or "opening_commit" or "combat_delegate" or "encounter_prepare" or "encounter_engage" or "check_request" or "actions_propose" or "world_record" or "world_route_set" or "story_advance" or "item_enhance" or "map_request" or "map_select" or "token_spawn" or "token_move" or "token_update" or "token_remove";
+
+    // Outside a fight, what the host settled on in one reply goes through in order: its own steps are no news to it. What tells or
+    // tests the outcome (the narration, a check, a map, a fight) still waits for the receipts.
+    public static bool GoesOn(string tool) => tool is "actions_propose" or "story_advance" or "world_route_set" or "item_enhance" or
+        "token_spawn" or "token_move" or "token_update" or "token_remove";
+
+    // What the host does to the party's own purse, packs and bonds, a fact it puts on record and a way it opens happen as asked or
+    // are refused: the passage that tells it may come in the same reply.
+    public static bool Sure(string tool) => tool is "party_award" or "party_pay" or "party_gear" or "party_condition" or "party_taken" or "encounter_settle" or
+        "story_advance" or "world_route_set" or "token_spawn" or "token_move" or "token_update" or "token_remove";
 
     public static HarnessToolOutcome RefreshRequired(int version) => new(version, new(HarnessJson.Serialize(new
     {
+        reason = "这一步没有执行：它要看的状态刚被前一步改变。看下一份状态，还需要就重新提交，不要漏掉。",
         protocol = new { contract = Version, phase = "refresh_required", version, applied = false, next = "model", wait = (HarnessWait?)null }
     })));
 
@@ -115,31 +243,34 @@ public static class HarnessExecutionProtocol
         protocol = new { contract = Version, phase = "ready", version, applied = false, next = "model", wait = (HarnessWait?)null }
     }), IsError: true));
 
-    public static HarnessToolOutcome ArgumentsRejected(int version, string tool, string code, string reason, int toolContractVersion = 33) => new(version, new(HarnessJson.Serialize(new
+    // The table moved while the host was thinking: nothing was done, and the next frame shows where things stand.
+    public static HarnessToolOutcome Overtaken(int version) => new(version, new(HarnessJson.Serialize(new
+    {
+        code = "overtaken",
+        reason = "你思考时队友推进了局面，这次调用没有执行，什么都没改变。",
+        guidance = "按下一份最新状态重新判断玩家这句话：还成立就重新调用；地点或人物已经变了，就按现在的处境处理他想做的事。",
+        protocol = new { contract = Version, phase = "ready", version, applied = false, next = "model", wait = (HarnessWait?)null }
+    }), IsError: true));
+
+    public static HarnessToolOutcome ArgumentsRejected(int version, string tool, string code, string reason) => new(version, new(HarnessJson.Serialize(new
     {
         code, reason,
-        guidance = toolContractVersion >= 47 && tool == "combat_delegate"
+        guidance = code == "encounter_is_written"
+            ? "Nothing saved or rolled. Do as the reason says."
+            : tool == "combat_delegate"
             ? "Nothing delegated, saved or rolled. Preserve the attack intent and all settled checks. Read the current encounter: layout=null requires a ready calibrated local map, actual party placements and encounter_prepare with the SAME encounterId/roster before delegation. Reuse an existing suitable board.maps entry, map_select it and use its next exact image. Only if no suitable map exists request one tactical map; the server awaits that same job. Do not rebuild enemies, reroll perception/Stealth, poll pending images with model calls or claim combat began."
-            : toolContractVersion >= 47 && tool == "check_request" && code == "check_already_requested"
+            : tool == "check_request" && code == "check_already_requested"
             ? "Nothing saved or rolled. This actor already has this task's result. Use checks_result scope=scene and encounter_read, then continue from that result. A new input, rephrased citation, ability/DC/mode change, map switch or layout binding does not permit another attempt. Do not substitute an unopposed check to reveal concealed creatures. Independent saving throws and combat Search keep their own rules."
-            : toolContractVersion >= 44 && tool == "encounter_prepare" && code == "encounter_source_unavailable"
+            : tool == "encounter_prepare" && code == "encounter_source_unavailable"
             ? "Nothing saved or rolled. Fix the source citation, not the map scale: use the exact supplied current scene/evidence ID and ONE continuous verbatim substring from that source. Do not join separate sentences, add ellipses, paraphrase, invent an ID or cite model narration. Keep any valid selected map and placements; only prepare after the corrected non-model evidence actually supports this encounter. Do not repeat settled setup or dice."
-            : toolContractVersion >= 42 && tool == "map_select"
+            : tool == "map_select"
             ? "Nothing saved or moved. Select a current-scene published player map from the next fresh board.maps using its exact id/version. Active combat keeps its frozen map. Never move units or guess another image to bypass this rejection."
-            : toolContractVersion >= 46 && tool == "encounter_prepare"
+            : tool == "encounter_prepare"
             ? "Nothing saved or rolled. For initial perception setup OMIT encounterId, use terrain=[], and retain the supplied current map even if uncalibrated/non-tactical. Use actual scene evidence, grounded normalized positions and hidingCover/hidingReason; map calibration is not required. Never skip required perception or reroll settled NPCs. Only an existing encounterId requests tactical binding: retain the original source/quote and roster order/name/rulesId/tactic, omit hiding fields, use a calibrated tactical map and explicit terrain/grounded positions for the same instances. Read encounter_read for saved state."
-            : toolContractVersion >= 42 && tool == "encounter_prepare"
-            ? "Nothing saved or rolled. Use the selected calibrated tactical map's actual scale; there are no grid/pixel arguments. Reuse a suitable board.maps option with map_select, or request one local tactical map despite a ready town/region map. Explicitly place the SAME existing instances at grounded new-map positions without changing their old-map positions or HP/resources, then prepare only once."
             : tool == "context_read"
             ? "Nothing saved. context/scene/character reads accept no nonempty query or pagination. Query filters items only. The current scene/DM evidence is already in the frame; inspect it before another read. Correct the arguments in a new call; do not end the player action because of this rejected read."
             : tool == "check_request"
-            ? toolContractVersion >= 44
-                ? "Nothing saved. Use checkType ability/save (save requires empty skill), a matching standard ability/skill and an exact continuous quote/sourceId from current non-model scene evidence. An explicit quoted DC must match. Otherwise choose an ordinary narrative DC 5..30 before rolling with a private reason (max500); no human ruling is required merely because a DC was not prewritten. Omit DC only for a useful raw number, never to defer deciding success/failure. Runtime opposition instead requires the saved encounterId and its exact sourceId/quote, ability wisdom/Perception and NO dc; ordinary checks cannot discover its hidden units. Only ability Perception supports passive. check_already_requested means keep the saved result, never alter reason/DC/mode or active/passive to reroll. Respect pending/state restrictions and the actual actor's confirmation."
-                : toolContractVersion >= 35
-                ? "Nothing saved. Runtime opposition uses the established encounterId and its exact sourceId/quote, wisdom/Perception, and no numeric dc. Read saved results instead of rerolling. Otherwise numeric DC must be explicitly sourced; missing unsupported mechanics need a concrete ruling."
-                : toolContractVersion >= 34
-                ? "Nothing saved. Correct the source and matching ability/skill. A numeric DC must be explicitly written as DC N in the quoted source. Missing required opposition goes to ruling_request before dice; omitting DC gives only an unopposed number, not success/failure. Retain existing results, never reroll."
-                : "Nothing saved. Use a standard matching ability/skill, DC 5..30 and an exact quote/sourceId from the current supplied scene or non-model evidence. Only Perception supports passive. An already requested check must use its existing result, never a different threshold or active/passive reroll. A context restriction must be addressed, not narrated away."
+            ? "Nothing saved. Use checkType ability/save (save requires empty skill), a matching standard ability/skill and an exact continuous quote/sourceId from current non-model scene evidence. An explicit quoted DC must match. Otherwise choose an ordinary narrative DC 5..30 before rolling with a private reason (max500); no human ruling is required merely because a DC was not prewritten. Omit DC only for a useful raw number, never to defer deciding success/failure. Runtime opposition instead requires the saved encounterId and its exact sourceId/quote, ability wisdom/Perception and NO dc; ordinary checks cannot discover its hidden units. Only ability Perception supports passive. check_already_requested means keep the saved result, never alter reason/DC/mode or active/passive to reroll. Respect pending/state restrictions and the actual actor's confirmation."
             : "Nothing saved. Correct only the invalid tool arguments against the supplied schema and current evidence, then issue a new call. Do not repeat settled actions or invent identifiers.",
         protocol = new { contract = Version, phase = "ready", version, applied = false, next = "model", wait = (HarnessWait?)null }
     }), IsError: true));
@@ -147,20 +278,14 @@ public static class HarnessExecutionProtocol
     public static HarnessToolOutcome BoardProposalRejected(int version, string code, string reason) => new(version, new(HarnessJson.Serialize(new
     {
         code, reason,
-        guidance = "Nothing was saved. Correct the board command and send a NEW call. For a new instance existingId must be empty. A Character/self.id is not a Board entity id; player source.id and actorId use the supplied actor id. Existing instances require exact offered Board ids. Do not invent identifiers, duplicate settled steps or claim arrival from this failed proposal.",
+        guidance = "Nothing was saved. Correct the board command and send a NEW call. Do not invent identifiers, duplicate settled steps or claim arrival from this failed proposal.",
         protocol = new { contract = Version, phase = "ready", version, applied = false, next = "model", wait = (HarnessWait?)null }
     }), IsError: true));
 
-    public static HarnessToolOutcome InventoryRejected(int version, string reason, int toolContractVersion = 18) => new(version, new(HarnessJson.Serialize(new
+    public static HarnessToolOutcome InventoryRejected(int version, string reason) => new(version, new(HarnessJson.Serialize(new
     {
         code = "invalid_story_items", reason,
-        guidance = toolContractVersion >= 26
-            ? "Nothing saved, including narrative and memories. Use ranked item search for identity only, not local presence. Stock/immediate acquisition source.detail must quote pre-existing imported current scene or offered public preparation/dm evidence; model narration cannot prove itself. Do not rewrite cited source records. Remove unsupported item claims instead of inventing evidence. Existing stock still requires its supply id, permission and balance; no historical backfill."
-            : toolContractVersion >= 25
-            ? "Nothing saved. Correct identity/source/quantity. Standard names and aliases need catalog IDs, never custom props after a failed lookup. Recorded stock requires source.kind=supply and its supplied id, allowed permission and sufficient remaining. Same-call new stock can use empty supply id only with one matching declaration. Do not backfill historical grants or repeat completed acquisitions."
-            : toolContractVersion >= 23
-            ? "Nothing saved. Check the current delivery source, exact item identity and this action total. Use context_read scope=items for IDs. Past prose, rules and promises do not qualify; do not backfill old missing inventory. Unknown quantity: ask. Submit a corrected new call only for actual acquisition now."
-            : "This world_record saved nothing. Fix the itemId/name/quantity and submit a new call. Catalog IDs require empty name; custom props require empty itemId. Quantity is total acquired in this action; do not grant an already recorded acquisition again or invent missing quantities.",
+        guidance = "Nothing saved, including narrative and memories. Use ranked item search for identity only, not local presence. Stock/immediate acquisition source.detail must quote pre-existing imported current scene or offered public preparation/dm evidence; model narration cannot prove itself. Do not rewrite cited source records. Remove unsupported item claims instead of inventing evidence. Existing stock still requires its supply id, permission and balance; no historical backfill.",
         protocol = new { contract = Version, phase = "ready", version, applied = false, next = "model", wait = (HarnessWait?)null }
     }), IsError: true));
 
@@ -180,59 +305,55 @@ public static class HarnessExecutionProtocol
         return result with { Reply = result.Reply with { Content = HarnessJson.Serialize(obj) } };
     }
 
-    private static string[] ExpectedTools(HarnessExecutionFrame frame, int contract)
-    {
-        var tools = Capture(frame.Version, frame.Context, frame.Combat, frame.Self, contract, frame.Map, hasImportedSkills: frame.HasImportedSkills, board: frame.Board, agent: frame.Agent).AvailableTools;
-        return frame.Opening?.Generating == true ? tools.Where(t => HarnessOpenings.Allows(t, contract)).Append("opening_commit").Distinct(StringComparer.Ordinal).ToArray() : tools;
-    }
-
-    public static void Validate(HarnessExecutionFrame frame, int cursor, int toolContractVersion = Version)
+    // A saved frame is a record of what the host was shown. Its shape is checked; the wording of our own instructions and the
+    // tools of its day are not, or rewording a rule or dropping a tool would make every room under way unreadable.
+    public static void Validate(HarnessExecutionFrame frame, int cursor)
     {
         bool combatAgent = frame.Agent?.Role == "combat";
         if (frame.Opening is { } opening)
         {
-            if (toolContractVersion < 38 || opening.Generating && combatAgent || opening.Instruction != (opening.Generating ? HarnessOpenings.EntryInstruction(toolContractVersion) : HarnessOpenings.HistoryInstruction) ||
+            if (opening.Generating && combatAgent || string.IsNullOrEmpty(opening.Instruction) ||
                 opening.SceneId != (frame.WorkingContext?.SceneId ?? frame.Map?.SceneId) || opening.PublicText is null || opening.PublicText.Length > 4096 ||
                 opening.PrivateText is null || opening.PrivateText.Length > 1024 ||
-                (toolContractVersion >= 43 ? opening.WritePublic && (!opening.Generating || opening.PublicText.Length != 0)
-                    : opening.WritePublic != (opening.Generating && opening.PublicText.Length == 0)) ||
-                opening.WriteArrival != (toolContractVersion >= HarnessOpenings.ArrivalVersion && opening.Generating && !opening.WritePublic ? (bool?)true : null))
+                opening.WritePublic && (!opening.Generating || opening.PublicText.Length != 0) ||
+                opening.WriteArrival != (opening.Generating && !opening.WritePublic ? (bool?)true : null))
                 throw new InvalidDataException("Invalid opening context.");
         }
-        if ((toolContractVersion >= 38) != (frame.SharedStories is not null) ||
-            (toolContractVersion >= 38 ? frame.NarrativeContract != HarnessStoryContext.ForVersion(toolContractVersion) : frame.NarrativeContract is not null) ||
-            frame.SharedStories is { } shared && (shared.Entries is null || shared.Entries.Length > 12 || shared.Total < shared.Entries.Length ||
+        if (frame.SharedStories is not { } shared || string.IsNullOrEmpty(frame.NarrativeContract) ||
+            (shared.Entries is null || shared.Entries.Length > 12 || shared.Total < shared.Entries.Length ||
                 shared.Entries.Any(s => s is null || s.Sequence < 1 || s.Sequence > shared.Total || s.AtVersion > frame.Version || s.AtVersion < 1 ||
                     string.IsNullOrEmpty(s.ActorId) || string.IsNullOrEmpty(s.Text) || !PrivateStories.ValidSource(s.Source) ||
                     s.Publication is not (null or "retelling") || s.Publication is null && s.Source.Revision != PrivateStories.Revision(s.Text) ||
                     s.Publication == "retelling" && s.Text.Length > PrivateStories.MaximumText)))
             throw new InvalidDataException("Invalid shared story context.");
-        if ((toolContractVersion >= 39) != (frame.Agent?.CombatPromptReady is not null))
+        if (frame.Party is { } party && (party.Length > 8 ||
+            party.Any(p => p is null || string.IsNullOrEmpty(p.ActorId) || p.ActorId.Length > 80 || p.Name is null || p.Conditions is null) ||
+            party.Select(p => p.ActorId).Distinct(StringComparer.Ordinal).Count() != party.Length))
+            throw new InvalidDataException("Invalid party context.");
+        if (frame.Fallen is { } fallen && (fallen.Length is < 1 or > 8 || fallen.Any(f => f is null || string.IsNullOrEmpty(f.ActorId) || f.Name is null || f.Revival is null)))
+            throw new InvalidDataException("Invalid fallen context.");
+        if (frame.Book is { } book && (string.IsNullOrEmpty(book.ChapterId) || string.IsNullOrEmpty(book.Text) || book.Facts is null))
+            throw new InvalidDataException("Invalid adventure text.");
+        if (frame.Agent?.CombatPromptReady is null)
             throw new InvalidDataException("Invalid combat prompt availability.");
-        if ((toolContractVersion >= 36) != (frame.Agent is not null) || frame.Agent is { } agent &&
-            (agent.Role is not ("exploration" or "combat") || combatAgent != (agent.SessionId is not null) ||
-             combatAgent && (!Guid.TryParseExact(agent.SessionId, "D", out _) || string.IsNullOrEmpty(agent.EncounterId)) ||
-             !combatAgent && agent.Handoff is not null)) throw new InvalidDataException("Invalid agent ownership.");
-        if (frame.Agent?.Command is { } command && (toolContractVersion < 51 || !combatAgent ||
-            command.Source is null || !command.Source.Valid(frame.Version) || command.Instruction != HarnessCombatCommands.Instruction ||
+        if (frame.Agent is not { } agent ||
+            agent.Role is not ("exploration" or "combat") || combatAgent != (agent.SessionId is not null) ||
+            combatAgent && (!Guid.TryParseExact(agent.SessionId, "D", out _) || string.IsNullOrEmpty(agent.EncounterId)) ||
+            !combatAgent && agent.Handoff is not null) throw new InvalidDataException("Invalid agent ownership.");
+        if (frame.Agent?.Command is { } command && (!combatAgent ||
+            command.Source is null || !command.Source.Valid(frame.Version) || string.IsNullOrEmpty(command.Instruction) ||
             frame.Context.Intent.Candidates.Length != 0)) throw new InvalidDataException("Invalid command narration association.");
-        if (frame.Agent?.AfterCombat is { } aftermath && (toolContractVersion < 37 || combatAgent ||
+        if (frame.Agent?.AfterCombat is { } aftermath && (combatAgent ||
             !Guid.TryParseExact(aftermath.SessionId, "D", out _) || !Guid.TryParseExact(aftermath.ReturnId, "D", out _) ||
-            aftermath.Version < 1 || aftermath.Version > frame.Version || aftermath.Instruction != HarnessAgentContexts.AftermathInstruction))
+            aftermath.Version < 1 || aftermath.Version > frame.Version || string.IsNullOrEmpty(aftermath.Instruction)))
             throw new InvalidDataException("Invalid combat aftermath.");
-        if (!HarnessTools.Supports(toolContractVersion) || toolContractVersion < Version ||
-            (toolContractVersion >= HarnessCharacterContext.MinimumToolVersion) != (frame.Self is not null) ||
-            (toolContractVersion >= MinimumMapToolVersion) != (frame.Map is not null) ||
-            (toolContractVersion >= 23 && !combatAgent) != (frame.WorkingContext is not null) ||
-            (toolContractVersion >= 23) != (frame.DetailedSelf is not null) ||
-            (toolContractVersion is >= 23 and < 45) != (frame.WorkingMemory is not null) ||
-            (toolContractVersion >= 45) != (frame.History is not null) ||
-            (toolContractVersion >= 24 && !combatAgent) != (frame.ScenePresentation is not null) ||
-            (toolContractVersion >= 24) != (frame.HasImportedSkills is not null) ||
-            (toolContractVersion >= 25 && !combatAgent) != (frame.Supplies is not null) ||
-            (toolContractVersion >= 27) != (frame.Board is not null) ||
-            (toolContractVersion >= 43) != (frame.KnownInformation is not null) ||
-            (toolContractVersion >= HarnessDmChecklist.MinimumToolVersion) != (frame.DmChecklist is not null) ||
+        if (frame.Self is null || frame.Map is null ||
+            !combatAgent != (frame.WorkingContext is not null) ||
+            frame.DetailedSelf is null || frame.History is null ||
+            !combatAgent != (frame.ScenePresentation is not null) ||
+            frame.HasImportedSkills is null ||
+            !combatAgent != (frame.Supplies is not null) ||
+            frame.Board is null || frame.KnownInformation is null || frame.DmChecklist is null ||
             frame.Kind != "execution_state" || frame.Contract != Version || frame.Phase != "ready" || frame.Version < 1 || frame.Version > cursor ||
             frame.Context?.Intent?.Context?.Character is null || frame.Context.Intent.Candidates is null || frame.Context.KnownMemory is null || frame.Context.KnownScenes is null ||
             frame.Context.Intent.Candidates.Length > 32 || frame.Context.KnownMemory.Length > 32 || frame.Context.KnownScenes.Length > 64 ||
@@ -240,7 +361,9 @@ public static class HarnessExecutionProtocol
             frame.Context.Intent.Candidates.Select(c => c.Id).Distinct(StringComparer.Ordinal).Count() != frame.Context.Intent.Candidates.Length ||
             frame.Context.KnownMemory.Any(m => m is null || string.IsNullOrEmpty(m.Id)) || frame.Context.KnownScenes.Any(s => s is null || string.IsNullOrEmpty(s.Id)) ||
             frame.Combat is { ValueKind: not JsonValueKind.Object } || frame.AvailableTools is null ||
-            !frame.AvailableTools.SequenceEqual(ExpectedTools(frame, toolContractVersion)))
+            // The tools a saved step was offered are its record; adding a tool later must not make history unreadable.
+            frame.AvailableTools.Length > 64 || frame.AvailableTools.Any(t => string.IsNullOrEmpty(t) || t.Length > 64) ||
+            frame.AvailableTools.Distinct(StringComparer.Ordinal).Count() != frame.AvailableTools.Length)
             throw new InvalidDataException("Invalid execution frame.");
         if (frame.Map is { } map && (map.SceneId is null || map.SceneId.Length > 160 || map.SceneId.Any(char.IsControl) ||
             map.Status is not ("unavailable" or "missing" or "pending" or "generating" or "ready" or "failed" or "withheld") ||
@@ -254,28 +377,22 @@ public static class HarnessExecutionProtocol
                 ? scene.Title.Length != 0 || scene.CurrentSummary.Length != 0 || scene.Arrival.Length != 0
                 : scene.SceneId != frame.WorkingContext?.SceneId || !frame.Context.KnownScenes.Any(s => s.Id == scene.SceneId))))
             throw new InvalidDataException("Invalid scene presentation.");
-        HarnessReadPreloads.Validate(frame, toolContractVersion);
-        if (frame.DmChecklist is { } checklist) checklist.Validate(frame, toolContractVersion);
-        if (frame.Board is { } board) HarnessBoardContext.Validate(board, frame.Version, frame.WorkingContext?.SceneId ?? frame.Map?.SceneId ?? "", allowPersonal: toolContractVersion >= 36, toolContractVersion: toolContractVersion);
+        HarnessReadPreloads.Validate(frame);
+        if (frame.DmChecklist is { } checklist) checklist.Validate(frame);
+        if (frame.Board is { } board) HarnessBoardContext.Validate(board, frame.Version, frame.WorkingContext?.SceneId ?? frame.Map?.SceneId ?? "", allowPersonal: true);
         if (frame.Supplies is { } supplies)
             HarnessSupplyContext.Validate(supplies, frame.Version, frame.WorkingContext!.SceneId);
-        if (frame.WorkingMemory is { } memory)
-        {
-            HarnessWorkingMemories.Validate(memory);
-            if (memory.Version != frame.Version || memory.ActorId != frame.Self?.ActorId)
-                throw new InvalidDataException("Invalid working memory version or seat.");
-        }
         if (frame.WorkingContext is { } working)
         {
             HarnessSceneContexts.Validate(working);
             if (working.Version != frame.Version || frame.Map is { } currentMap && currentMap.SceneId.Length > 0 && working.SceneId != currentMap.SceneId)
                 throw new InvalidDataException("Invalid working context version or scene.");
         }
-        if (frame.History is { } history) HarnessHistoryContexts.Validate(history, frame.Version, frame.Self!.ActorId, HarnessHistoryContexts.Scope(frame.Agent?.SessionId), toolContractVersion);
+        if (frame.History is { } history) HarnessHistoryContexts.Validate(history, frame.Version, frame.Self!.ActorId, HarnessHistoryContexts.Scope(frame.Agent?.SessionId));
         if (frame.KnownInformation is { } knowledge) HarnessKnownInformations.Validate(knowledge, frame.Version, frame.Self?.ActorId);
-        if (frame.Self is { } self) HarnessCharacterContext.Validate(self, frame.Context.Intent.Context.Character, toolContractVersion);
-        // v23 stores complete self and source evidence, including deliberate duplicates
+        if (frame.Self is { } self) HarnessCharacterContext.Validate(self, frame.Context.Intent.Context.Character);
+        // The frame stores complete self and source evidence, including deliberate duplicates
         // removed only in provider presentation. This is not the outbound request limit.
-        HarnessJson.Bound(frame, toolContractVersion >= 45 ? HarnessContextCompactor.MaximumPreparedBytes : toolContractVersion >= 23 ? 512 * 1024 : 131072);
+        HarnessJson.Bound(frame, HarnessContextCompactor.MaximumPreparedBytes);
     }
 }

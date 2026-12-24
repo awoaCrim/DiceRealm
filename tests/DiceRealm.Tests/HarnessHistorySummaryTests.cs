@@ -16,6 +16,25 @@ internal static class HarnessHistorySummaryTests
     private static HarnessHistorySummary Draft(HarnessHistorySummaryRange range, long publication, string[]? replaces = null) =>
         new(Id(), 1, publication, range.Scope, range.Audience, range.Sources,
             "说话人声称认识守卫；只有修桥才考虑带路，未答应。", "修桥才考虑，尚未接受；这是说话人的声称。", replaces ?? []);
+    // Recent history in detail, older history in brief; ctx_expand still opens any summary in full.
+    public static Task RecentInDetailOlderInBrief()
+    {
+        var fragments = Enumerable.Range(1, 11).Select(n => Fragment("past-" + n, n, "第" + n + "段旅途见闻。")).ToArray();
+        var newest = Fragment("now", 12, "潮水拍打木桩。");
+        HarnessHistoryFragment[] sources = [.. fragments, newest];
+        var published = new List<HarnessHistorySummary>();
+        foreach (var (fragment, index) in fragments.Select((f, i) => (f, i)))
+        {
+            var range = HarnessHistorySummaries.Freeze("exploration", "public", sources, [fragment.Source]);
+            published.Add(HarnessHistorySummaries.PreparePublication(Draft(range, index + 1), range, sources, published));
+        }
+        var context = HarnessHistoryContexts.Build(12, "actor-a", new("", "exploration", sources, [.. published]), "继续", []);
+        var rendered = context.Audiences[0].Summaries;
+        Check.Equal(11, rendered.Length);
+        Check.Equal(HarnessHistoryContexts.MaximumDetailedSummaries, rendered.Count(s => s.Tier == HarnessHistorySummaries.DetailedTier));
+        Check.True(rendered.Where(s => s.Tier == HarnessHistorySummaries.BriefTier).All(s => s.Publication <= 11 - HarnessHistoryContexts.MaximumDetailedSummaries));
+        return Task.CompletedTask;
+    }
     private static void Error(string code, Action action)
     {
         try { action(); throw new Exception("Expected " + code); }
@@ -90,7 +109,9 @@ internal static class HarnessHistorySummaryTests
         var explicitQuote = HarnessHistoryContexts.Build(97, "actor-a", commonCapture, "核对原句‘先修桥，再带路’，不要默认同意。", []);
         Check.True(explicitQuote.ProtectedOriginals.Contains(quoted.Source));
         var historicalSpeaker = HarnessHistoryContexts.Build(97, "actor-a", commonCapture, "核对伊岚先前原话。", []);
-        Check.True(common.All(s => historicalSpeaker.ProtectedOriginals.Contains(s.Source)));
+        // Naming a speaker brings back their latest few exchanges in full; older ones stay summarized for ctx_search.
+        Check.True(common.TakeLast(HarnessHistoryContexts.MaximumRelatedGroups).All(s => historicalSpeaker.ProtectedOriginals.Contains(s.Source)));
+        Check.True(!common.SkipLast(HarnessHistoryContexts.MaximumRelatedGroups).Any(s => historicalSpeaker.ProtectedOriginals.Contains(s.Source)));
         return Task.CompletedTask;
     }
 
@@ -101,64 +122,11 @@ internal static class HarnessHistorySummaryTests
         public string Identity => "ancestor-test";
         public IHarnessHistorian Capture() => this;
         public Task<HarnessHistoryText> Summarize(HarnessHistoryFragment[] sources, Func<CancellationToken, Task> authorize,
-            string campaignId, CancellationToken ct, int toolContractVersion = 50)
+            string campaignId, CancellationToken ct)
         { Calls++; throw new Exception("Published mixed ancestors must remain raw, never resummarized as an invalid partial replacement."); }
-    }
-
-    public static async Task MixedAncestorChainDoesNotIssuePartialWork()
-    {
-        var helper = new NoResummary();
-        var h = await Host.Start(configure: Configure(new Model((_, _) => throw new Exception("No gameplay model needed")),
-            extra: b => b.Services.AddSingleton<IHarnessHistorian>(helper)));
-        try
-        {
-            var owner = await Create(h); string id = owner.Snapshot.Id;
-            var store = h.App.Services.GetRequiredService<CampaignStore>(); var game = h.App.Services.GetRequiredService<GameService>();
-            await store.Access(id, owner.AccessToken, true, c =>
-            {
-                c.Events.Add(new(Id(), ++c.Version, "party.join", "ADMIN_过去等待审核", "", "system", DateTimeOffset.UtcNow, null, c.ActingActorId));
-                c.Events.Add(new(Id(), ++c.Version, "observe", "老船夫曾说要修桥。", "", "system", DateTimeOffset.UtcNow, null, c.ActingActorId));
-                c.Events.Add(new(Id(), ++c.Version, "observe", "当前潮水涨起。", "", "system", DateTimeOffset.UtcNow, null, c.ActingActorId));
-                return Task.FromResult(true);
-            });
-            await store.Access(id, owner.AccessToken, false, c =>
-            {
-                var old = Invoke<HarnessHistoryCapture>(game, "CaptureHistory", c, "", null, 50);
-                var range = HarnessHistorySummaries.Freeze("exploration", "public", old.Sources,
-                    old.Sources.Where(s => s.Audience == "public" && s.Version < c.Version).Select(s => s.Source).ToArray());
-                var chain = new List<HarnessHistorySummary>();
-                for (int i = 1; i <= 32; i++)
-                {
-                    var draft = Draft(range, i, chain.Select(s => s.Id).ToArray()) with { Detailed = "ADMIN_过去等待审核和修桥往事", Brief = "ADMIN_旧管理与故事混合" };
-                    chain.Add(Invoke<HarnessHistorySummary>(store, "PublishHistorySummary", c, draft, range, old.Sources));
-                }
-                return Task.FromResult(true);
-            });
-            string root = h.Root; await h.DisposeAsync();
-            h = await Host.Start(root, configure: Configure(new Model((_, _) => throw new Exception("No gameplay model needed")),
-                extra: b => b.Services.AddSingleton<IHarnessHistorian>(helper)));
-            GameSaveTests.Auth(h, owner.AccessToken);
-            store = h.App.Services.GetRequiredService<CampaignStore>(); game = h.App.Services.GetRequiredService<GameService>();
-            var capture = await store.Access(id, owner.AccessToken, false, c => Task.FromResult(
-                Invoke<HarnessHistoryCapture>(game, "CaptureHistory", c, "", null, 51)));
-            int version = (await h.Get(id))!.Version;
-            Check.Equal(32, capture.Published.Length);
-            var context = HarnessHistoryContexts.Build(version, PartyEngine.HostId, capture, "继续", [], toolContractVersion: 51);
-            Check.True(context.Audiences.All(a => a.Summaries.Length == 0));
-            Check.True(!HarnessJson.Serialize(context).Contains("ADMIN_"));
-            Check.True(context.Audiences.SelectMany(a => a.Raw).Any(f => f.Text.Contains("老船夫")));
-            var run = new HarnessRun { Id = Id(), IntentId = Id(), CampaignId = id, ActorId = PartyEngine.HostId, Version = version,
-                Fingerprint = new string('0', 64), Input = "继续", Limits = new(),
-                ToolContractVersion = 51, Profile = (await game.AuthorizeHarness(id, owner.AccessToken, default)).Profile };
-            var manager = h.App.Services.GetRequiredService<HarnessHistoryManager>();
-            Check.True(await Invoke<Task<HarnessHistorySummary?>>(manager, "Prepare", run, owner.AccessToken, capture, context, "public", null) is null);
-            var source = capture.Sources.Single(s => s.Text.Contains("老船夫"));
-            var partial = HarnessHistorySummaries.Freeze("exploration", "public", capture.Sources, [source.Source]);
-            Check.True(await Invoke<Task<HarnessHistoryWork?>>(game, "BeginHarnessHistory", run, owner.AccessToken, capture, partial, helper.Identity, CancellationToken.None, null) is null);
-            Check.Equal(0, helper.Calls); Check.Equal(version, (await h.Get(id))!.Version);
-            Console.WriteLine("32 published mixed ancestors survive restart; story falls back to exact raw sources, zero invalid partial helper work.");
-        }
-        finally { await h.DisposeAsync(); }
+        public Task<HarnessHistoryText> Consolidate(HarnessHistorySummary[] older, Func<CancellationToken, Task> authorize,
+            string campaignId, CancellationToken ct)
+        { Calls++; throw new Exception("A few summaries stand on their own."); }
     }
 
     public static async Task PublishedBriefPrecedesTransport()
@@ -167,7 +135,7 @@ internal static class HarnessHistorySummaryTests
         {
             if (n == 1) return Tool("world_record", new NarrativeHarnessArgs("那场谈话已经结束。", []));
             using var initial = JsonDocument.Parse(request.Messages[0].Content);
-            var history = HarnessJson.Read<HarnessHistoryContext>(initial.RootElement.GetProperty("memory"));
+            var history = HarnessRecallTests.History(initial.RootElement.GetProperty("memory"));
             Check.Equal("brief", history.Audiences.SelectMany(a => a.Summaries).Single().Tier);
             Check.True(HarnessJson.Serialize(request).Length < 200000);
             return Tool("world_record", new NarrativeHarnessArgs("继续查看船索。", []));
@@ -178,7 +146,7 @@ internal static class HarnessHistorySummaryTests
         var store = h.App.Services.GetRequiredService<CampaignStore>(); var game = h.App.Services.GetRequiredService<GameService>();
         await store.Access(id, owner.AccessToken, false, c =>
         {
-            var capture = Invoke<HarnessHistoryCapture>(game, "CaptureHistory", c, "", null, HarnessTools.CurrentVersion);
+            var capture = Invoke<HarnessHistoryCapture>(game, "CaptureHistory", c, "", null);
             var range = HarnessHistorySummaries.Freeze("exploration", "public", capture.Sources,
                 capture.Sources.Where(s => s.Audience == "public").Select(s => s.Source).ToArray());
             // Legal stored detailed text exceeds the candidate frame/wire boundary; brief is complete and small.
@@ -195,19 +163,16 @@ internal static class HarnessHistorySummaryTests
     public static async Task PublishedHistoryPersistenceAndFrozenPiSlots()
     {
         HarnessHistorySummary? merged = null;
-        HarnessHistoryContext? original = null;
+        string original = "";
         var model = new Model((n, request) =>
         {
-            if (n == 1) return Tool("world_record", new NarrativeHarnessArgs("商人说：若桥修好才考虑带路，现在没有接受。", [],
-                Continuity: [new("open_question", "NOTE_ONLY 尚未回答何时修桥。") ]));
+            if (n == 1) return Tool("world_record", new NarrativeHarnessArgs("商人说：若桥修好才考虑带路，现在没有接受。", []));
             using var initial = JsonDocument.Parse(request.Messages[0].Content);
-            var history = HarnessJson.Read<HarnessHistoryContext>(initial.RootElement.GetProperty("memory"));
-            Check.True(history.Audiences.SelectMany(a => a.Summaries).Any(s => s.Id == merged!.Id));
-            Check.True(history.Audiences.SelectMany(a => a.Raw.Concat(a.RelatedOriginalSupplements.Select(s => s.Original)))
-                .Any(s => s.Kind == "model_reported_open_question" && s.Text == "NOTE_ONLY 尚未回答何时修桥。" && s.Audience == PartyEngine.HostId));
-            Check.True(history.Audiences.SelectMany(a => a.RelatedOriginalSupplements).Any(s => s.Original.Text.Contains("没有接受")));
+            var history = HarnessRecallTests.History(initial.RootElement.GetProperty("memory"));
+            Check.True(history.Audiences.SelectMany(a => a.Summaries).Any(s => s.Sources.SequenceEqual(merged!.Sources.Select(HarnessHistorySources.Ref))), "summary sources: " + string.Join(",", history.Audiences.SelectMany(a => a.Summaries).SelectMany(s => s.Sources)) + " vs " + string.Join(",", merged!.Sources.Select(HarnessHistorySources.Ref)));
+            Check.True(history.Audiences.SelectMany(a => a.RelatedOriginalSupplements).Any(s => s.Text.Contains("没有接受")), "supplement");
             Check.True(request.Messages.All(m => !m.Content.Contains("source-excerpts-and-model-reported-continuity-v1")));
-            original = history;
+            original = initial.RootElement.GetProperty("memory").GetRawText();
             return Tool("world_record", new NarrativeHarnessArgs("仍未接受，只是附条件考虑。", []));
         });
         var dice = new SequenceDice();
@@ -221,7 +186,7 @@ internal static class HarnessHistorySummaryTests
             var store = h.App.Services.GetRequiredService<CampaignStore>();
             var game = h.App.Services.GetRequiredService<GameService>();
             var capture = await store.Access(id, owner.AccessToken, false, c => Task.FromResult(
-                Invoke<HarnessHistoryCapture>(game, "CaptureHistory", c, "", null, HarnessTools.CurrentVersion)));
+                Invoke<HarnessHistoryCapture>(game, "CaptureHistory", c, "", null)));
             var publicSources = capture.Sources.Where(s => s.Audience == "public").Select(s => s.Source).ToArray();
             var range = HarnessHistorySummaries.Freeze("exploration", "public", capture.Sources, publicSources);
             var draft = Draft(range, 1);
@@ -250,12 +215,12 @@ internal static class HarnessHistorySummaryTests
             var run = await Post<HarnessRunView>(h, id, "harness/runs", input);
             run = await Settled(h, id, run.Id, 3000); Check.True(run.Status == "completed", run.Error);
             var journal = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, PartyEngine.HostId, run.Id)!;
-            Check.Equal(HarnessJson.Serialize(original), HarnessJson.Serialize(journal.Steps.First(s => s.Kind == "model").ExecutionFrame!.History));
+            Check.Equal(System.Text.Json.Nodes.JsonNode.Parse(original)!.ToJsonString(), HarnessProviderContext.History(journal.Steps.First(s => s.Kind == "model").ExecutionFrame!.History!).ToJsonString());
             Check.Equal(0, dice.Count); Check.Equal(2, model.Calls);
             Check.True((await Post<HarnessRunView>(h, id, "harness/runs", input)).Replayed); Check.Equal(2, model.Calls);
             await GameSaveTests.Load(h, id, await GameSaveTests.Entry(h, id, saved.GetProperty("saveId").GetString()!));
             store = h.App.Services.GetRequiredService<CampaignStore>(); game = h.App.Services.GetRequiredService<GameService>();
-            var restored = await store.Access(id, owner.AccessToken, false, c => Task.FromResult(Invoke<HarnessHistoryCapture>(game, "CaptureHistory", c, "", null, HarnessTools.CurrentVersion)));
+            var restored = await store.Access(id, owner.AccessToken, false, c => Task.FromResult(Invoke<HarnessHistoryCapture>(game, "CaptureHistory", c, "", null)));
             Check.True(restored.TimelineId != capture.TimelineId); Check.Equal(merged.Id, restored.Published.Single().Id);
             var context = HarnessHistoryContexts.Build((await h.Get(id))!.Version, PartyEngine.HostId, restored, "带路条件", []);
             Check.Equal(merged.Id, context.Audiences.SelectMany(a => a.Summaries).Single().Id);

@@ -1,11 +1,12 @@
 // LLM request log: what was sent to the model, what came back, how long it took.
 // Admin reads every request; a campaign host reads only that campaign's requests.
-import {h,card,kv,fmtTime,pageHead} from './dom.js';
+import {h,card,kv,fmtTime,pageHead,copyButton} from './dom.js';
 import {createDialogHost} from './workspace-dialog.js';
 import {describeRequest,describeResponse} from './request-body.js';
 
 export const clientLabels={GeminiHarnessModel:'冒险引擎 · Gemini',OpenAiHarnessModel:'冒险引擎 · OpenAI 兼容',OpenAiText:'行动理解/叙事（旧接口）',OpenAiPreparation:'内容整理',PrivateStoryRetellings:'快速转述',ConfiguredHarnessHistorian:'历史整理'};
-const clientLabel=client=>clientLabels[client]||client;
+// "ConfiguredHarnessHistorian:history-summary": the caller, then what it asked for.
+const clientLabel=client=>clientLabels[client]||clientLabels[String(client).split(':')[0]]||client;
 const pretty=text=>{try{return JSON.stringify(JSON.parse(text),null,2);}catch{return text;}};
 export function outcomeLabel(r){
   if(!r.finished)return '进行中…';
@@ -15,14 +16,6 @@ export function outcomeLabel(r){
 const failed=r=>r.finished&&!(r.status>=200&&r.status<300);
 const seconds=ms=>ms==null?'—':(ms/1000).toFixed(1)+' 秒';
 
-function copyButton(label,text){
-  const button=h('button.btn.btn-ghost',{type:'button'},label);
-  button.addEventListener('click',async()=>{
-    try{await navigator.clipboard.writeText(text);button.textContent='已复制';}
-    catch{button.textContent='复制失败，请查看原文手动选择';}
-  });
-  return button;
-}
 function item(entry){
   const parts=[entry.label?h('p.req-item-label',{},entry.label):null];
   if(entry.text)parts.push(h('pre.req-text',{},entry.text));
@@ -183,7 +176,7 @@ export function requestLogCard(mount,{list,detail,campaignName=id=>id,title='请
   const items=h('ul.request-list');
   const table=inline?h('div.request-workspace',{},inlineList,inlineReader):compact?items:h('div.table-scroll',{},h('table.data.request-table',{},
     h('thead',{},h('tr',{},...['时间','来源','尝试','耗时','HTTP 结果',''].map(label=>h('th',{},label)))),body));
-  const panel=card(title,hint,h('p.small.muted',{},'HTTP 成功不等于行动已保存；结果见剧情记录。'),h('div.btn-row',{},showFilter?h('label.check',{},filter,'只看 HTTP 失败'):null,reload),status,table,h('div.btn-row',{},older));
+  const panel=card(title,hint,h('div.btn-row',{},showFilter?h('label.check',{},filter,'只看 HTTP 失败'):null,reload),status,table,h('div.btn-row',{},older));
   if(inline)panel.classList.add('request-page-panel');
   panel.hidden=hideEmpty;mount.append(panel);
   return {reload:()=>load(true),poll:()=>readError?Promise.resolve():load(true)};
@@ -192,7 +185,7 @@ export function requestLogCard(mount,{list,detail,campaignName=id=>id,title='请
 export async function renderRequestLog(mount,ctx){
   const view=h('div.view.request-page');mount.append(view);
   mount.addEventListener('dispose',()=>view.dispatchEvent(new Event('dispose')),{once:true});
-  view.append(pageHead('请求日志','系统发出的每一次模型请求，最新在前；只保留最近 300 条。'));
+  view.append(pageHead('请求日志'));
   if(!ctx.account?.user.isAdmin){view.append(h('p.error-box',{},'只有管理员可以查看全部请求日志。'));return;}
   const api=ctx.accountApi(),names=new Map();
   try{for(const c of (await api.campaigns()).campaigns)names.set(c.id,c.name);}catch{/* Names are a convenience; ids still identify the campaign. */}

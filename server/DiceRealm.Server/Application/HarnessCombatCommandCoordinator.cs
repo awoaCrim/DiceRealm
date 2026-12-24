@@ -3,130 +3,107 @@ using DiceRealm.Server.Infrastructure;
 
 namespace DiceRealm.Server.Application;
 
-// These identities bind the already committed command, not a new natural-language action.
+// A turn that has passed, to be told: filed under the last deed it covers, never a player's utterance.
 internal sealed record CombatCommandContext(CombatAgentSession Session, string ActorId, string? TimelineId,
-    CombatCommandSource Source, string Fingerprint, string Input, Resolution Result, ActionOrigin? Origin,
-    string[] IntentIds, string[] RollIds, string? RulingId);
+    CombatCommandSource Source, string Fingerprint, string Input, Resolution Result, ActionOrigin? Origin);
 
 internal static class HarnessCombatCommands
 {
-    internal const string Instruction = "这是已提交命令的自动叙事续接，不是新的玩家输入。原命令、事件和消耗已经保存，不再执行或复述玩家原话。只用world_record交付agent.narration.records，用combat_continue推进原持久队列；每个动作组保存后再继续。到正常玩家行动、实际反应/投掷或裁定边界即结束此运行，等待原端点由本人处理，不替任何席位选择行动或确认。world_record使用默认complete；服务器有原队列时会继续，无原队列时会结束。";
+    internal const string Instruction = "这是一个回合过去以后的叙事，不是新的玩家输入；战斗没有停下来等你，玩家可能已经在做下一件事。先看敌人会不会就此停手（combat_truce），再用一次 world_record 写完 tell.deeds：每一次攻击、伤害、倒下、投降都按先后写到；deeds 之后发生的事（战场状态和历史里可能已经看得到）由下一段写。骰点、消耗和结果都已保存，不替任何人行动或决定。";
 
     internal static bool Allows(string tool) => tool is "context_read" or "actions_list" or "checks_result" or "world_record" or
-        "narrative_commit" or "combat_continue" or "combat_history_read" or "ctx_search" or "ctx_expand" or "story_shared_read" or
-        "rules_search" or "rules_read" or "rules_scope" or "map_state_read" or "token_read" or "encounter_read";
+        "narrative_commit" or "combat_truce" or "combat_history_read" or "ctx_search" or "ctx_expand" or "story_shared_read" or
+        "rules_search" or "rules_read" or HarnessToolShelf.Open or "token_read" or "encounter_read";
 
-    // Request IDs in legacy command receipts retain their exact bytes. The run ID is a
-    // separate stable namespace, scoped to the original seat and battle association.
+    // The calls that carry out what a player said in a fight. The words end with them, unless the host says more of them is left.
+    internal static bool CarriesOut(string tool) => tool is "actions_propose" or "combat_yield" or "combat_condition" or "combat_truce";
+    internal static (HarnessToolRequest Request, bool More) More(HarnessToolRequest request)
+    {
+        if (request.Arguments.ValueKind != System.Text.Json.JsonValueKind.Object || !request.Arguments.TryGetProperty("more", out var more)) return (request, false);
+        var arguments = System.Text.Json.Nodes.JsonObject.Create(request.Arguments)!; arguments.Remove("more");
+        return (request with { Arguments = HarnessJson.Element(arguments) }, more.ValueKind == System.Text.Json.JsonValueKind.True);
+    }
+
     internal static string Id(string purpose, string session, string actor, string request) =>
         new Guid(Convert.FromHexString(JsonFiles.Hash(purpose + ":" + session + ":" + actor + ":" + request))[..16]).ToString();
 }
 
 public sealed partial class HarnessRunService
 {
-    // Caller holds the existing scheduling gate. A saved run is observation only here:
-    // command replay must not reopen completed, interrupted or unknown generation.
-    private async Task ScheduleCombatCommand(string campaign, string token, string requestId, int expectedVersion)
+    // Caller holds the scheduling gate. The telling of a fight runs beside it: nobody's action waits on it, nor it on theirs.
+    // One at a time to a room; what passes while it is written is told together by the next.
+    private async Task Tell(string campaign, string token, bool again = false)
     {
-        var command = await game.ReadCombatCommand(campaign, token, requestId, expectedVersion, CancellationToken.None);
-        if (command is null) return;
-        foreach (var input in command.Session.Inputs.Where(i => i.Command is null))
+        if (stopping || active.Values.Any(a => a.Campaign == campaign && a.Tells)) return;
+        var telling = await game.ReadTelling(campaign, token, CancellationToken.None);
+        if (telling is null) return;
+        // One that failed is not tried over and over: its records go with the next turn's, or it is told when a player next does or says something.
+        string Id() => HarnessCombatCommands.Id("combat-command", telling.Session.Id, telling.ActorId, telling.Source.RequestId);
+        for (string first = telling.Source.RequestId; runs.Read(campaign, telling.ActorId, Id()) is not null;)
         {
-            // A roll group or host ruling can finish on another seat. Resolve ownership
-            // from the original IDs, never from whichever token submitted the last result.
-            if (command.IntentIds.Contains(input.IntentId, StringComparer.Ordinal)) return;
-            var owner = runs.Read(campaign, input.ActorId, input.RunId);
-            if (owner?.Wait is { } wait && (wait.Kind == "roll" && command.RollIds.Contains(wait.Id, StringComparer.Ordinal) ||
-                wait.Kind == "intent" && command.IntentIds.Contains(wait.Id, StringComparer.Ordinal) ||
-                wait.Kind == "ruling" && wait.Id == command.RulingId)) return;
+            if (!again) return;
+            telling = telling with { Source = telling.Source with { RequestId = HarnessCombatCommands.Id("again", first, telling.ActorId, telling.Source.RequestId) } };
         }
-        var reference = command.Session.Inputs.SingleOrDefault(i => i.ActorId == command.ActorId && i.Command?.RequestId == requestId);
-        if (reference is not null && runs.Read(campaign, command.ActorId, reference.RunId) is not null) return;
+        string id = Id();
         RequireEnabled(await game.AuthorizeHarness(campaign, token, CancellationToken.None));
-        if (active.Count >= 4) throw HarnessJson.Conflict("harness_busy");
-        var session = await game.AcceptCombatCommand(campaign, token, command, CancellationToken.None);
-        reference = session.Inputs.Single(i => i.ActorId == command.ActorId && i.Command?.RequestId == requestId);
-        var run = CreateCombatRun(campaign, session, reference, timelineId: command.TimelineId);
+        if (active.Count >= Capacity) { crowded.Add(campaign); return; }
+        var session = await game.AcceptTelling(campaign, token, telling, CancellationToken.None);
+        var reference = session.Inputs.Single(i => i.ActorId == telling.ActorId && i.RunId == id);
+        var run = CreateCombatRun(campaign, session, reference, timelineId: telling.TimelineId);
         if (run.Status == "running") Schedule(run, token);
     }
 }
 
 public sealed partial class GameService
 {
-    internal Task<CombatCommandContext?> ReadCombatCommand(string id, string token, string requestId, int expectedVersion, CancellationToken ct) =>
+    internal Task<CombatCommandContext?> ReadTelling(string id, string token, CancellationToken ct) =>
         store.Access<CombatCommandContext?>(id, token, false, c =>
         {
+            CombatCommandContext? none = null;
             if (c.Harness is null || CombatAgentSessions.Current(c) is not { Phase: "active", BattleId: { } battleId } session ||
-                c.Combat?.Id != battleId || !session.Members.Contains(c.ActingActorId)) return Task.FromResult<CombatCommandContext?>(null);
-            var receipt = store.FindReceipt(c, requestId);
-            if (receipt is null) return Task.FromResult<CombatCommandContext?>(null);
-            // Each of these command endpoints appends its result immediately after the
-            // frozen expectedVersion. Read the indexed original event, not the latest tail
-            // or a similarly worded later result returned by a replay's current snapshot.
-            var original = store.ReadEvents(c, expectedVersion, 1).SingleOrDefault();
-            if (original is null || original.Sequence != expectedVersion + 1 || original.Sequence < session.StartedVersion || original.Resolution is not { } result ||
-                HarnessJson.Fingerprint(HarnessJson.Element(result)) != HarnessJson.Fingerprint(HarnessJson.Element(receipt.Resolution)))
-                return Task.FromResult<CombatCommandContext?>(null);
-            var prior = session.Inputs.SingleOrDefault(i => i.ActorId == c.ActingActorId && i.Command?.RequestId == requestId);
-            if (prior is null && (c.Version != original.Sequence || result.Status != "resolved" || !HasCombatNarrationWork(c)))
-                return Task.FromResult<CombatCommandContext?>(null);
-            var roll = c.PendingRolls.FirstOrDefault(r => r.Id == result.RollId);
-            var leader = roll?.GroupId is { Length: > 0 } group ? c.PendingRolls.FirstOrDefault(r => r.Id == group) : roll;
-            string rulingId = result.RulingId.Length > 0 ? result.RulingId : roll?.Ruling?.RulingId ?? "";
-            var ruling = c.PendingRulings.FirstOrDefault(r => r.Id == rulingId);
-            if (prior is null && result.CombatLog is null && !result.Kind.StartsWith("combat.", StringComparison.Ordinal) && ruling?.CombatId != battleId)
-                return Task.FromResult<CombatCommandContext?>(null);
-            var intent = c.PendingIntents.FirstOrDefault(i => i.Id == result.IntentId ||
-                leader is not null && i.Id == leader.IntentId || ruling is { OriginSequence: > 0 } && i.RootSequence == ruling.OriginSequence);
-            int root = intent?.RootSequence ?? (ruling is { OriginSequence: > 0 } ? ruling.OriginSequence :
-                leader?.Action is { } action ? action.ExpectedVersion + 1 : original.Sequence);
-            var source = new CombatCommandSource(requestId, battleId, original.Sequence, root);
-            if (!source.Valid(c.Version) || prior is not null && prior.Command != source) throw HarnessJson.Conflict("harness_run_conflict");
-            string fingerprint = HarnessJson.Fingerprint(HarnessJson.Element(new { source, receipt.Fingerprint, actor = c.ActingActorId, sessionId = session.Id }));
+                c.Combat?.Id != battleId || !session.Members.Contains(c.ActingActorId) || !CombatNarrationDue(c)) return Task.FromResult(none);
+            int told = c.StandardCombatFlow!.NarratedThrough!.Value, through = StandardCombatEngine.NarratableThrough(c), began = Began(c);
+            // The words the fight began with are still on their way to telling its opening.
+            if (session.Inputs.Any(i => i.Command is null && i.AcceptedVersion < began &&
+                historyRuns.Read(c.Id, i.ActorId, i.RunId) is { Status: "running" or "waiting", CancelRequested: false })) return Task.FromResult(none);
+            var original = c.Events.LastOrDefault(e => e.Resolution?.CombatLog?.Any(l => l.Sequence > told && l.Sequence <= through) == true);
+            if (original?.Resolution is not { } result) return Task.FromResult(none);
+            var intent = c.PendingIntents.FirstOrDefault(i => i.Id == result.IntentId);
+            var source = new CombatCommandSource(original.Id, battleId, original.Sequence, intent is { RootSequence: > 0 } ? Math.Min(intent.RootSequence, original.Sequence) : original.Sequence);
+            if (!source.Valid(c.Version)) return Task.FromResult(none);
+            string fingerprint = HarnessJson.Fingerprint(HarnessJson.Element(new { source, actor = c.ActingActorId, sessionId = session.Id }));
             // Never import another seat's unpublished natural input into this model's run.
-            bool canReadInput = intent is null ? original.ActorId == c.ActingActorId :
-                intent.ActorId == c.ActingActorId || intent is { Published: true, PrivateRoot: false };
-            var origin = canReadInput ? CombatVisibility.ProjectOrigin(c, original.Origin, result, publicOnly: true) : null;
-            string text = canReadInput ? intent?.Text ?? origin?.Input ?? "" : "";
-            if (string.IsNullOrWhiteSpace(text)) text = origin?.Label is { Length: > 0 } label ? label : result.Kind;
-            var intents = new[] { result.IntentId, leader?.IntentId, intent?.Id }.OfType<string>().Where(s => s.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
-            var rolls = c.PendingRolls.Where(r => r.Id == result.RollId || leader is not null && (r.Id == leader.Id || r.GroupId == leader.Id) ||
-                rulingId.Length > 0 && r.Ruling?.RulingId == rulingId).Select(r => r.Id).ToArray();
-            return Task.FromResult<CombatCommandContext?>(new(session, c.ActingActorId, c.TimelineId, source, fingerprint, text,
-                result, origin, intents, rolls, rulingId.Length == 0 ? null : rulingId));
+            bool open = intent is null ? original.ActorId == c.ActingActorId : intent.ActorId == c.ActingActorId || intent is { Published: true, PrivateRoot: false };
+            var origin = open ? CombatVisibility.ProjectOrigin(c, original.Origin, result, publicOnly: true) : null;
+            return Task.FromResult<CombatCommandContext?>(new(session, c.ActingActorId, c.TimelineId, source, fingerprint,
+                origin?.Label is { Length: > 0 } label ? label : result.Kind, result, origin));
         }, ct);
 
-    internal Task<CombatAgentSession> AcceptCombatCommand(string id, string token, CombatCommandContext command, CancellationToken ct) =>
+    internal Task<CombatAgentSession> AcceptTelling(string id, string token, CombatCommandContext telling, CancellationToken ct) =>
         store.Access(id, token, true, c =>
         {
-            CampaignTimeline.Require(c, command.TimelineId);
-            var session = CombatAgentSessions.Require(c, command.Session.Id);
-            if (c.ActingActorId != command.ActorId || session.BattleId != command.Source.BattleId || c.Combat?.Id != session.BattleId)
+            CampaignTimeline.Require(c, telling.TimelineId);
+            var session = CombatAgentSessions.Require(c, telling.Session.Id);
+            if (c.ActingActorId != telling.ActorId || session.BattleId != telling.Source.BattleId || c.Combat?.Id != session.BattleId)
                 throw HarnessJson.Conflict("combat_session_changed");
-            if (session.Inputs.SingleOrDefault(i => i.ActorId == command.ActorId && i.Command?.RequestId == command.Source.RequestId) is { } prior)
-            {
-                if (prior.Command != command.Source || prior.Fingerprint != command.Fingerprint) throw HarnessJson.Conflict("harness_run_conflict");
-                return Task.FromResult(session);
-            }
-            HarnessContext(c, command.ActorId, command.Source.Sequence);
-            if (session.Phase != "active" || session.SceneId != c.SceneId || !session.Members.Contains(c.ActingActorId) || !HasCombatNarrationWork(c))
+            // Others may have acted since: the telling starts from the present and covers whatever is still untold.
+            HarnessContext(c, telling.ActorId, c.Version);
+            if (session.Phase != "active" || session.SceneId != c.SceneId || !session.Members.Contains(c.ActingActorId) || !CombatNarrationDue(c))
                 throw HarnessJson.Conflict("combat_session_unavailable");
-            ContextualRolls.RequireNoPending(c);
-            if (ActionUnderstanding.Current(c) is not null) throw HarnessJson.Conflict("intent_pending");
-            string run = HarnessCombatCommands.Id("combat-command", session.Id, command.ActorId, command.Source.RequestId);
-            string intent = HarnessCombatCommands.Id("combat-command-intent", session.Id, command.ActorId, command.Source.RequestId);
+            string run = HarnessCombatCommands.Id("combat-command", session.Id, telling.ActorId, telling.Source.RequestId);
+            string intent = HarnessCombatCommands.Id("combat-command-intent", session.Id, telling.ActorId, telling.Source.RequestId);
             // Establish current-intent progress without emitting intent.request or repeating
             // the original player utterance. The immutable source event remains untouched.
-            var narrationResult = command.Result with { IntentId = intent };
+            var narrationResult = telling.Result with { IntentId = intent };
             c.PendingIntents.Add(new PendingIntent
             {
-                Id = intent, ActorId = command.ActorId, Text = command.Input, RootSequence = command.Source.RootSequence,
+                Id = intent, ActorId = telling.ActorId, Text = telling.Input, RootSequence = telling.Source.RootSequence,
                 Version = c.Version, Status = "completed", Published = true, Source = "combat_command",
-                Result = narrationResult, ResultOrigin = command.Origin,
-                HarnessSteps = [new(command.Source.Sequence, narrationResult, command.Origin)]
+                Result = narrationResult, ResultOrigin = telling.Origin,
+                HarnessSteps = [new(telling.Source.Sequence, narrationResult, telling.Origin)]
             });
-            session.Inputs.Add(new(command.ActorId, run, intent, command.Fingerprint, command.Input, c.Version,
-                HarnessTools.CurrentVersion, command.Source));
+            session.Inputs.Add(new(telling.ActorId, run, intent, telling.Fingerprint, telling.Input, c.Version,
+                HarnessTools.CurrentVersion, telling.Source));
             return Task.FromResult(session);
         }, ct);
 }

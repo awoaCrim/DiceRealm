@@ -3,16 +3,16 @@ import assert from 'node:assert/strict';
 import {installDom,settle} from './dom-shim.mjs';
 installDom();
 const {createOperatorApi,renderAiSettings}=await import('../src/ai-settings.js');
-const profile=()=>({enabled:true,provider:'openai-chat',baseUrl:'https://fake.invalid/v1',model:'test',hasApiKey:true});
-const state=version=>({version,main:profile(),helper:profile()});
+const profile=()=>({provider:'openai-chat',baseUrl:'https://fake.invalid/v1',model:'test',hasApiKey:true});
+const image=()=>({endpoint:'https://fake.invalid/v1/images/generations',editsEndpoint:'',model:'image',hasApiKey:true,allowReferenceUpload:false,sendResponseFormat:true});
+const state=version=>({version,main:profile(),helper:profile(),image:image(),thinkingLevel:'high',combatThinkingLevel:'high',helperThinkingLevel:'high'});
 const button=(mount,label)=>mount.querySelectorAll('button').find(x=>x.textContent===label);
 const click=async el=>{assert.ok(el);el.dispatchEvent({type:'click'});await settle();};
 const field=(mount,label)=>mount.querySelectorAll('input').find(x=>x.getAttribute('aria-label')===label);
 
-test('image settings save independently without a provider probe and preserve exact secret retry',async()=>{
+test('image settings save without a provider probe and preserve exact secret retry',async()=>{
   const originalFetch=globalThis.fetch,posts=[];let lost=true;
-  const image={enabled:false,endpoint:'',editsEndpoint:'',model:'',hasApiKey:false,allowReferenceUpload:false,sendResponseFormat:true};
-  let current={...state(0),image};
+  let current={...state(0),image:{...image(),endpoint:'',model:'',hasApiKey:false}};
   globalThis.fetch=async(url,options)=>{
     assert.ok(!url.endsWith('/test'));
     if(options.method==='POST'){
@@ -24,21 +24,23 @@ test('image settings save independently without a provider probe and preserve ex
   };
   try{
     const mount=document.createElement('div');renderAiSettings(mount,{});await settle();
-    const set=(name,value)=>{const f=field(mount,'地图图片服务'+name);f.value=value;f.dispatchEvent('input');};
+    assert.equal(mount.querySelectorAll('input[type="checkbox"]').filter(x=>/启用/.test(x.getAttribute('aria-label'))).length,0);
+    const set=(name,value)=>{const f=field(mount,'生图模型'+name);f.value=value;f.dispatchEvent('input');};
     set('生成接口','https://image.invalid/v1/images/generations');set('模型名称','image-model');
-    const enabled=field(mount,'地图图片服务启用');enabled.checked=true;enabled.dispatchEvent('change');
-    const key=mount.querySelectorAll('select').find(x=>x.getAttribute('aria-label')==='地图图片服务密钥操作');
+    const key=mount.querySelectorAll('select').find(x=>x.getAttribute('aria-label')==='生图模型密钥操作');
     key.value='replace';key.dispatchEvent('change');set(' API Key','image-secret');
     await click(button(mount,'保存 AI 配置'));assert.equal(posts.length,1);
     await click(button(mount,'重试原请求'));assert.equal(posts[0],posts[1]);
     const sent=JSON.parse(posts[0]);assert.equal(sent.image.apiKey,'image-secret');assert.equal(sent.image.model,'image-model');
     assert.equal(sent.main.keyAction,'keep');assert.equal(sent.helper.keyAction,'keep');
-    assert.equal(field(mount,'地图图片服务 API Key').value,'');
+    assert.equal(field(mount,'生图模型 API Key').value,'');
     assert.equal(mount.querySelectorAll('button').filter(x=>x.textContent==='测试连通').length,2);
     mount.dispatchEvent('dispose');
   }finally{globalThis.fetch=originalFetch;}
-  const api=createOperatorApi({fetchImpl:async()=>new Response(JSON.stringify({...state(0),image:{...image,apiKey:'leak'}}))});
-  await assert.rejects(api.read(),error=>error.unconfirmed===true);
+  for(const value of [{...state(0),image:{...image(),apiKey:'leak'}},{...state(0),image:null}]){
+    const api=createOperatorApi({fetchImpl:async()=>new Response(JSON.stringify(value))});
+    await assert.rejects(api.read(),error=>error.unconfirmed===true);
+  }
 });
 
 test('operator transport freezes account authority, exact retry body and no redirect',async()=>{
@@ -93,7 +95,7 @@ test('test buttons explain unsaved changes and test saved configuration after re
   try{
     const mount=document.createElement('div');renderAiSettings(mount,{});await settle();
     const model=field(mount,'DM 叙事主模型模型名称');
-    assert.match(mount.textContent,/测试已保存的模型 test/);
+    assert.doesNotMatch(mount.textContent,/测试已保存的模型/);
     model.value='changed';model.dispatchEvent({type:'input'});
     const tests=mount.querySelectorAll('button').filter(x=>x.textContent==='测试连通');
     assert.ok(tests.every(x=>x.disabled&&x.title.includes('未保存')));
@@ -151,8 +153,8 @@ test('helper supports native Gemini and sends the selected protocol and base URL
   globalThis.fetch=async(url,options)=>{
     if(options.method==='POST'){
       const p=JSON.parse(options.body);posts.push(p);
-      current={version:1,main:{...p.main,hasApiKey:true},helper:{...p.helper,hasApiKey:true}};
-      delete current.main.apiKey;delete current.helper.apiKey;
+      current={version:1,main:{...p.main,hasApiKey:true},helper:{...p.helper,hasApiKey:true},image:image(),thinkingLevel:p.thinkingLevel,combatThinkingLevel:p.combatThinkingLevel,helperThinkingLevel:p.helperThinkingLevel};
+      delete current.main.apiKey;delete current.helper.apiKey;delete current.main.keyAction;delete current.helper.keyAction;
     }
     return new Response(JSON.stringify(current));
   };
@@ -161,6 +163,8 @@ test('helper supports native Gemini and sends the selected protocol and base URL
     const select=label=>mount.querySelectorAll('select').find(x=>x.getAttribute('aria-label')===label);
     const provider=select('轻量辅助模型 Provider');
     assert.ok(provider.children.some(x=>x.value==='gemini'));
+    provider.value='openai-responses';provider.dispatchEvent({type:'change'});
+    assert.equal(select('轻量辅助模型地址模式').disabled,true);
     provider.value='gemini';provider.dispatchEvent({type:'change'});
     assert.equal(select('轻量辅助模型地址模式').value,'base');
     assert.equal(select('轻量辅助模型地址模式').disabled,true);
@@ -172,4 +176,26 @@ test('helper supports native Gemini and sends the selected protocol and base URL
     assert.equal(select('轻量辅助模型 Provider').value,'gemini');
     mount.dispatchEvent({type:'dispose'});
   }finally{globalThis.fetch=originalFetch;}
+});
+
+test('exploration and combat thinking levels are chosen and saved with the settings',async()=>{
+  document.body.replaceChildren();const originalFetch=globalThis.fetch,posts=[];let current=state(0);
+  globalThis.fetch=async(url,options)=>{
+    if(options.method==='POST'){const p=JSON.parse(options.body);posts.push(p);current={...state(1),thinkingLevel:p.thinkingLevel,combatThinkingLevel:p.combatThinkingLevel,helperThinkingLevel:p.helperThinkingLevel};}
+    return new Response(JSON.stringify(current));
+  };
+  try{
+    const mount=document.createElement('div');renderAiSettings(mount,{});await settle();
+    const select=name=>mount.querySelectorAll('select').find(x=>x.getAttribute('aria-label')===name);
+    const thinking=select('探索思考等级'),combat=select('战斗思考等级'),helper=select('辅助思考等级');
+    assert.equal(thinking.value,'high');assert.equal(combat.value,'high');
+    thinking.value='medium';thinking.dispatchEvent({type:'change'});
+    combat.value='low';combat.dispatchEvent({type:'change'});
+    helper.value='minimal';helper.dispatchEvent({type:'change'});
+    await click(button(mount,'保存 AI 配置'));
+    assert.equal(posts.length,1);assert.equal(posts[0].thinkingLevel,'medium');assert.equal(posts[0].combatThinkingLevel,'low');assert.equal(posts[0].helperThinkingLevel,'minimal');
+    mount.dispatchEvent('dispose');
+  }finally{globalThis.fetch=originalFetch;}
+  const api=createOperatorApi({fetchImpl:async()=>new Response(JSON.stringify({...state(0),thinkingLevel:'max'}))});
+  await assert.rejects(api.read(),error=>error.unconfirmed===true);
 });

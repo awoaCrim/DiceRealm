@@ -16,6 +16,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage, Model, TranscriptContext } from "@earendil-works/pi-ai";
 import type { TSchema } from "typebox";
+import { prepareArguments } from "./arguments.js";
 import { createMcpToolBridge, type McpToolBridge, type McpToolCall } from "./mcp.js";
 import { createBridgeModelRuntime } from "./model-bridge.js";
 import type { ToolDescriptor, ToolReply } from "./protocol.js";
@@ -123,6 +124,7 @@ export class HostSession {
 				// Registered verbatim: the exact JSON Schema from the run frame is what Pi
 				// validates against and what the model callback reports.
 				parameters: descriptor.inputSchema as unknown as TSchema,
+				prepareArguments: (args) => prepareArguments(descriptor.inputSchema, args) as never,
 				executionMode: "sequential",
 				execute: async (toolCallId, params) => {
 					const reply = await mcp.callTool({

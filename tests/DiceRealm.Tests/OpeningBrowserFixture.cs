@@ -29,7 +29,7 @@ internal static class OpeningBrowserFixture
             bool first = request.Messages.Any(m => Regex.IsMatch(m.Content, "\"writePublic\"\\s*:\\s*true"));
             return Tool("opening_commit", new OpeningNarrativeArgs(first ?
                 "石丘旅店的公共厅里，镇民围坐交谈。老板托布伦·石丘在柜台后抬起头，向进门的旅客问候：‘欢迎。需要歇歇脚吗？’门边留着通往街道的空隙，炉边还有空座。" : "",
-                "你尚未答应任何委托。眼前的交谈可以由你自行回应，也可以先留意旅店里的动静。"));
+                PrivateMessages: [new([HarnessExecutionProtocolTests.Frame(request).GetProperty("self").GetProperty("actorId").GetString()!], "你尚未答应任何委托。眼前的交谈可以由你自行回应，也可以先留意旅店里的动静。")]));
         });
         await using var h = await Host.Start(root: resumeRoot, dice: dice, configure: Configure(model, extra: b =>
         {
@@ -62,23 +62,23 @@ internal static class OpeningBrowserFixture
         var token = hasMap ? state.GetProperty("tokens").EnumerateArray().FirstOrDefault(t => t.GetProperty("actorId").GetString() == actor && t.GetProperty("onMap").GetBoolean()) : default;
         string map = hasMap ? state.GetProperty("map").GetProperty("id").GetString()! : "";
         if (hasMap && token.ValueKind == JsonValueKind.Undefined && !request.Messages.Any(m => m.Name == "token_spawn"))
-            return Tool("token_spawn", new { mapId = map, spawns = new[] { new { existingId = "", kind = "creature", source = new { kind = "player", id = actor }, appearance = new { name }, x = .22, y = .52, actorId = actor } } });
+            return Tool("token_spawn", new { mapId = map, spawns = new[] { new { id = actor, x = .22, y = .52 } } });
         if (opening)
             return Tool("opening_commit", new OpeningNarrativeArgs(frame.GetProperty("opening").GetProperty("writePublic").GetBoolean()
-                ? name + "站在门旁，听着厅中交谈。窗边有人抬头向来客点了点头。" : "", "你想起了路上的雨声，尚未答应任何委托。"));
+                ? name + "站在门旁，听着厅中交谈。窗边有人抬头向来客点了点头。" : "", PrivateMessages: [new([actor], "你想起了路上的雨声，尚未答应任何委托。")]));
         string input = frame.GetProperty("context").GetProperty("intent").GetProperty("text").GetString()!;
         if (input.Contains("靠近", StringComparison.Ordinal))
         {
             if (!hasMap) throw new InvalidOperationException("Install the explicit test map before moving.");
             if (!request.Messages.Any(m => m.Name == "token_move"))
                 return Tool("token_move", new { mapId = map, entityId = token.GetProperty("id").GetString(), destination = new { x = .6, y = .55 } });
-            return Tool("world_record", new NarrativeHarnessArgs(name + "走到窗边停下。", [], Private: "你从窗边望见雨中的道路。"));
+            return Tool("world_record", new NarrativeHarnessArgs(name + "走到窗边停下。", [], PrivateMessages: [new([actor], "你从窗边望见雨中的道路。")]));
         }
         if (!request.Messages.Any(m => m.Name == "check_request"))
         {
             var scene = frame.GetProperty("scenePresentation");
             return Tool("check_request", new { ability = "wisdom", skill = "Perception", mode = "normal", sourceId = scene.GetProperty("sceneId").GetString()!, quote = scene.GetProperty("currentSummary").GetString()! });
         }
-        return Tool("world_record", new NarrativeHarnessArgs(name + "留在门边，听见雨水沿着檐角落下。", [], Private: "你留意到窗沿积着水珠，屋内的灯光倒映其中。"));
+        return Tool("world_record", new NarrativeHarnessArgs(name + "留在门边，听见雨水沿着檐角落下。", [], PrivateMessages: [new([actor], "你留意到窗沿积着水珠，屋内的灯光倒映其中。")]));
     }
 }

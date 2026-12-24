@@ -70,3 +70,14 @@ test('the player feed reveals only narration that arrives live; history and the 
   assert.equal(page.element.querySelector('.reveal-rest'),null);
   assert.match(page.element.textContent,/新的旁白到了。/);
 });
+
+test('a page in a background tab shows the narration whole instead of stalling',()=>{
+  const time=clock();let done=0;
+  const reveal=createReveal({...time,onDone:()=>done++});
+  const node=message('雨停了。');
+  reveal.add('a');reveal.attach('a',node);
+  const before=globalThis.document.hidden;
+  Object.defineProperty(globalThis.document,'hidden',{value:true,configurable:true});
+  try{time.step();}finally{Object.defineProperty(globalThis.document,'hidden',{value:before,configurable:true});}
+  assert.equal(shown(node),'雨停了。');assert.equal(done,1);assert.equal(reveal.active(),false);
+});

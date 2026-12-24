@@ -20,7 +20,7 @@ internal static class WorldBrowserFixture
         var model = new Model((n, request) => n switch
         {
             1 or 3 => Tool("context_read"),
-            2 => Tool("world_route_propose", new WorldRouteProposal("", "", "mill", 180, true, true, "公开记录已说明往返各三分钟的小路。")),
+            2 => Tool("world_route_set", new WorldRouteRequest([new("", "mill", 180, true, true)], "公开记录已说明往返各三分钟的小路。")),
             4 => Tool("actions_propose", new { candidateId = Candidate(request, "前往隔离旧磨坊") }),
             5 => Tool("world_routes"),
             6 => Text("隔离验证：路线已确认，现已抵达旧磨坊，经过三分钟；未知地图坐标仍未编造。"),

@@ -31,20 +31,12 @@ public sealed partial class CampaignStore
         using var cmd = db.CreateCommand();
         cmd.CommandText = "PRAGMA user_version";
         int schema = Convert.ToInt32(cmd.ExecuteScalar());
-        if (schema is not (1 or 2 or 3)) throw new GameException("unsupported_save", "不支持此存档版本；当前游戏未替换。", 409);
+        if (schema is not (2 or 3)) throw new GameException("unsupported_save", "不支持此存档版本；当前游戏未替换。", 409);
         cmd.CommandText = "SELECT json FROM state WHERE id=1";
         var c = Deserialize<Campaign>(cmd.ExecuteScalar() as string ?? throw new InvalidDataException("Missing game state."));
         if (c.Id != campaignId || c.SchemaVersion != 1 || c.Ruleset != "dnd2024") throw new InvalidDataException("Invalid game save identity.");
-        if (schema >= 2)
-        {
-            if (c.WorldMemoryStorageVersion != 1 || c.WorldMemory.Count != 0) throw WorldMemoryIndex.Invalid();
-            c.WorldMemoryIndex = new SqliteWorldMemory(db, c.Version);
-        }
-        else
-        {
-            if (c.WorldMemoryStorageVersion is not null) throw WorldMemoryIndex.Invalid();
-            WorldMemoryIndex.ValidateLegacy(c.WorldMemory, c.Version);
-        }
+        if (c.WorldMemoryStorageVersion != 1 || c.WorldMemory.Count != 0) throw WorldMemoryIndex.Invalid();
+        c.WorldMemoryIndex = new SqliteWorldMemory(db, c.Version);
         PartyEngine.ValidateSeats(c);
         PrivateStories.ValidateState(c);
         AdventureOpenings.ValidateState(c);
@@ -59,9 +51,6 @@ public sealed partial class CampaignStore
         cmd.CommandText = "SELECT json FROM events ORDER BY sequence DESC LIMIT 100";
         using (var rows = cmd.ExecuteReader()) while (rows.Read()) c.Events.Add(Deserialize<GameEvent>(rows.GetString(0)));
         c.Events.Reverse();
-        if (c.Character is { } host) c.Character = StarterCharacter.Upgrade(host);
-        foreach (var seat in c.PartyMembers) seat.Character = StarterCharacter.Upgrade(seat.Character);
-        c.ElapsedSeconds = Math.Max(c.ElapsedSeconds, (long)c.ElapsedMinutes * 60);
         GameLifecycle.SynchronizeDeaths(c);
         CharacterEngine.Sync(c);
         return inspect(c);
@@ -84,7 +73,7 @@ public sealed partial class CampaignStore
             state["timelineId"] = timeline;
             var seats = current.PartyMembers.Select(member => new PartyMember
             {
-                Id = member.Id, TokenHash = member.TokenHash, Revoked = member.Revoked, RoomJoin = member.RoomJoin,
+                Id = member.Id, TokenHash = member.TokenHash, UserId = member.UserId, Revoked = member.Revoked, RoomJoin = member.RoomJoin,
                 Character = saved.PartyMembers.FirstOrDefault(m => m.Id == member.Id)?.Character ?? InitialCharacter(member.Character),
                 Review = saved.PartyMembers.FirstOrDefault(m => m.Id == member.Id)?.Review ?? member.Review,
                 PendingAbilityCheck = saved.PartyMembers.FirstOrDefault(m => m.Id == member.Id)?.PendingAbilityCheck
@@ -114,20 +103,16 @@ public sealed partial class CampaignStore
         cmd.ExecuteNonQuery();
         cmd.CommandText = "PRAGMA user_version";
         int schema = Convert.ToInt32(cmd.ExecuteScalar());
-        bool indexed = schema >= 2;
         if (schema == 3)
         {
             cmd.CommandText = "DELETE FROM history_summaries; DELETE FROM history_work;"; cmd.ExecuteNonQuery();
         }
-        if (indexed)
-        {
-            cmd.CommandText = "DELETE FROM world_terms; DELETE FROM world_entries;"; cmd.ExecuteNonQuery();
-            SqliteWorldMemory.Write(db, tx, campaign.WorldMemory, campaign.Version);
-            campaign.WorldMemoryStorageVersion = 1;
-        }
+        cmd.CommandText = "DELETE FROM world_terms; DELETE FROM world_entries;"; cmd.ExecuteNonQuery();
+        SqliteWorldMemory.Write(db, tx, campaign.WorldMemory, campaign.Version);
+        campaign.WorldMemoryStorageVersion = 1;
         var state = JsonSerializer.SerializeToNode(campaign, JsonFiles.Options)!.AsObject();
         state.Remove("events"); state.Remove("receipts");
-        if (indexed) state.Remove("worldMemory");
+        state.Remove("worldMemory");
         cmd.CommandText = "UPDATE state SET json=$json WHERE id=1";
         cmd.Parameters.AddWithValue("$json", state.ToJsonString(JsonFiles.Options)); cmd.ExecuteNonQuery();
         foreach (var e in campaign.Events)

@@ -46,8 +46,10 @@ public sealed class RulingEngine(RulesEngine rules)
                     RuleSource = source, ResolvedBy = c.ActingActorId, PrivateText = privateText };
                 return new("awaiting_roll", "ruling.request_roll", "已要求原行动角色投掷，等待玩家确认；尚未产生检定结果。", null, [], pending.Id, RollId: roll.Id);
             }
-            check = rules.SheetTest(ch,new("", "",request.Ability,request.Skill,0,request.CheckType=="save"),request.Mode);
-            check = check with {HasDc=true,Dc=request.Dc,Success=check.Mode!="automatic-failure" && check.Total>=request.Dc};
+            string[] use = RollAids.Take(c);
+            check = rules.SheetTest(ch,new("", "",request.Ability,request.Skill,0,request.CheckType=="save"),request.Mode,RollAids.Lifts(use));
+            check = ExplorationSpells.Lend(c, pending.ActorId, check with {HasDc=true,Dc=request.Dc,Success=check.Mode!="automatic-failure" && check.Total>=request.Dc}, rules);
+            check = RollAids.Finish(c, pending.ActorId, check, use, rules);
         }
         else if (request.Ability != "" || request.Skill != "" || request.Dc != 0 || request.Mode != "normal" || request.CheckType!="ability")
             throw new GameException("invalid_ruling", "无检定裁定不能携带检定参数。");
@@ -80,7 +82,8 @@ public sealed class RulingEngine(RulesEngine rules)
             (skill.Length > 0 && !eligible.Contains(skill)) || dc is < 5 or > 30 ||
             mode is not ("normal" or "advantage" or "disadvantage") || checkType is not ("ability" or "save") ||
             checkType == "save" && skill != "")
-            throw new GameException("invalid_ruling_check", "选择标准属性/对应技能、DC 5..30 及正常/优势/劣势；不接受自定义骰点或加值。");
+            throw new GameException("invalid_ruling_check", "选择标准属性/对应技能、DC 5..30 及正常/优势/劣势；不接受自定义骰点或加值。" +
+                (checkType == "save" ? "豁免的 skill 留空。" : ability is not null && Skills.TryGetValue(ability, out var fitting) ? $"{ability} 可用的技能：{(fitting.Length > 0 ? string.Join("、", fitting) : "没有，skill 留空")}。" : ""));
     }
 
     private static string Text(string? value, int maximum, string field)

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 import {installDom,settle} from './dom-shim.mjs';
 import {createAccountApi,loadAccount,saveAccount,clearAccount} from '../src/accounts.js';
+import {account as playerAccount,logout as playerLogout} from '../src/play/account.js';
 import {normalizeSession} from '../src/session.js';
 import {createApi,isCurrentRequestError} from '../src/api.js';
 import {createPendingStore} from '../src/pending.js';
@@ -46,6 +47,8 @@ test('stored account excludes extra password fields; logout clears only authenti
   const storage=memory();storage.setItem('other-pending','unchanged');
   saveAccount(storage,{...account,password:'never-store',user:{...user,password:'never-store'}});
   assert.deepEqual(loadAccount(storage),account);
+  // The player page's sign-in is another: neither page sees or clears the other's.
+  assert.equal(playerAccount(storage),null);playerLogout(storage);assert.deepEqual(loadAccount(storage),account);
   clearAccount(storage);assert.equal(loadAccount(storage),null);assert.equal(storage.getItem('other-pending'),'unchanged');
 });
 
@@ -78,7 +81,7 @@ test('campaign entry reads server list and opens by id with no credential file o
     openCampaign:async value=>opened.push(value),report:e=>{throw e;},create:async()=>{}});
   await settle();assert.match(mount.textContent,/账户战役/);assert.equal(mount.querySelector('input[type="file"]'),null);
   assert.equal(mount.querySelector('input[type="password"]'),null);
-  button(mount,'继续战役').dispatchEvent({type:'click'});await settle();assert.deepEqual(opened,[id]);
+  mount.querySelector('button.room-row').dispatchEvent({type:'click'});await settle();assert.deepEqual(opened,[id]);
   mount.dispatchEvent({type:'dispose'});
 });
 
@@ -95,12 +98,10 @@ test('unavailable campaign records are visible but cannot be opened; healthy row
   renderCampaigns(mount,{account:{...account,user:{...user,isAdmin:true}},accountApi:()=>transport,
     openCampaign:async value=>opened.push(value),report:e=>{throw e;},create:async()=>{}});
   await settle();
-  assert.match(mount.textContent,/1 场可访问战役；另有 1 条损坏或不支持/);
-  assert.match(mount.textContent,/bad-file/);assert.match(mount.textContent,/归属无法确认/);
-  assert.equal(mount.querySelectorAll('button').filter(b=>b.textContent==='继续战役').length,1);
-  button(mount,'继续战役').dispatchEvent({type:'click'});await settle();assert.deepEqual(opened,[id]);
-  const filter=mount.querySelector('select');filter.value='unavailable';filter.dispatchEvent({type:'change'});
-  assert.equal(button(mount,'继续战役'),undefined);assert.match(mount.textContent,/暂不可进入/);
+  assert.match(mount.textContent,/1 个房间损坏或不支持/);
+  assert.match(mount.textContent,/bad-file/);
+  assert.equal(mount.querySelectorAll('button.room-row').length,1);
+  mount.querySelector('button.room-row').dispatchEvent({type:'click'});await settle();assert.deepEqual(opened,[id]);
   mount.dispatchEvent({type:'dispose'});
 });
 
@@ -111,7 +112,3 @@ test('a late campaign list cannot update a disposed user view',async()=>{
   assert.ok(!mount.textContent.includes('旧用户资料'));
 });
 
-test('ordinary users never initialize user-management transport',async()=>{
-  const mount=document.createElement('div');await renderUsers(mount,{account,accountApi:()=>{throw Error('not permitted');}});
-  assert.match(mount.textContent,/只有管理员/);assert.equal(mount.querySelector('button'),null);
-});

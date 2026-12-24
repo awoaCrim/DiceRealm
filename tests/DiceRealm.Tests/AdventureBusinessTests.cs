@@ -4,6 +4,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using DiceRealm.Server.Application;
 using DiceRealm.Server.Domain;
+using DiceRealm.Server.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using static DiceRealm.Tests.HarnessTests;
 
 namespace DiceRealm.Tests;
@@ -25,6 +27,10 @@ internal static class AdventureBusinessTests
         await WaitingContinueAndUnknown();
         await ConfirmationProjection();
         await TeammateActionInProgressOnBoard();
+        await TeammateAnsweringHostOnBoard();
+        await PartyRestWaitsForTeammates();
+        await CaptivesAreTakenAlong();
+        await ArrivalKeepsAnAutomaticSave();
     }
 
     // While the host works on one seat's action, every other seat's board names that seat, so the
@@ -58,10 +64,153 @@ internal static class AdventureBusinessTests
         Check.True(!(await Board(owner)).Contains("othersActing"), "a settled run is no longer in progress");
     }
 
-    private static async Task<CreatedCampaign> CreateFromContent(Host h, string prompt, AdventureMethod[]? methods = null)
+    // A teammate whose action waits on their answer to the host's question is named on the other boards
+    // with the question, until they answer.
+    private static async Task TeammateAnsweringHostOnBoard()
     {
-        var response = await h.Http.PostAsJsonAsync("/api/v1/campaigns/from-content",
-            new CreateCampaignFromContentRequest("业务战役", "Arden", TestContent.Document, prompt,
+        var model = new Model((call, _) => call == 1 ? Tool("ask_player", new { question = "你想先问谁？" }) : Text("守卫点了点头。"));
+        await using var h = await Host.Start(configure: Configure(model, new Loop()));
+        var owner = await CreateFromContent(h, "直接回应。\n");
+        var guest = await HarnessBoundaryTests.Guest(h, owner);
+        string id = owner.Snapshot.Id, guestActor = guest.Snapshot.Party!.SelfActorId;
+        async Task<string> Board(CreatedCampaign seat)
+        {
+            h.Http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", seat.AccessToken);
+            return await h.Http.GetStringAsync($"/api/v1/campaigns/{id}/adventure");
+        }
+        h.Http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", guest.AccessToken);
+        var started = (await (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/adventure/actions",
+            new AdventureActionRequest(Id(), (await h.Get(id))!.Version, "向守卫打听"))).Content.ReadFromJsonAsync<AdventureSessionView>())!;
+        await Settled(h, id, started.SessionId, "needsAnswer");
+        string seen = await Board(owner);
+        Check.Equal(guestActor, JsonSerializer.Deserialize<AdventureBoard>(seen, Web)!.OthersAsked!.Single().ActorId);
+        Check.True(!seen.Contains("othersActing") && seen.Contains("你想先问谁"), "a question wait is not host work, and the whole table reads the question");
+        Check.True(!(await Board(guest)).Contains("othersAsked"), "the asked seat sees its own question, not itself as a teammate");
+        var answered = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/adventure/sessions/{started.SessionId}/continue",
+            new AdventureActionRequest(Id(), (await h.Get(id))!.Version, "先问港口管理员"));
+        Check.Equal(HttpStatusCode.Accepted, answered.StatusCode);
+        await Settled(h, id, started.SessionId, "done");
+        Check.True(!(await Board(owner)).Contains("othersAsked"), "an answered question is no longer waiting");
+    }
+
+    // A rest one seat asks for waits for the others: each is asked on their own page, a no ends it untouched,
+    // and the last yes rests the party; the asking seat's action then goes on to tell it.
+    private static async Task PartyRestWaitsForTeammates()
+    {
+        foreach (string how in new[] { "no", "yes", "left" })
+        {
+            bool agree = how != "no";
+            var model = new Model((call, _) => call == 1 ? Tool("context_read") : call == 2 ? Tool("party_rest", new { kind = "short" }) : Text("众人歇了一会儿。"));
+            await using var h = await Host.Start(configure: Configure(model, new Loop()));
+            var owner = await CreateFromContent(h, "直接回应。\n");
+            var guest = await HarnessBoundaryTests.Guest(h, owner);
+            string id = owner.Snapshot.Id;
+            void As(CreatedCampaign seat) => h.Http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", seat.AccessToken);
+            As(owner);
+            long clock = (await h.Get(id))!.ElapsedSeconds;
+            var started = (await (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/adventure/actions",
+                new AdventureActionRequest(Id(), (await h.Get(id))!.Version, "我们歇一会儿吧"))).Content.ReadFromJsonAsync<AdventureSessionView>())!;
+            await Settled(h, id, started.SessionId, "needsConfirmation");
+            var mine = (await h.Get(id))!;
+            Check.True(mine.PendingIntent!.Consent!.Single().Answer == "" && mine.PartyAsk is null, "the asker waits and is not asked");
+            Check.Equal(clock, mine.ElapsedSeconds);
+            Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/intents/respond",
+                new IntentResponseRequest(Id(), mine.Version, mine.PendingIntent.Id, "choose", mine.PendingIntent.Options.Single().Id))).StatusCode);
+            As(guest);
+            var ask = (await h.Get(id))!.PartyAsk!;
+            Check.Equal(owner.Snapshot.Party!.SelfActorId, ask.ProposerId); Check.Equal("全队短休 1 小时", ask.Label);
+            // While a teammate is still at the table the proposer cannot answer for them; one who has left goes along.
+            As(owner);
+            Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/intents/answer", new PartyAnswerRequest(Id(), ask.IntentId, true))).StatusCode);
+            if (how == "left") SeatPresence.Clock = new GoneClock(); else As(guest);
+            HttpResponseMessage answered;
+            try { answered = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/intents/answer", new PartyAnswerRequest(Id(), ask.IntentId, agree)); }
+            finally { SeatPresence.Clock = TimeProvider.System; }
+            Check.Equal(HttpStatusCode.OK, answered.StatusCode);
+            var after = (await answered.Content.ReadFromJsonAsync<ActionResponse>())!.Snapshot;
+            Check.True(after.PartyAsk is null, "an answered ask is gone");
+            Check.Equal(agree ? clock + 3600 : clock, after.ElapsedSeconds);
+            Check.True(after.Events.Any(e => e.Resolution?.Kind == (agree ? "party.rest.short" : "party.declined")), "the outcome is on the story");
+            As(owner);
+            var resumed = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/adventure/sessions/{started.SessionId}/continue",
+                new AdventureActionRequest(Id(), (await h.Get(id))!.Version, ""));
+            Check.Equal(HttpStatusCode.Accepted, resumed.StatusCode);
+            await Settled(h, id, started.SessionId, "done");
+            Check.Equal(3, model.Calls);
+        }
+    }
+    private sealed class GoneClock : TimeProvider
+    { public override DateTimeOffset GetUtcNow() => System.GetUtcNow() + SeatPresence.Window + TimeSpan.FromSeconds(1); }
+    // The host binds the party, and it stays bound for the next input: no way out is offered, and the captors take it along without a vote.
+    private static async Task CaptivesAreTakenAlong()
+    {
+        string[] seats = []; const string target = "causeway";
+        var model = new Model((call, _) => call switch
+        {
+            1 => Tool("context_read"), 2 => Tool("party_taken", new { sceneId = target, seconds = 7200, escorted = false, reason = "押去见首领" }),
+            3 => Tool("party_condition", new { actorIds = seats, condition = "Restrained", present = true, cause = "双手被反绑" }), 4 => Text("绳子勒紧了。"),
+            5 => Tool("context_read"), 6 => Tool("party_taken", new { sceneId = target, seconds = 7200, escorted = false, reason = "押去见首领" }), _ => Text("他们被推着上路。")
+        });
+        await using var h = await Host.Start(configure: Configure(model, new Loop()));
+        var owner = await CreateFromContent(h, "直接回应。\n"); var guest = await HarnessBoundaryTests.Guest(h, owner); string id = owner.Snapshot.Id;
+        h.Http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", owner.AccessToken);
+        var s = (await h.Get(id))!; string from = s.Scene.Id; long clock = s.ElapsedSeconds;
+        seats = [owner.Snapshot.Party!.SelfActorId, guest.Snapshot.Party!.SelfActorId];        async Task Say(string text)
+        {
+            var started = (await (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/adventure/actions",
+                new AdventureActionRequest(Id(), (await h.Get(id))!.Version, text))).Content.ReadFromJsonAsync<AdventureSessionView>())!;
+            await Settled(h, id, started.SessionId, "done");
+        }
+        await Say("我们认输"); s = (await h.Get(id))!;
+        Check.Equal(from, s.Scene.Id); Check.True(s.Character!.Conditions.Contains("Restrained") && !s.AvailableActions.Any(a => a.Kind == "travel"));
+        await Say("我不吭声"); s = (await h.Get(id))!;
+        Check.Equal(target, s.Scene.Id); Check.True(s.ElapsedSeconds == clock + 7200 && s.PartyAsk is null && s.Character!.Conditions.Contains("Restrained"));
+        // They walk in unarmed, the time is on the step that took it, and the way they were led is no road.
+        Check.True(!PartyGear.Armed(s.Character!)); var march = s.Events.Single(e => e.Resolution?.Kind == "travel").Origin!;
+        Check.Equal(7200L, march.ElapsedSecondsAfter - march.ElapsedSecondsBefore); Check.True(s.Events.All(e => e.Resolution?.Kind != "world.route"));
+    }
+    // When a run ends with nothing else going, a place not yet saved gets an automatic save; the same place does not.
+    private static async Task ArrivalKeepsAnAutomaticSave()
+    {
+        var model = new Model((_, _) => Text("守卫点了点头。"));
+        await using var h = await Host.Start(configure: Configure(model, new Loop()));
+        var owner = await CreateFromContent(h, "直接回应。\n");
+        string id = owner.Snapshot.Id;
+        h.Http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", owner.AccessToken);
+        async Task<GameSaveView[]> Saves()
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                var list = (await h.Http.GetFromJsonAsync<GameSaveList>($"/api/v1/campaigns/{id}/adventure/saves"))!;
+                if (list.Entries.Length > 0) return list.Entries;
+                await Task.Delay(20);
+            }
+            return [];
+        }
+        string last = "";
+        foreach (string text in new[] { "向守卫打听", "再问一句" })
+        {
+            var started = (await (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/adventure/actions",
+                new AdventureActionRequest(Id(), (await h.Get(id))!.Version, text))).Content.ReadFromJsonAsync<AdventureSessionView>())!;
+            await Settled(h, id, started.SessionId, "done"); last = started.SessionId;
+        }
+        var saves = await Saves();
+        Check.Equal(1, saves.Length);
+        Check.Equal("auto", saves[0].Kind); Check.Equal("到达" + saves[0].SceneTitle, saves[0].Name);
+
+        // A run recorded under an earlier rule book stays valid: the room still saves after the book moves on.
+        var runs = h.App.Services.GetRequiredService<HarnessRunStore>();
+        var s = (await h.Get(id))!;
+        var run = runs.Read(id, s.Party?.SelfActorId ?? "player", last)!;
+        var node = System.Text.Json.JsonSerializer.SerializeToNode(run, JsonFiles.Options)!;
+        node["toolContractVersion"] = HarnessTools.CurrentVersion - 1;
+        runs.Save(System.Text.Json.JsonSerializer.Deserialize<HarnessRun>(node, JsonFiles.Options)!);
+        var manual = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/adventure/saves", new SaveGameRequest(Id(), s.Version, "规则更新后的存档"));
+        Check.True(manual.IsSuccessStatusCode, await manual.Content.ReadAsStringAsync());
+    }
+    internal static async Task<CreatedCampaign> CreateFromContent(Host h, string prompt, AdventureMethod[]? methods = null)
+    {
+        var response = await h.Seed(Fixture.Content, new CreateCampaignFromContentRequest("业务战役", "Arden", TestContent.Document, prompt,
                 methods ?? [new("m1", "阅读线索", "逐条核对公开线索，不执行任何文件。")], Build: FullCreationTests.Named("Arden")));
         Check.Equal(HttpStatusCode.Created, response.StatusCode);
         var result = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
@@ -87,6 +236,7 @@ internal static class AdventureBusinessTests
     {
         using var document = JsonDocument.Parse(json);
         var names = document.RootElement.EnumerateObject().Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
+        names.Remove("stage"); // where a working action is (理解行动 / 检定 / 描写), a business field present only while working
         Check.True(names.SetEquals(BusinessSessionFields), "业务行动视图只能暴露业务字段，实际为：" + string.Join(",", names));
     }
 
@@ -148,8 +298,7 @@ internal static class AdventureBusinessTests
 
         // 明确的 null 工作方法说明与 null 条目不能被悄悄当成空数组，也不能 500 或写半份状态。
         var draftCalls = model.Calls;
-        var nullEntryCreate = await h.Http.PostAsJsonAsync("/api/v1/campaigns/from-content",
-            new { name = "坏方法", characterName = "Arden", adventure = TestContent.Document, prompt = "原文\n", methods = new AdventureMethod?[] { null } });
+        var nullEntryCreate = await h.Seed(Fixture.Content, new { name = "坏方法", characterName = "Arden", adventure = TestContent.Document, prompt = "原文\n", methods = new AdventureMethod?[] { null } });
         Check.Equal(HttpStatusCode.BadRequest, nullEntryCreate.StatusCode);
         foreach (var route in new[] { "preview", "draft" })
         {
@@ -375,9 +524,10 @@ internal static class AdventureBusinessTests
         var second = await CreateFromContent(other, "故障注入时的原文。\n");
         var lost = (await (await other.Http.PostAsJsonAsync($"/api/v1/campaigns/{second.Snapshot.Id}/adventure/actions",
             new AdventureActionRequest(Id(), second.Snapshot.Version, "未知结果"))).Content.ReadFromJsonAsync<AdventureSessionView>())!;
-        var unconfirmed = await Settled(other, second.Snapshot.Id, lost.SessionId, "unconfirmed");
-        Check.Equal("unconfirmed", unconfirmed.Phase);
-        Check.True(unconfirmed.Confirmation is null);
+        var unconfirmed = await Settled(other, second.Snapshot.Id, lost.SessionId, "failed");
+        // Nothing was done before the host fell silent: the words go back to the player.
+        Check.Equal("未知结果", unconfirmed.ActionText);
+        Check.True(unconfirmed.Confirmation is null && unconfirmed.Notice.Contains("没有回应") && unconfirmed.Notice.Contains("放回输入框"));
         var refusedResponse = await other.Http.PostAsJsonAsync($"/api/v1/campaigns/{second.Snapshot.Id}/adventure/sessions/{lost.SessionId}/continue",
             new AdventureActionRequest(Id(), second.Snapshot.Version, ""));
         Check.True(!refusedResponse.IsSuccessStatusCode, "未确认步骤不能被业务续接补发");
@@ -392,7 +542,8 @@ internal static class AdventureBusinessTests
             2 => Tool("actions_propose", new
             {
                 candidateId = Candidate(request, TestContent.Document.Scenes.Single(scene => scene.Id == "harbor")
-                    .Actions.Single(action => action.Kind == "investigate").Label)
+                    .Actions.Single(action => action.Kind == "investigate").Label),
+                before = "动静突然变了。"
             }),
             _ => Text("不应在本测试中继续。")
         });

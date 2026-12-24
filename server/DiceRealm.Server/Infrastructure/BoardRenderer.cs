@@ -23,6 +23,32 @@ internal static class BoardRenderer
         }
         return result.ToArray();
     }
+    // The bare map under numbered squares, for a model to read square by square.
+    public static byte[] Gridded(byte[] png, BoardCombatLayout layout)
+    {
+        using var map = SKBitmap.Decode(png) ?? throw new InvalidDataException("Board map decode failed.");
+        float scale = Math.Min(1, 1088f / Math.Max(map.Width, map.Height)), cell = (float)layout.Grid.CellPixels * scale;
+        using var bitmap = new SKBitmap((int)Math.Round(map.Width * scale), (int)Math.Round(map.Height * scale));
+        using var canvas = new SKCanvas(bitmap);
+        using var paint = new SKPaint { IsAntialias = true };
+        canvas.DrawBitmap(map, new SKRect(0, 0, map.Width, map.Height), new SKRect(0, 0, bitmap.Width, bitmap.Height), paint);
+        float left = ((float)layout.Grid.OffsetX + layout.FirstColumn * (float)layout.Grid.CellPixels) * scale, top = ((float)layout.Grid.OffsetY + layout.FirstRow * (float)layout.Grid.CellPixels) * scale;
+        using var line = new SKPaint { Color = new SKColor(0, 220, 255), StrokeWidth = 2, IsStroke = true };
+        for (int x = 0; x <= layout.Width; x++) canvas.DrawLine(left + x * cell, top, left + x * cell, top + layout.Height * cell, line);
+        for (int y = 0; y <= layout.Height; y++) canvas.DrawLine(left, top + y * cell, left + layout.Width * cell, top + y * cell, line);
+        using var font = new SKFont(SKTypeface.Default, Math.Clamp(cell / 6, 9, 20));
+        for (int y = 0; y < layout.Height; y++)
+            for (int x = 0; x < layout.Width; x++)
+            {
+                string at = x + "," + y; float px = left + x * cell + 3, py = top + y * cell + 3, wide = font.MeasureText(at) + 6;
+                paint.Color = new SKColor(0, 0, 0, 190); canvas.DrawRect(px, py, wide, font.Size + 4, paint);
+                paint.Color = SKColors.White; canvas.DrawText(at, px + 3, py + font.Size, SKTextAlign.Left, font, paint);
+            }
+        using var composed = SKImage.FromBitmap(bitmap);
+        // Small enough for a slow provider to take in: what a square holds is plain at this size.
+        using var data = composed.Encode(SKEncodedImageFormat.Jpeg, 72) ?? throw new InvalidDataException("Board image encode failed.");
+        return data.ToArray();
+    }
     private static HarnessBoardImage Draw(BoardView board, SKBitmap map, string kind, SKRect bounds)
     {
         float sourceWidth = map.Width * bounds.Width, sourceHeight = map.Height * bounds.Height;

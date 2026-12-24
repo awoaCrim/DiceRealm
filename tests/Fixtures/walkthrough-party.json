@@ -1,0 +1,253 @@
+[
+  {
+    "ruleset": "dnd2024",
+    "revision": "e5f3e77b303a92df10487207857200245e71957c",
+    "classId": "fighter",
+    "speciesId": "human",
+    "backgroundId": "soldier",
+    "abilityMethod": "standard",
+    "baseScores": [
+      15,
+      13,
+      14,
+      8,
+      12,
+      10
+    ],
+    "backgroundBonuses": [
+      2,
+      0,
+      1,
+      0,
+      0,
+      0
+    ],
+    "classSkills": [
+      "athletics",
+      "perception"
+    ],
+    "expertise": [],
+    "selections": [
+      {
+        "key": "languages",
+        "values": [
+          "common-sign-language",
+          "draconic"
+        ]
+      },
+      {
+        "key": "background:soldier/tools-0",
+        "values": [
+          "dice-set"
+        ]
+      },
+      {
+        "key": "species:human/size",
+        "values": [
+          "M"
+        ]
+      },
+      {
+        "key": "species:human/skill",
+        "values": [
+          "athletics"
+        ]
+      },
+      {
+        "key": "species:human/origin-feat",
+        "values": [
+          "alert"
+        ]
+      },
+      {
+        "key": "class:fighter/masteries",
+        "values": [
+          "greatsword",
+          "flail",
+          "javelin"
+        ]
+      },
+      {
+        "key": "class:fighter/style",
+        "values": [
+          "great-weapon-fighting"
+        ]
+      },
+      {
+        "key": "equipment:background/A/0",
+        "values": [
+          "dice-set"
+        ]
+      }
+    ],
+    "cantrips": [],
+    "preparedSpells": [],
+    "spellbook": [],
+    "classEquipment": "A",
+    "backgroundEquipment": "A",
+    "purchases": [],
+    "equipped": [
+      "chain-mail",
+      "greatsword"
+    ],
+    "identity": {
+      "name": "战士"
+    }
+  },
+  {
+    "ruleset": "dnd2024",
+    "revision": "e5f3e77b303a92df10487207857200245e71957c",
+    "classId": "cleric",
+    "speciesId": "dwarf",
+    "backgroundId": "acolyte",
+    "abilityMethod": "standard",
+    "baseScores": [
+      14,
+      10,
+      13,
+      8,
+      15,
+      12
+    ],
+    "backgroundBonuses": [
+      0,
+      0,
+      0,
+      0,
+      2,
+      1
+    ],
+    "classSkills": [
+      "insight",
+      "medicine"
+    ],
+    "expertise": [],
+    "selections": [
+      {
+        "key": "languages",
+        "values": [
+          "dwarvish",
+          "common-sign-language"
+        ]
+      },
+      {
+        "key": "class:cleric/order",
+        "values": [
+          "protector"
+        ]
+      },
+      {
+        "key": "background:acolyte/feat:magic-initiate/cleric/spell-ability",
+        "values": [
+          "wis"
+        ]
+      },
+      {
+        "key": "background:acolyte/feat:magic-initiate/cleric/cantrips",
+        "values": [
+          "light",
+          "spare-the-dying"
+        ]
+      },
+      {
+        "key": "background:acolyte/feat:magic-initiate/cleric/spell",
+        "values": [
+          "shield-of-faith"
+        ]
+      }
+    ],
+    "cantrips": [
+      "sacred-flame",
+      "guidance",
+      "thaumaturgy"
+    ],
+    "preparedSpells": [
+      "cure-wounds",
+      "healing-word",
+      "bless",
+      "guiding-bolt"
+    ],
+    "spellbook": [],
+    "classEquipment": "A",
+    "backgroundEquipment": "A",
+    "purchases": [],
+    "equipped": [
+      "chain-shirt",
+      "shield",
+      "mace"
+    ],
+    "identity": {
+      "name": "牧师"
+    }
+  },
+  {
+    "ruleset": "dnd2024",
+    "revision": "e5f3e77b303a92df10487207857200245e71957c",
+    "classId": "rogue",
+    "speciesId": "halfling",
+    "backgroundId": "criminal",
+    "abilityMethod": "standard",
+    "baseScores": [
+      8,
+      15,
+      14,
+      12,
+      13,
+      10
+    ],
+    "backgroundBonuses": [
+      0,
+      2,
+      1,
+      0,
+      0,
+      0
+    ],
+    "classSkills": [
+      "stealth",
+      "perception",
+      "sleight-of-hand",
+      "acrobatics"
+    ],
+    "expertise": [
+      "stealth",
+      "perception"
+    ],
+    "selections": [
+      {
+        "key": "languages",
+        "values": [
+          "halfling",
+          "common-sign-language"
+        ]
+      },
+      {
+        "key": "class:rogue/masteries",
+        "values": [
+          "shortsword",
+          "dagger"
+        ]
+      },
+      {
+        "key": "class:rogue/language",
+        "values": [
+          "abyssal"
+        ]
+      }
+    ],
+    "cantrips": [],
+    "preparedSpells": [],
+    "spellbook": [],
+    "classEquipment": "A",
+    "backgroundEquipment": "A",
+    "purchases": [],
+    "equipped": [
+      "leather-armor",
+      "shortsword",
+      "dagger"
+    ],
+    "identity": {
+      "name": "游荡者"
+    }
+  }
+]

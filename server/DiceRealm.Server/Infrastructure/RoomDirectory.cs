@@ -67,4 +67,16 @@ internal sealed class RoomDirectory(DataDirectory directory)
             throw new IOException("Room number reservation unavailable.");
         }
     }
+    internal void Release(string campaign)
+    {
+        lock (gate)
+        {
+            if (!File.Exists(PathName)) return;
+            using var db = Open(PathName); CheckSchema(db);
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; DELETE FROM rooms WHERE campaign=$campaign";
+            cmd.Parameters.AddWithValue("$campaign", campaign);
+            cmd.ExecuteNonQuery();
+        }
+    }
 }

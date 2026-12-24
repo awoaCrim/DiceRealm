@@ -27,12 +27,12 @@ internal static class AdventureOpeningTests
         {
             Check.Equal(Preset.SystemPrompt, request.System);
             Check.True(request.Tools.Any(t => t.Name == "opening_commit"));
-            Check.True(request.Tools.All(t => HarnessOpenings.Allows(t.Name, HarnessTools.CurrentVersion)));
+            Check.True(request.Tools.All(t => HarnessOpenings.Allows(t.Name)));
             string payload = string.Join("\n", request.Messages.Select(m => m.Content));
             Check.True(payload.Contains("writePublic") && !payload.Contains("HOST_OPENING_SECRET"));
-            if (call == 1) return Tool("opening_commit", new OpeningNarrativeArgs("旅店公共厅里，老板抬头询问来客是否愿意听一件委托。", "你记得约见的口信，但尚未答应任何委托。"));
+            if (call == 1) return Tool("opening_commit", new OpeningNarrativeArgs("旅店公共厅里，老板抬头询问来客是否愿意听一件委托。", PrivateMessages: [new([PartyEngine.HostId], "你记得约见的口信，但尚未答应任何委托。")]));
             Check.True(payload.Contains("老板抬头") && !payload.Contains("你记得约见的口信"));
-            return Tool("opening_commit", new OpeningNarrativeArgs("", ""));
+            return Tool("opening_commit", new OpeningNarrativeArgs(""));
         });
         var dice = new SequenceDice();
         var h = await Host.Start(dice: dice, configure: Configure(model, extra: b =>
@@ -81,8 +81,8 @@ internal static class AdventureOpeningTests
             // Ordinary state and each model frame remain isolated from the other actor's supplement.
             var game = h.App.Services.GetRequiredService<GameService>();
             var auth = await game.AuthorizeHarness(id, guest.AccessToken, default);
-            var frame = await game.ReadHarnessExecution(id, guest.AccessToken, auth.ActorId, Id(), "询问委托", guestAfter.Version, default, 38);
-            Check.True(frame.Opening is { Generating: false, PrivateText: "" });
+            var frame = await game.ReadHarnessExecution(id, guest.AccessToken, auth.ActorId, Id(), "询问委托", guestAfter.Version, default);
+            Check.True(frame.Opening is null); // told with the history once delivered
             Check.True(!frame.AvailableTools.Contains("opening_commit"));
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
             var share = await Post<ActionResponse>(h, id, "adventure/story/share", new SharePrivateStoryRequest(Id(), after.Opening.PrivateParts[0].Source));
@@ -95,6 +95,22 @@ internal static class AdventureOpeningTests
             Check.Equal(after.Opening.PublicText, (await h.Get(id))!.Opening!.PublicText);
         }
         finally { await h.DisposeAsync(); }
+    }
+    // A seat a teammate's fight caught before its entry is in the story: no late entry, no lock on its words.
+    public static void SeatInTheStoryNeedsNoEntry()
+    {
+        var c = TestContent.Campaign();
+        c.Opening = new() { SceneId = c.SceneId };
+        Check.True(AdventureOpenings.Needed(c), "before any opening");
+        c.Opening.PublicText = "开场。"; c.Opening.PublicSequence = 3;
+        c.Opening.Entries.Add(new("someone-else", Guid.NewGuid().ToString(), 3, ""));
+        Check.True(AdventureOpenings.Needed(c), "a teammate's entry is not this seat's");
+        c.Combat = new() { Units = [new() { Id = c.ActingActorId, Team = "party" }] };
+        Check.True(!AdventureOpenings.Needed(c), "drawn into the fight");
+        c.Combat.Status = "victory";
+        Check.True(AdventureOpenings.Needed(c), "a finished fight alone is no entry");
+        c.Events.Add(new(Guid.NewGuid().ToString(), 4, "combat.attack", "", "", "engine", DateTimeOffset.UtcNow, null, c.ActingActorId));
+        Check.True(!AdventureOpenings.Needed(c), "acted since the opening");
     }
     public static async Task FailedOpeningIsDiscoverableWithoutAutomaticRetry()
     {
@@ -123,11 +139,11 @@ internal static class AdventureOpeningTests
         var owner = await Create(h, Document); string id = owner.Snapshot.Id;
         var guest = await HarnessBoundaryTests.Guest(h, owner);
         var game = h.App.Services.GetRequiredService<GameService>();
-        async Task<HarnessToolOutcome> Call(string token, string name, object args, bool opening = true, int contract = 38)
+        async Task<HarnessToolOutcome> Call(string token, string name, object args, bool opening = true)
         {
             var auth = await game.AuthorizeHarness(id, token, default);
             return await game.HarnessTool(id, token, auth.ActorId, Id(), HarnessOpenings.Input, auth.Version, Id(), Id(),
-                new(name, HarnessJson.Element(args), "fixture"), [], default, auth.Profile, contract, contextAlreadyRead: true, opening: opening);
+                new(name, HarnessJson.Element(args), "fixture"), [], default, auth.Profile, contextAlreadyRead: true, opening: opening);
         }
         async Task Reject(Func<Task> operation)
         { try { await operation(); throw new Exception("Expected rejection"); } catch (GameException e) { Check.True(e.Code is "harness_tool_unavailable" or "harness_invalid_payload" or "opening_completed"); } }
@@ -141,10 +157,9 @@ internal static class AdventureOpeningTests
         await Reject(() => Call(owner.AccessToken, "opening_commit", new OpeningNarrativeArgs("现场", ""), opening: false));
         await Call(owner.AccessToken, "opening_commit", new OpeningNarrativeArgs("共同现场", "本人私密"));
         await Reject(() => Call(owner.AccessToken, "opening_commit", new OpeningNarrativeArgs("重写", "")));
-        await Reject(() => Call(guest.AccessToken, "opening_commit", new OpeningNarrativeArgs("再次出场", "")));
         // v58: a later entrant's own short arrival is public; the saved shared opening stays as it was.
-        await Reject(() => Call(guest.AccessToken, "opening_commit", new OpeningNarrativeArgs(new string('雨', HarnessOpenings.ArrivalMaximum + 1), ""), contract: 58));
-        await Call(guest.AccessToken, "opening_commit", new OpeningNarrativeArgs("另一位旅人推门进来，抖落斗篷上的雨水。", ""), contract: 58);
+        await Reject(() => Call(guest.AccessToken, "opening_commit", new OpeningNarrativeArgs(new string('雨', HarnessOpenings.ArrivalMaximum + 1), "")));
+        await Call(guest.AccessToken, "opening_commit", new OpeningNarrativeArgs("另一位旅人推门进来，抖落斗篷上的雨水。", ""));
         var arrived = (await h.Get(id))!;
         Check.Equal("共同现场", arrived.Opening!.PublicText);
         Check.True(arrived.Events.Any(e => e.Kind == "story.opening" && e.Text == "另一位旅人推门进来，抖落斗篷上的雨水。"));

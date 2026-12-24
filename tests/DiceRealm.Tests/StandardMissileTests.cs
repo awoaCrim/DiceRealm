@@ -25,7 +25,7 @@ internal static class StandardMissileTests
         engine.Resolve(c, "combat.missile_allocate", "cancel"); Check.Equal(2, dice.Count); Check.True(c.Combat.Standard.Wait is null);
         Begin(engine, c); engine.Resolve(c, "combat.missile_allocate", "all/guardian");
         c = JsonSerializer.Deserialize<Campaign>(JsonSerializer.Serialize(c, JsonFiles.Options), JsonFiles.Options)!; StandardCombatEngine.ValidateState(c);
-        Check.True(StandardCombatEngine.RollDescription(c, new("combat.missile_cast", "")) is not null);
+        Check.True(StandardCombatEngine.RollDescription(c, new("combat.missile_cast", "")) is null);
         engine.Resolve(c, "combat.missile_cast", ""); Check.Equal(5, dice.Count); Check.Equal(41, StandardCombatTests.E(c).HitPoints);
         Check.Equal(1, CharacterEngine.Value(c.Character.Required(), "Spell Slots (1st)")); Check.True(!StandardCombatTests.P(c).ActionAvailable);
         Check.Equal(3, c.Combat!.Log.Count(e => e.Kind == "missile_damage")); Check.Equal(1, c.Combat.Log.Count(e => e.Kind == "combat.cast"));
@@ -36,7 +36,7 @@ internal static class StandardMissileTests
     {
         var c = StandardSpellTests.Fixture(false);
         c.PartyMembers.Add(new() { Id = "guest", TokenHash = "test-only", Character = StandardSpellTests.Wizard() });
-        c.PartyMembers.Add(new() { Id = "third", TokenHash = "test-only", Character = StandardSpellTests.Wizard() with { Concentration = new("blade-ward", "class:wizard", 60) } });
+        c.PartyMembers.Add(new() { Id = "third", TokenHash = "test-only", Character = StandardCombatTests.Inspired(StandardSpellTests.Wizard()) with { Concentration = new("blade-ward", "class:wizard", 60) } });
         int hp = c.PartyMembers[0].Character.HitPoints;
         var dice = new SequenceDice(20, 19, 18, 1, 2, 3, 10); var engine = new CombatEngine(dice); engine.Resolve(c, "combat.start", ""); Begin(engine, c);
         foreach (string id in new[] { "guest", "third", "guardian" }) engine.Resolve(c, "combat.missile_allocate", "one/" + id);
@@ -58,7 +58,7 @@ internal static class StandardMissileTests
     {
         foreach (bool lethal in new[] { false, true })
         {
-            var c = StandardSpellTests.Fixture(false); var guest = StandardSpellTests.Wizard(false) with { Concentration = new("expeditious-retreat", "class:wizard", 60) };
+            var c = StandardSpellTests.Fixture(false); var guest = StandardCombatTests.Inspired(StandardSpellTests.Wizard(false)) with { Concentration = new("expeditious-retreat", "class:wizard", 60) };
             if (lethal) guest = guest with { HitPoints = 1 };
             c.PartyMembers.Add(new() { Id = "guest", TokenHash = "test-only", Character = guest });
             var dice = new SequenceDice(20, 19, 1, 1, 1, 1, 10, 1); var engine = new CombatEngine(dice); engine.Resolve(c, "combat.start", "");

@@ -18,12 +18,15 @@ internal static class CombatAgentRecallTests
         var model = new Model((n, request) =>
         {
             var frame = HarnessExecutionProtocolTests.Frame(request);
-            if (n == 1) return Tool("combat_delegate", new CombatDelegateArgs(frame.GetProperty("agent").GetProperty("encounterId").GetString()!, "实际交锋。", []));
-            if (n == 2)
+            // The exploration DM only chooses the fight; the server hands it to the combat host.
+            // That choice calls initiative by itself; the combat host is first asked once the dice have fallen, having read
+            // the passage that led into the fight.
+            if (n == 2) Check.Equal("动静突然变了。", frame.GetProperty("agent").GetProperty("before").EnumerateArray().Last().GetProperty("text").GetString());
+            if (n == 1)
             {
                 string candidate = frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
-                    .Single(c => c.GetProperty("label").GetString() == startLabel).GetProperty("id").GetString()!;
-                return Tool("actions_propose", new { candidateId = candidate });
+                    .Single(c => c.GetProperty("label").GetString() == RuleNames.Label(startLabel)).GetProperty("id").GetString()!;
+                return Tool("actions_propose", new { candidateId = candidate, before = "动静突然变了。" });
             }
             return Tool("world_record", new NarrativeHarnessArgs("本轮对白" + n + new string('述', 1800), [], Private: "own-note-" + n)) with
             {
@@ -32,23 +35,26 @@ internal static class CombatAgentRecallTests
         });
         var dice = new SequenceDice(20, 1);
         await using var h = await Host.Start(dice: dice, configure: Configure(model));
-        var response = await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new CreateHarnessCampaignRequest("长战斗来源隔离", "Arden", document,
+        var response = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("长战斗来源隔离", "Arden", document,
             Preset with { CombatSystemPrompt = "战斗提示原文" }, Build: FullCreationTests.Named("Arden", CharacterEngine.Fighter)));
         Check.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
         string id = owner.Snapshot.Id;
-        // This verifies the pre-45 cumulative native-history contract. New45 has independent sourced-history coverage.
-        var parent = await StartHistorical(h, id, new(Id(), owner.Snapshot.Version, "我守住位置。"), 44);
+        var parent = await StartSeeded(h, id, new(Id(), owner.Snapshot.Version, "我守住位置。"));
         Check.Equal("delegated", (await Settled(h, id, parent.Id)).Status);
         var store = h.App.Services.GetRequiredService<CampaignStore>();
         var runs = h.App.Services.GetRequiredService<HarnessRunStore>();
         var session = await store.Access(id, owner.AccessToken, false, c => Task.FromResult(CombatAgentSessions.Current(c)!));
+        Check.Equal(startLabel, session.Handoff.Reason); Check.Equal("我守住位置。", session.Handoff.OriginalInput);
         var child = await Settled(h, id, session.Inputs[0].RunId);
         var snapshot = (await h.Get(id))!;
         snapshot = (await Post<ActionResponse>(h, id, "rolls/respond", new RollResponseRequest(Id(), snapshot.Version, snapshot.PendingRoll!.Id, "roll"))).Snapshot;
         await Post<HarnessRunView>(h, id, $"harness/runs/{child.Id}/resume", new HarnessResumeRequest(Id(), snapshot.Version));
         Check.Equal("completed", (await Settled(h, id, child.Id)).Status);
+        // The player page reads the fight apart from the story: the events after the input that started it.
+        var fight = (await h.Get(id))!.Fights!.Single();
+        Check.True(fight.From == session.StartedVersion && fight.Through is null && fight.Status == "active" && fight.Title.Length > 0, HarnessJson.Serialize(fight));
         for (int index = 0; index < 8; index++)
         {
             child = await Start(h, (await h.Get(id))!, "我继续交谈，第" + index + "次。");
@@ -56,17 +62,6 @@ internal static class CombatAgentRecallTests
             Check.True(child.Status == "completed", child.Status + ":" + child.Error);
         }
         var current = runs.Read(id, session.ParentActorId, child.Id)!;
-        var history = current.CombatHistory!;
-        Check.True(history.OmittedInputs > 0 && history.SourceRunIds.Length > 1, "Cumulative native metadata must shorten history without losing all exact recent blocks.");
-        Check.True(history.Messages.Length < 48, "This case must hit cumulative bytes, not only the message cap.");
-        Check.True(Encoding.UTF8.GetByteCount(HarnessJson.Serialize(history)) <= 256 * 1024);
-        foreach (var source in history.SourceRunIds)
-        {
-            var saved = runs.Read(id, session.ParentActorId, source)!;
-            var native = saved.Steps.Where(s => s.ProviderContinuation is not null).Select(s => s.ProviderContinuation!).ToArray();
-            foreach (var continuation in native)
-                Check.True(history.Exchanges.Any(e => e.Continuation is not null && HarnessJson.Serialize(e.Continuation) == HarnessJson.Serialize(continuation)));
-        }
         // Explicit long-history fixture: retain actual battle/input identity and append
         // events through the real atomic store. This is not a natural-input game tour.
         string longText = "早期发现" + new string('密', 995) + "😀" + new string('密', 23);
@@ -91,9 +86,9 @@ internal static class CombatAgentRecallTests
         {
             var args = new CombatHistoryReadArgs(session.Id, "events", after, version, 8);
             var outcome = await (Task<HarnessToolOutcome>)read.Invoke(game, [id, owner.AccessToken, current.ActorId, version,
-                current.Id, session.Id, null, args, runs, CancellationToken.None, 36])!;
+                current.Id, session.Id, null, args, runs, CancellationToken.None])!;
             Check.True(Encoding.UTF8.GetByteCount(outcome.Reply.Content) <= 24 * 1024);
-            var page = System.Text.Json.JsonSerializer.Deserialize<CombatHistoryPage>(outcome.Reply.Content, HarnessJson.Options)!;
+            var page = ReadReply<CombatHistoryPage>(outcome.Reply.Content);
             collected.AddRange(page.Entries);
             if (!page.HasMore) break;
             Check.True(page.NextAfter > after); after = page.NextAfter;

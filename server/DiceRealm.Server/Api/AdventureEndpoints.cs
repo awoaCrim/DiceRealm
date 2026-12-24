@@ -4,17 +4,10 @@ using DiceRealm.Server.Domain;
 namespace DiceRealm.Server.Api;
 
 // 中立业务路由：前端产品边界只表达战役、内容准备、行动、回答、本人确认与结果。
-// 旧的 /harness/* 兼容端点保持原样，供旧客户端与旧 pending 原样重放。
 public static class AdventureEndpoints
 {
     public static void MapAdventure(this RouteGroupBuilder api, Func<HttpContext, string> token)
     {
-        api.MapPost("/campaigns/from-content", async (HttpContext context, AdventureSessionService adventure) =>
-        {
-            var request = await ContentEndpoints.Read<CreateCampaignFromContentRequest>(context, 1024 * 1024, requireConstructorParameters: true);
-            var result = adventure.CreateFromContent(request);
-            return Results.Created("/api/v1/campaigns/" + result.Snapshot.Id, result);
-        });
         api.MapPost("/campaigns/{id}/adventure/story/share", async (string id, HttpContext context, GameService game) =>
         {
             var request = await ContentEndpoints.Read<SharePrivateStoryRequest>(context, 16 * 1024, requireConstructorParameters: true);
@@ -42,6 +35,12 @@ public static class AdventureEndpoints
             var request = await ContentEndpoints.Read<AdventureActionRequest>(context, 16384, requireConstructorParameters: true);
             var result = await adventure.Act(id, token(context), request, context.RequestAborted);
             return Results.Accepted($"/api/v1/campaigns/{id}/adventure/sessions/{result.SessionId}", result);
+        });
+        api.MapPost("/campaigns/{id}/adventure/writing", async (string id, HttpContext context, HarnessRunService runs) =>
+        {
+            var request = await ContentEndpoints.Read<AdventureWritingRequest>(context, 256, requireConstructorParameters: true);
+            await runs.Write(id, token(context), request.Writing, context.RequestAborted);
+            return request;
         });
         api.MapPost("/campaigns/{id}/adventure/sessions/{sessionId}/continue", async (string id, string sessionId, HttpContext context, AdventureSessionService adventure) =>
         {

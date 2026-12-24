@@ -37,6 +37,15 @@ internal static class AdvancementFeatTests
         Check.True(c.BuildMechanics!.Resistances.Contains("acid") && c.BuildMechanics.Resistances.Contains("fire"), "Later growth must preserve acquired passive resistance");
         return Task.CompletedTask;
     }
+    // Creation lists its feats by name, growth by id: after a level each feat is listed once, by id.
+    public static Task GrowthListsEachFeatOnce()
+    {
+        var c = BuildEvaluator.Create(FullCreationTests.Complete("fighter", "human", "sage"));
+        Check.True(c.Features.Contains("Magic Initiate"));
+        c = AdvancementTests.Level(c);
+        Check.True(c.Features.Contains("magic-initiate") && !c.Features.Contains("Magic Initiate"), string.Join(", ", c.Features));
+        return Task.CompletedTask;
+    }
     public static Task RepeatedMagicInitiateUsesDifferentListsAndBothCastingRoutes()
     {
         var c = FighterThree("sage");

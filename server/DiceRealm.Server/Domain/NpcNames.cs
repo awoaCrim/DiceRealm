@@ -27,8 +27,29 @@ public static class NpcNames
         return Combinations().First(reserved.Add);
     }
 
+    // Whether a passage speaks of someone. A person is also called by a part of the name (巴森 for 艾尔玛·巴森) or by the
+    // name without its two-character title (格罗 for 格罗国王).
+    public static bool Mentioned(string text, string name, bool person) => text.Contains(name, StringComparison.Ordinal) || person &&
+        (name.Contains('·') ? name.Split('·').Any(part => part.Length > 1 && text.Contains(part, StringComparison.Ordinal))
+            : name.Length >= 4 && text.Contains(name[..^2], StringComparison.Ordinal));
+
+    public static string EnemyName(Campaign c, ContentEnemy e) => e.NpcId is { } id && c.Adventure?.Npcs.FirstOrDefault(n => n.Id == id) is { } npc
+        ? ContentRuntime.PublicName(c, npc) : e.Name;
+    // Several of a kind in one fight are told apart (持弓地精甲、持弓地精乙): on the map, in the turn order, in the records and
+    // so in the telling. Creature names that get a nickname of their own when they appear keep to that.
+    public static string InstanceName(Campaign c, ContentEncounter encounter, ContentEnemy e)
+    {
+        string name = EnemyName(c, e);
+        if (e.NpcId is not null || IsGeneric(name)) return name;
+        var alike = encounter.Enemies.Where(o => o.NpcId is null && o.Name == e.Name).ToArray();
+        int at = Array.FindIndex(alike, o => o.Id == e.Id);
+        return alike.Length < 2 || at < 0 ? name : alike.Length <= Stems.Length ? name + Stems[at] : name + (at + 1);
+    }
+    private const string Stems = "甲乙丙丁戊己庚辛壬癸";
     public static ContentEnemy[] EncounterInstances(Campaign c, ContentEnemy[] templates, int namingVersion)
     {
+        // An adventure's person in the fight goes by the name the party knows them by when it begins.
+        templates = templates.Select(e => e with { Name = EnemyName(c, e) }).ToArray();
         if (namingVersion < Version) return templates;
         var reserved = Reserved(c, templates.Select(e => e.Name));
         return templates.Select(e => e with { Name = ForCreation(e.Name, reserved) }).ToArray();

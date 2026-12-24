@@ -66,13 +66,12 @@ internal static class CharacterRuleDetailsTests
         var campaign = TestContent.Campaign("harbor");
         campaign.Character = campaign.Character! with { Inventory = [
             new("shield", "显示名不绑定", 4, false, "equipment:xphb:robe"),
-            new("linked", "内容关联", 2, false), new("longsword", "显式未知", 1, false, "xphb:missing"),
+            new("linked", "内容关联", 2, false, "magic_item:xdmg:potion-of-healing"), new("longsword", "显式未知", 1, false, "xphb:missing"),
             new("mystery", "Potion of Healing", 1, false)] };
-        ContentItem[] content = [new("linked", "药水", "magic_item:xdmg:potion-of-healing"), new("shield", "不能覆盖库存身份", "equipment:xphb:chain-mail")];
         var sheet = CharacterPlayEngine.View(campaign) with { Wearables = new([], [], [
             new("absent", "magic_item:xdmg:amulet-of-health", "amulet", "离包仍同调", false, true, true, false, "not-carried")], [], 1) };
         string before = HarnessJson.Serialize(sheet);
-        var result = CharacterRuleDetails.Project(sheet, null, "规则包未配置", content);
+        var result = CharacterRuleDetails.Project(sheet, null, "规则包未配置");
         Check.Equal(3, result.ItemDetails!.Length); Check.Equal("规则包未配置", result.RuleDetailsNotice);
         var robe = result.ItemDetails.Single(i => i.Id == "shield");
         Check.True(robe.HasWeight && robe.HasPrice); Check.Equal(4m, robe.WeightPounds); Check.Equal(100m, robe.PriceCp);
@@ -83,15 +82,15 @@ internal static class CharacterRuleDetailsTests
         var absent = result.ItemDetails.Single(i => i.Id == "absent");
         Check.Equal(1m, absent.WeightPounds); Check.True(!absent.HasPrice); Check.Equal("rare", absent.Rarity);
         Check.Equal(before, HarnessJson.Serialize(sheet));
-        Check.Equal(17m, InventoryWeight.Project(sheet.Character, content).TotalPounds);
-        Check.Equal(2L, InventoryWeight.Project(sheet.Character, content).UnknownCount);
+        Check.Equal(17m, InventoryWeight.Project(sheet.Character).TotalPounds);
+        Check.Equal(2L, InventoryWeight.Project(sheet.Character).UnknownCount);
         Check.True(result.ItemDetails.All(i=>i.Id!="longsword"&&i.Id!="mystery"),"Explicit unknown identity and mutable names have no classification");
         var classified=CharacterRuleDetails.Project(sheet with {Wearables=null,Character=sheet.Character with {Inventory=[
             new("longsword","随意名字",1,false),new("shield","随意名字",1,false),new("thieves-tools","随意名字",1,false)]}},null).ItemDetails!;
         Check.Equal("weapon",classified.Single(i=>i.Id=="longsword").Category);
         Check.Equal("armor",classified.Single(i=>i.Id=="shield").Category);
         Check.Equal("tool",classified.Single(i=>i.Id=="thieves-tools").Category);
-        var oversized = CharacterRuleDetails.Project(sheet, Package(Entry("equipment:xphb:robe", "equipment", "Robe", new string('文', 32769))), contentItems: content);
+        var oversized = CharacterRuleDetails.Project(sheet, Package(Entry("equipment:xphb:robe", "equipment", "Robe", new string('文', 32769))));
         var held = oversized.ItemDetails!.Single(i => i.Id == "shield");
         Check.Equal("", held.Text); Check.True(held.Notice.Contains("超过") && held.HasWeight && held.HasPrice);
         return Task.CompletedTask;
@@ -167,9 +166,9 @@ internal static class CharacterRuleDetailsTests
         Check.True(items.Single(i=>i.Id=="robe").Text.Contains("4磅")&&items.Single(i=>i.Id=="robe").Text.Contains("1 gp"));
         Check.True(items.Single(i=>i.Id=="dagger").Text.Contains("1d4")&&items.Single(i=>i.Id=="dagger").Text.Contains("20/60"));
         Check.True(items.Single(i=>i.Id=="burglar-s-pack").Text.Contains("内容"));
-        itemsCampaign.Adventure=itemsCampaign.Adventure! with {Items=[new("draught","重命名药剂",NaturalActions.HealingPotion),new("shield","别名", "equipment:xphb:robe"),new("mystery","看起来像长袍","xphb:unknown")]};
-        itemsCampaign.Character=itemsCampaign.Character with {Inventory=[new("draught","故事药水",1,false),new("shield","外观盾牌",1,false),new("mystery","Robe",1,false),new("story-potion","Potion of Healing",1,false)]};
-        var linked=CharacterRuleDetails.Enrich(CharacterPlayEngine.View(itemsCampaign),catalog,itemsCampaign.Adventure.Items).ItemDetails!;
+        itemsCampaign.Character=itemsCampaign.Character with {Inventory=[new("draught","故事药水",1,false,"xdmg:potion-of-healing"),new("shield","外观盾牌",1,false,"equipment:xphb:robe"),
+            new("mystery","Robe",1,false,"xphb:unknown"),new("story-potion","Potion of Healing",1,false)]};
+        var linked=CharacterRuleDetails.Enrich(CharacterPlayEngine.View(itemsCampaign),catalog).ItemDetails!;
         Check.Equal(2,linked.Length);Check.True(linked.Single(i=>i.Id=="draught").Text.Contains("2d4"));
         Check.True(linked.Single(i=>i.Id=="shield").Text.Contains("4磅")&&!linked.Single(i=>i.Id=="shield").Text.Contains("护甲等级"));
         Console.WriteLine("PASS character rule details: all 10 species, acquired lineage, exact class/feat ownership, source-identical growth, and explicit item rules identities");
@@ -194,6 +193,8 @@ internal static class CharacterRuleDetailsTests
             foreach(string actor in new[]{PartyEngine.HostId,"peer"})
             {
                 var response=await host.Http.GetAsync($"/api/v1/campaigns/{id}/characters/{actor}/references");
+                // A player reads their own sheet; the host reads everyone's.
+                if(token==guestToken&&actor!="peer"){Check.Equal(System.Net.HttpStatusCode.NotFound,response.StatusCode);continue;}
                 Check.Equal(System.Net.HttpStatusCode.OK,response.StatusCode);
                 var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
                 Check.True(json.EnumerateObject().Select(p=>p.Name).Order().SequenceEqual(new[]{"actorId","characterId","featureDetails","notice","version"}));
@@ -209,7 +210,7 @@ internal static class CharacterRuleDetailsTests
         Check.True(before.SequenceEqual(File.ReadAllBytes(db)),"Rule GETs must not write the campaign database");
         var foreign=await host.Create("Foreign");host.Http.DefaultRequestHeaders.Authorization=new("Bearer",owner.AccessToken);
         Check.Equal(System.Net.HttpStatusCode.Unauthorized,(await host.Http.GetAsync($"/api/v1/campaigns/{foreign.Snapshot.Id}/characters/player/references")).StatusCode);
-        var emptyResponse=await host.Http.PostAsJsonAsync("/api/v1/campaigns",new {name="Only host"});
+        var emptyResponse=await host.Seed(Fixture.Campaign, new {name="Only host"});
         Check.Equal(System.Net.HttpStatusCode.Created,emptyResponse.StatusCode);
         var empty=(await emptyResponse.Content.ReadFromJsonAsync<CreatedCampaign>())!;
         host.Http.DefaultRequestHeaders.Authorization=new("Bearer",empty.AccessToken);

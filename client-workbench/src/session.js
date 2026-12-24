@@ -1,4 +1,3 @@
-export const SESSION_KEY = 'dicerealm.workbench.session.v1';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN = /^[0-9a-f]{64}$/i;
 
@@ -16,12 +15,3 @@ export function normalizeSession(value, origin) {
   if(accountId!==undefined&&(typeof accountId!=='string'||!accountId||accountId.length>128))throw new Error('账户连接身份无效。');
   return { baseUrl: origin, campaignId, accessToken, ...(accountId?{accountId}:{}) };
 }
-export function loadSession(storage, origin) {
-  const saved = storage.getItem(SESSION_KEY);
-  return saved ? normalizeSession(JSON.parse(saved),origin) : null;
-}
-export function saveSession(storage, session, origin) {
-  const normalized = normalizeSession(session,origin);
-  storage.setItem(SESSION_KEY,JSON.stringify(normalized)); return normalized;
-}
-export function clearSession(storage) { storage.removeItem(SESSION_KEY); }

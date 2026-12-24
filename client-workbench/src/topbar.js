@@ -3,7 +3,7 @@ import {closeButton} from './dom.js';
 // Only floating topbar panels behave as dismissible layers.
 // Inline document details keep their native summary interaction.
 export function setupTopbarPanels(doc = document) {
-  const panels = ['reading-controls', 'account-controls'].map(id => doc.getElementById(id));
+  const panels = ['account-controls'].map(id => doc.getElementById(id));
   for (const panel of panels) {
     const summary = panel.querySelector('summary');
     const dismiss = () => {

@@ -87,7 +87,7 @@ internal static class ActionUnderstandingTests
             return new("clarify", [], "你要对什么目标做什么？");
         });
         await using var h = await Host.Start(dice: dice, interpreter: text, narrator: text);
-        var response = await h.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("Spell context", "Wizard", CharacterEngine.Fighter,
+        var response = await h.Seed(Fixture.Campaign, new CreateCampaignRequest("Spell context", "Wizard", CharacterEngine.Fighter,
             TestContent.Document, TestContent.Prompts, true, Build: FullCreationTests.Named("Wizard", CharacterEngine.Wizard)));
         var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!; Auth(h, owner.AccessToken); var initial = owner.Snapshot;
         var proposed = await Post(h, initial.Id, "actions/interpret", Input(initial, "使用 Magic Missile 解决眼前的问题"));
@@ -121,11 +121,8 @@ internal static class ActionUnderstandingTests
     {
         var text = new Scripted(c => Select(c, x => x.Action?.Kind == "observe")); var dice = new SequenceDice(19);
         await using var h = await Host.Start(dice: dice, interpreter: text); var owner = await h.Create();
-        string Secret() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        var invitation = new InviteRequest(Id(), owner.Snapshot.Version, Secret()); await Post(h, owner.Snapshot.Id, "invitations", invitation);
-        var join = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{owner.Snapshot.Id}/join", new JoinCampaignRequest(Id(), invitation.InviteToken, Secret(), "Guest", CharacterEngine.Fighter, Build: FullCreationTests.Named("Guest", CharacterEngine.Wizard)));
-        var guest = (await join.Content.ReadFromJsonAsync<CreatedCampaign>())!;
-        guest = await h.ApproveGuest(owner, guest);
+        var guest = await h.Guest(owner, FullCreationTests.Named("Guest", CharacterEngine.Wizard));
+        guest = await h.ReadGuest(guest);
         var s = (await h.Get(owner.Snapshot.Id))!; s = (await Post(h, s.Id, "actions/interpret", Input(s, "看看这里"))).Snapshot;
         var choose = Reply(s, "choose");
         Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/intents/respond", choose with { OptionId = "not-offered" })).StatusCode);
@@ -133,7 +130,10 @@ internal static class ActionUnderstandingTests
         Check.Equal(HttpStatusCode.BadRequest, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/intents/respond", forged)).StatusCode);
         Auth(h, guest.AccessToken); var g = (await h.Get(s.Id))!; Check.True(g.PendingIntent is null);
         Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/intents/respond", choose)).StatusCode);
+        // Another seat's move does not void it; the host adjusting this character does.
         await h.Act(g, "observe"); Auth(h, owner.AccessToken); s = (await h.Get(s.Id))!;
+        Check.True(s.PendingIntent is { Available: true } kept && kept.Version == s.Version);
+        s = (await HarnessTests.Post<ActionResponse>(h, s.Id, "characters/adjust", new AdjustCharacterRequest(Id(), s.Version, "player", "隔离验证", "夹具", [new("temporary-hp", "", 1)]))).Snapshot;
         Check.True(!s.PendingIntent!.Available); choose = choose with { RequestId = Id(), ExpectedVersion = s.Version };
         var stale = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/intents/respond", choose);
         Check.Equal(HttpStatusCode.Conflict, stale.StatusCode); Check.True((await stale.Content.ReadAsStringAsync()).Contains("intent_context_changed"));
@@ -148,11 +148,8 @@ internal static class ActionUnderstandingTests
     {
         var text = new Scripted(c => Select(c, x => x.Action?.Kind == "observe"));
         var h = await Host.Start(interpreter: text); var owner = await h.Create();
-        string Secret() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        var invite = new InviteRequest(Id(), owner.Snapshot.Version, Secret()); await Post(h, owner.Snapshot.Id, "invitations", invite);
-        var joined = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{owner.Snapshot.Id}/join", new JoinCampaignRequest(Id(), invite.InviteToken, Secret(), "Guest", CharacterEngine.Fighter, Build: FullCreationTests.Named("Guest", CharacterEngine.Wizard)));
-        var guest = (await joined.Content.ReadFromJsonAsync<CreatedCampaign>())!;
-        guest = await h.ApproveGuest(owner, guest);
+        var guest = await h.Guest(owner, FullCreationTests.Named("Guest", CharacterEngine.Wizard));
+        guest = await h.ReadGuest(guest);
         Auth(h, guest.AccessToken); var s = (await h.Get(owner.Snapshot.Id))!;
         s = (await Post(h, s.Id, "actions/interpret", Input(s, "PRIVATE_INTENT_SENTINEL"))).Snapshot;
         int sequence = s.Version;
@@ -230,6 +227,18 @@ internal static class ActionUnderstandingTests
         Check.True(context.Context.Character.RelevantIdentity.Single().Contains("lighthouse"));
         Check.True(context.Candidates.Length <= IntentContexts.MaximumCandidates); Check.True(Encoding.UTF8.GetByteCount(json) < 128 * 1024);
         Check.True(ActionUnderstanding.Candidates(c).Where(x => x.Character is not null).All(x => x.Character!.Operation is not ("check" or "spend" or "consume" or "prepare")));
+        return Task.CompletedTask;
+    }
+
+    // The model reads candidate labels in the players' Chinese: names, spells before armour, abilities.
+    public static Task ModelLabelsInChinese()
+    {
+        Check.Equal("收起 / 卸下 皮甲", RuleNames.Label("收起 / 卸下 Leather Armor"));
+        Check.Equal("近战主手 → 匕首", RuleNames.Label("近战主手 → Dagger"));
+        Check.Equal("护盾术 / 自身", RuleNames.Label("Shield / 自身"));
+        Check.Equal("准备 盾牌", RuleNames.Label("准备 Shield"));
+        Check.Equal("体质豁免", RuleNames.Text("CON豁免"));
+        Check.Equal("来源牧师，消耗2 环法术位 ×1", RuleNames.Text("来源class:cleric，消耗Spell Slots (2nd) ×1"));
         return Task.CompletedTask;
     }
 

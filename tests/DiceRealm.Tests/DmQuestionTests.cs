@@ -42,7 +42,7 @@ internal static class DmQuestionTests
             Check.Equal(HttpStatusCode.Accepted, resumed.StatusCode);
             var done = await Settled(h, id, sessionId, maximumPolls: 3000);
             Check.Equal("completed", done.Status); Check.Equal(2, model.Calls); Check.Equal(0, dice.Count);
-            Check.True(model.Requests.Last().Messages.Any(m => m.Content.Contains(HarnessJson.Serialize(new { playerAnswer = answer }))));
+            Check.True(model.Requests.Last().Messages.Any(m => m.Content.Contains("\"playerAnswer\"") && System.Text.Json.Nodes.JsonNode.Parse(m.Content)!["playerAnswer"]!.GetValue<string>() == answer));
             var final = (await h.Get(id))!; Check.Equal(state.ElapsedSeconds, final.ElapsedSeconds);
             var activity = (await h.Http.GetFromJsonAsync<ActivityPage>($"/api/v1/campaigns/{id}/activity"))!.Entries.Single();
             Check.Equal(restored.ActionId, activity.ActionId); Check.Equal("老板点头，开始介绍客栈的规矩。", activity.Narrative);

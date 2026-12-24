@@ -55,7 +55,7 @@ public sealed partial class GameService
                 continue;
             }
             var pacedSession = (c.CombatAgentSessions ?? []).FirstOrDefault(s => s.Inputs.Any(i => i.IntentId == intentId &&
-                i.ActorId == e.ActorId && (i.ToolContractVersion ?? s.ToolContractVersion) >= 49));
+                i.ActorId == e.ActorId));
             if (pacedSession is not null)
             {
                 if (!parents.TryGetValue(intentId, out var beats))
@@ -106,12 +106,16 @@ public sealed partial class GameService
 
     // Each accepted world_record closes one action beat. Later writes never replace its
     // prose, and each beat retains only its own exact mechanical records/private parts.
-    private ActivityEntry[] BeatSegments(Campaign c, PendingIntent intent, int continuation, bool continued)
+    private ActivityEntry[] BeatSegments(Campaign c, PendingIntent intent, int continuation, bool continued) =>
+        BeatSegments(c, intent, continuation, continued, [(intent.RootSequence - 1, intent.Version, true)]);
+
+    // stretches: the parts of the record the action owns; a beat never runs from one into the next. Going: the action may
+    // still be under way at the end of it.
+    private ActivityEntry[] BeatSegments(Campaign c, PendingIntent intent, int continuation, bool continued, (int After, int Through, bool Going)[] stretches)
     {
         var entries = new List<ActivityEntry>();
         var history = new List<GameEvent>();
-        int cursor = intent.RootSequence - 1;
-        void Add()
+        void Add(bool going)
         {
             if (history.Count == 0) return;
             var first = history[0]; var last = history[^1];
@@ -119,65 +123,44 @@ public sealed partial class GameService
             var segment = new PendingIntent
             {
                 Id = intent.Id, ActorId = intent.ActorId, Text = intent.Text, RootSequence = first.Sequence,
-                Version = last.Sequence, Status = last.Sequence == intent.Version ? intent.Status : "completed",
+                Version = last.Sequence, Status = going && last.Sequence == intent.Version ? intent.Status : "completed",
                 Result = last.Resolution, ResultOrigin = last.Origin ?? first.Origin,
                 Narrative = narrative?.Narrative ?? "", NarrativeSource = narrative?.NarrativeSource ?? "system", PrivateText = narrative?.PrivateText ?? "",
                 // The player's answers belong to the input, shown once with the first beat.
-                Clarifications = entries.Count == 0 ? intent.Clarifications : [],
+                Clarifications = entries.Count == 0 ? intent.Clarifications : [], Voices = entries.Count == 0 ? intent.Voices : null,
                 HarnessSteps = intent.HarnessSteps?.Where(s => s.Sequence >= first.Sequence && s.Sequence <= last.Sequence).ToList()
             };
             entries.Add(WithPrivateStories(c, ActivityRecords.Project(c, first, segment) with
             { ContinuationOf = continued || entries.Count > 0 ? continuation : 0 }, history));
             history.Clear();
         }
-        while (cursor < intent.Version)
+        foreach (var (after, through, going) in stretches)
         {
-            var page = store.ReadEvents(c, cursor, 100, intent.Version);
-            if (page.Length == 0) break;
-            foreach (var e in page.Where(e => e.ActorId == intent.ActorId && e.Resolution?.IntentId == intent.Id))
-            {
-                if (!ActionUnderstanding.PrivateDelivery(e)) history.Add(e);
-                if (e.NarrativeSource == "harness" && e.Resolution?.Status == "narrated") Add();
-            }
-            cursor = page[^1].Sequence;
-        }
-        Add();
-        return entries.ToArray();
-    }
-
-    private ActivityEntry[] ParentActivitySegments(Campaign c, string intentId, CombatAgentSession[] sessions)
-    {
-        var intent = c.PendingIntents.First(i => i.Id == intentId);
-        var entries = new List<ActivityEntry>();
-        void Add(int after, int through, bool continuation)
-        {
-            var history = new List<GameEvent>();
-            int cursor = after;
-            while (cursor < through)
+            for (int cursor = after; cursor < through;)
             {
                 var page = store.ReadEvents(c, cursor, 100, through);
                 if (page.Length == 0) break;
-                history.AddRange(page.Where(e => e.ActorId == intent.ActorId && e.Resolution?.IntentId == intentId && !ActionUnderstanding.PrivateDelivery(e)));
+                foreach (var e in page.Where(e => e.ActorId == intent.ActorId && e.Resolution?.IntentId == intent.Id))
+                {
+                    if (!ActionUnderstanding.PrivateDelivery(e)) history.Add(e);
+                    if (e.NarrativeSource == "harness" && e.Resolution?.Status == "narrated") Add(going);
+                }
                 cursor = page[^1].Sequence;
             }
-            if (history.Count == 0) return; // returned, but the parent has not written anything yet
-            var first = history[0]; var last = history[^1];
-            var narrative = history.LastOrDefault(e => e.NarrativeSource == "harness");
-            var segment = new PendingIntent
-            {
-                Id = intent.Id, ActorId = intent.ActorId, Text = intent.Text, RootSequence = first.Sequence,
-                Version = last.Sequence, Status = through == c.Version ? intent.Status : "completed",
-                Result = last.Resolution, ResultOrigin = last.Origin ?? first.Origin,
-                Narrative = narrative?.Narrative ?? "", NarrativeSource = "harness", PrivateText = narrative?.PrivateText ?? "",
-                HarnessSteps = intent.HarnessSteps?.Where(s => s.Sequence > after && s.Sequence <= through).ToList()
-            };
-            entries.Add(WithPrivateStories(c, ActivityRecords.Project(c, first, segment) with { ContinuationOf = continuation ? intent.RootSequence : 0 }, history));
+            Add(going);
         }
-        Add(intent.RootSequence - 1, sessions[0].StartedVersion, false);
+        return entries.ToArray();
+    }
+
+    // The action that led into a fight: what came before it, and what followed each return.
+    private ActivityEntry[] ParentActivitySegments(Campaign c, string intentId, CombatAgentSession[] sessions)
+    {
+        var intent = c.PendingIntents.First(i => i.Id == intentId);
+        var stretches = new List<(int, int, bool)> { (intent.RootSequence - 1, sessions[0].StartedVersion, false) };
         for (int i = 0; i < sessions.Length; i++)
             if (sessions[i].Return is { } returned)
-                Add(returned.Version, i + 1 < sessions.Length ? sessions[i + 1].StartedVersion : c.Version, true);
-        return entries.ToArray();
+                stretches.Add((returned.Version, i + 1 < sessions.Length ? sessions[i + 1].StartedVersion : c.Version, i + 1 == sessions.Length));
+        return BeatSegments(c, intent, intent.RootSequence, false, [.. stretches]);
     }
 
     public Task<StoryOptions> StoryOptions(string id, string token, string rulingId, CancellationToken ct) =>

@@ -10,7 +10,7 @@ namespace DiceRealm.Tests;
 
 internal static class DmContextTests
 {
-    private static AdventureContext Context(Campaign c, string input = "询问莫娜明早出发和帮手") =>
+    internal static AdventureContext Context(Campaign c, string input = "询问莫娜明早出发和帮手") =>
         AdventureDirecting.Build(c, IntentContexts.Build(c, input, [], []));
 
     public static Task ObjectiveRevealAndLegacyBytes()
@@ -68,8 +68,8 @@ internal static class DmContextTests
         string encoded = HarnessJson.Serialize(working);
         Check.True(!encoded.Contains("NEVER_"));
         Check.True(!HarnessJson.Serialize(context).Contains("没有明确今晚期限"));
-        Check.True(!HarnessJson.Serialize(HarnessWorldSearch.Search(c, new(""), 23)).Contains("没有明确今晚期限"));
-        Check.True(HarnessWorldSearch.Search(c, new("不存在的查询"), 23).Coverage!.Contains("unknown"));
+        Check.True(!HarnessJson.Serialize(HarnessWorldSearch.Search(c, new(""))).Contains("没有明确今晚期限"));
+        Check.True(HarnessWorldSearch.Search(c, new("不存在的查询")).Coverage!.Contains("unknown"));
         index.Upsert(WorldMemories.Find(c, "mona-host")! with { Summary = "更正后仍无硬期限。", Revision = 2 });
         Check.Equal("更正后仍无硬期限。", HarnessSceneContexts.Build(c, context).DmOnly.Single().Summary);
         index.Upsert(WorldMemories.Find(c, "mona-host")! with { Hidden = true });
@@ -81,13 +81,11 @@ internal static class DmContextTests
     {
         var c = TestContent.Campaign(); WorldMemories.Seed(c, c.Version);
         var context = Context(c, "我沿已发现的西北方小径前往克拉摩巢穴。路上小心脚下。");
-        var current = HarnessSceneContexts.Build(c, context, 28);
+        var current = HarnessSceneContexts.Build(c, context);
         var terms = current.Coverage.PublicReads.Where(r => r.Scope == "unlocated_input").SelectMany(r => r.Words).ToArray();
-        Check.Equal("克拉摩巢穴", terms[0]); Check.Equal(4, terms.Length);
-        var old = HarnessSceneContexts.Build(c, context, 27);
-        Check.Equal("我沿", old.Coverage.PublicReads.First(r => r.Scope == "unlocated_input" && r.Words.Single().Length == 2).Words.Single());
+        Check.Equal("克拉摩巢穴", terms[0]); Check.Equal(1, terms.Length);
         var known = context with { KnownScenes = [new("harbor", "西北方小径")], KnownMemory = [] };
-        terms = HarnessSceneContexts.Build(c, known, 28).Coverage.PublicReads.Where(r => r.Scope == "unlocated_input").SelectMany(r => r.Words).ToArray();
+        terms = HarnessSceneContexts.Build(c, known).Coverage.PublicReads.Where(r => r.Scope == "unlocated_input").SelectMany(r => r.Words).ToArray();
         Check.Equal("西北方小径", terms[0]); Check.Equal("克拉摩巢穴", terms[1]);
         Check.Equal(0, c.Facts.Count); Check.Equal(0L, c.ElapsedSeconds);
         return Task.CompletedTask;
@@ -144,7 +142,7 @@ internal static class DmContextTests
         var run = await Settled(h, owner.Snapshot.Id, (await Start(h, owner.Snapshot, "先和她聊聊明早的打算")).Id, 3000);
         Check.True(run.Status == "completed", run.Status + "/" + run.Error + " " + failure); Check.Equal(3, model.Calls);
         var saved = h.App.Services.GetRequiredService<HarnessRunStore>().Read(owner.Snapshot.Id, PartyEngine.HostId, run.Id)!;
-        Check.True(saved.Steps.First().ExecutionFrame!.Self!.SpellRoutes.Length > 0, "Full self is still durable, not destructively pruned");
+        Check.True(saved.Steps.Last(s => s.Kind == "model").ExecutionFrame!.Self!.SpellRoutes.Length > 0, "Full self is still durable, not destructively pruned");
     }
 
     public static async Task ContinuityPersistsWithoutChangingFullHistory()
@@ -155,17 +153,17 @@ internal static class DmContextTests
             calls++;
             if (calls == 4)
             {
-                // Contract 45+: saved continuity is an actor-only, source-addressed model_reported_* part
-                // beside the unchanged public narrative, never a replacement for it or a verified fact.
+                // Beside a public telling the host's own notes are not told again, as a secret or otherwise: what is still open is
+                // kept in the world records, where it can be closed.
                 using var initial = JsonDocument.Parse(request.Messages[0].Content);
                 var audiences = initial.RootElement.GetProperty("memory").GetProperty("audiences").EnumerateArray().ToArray();
                 JsonElement[] Raw(bool shared) => audiences.Single(a => (a.GetProperty("audience").GetString() == "public") == shared).GetProperty("raw").EnumerateArray().ToArray();
-                Check.True(Raw(false).Any(p => p.GetProperty("kind").GetString() == "model_reported_open_question" && p.GetProperty("text").GetString()!.Contains("尚未答应")));
-                Check.True(Raw(true).All(p => !p.GetProperty("kind").GetString()!.StartsWith("model_reported_")), "continuity notes stay actor-only");
+                Check.True(Raw(true).Concat(Raw(false)).All(p => !p.GetProperty("kind").GetString()!.StartsWith("model_reported_")));
+                Check.True(!HarnessTools.All.Single(t => t.Name == "world_record").InputSchema.GetProperty("properties").TryGetProperty("continuity", out var gone), gone.ToString());
                 Check.True(Raw(true).Any(p => p.GetProperty("text").GetString()!.Contains("DECORATIVE_GESTURE_1")), "full narrative is kept");
             }
             return Tool("world_record", new NarrativeHarnessArgs("DECORATIVE_GESTURE_" + calls + "。莫娜说：“事成后再付酬劳。”", [],
-                Private: "PRIVATE_NOTE_SENTINEL", Continuity: [new("promise", "莫娜提出事成后付酬劳，尚未支付。"), new("open_question", "玩家尚未答应，询问能否明早出发。")],
+                Private: "PRIVATE_NOTE_SENTINEL", Continuity: [new("observation", "莫娜做了个手势。"), new("promise", "莫娜提出事成后付酬劳，尚未支付。"), new("open_question", "玩家尚未答应，询问能否明早出发。")],
                 Items: calls == 1 ? [new("rope", "", 1, new("current_scene", "harbor", HarnessItemSearchTests.StockEvidence))] : null));
         });
         var h = await Host.Start(configure: Configure(model));
@@ -181,88 +179,9 @@ internal static class DmContextTests
             }
             var saved = h.App.Services.GetRequiredService<HarnessRunStore>().Read(owner.Snapshot.Id, PartyEngine.HostId, run.Id)!;
             Check.True(saved.MemorySnapshot!.Entries[0].Narrative.Contains("DECORATIVE_GESTURE_1"));
-            var game = h.App.Services.GetRequiredService<GameService>(); var auth = await game.AuthorizeHarness(owner.Snapshot.Id, owner.AccessToken, default);
-            var recalled = await game.HarnessTool(owner.Snapshot.Id, owner.AccessToken, auth.ActorId, Id(), "核实", auth.Version, Id(), Id(),
-                new("memory_read", HarnessJson.Element(new HarnessMemoryReadArgs(firstIntent)), "read"), [], default, auth.Profile, 23, true);
-            using var recall = JsonDocument.Parse(recalled.Reply.Content);
-            var entry = recall.RootElement.GetProperty("entry");
-            Check.True(entry.GetProperty("narrative").GetString()!.Contains("DECORATIVE_GESTURE_1"));
-            Check.Equal("current_scene", entry.GetProperty("acquisitions")[0].GetProperty("source").GetProperty("kind").GetString());
-            Check.Equal(2, entry.GetProperty("continuity").GetArrayLength());
-            Check.True(!recalled.Reply.Content.Contains("PRIVATE_NOTE_SENTINEL"));
-            string path = h.Root; await h.DisposeAsync();
-            h = await Host.Start(path, configure: Configure(model, extra: b => b.Configuration["Harness:Enabled"] = "false"));
-            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-            game = h.App.Services.GetRequiredService<GameService>();
-            var after = await game.HarnessTool(owner.Snapshot.Id, owner.AccessToken, auth.ActorId, Id(), "核实", auth.Version, Id(), Id(),
-                new("memory_read", HarnessJson.Element(new HarnessMemoryReadArgs(firstIntent)), "read"), [], default, auth.Profile, 23, true);
-            Check.Equal(recalled.Reply.Content, after.Reply.Content); Check.Equal(4, calls);
+            Check.Equal(4, calls);
         }
         finally { await h.DisposeAsync(); }
-    }
-
-    public static Task LegacyHistoryPreservesQuotesCorrectionsAndArchive()
-    {
-        var c = TestContent.Campaign(); c.Version = 30;
-        for (int i = 1; i <= 18; i++)
-            c.PendingIntents.Add(new PendingIntent { Id = Id(), ActorId = c.ActingActorId, RootSequence = i, Version = i, Text = "问询" + i,
-                Source = "harness", Status = "completed", Published = true, Result = new("narrated", "narrative", "已记录。", null, []),
-                NarrativeSource = "harness", Narrative = new string('景', 520) + "。莫娜说：“我没有答应今晚出发，也未付钱。”", PrivateText = "PRIVATE_LEGACY",
-                Continuity = i == 14 ? [new("statement", "OBSOLETE_NOTE")] : null });
-        c.PendingIntents.Add(new PendingIntent { Id = Id(), ActorId = "other-seat", RootSequence = 19, Version = 19, Text = "OTHER_SEAT",
-            Source = "harness", Status = "completed", Published = true, Result = new("narrated", "narrative", "OTHER_SEAT", null, []), Narrative = "OTHER_SEAT" });
-        c.AdventureCorrections.Add(new(14, "更正：从未付款。", "PRIVATE_CORRECTION_REASON", PartyEngine.HostId, DateTimeOffset.UtcNow, 20));
-        string before = HarnessJson.Serialize(c);
-        var history = HarnessWorkingMemories.Build(c, "莫娜", Id());
-        string encoded = HarnessJson.Serialize(history);
-        Check.True(!encoded.Contains("PRIVATE_") && !encoded.Contains("OTHER_SEAT") && !encoded.Contains("OBSOLETE_NOTE"));
-        var corrected = history.Entries.Single(e => e.OriginSequence == 14);
-        Check.Equal("host_correction", corrected.Representation); Check.Equal("更正：从未付款。", corrected.Narrative!.Text);
-        var legacy = history.Entries.First(e => e.Representation == "legacy_source_extract");
-        Check.True(legacy.Narrative!.Truncated);
-        Check.Equal("莫娜说：“我没有答应今晚出发，也未付钱。”", legacy.QuotedText.Single().Text);
-        Check.Equal(6, history.Archive!.TotalOlderActions); Check.True(history.Archive.Selected.Length > 0);
-        Check.Equal(before, HarnessJson.Serialize(c));
-        Check.Throws<GameException>(() => NarrativeContinuities.Validate([new("mechanical_truth", "不合法")]));
-        return Task.CompletedTask;
-    }
-
-    public static Task LargeSavedFramesAndRecallRemainReadable()
-    {
-        var c = TestContent.Campaign();
-        for (int i = 0; i < 16; i++) c.WorldMemory.Add(new("large-" + i, "clue", "公开条目" + i, new string('文', 800), "known", "harbor", 1, 0, c.Version, c.ActingActorId, "harness"));
-        var context = Context(c); var memory = HarnessWorkingMemories.Build(c, "询问", Id());
-        var frame = HarnessExecutionProtocol.Capture(c.Version, context, null, HarnessCharacterContext.Capture(c, 23), 23,
-            new("harbor", "missing", false), HarnessSceneContexts.Build(c, context), false, memory);
-        Check.True(System.Text.Encoding.UTF8.GetByteCount(HarnessJson.Serialize(frame)) > 131072);
-        var initial = HarnessJson.Serialize(new { input = context.Intent.Text, ruleset = "dnd2024", memory = HarnessMemories.Build(c) });
-        var request = HarnessExecutionProtocol.Project(new(Preset.SystemPrompt, [new("user", initial)], HarnessTools.ForVersion(23), 4096), frame, 23);
-        Check.True(HarnessContextCompactor.Prepare(request, providerEncoding: true).Plan is null);
-        var intent = new PendingIntent { Id = Id(), ActorId = c.ActingActorId, RootSequence = 1, Version = c.Version, Text = new string('问', 1000),
-            Source = "harness", Status = "completed", Published = true, Result = new("narrated", "narrative", "记录", null, []), Narrative = new string('文', 4096), NarrativeSource = "harness",
-            Continuity = Enumerable.Range(0, 16).Select(i => new NarrativeContinuityEntry("statement", new string('记', 238) + i)).ToArray(),
-            StoryAcquisitions = Enumerable.Range(0, 16).Select(i => new StoryItemGrant("", "道具" + i, 1, new("current_scene", "harbor", new string('据', 240)))).ToArray() };
-        c.PendingIntents.Add(intent);
-        var read = HarnessRecall.Read(c, new(intent.Id), 23);
-        Check.Equal(intent.Narrative, read.Entry.Narrative); Check.Equal(intent.Text, read.Entry.Input);
-        Check.Equal(16, read.Entry.ExtrasCoverage!.ContinuityTotal); Check.Equal(16, read.Entry.ExtrasCoverage.AcquisitionsTotal);
-        Check.True(read.Entry.Continuity!.Length < 16);
-        Check.True(System.Text.Encoding.UTF8.GetByteCount(HarnessJson.Serialize(read)) <= HarnessRecall.MaximumReadBytes);
-        Check.True(!HarnessJson.Serialize(HarnessRecall.Read(c, new(intent.Id), 22)).Contains("extrasCoverage"));
-        return Task.CompletedTask;
-    }
-
-    public static Task QuotedEvidencePreservesOutsideNegation()
-    {
-        var c = TestContent.Campaign(); c.Version = 5;
-        for (int i = 1; i <= 3; i++) c.PendingIntents.Add(new PendingIntent { Id = Id(), ActorId = c.ActingActorId, RootSequence = i, Version = i,
-            Text = "问期限", Source = "harness", Status = "completed", Published = true, Result = new("narrated", "narrative", "记录", null, []), NarrativeSource = "harness",
-            Narrative = new string('景', 200) + "。莫娜没有说过“今晚一定出发”，那只是你的猜测。" });
-        var first = HarnessWorkingMemories.Build(c, "期限", Id()).Entries[0];
-        Check.Equal("legacy_source_extract", first.Representation);
-        Check.Equal("莫娜没有说过“今晚一定出发”，那只是你的猜测。", first.QuotedText.Single().Text);
-        Check.Equal(201, first.QuotedText[0].SourceOffset); Check.True(!first.QuotedText[0].Truncated);
-        return Task.CompletedTask;
     }
 
     public static async Task AcquisitionSourcesRejectHistoricalAndPrivateReferences()
@@ -279,7 +198,7 @@ internal static class DmContextTests
             {
                 await game.HarnessTool(owner.Snapshot.Id, owner.AccessToken, auth.ActorId, Id(), "核实旧包裹", auth.Version, Id(), Id(),
                     new("world_record", HarnessJson.Element(new NarrativeHarnessArgs("不应保存。", [], Items: [new("rope", "", 1, source)])), "grant"),
-                    [], default, auth.Profile, 23, true, ["private-gift"]);
+                    [], default, auth.Profile, true, ["private-gift"]);
                 throw new Exception("Expected source rejection");
             }
             catch (GameException e) { Check.Equal("invalid_story_items", e.Code); }

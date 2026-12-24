@@ -15,7 +15,7 @@ internal static class DmOverviewTests
     internal static async Task<CreatedCampaign> Scenario(Host h, string name, SequenceDice dice, bool hidden = false, bool combat = false, bool hostOnly = false, byte[]? mapImage = null)
     {
         var document = TestContent.Document with { Scenes = TestContent.Document.Scenes.Select(s => s with { Encounter = null }).ToArray() };
-        var response = await h.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest(name, hostOnly ? "" : "云雀",
+        var response = await h.Seed(Fixture.Campaign, new CreateCampaignRequest(name, hostOnly ? "" : "云雀",
             Adventure: document, Prompts: TestContent.Prompts, StartImmediately: true,
             Build: hostOnly ? null : FullCreationTests.Named("云雀", CharacterEngine.Wizard)));
         Check.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -38,7 +38,7 @@ internal static class DmOverviewTests
             if (map is null) return;
             var spawns = PartyEngine.Characters(c).Select((p, i) => new BoardSpawn("", "creature", new("player", p.Id), new(p.Character.Name), 1.5 / 12, (i + 1.5) / 8, p.Id)).ToArray();
             SharedBoard.Execute(c, map, new(Id(), c.Version, map.Id, "spawn", Spawns: spawns, ExpectedMapVersion: map.Version), narrator: true, controlPlayers: true);
-            var placements = new[] { new EncounterPlacement("xmm:goblin-warrior", "堆箱后的伏兵", "ranged", new(5.5 / 12, 2.5 / 8), "three-quarters-cover", "堆箱提供四分之三掩护，未进入队伍视线。") };
+            var placements = new[] { TestMonsters.Place("monster:xmm:goblin-warrior", "堆箱后的伏兵", "ranged", new(5.5 / 12, 2.5 / 8), "three-quarters-cover", "堆箱提供四分之三掩护，未进入队伍视线。") };
             var setup = RuntimeEncounters.Prepare(c, map, combat ? MapScale.TacticalGrid(map) : null,
                 "雾港伏兵", c.SceneId, "隔离场景中的埋伏准备", "沿码头堆箱布置", placements,
                 combat ? [new(3, 2, "three-quarters-cover")] : [], namingVersion: 56);

@@ -35,26 +35,44 @@ public static class EquipmentPacks
         if (block == "" && CharacterPlayEngine.Unable(c.ActingCharacter)) block = "当前角色无法自行拆开套装。";
         foreach (var item in c.ActingCharacter.Inventory.Where(i => i.Quantity > 0).DistinctBy(i => i.Id, StringComparer.Ordinal))
         {
-            string? identity = Identity(c, item);
+            string? identity = Identity(item);
             if (identity is not null && catalog.Value.TryGetValue(identity, out var pack))
                 yield return Plan(c, item, pack, block);
         }
     }
 
-    private static string? Identity(Campaign c, Item item) => ItemMetadata.Find(item.Id,
-        item.RulesId ?? c.Adventure?.Items.FirstOrDefault(i => i.Id == item.Id)?.RulesId)?.Id;
+    // What a pack still closed holds, for whoever has to know without opening it.
+    public static SheetPackContent[] Holds(Item item) => Identity(item) is { } id && catalog.Value.TryGetValue(id, out var pack) ? pack.Contents : [];
+
+    private static string? Identity(Item item) => ItemMetadata.Find(item.Id, item.RulesId)?.Id;
 
     private static PackPlan Plan(Campaign c, Item item, EquipmentPack pack, string block)
     {
         var option = new SheetPackOption("unpack:" + item.Id, item.Id, pack.Contents.ToArray(), true);
         PackPlan Unavailable(string reason) => new(option with { Available = false, Reason = reason }, null);
         if (block != "") return Unavailable(block);
+        var opened = Open(c.ActingCharacter, item, pack, out string reason);
+        return opened is null ? Unavailable(reason) : new(option, opened);
+    }
 
-        var inventory = c.ActingCharacter.Inventory.ToList();
+    // The first closed pack that holds what is wanted, opened; null when none does or it cannot be opened as the bag stands.
+    public static Character? OpenFor(Character character, Func<SheetPackContent, bool> wanted)
+    {
+        foreach (var item in character.Inventory.Where(i => i.Quantity > 0))
+            if (Identity(item) is { } id && catalog.Value.TryGetValue(id, out var pack) && pack.Contents.Any(wanted) && Open(character, item, pack, out _) is { } opened)
+                return character with { Inventory = opened };
+        return null;
+    }
+
+    private static Item[]? Open(Character character, Item item, EquipmentPack pack, out string reason)
+    {
+        Item[]? Unavailable(string why, out string told) { told = why; return null; }
+        reason = "";
+        var inventory = character.Inventory.ToList();
         if (inventory.Select(i => i.Id).Distinct(StringComparer.Ordinal).Count() != inventory.Count)
-            return Unavailable("背包中存在重复物品 ID，无法确定拆包目标；请先修正库存。");
+            return Unavailable("背包中存在重复物品 ID，无法确定拆包目标；请先修正库存。", out reason);
         if (inventory.FirstOrDefault(i => i.Quantity is < 1 or > 9999) is { } invalid)
-            return Unavailable("背包中 " + invalid.Name + " 的数量不合法（须为 1–9999）；请先修正库存。");
+            return Unavailable("背包中 " + invalid.Name + " 的数量不合法（须为 1–9999）；请先修正库存。", out reason);
 
         int packIndex = inventory.FindIndex(i => i.Id == item.Id);
         if (item.Quantity == 1) inventory.RemoveAt(packIndex);
@@ -70,18 +88,18 @@ public static class EquipmentPacks
             }
             var previous = inventory[index];
             // The same runtime ID alone is not enough: never replace a custom or instance identity.
-            if (Identity(c, previous) != content.RulesId)
-                return Unavailable("背包中 " + previous.Name + " 与套装内容 " + content.Name + " 的物品 ID 相同，但规则身份不同；未拆开套装。");
+            if (Identity(previous) != content.RulesId)
+                return Unavailable("背包中 " + previous.Name + " 与套装内容 " + content.Name + " 的物品 ID 相同，但规则身份不同；未拆开套装。", out reason);
             long quantity = (long)previous.Quantity + content.Quantity;
             if (quantity > 9999)
-                return Unavailable("拆开后 " + content.Name + " 的数量会超过 9999；请先整理背包。");
+                return Unavailable("拆开后 " + content.Name + " 的数量会超过 9999；请先整理背包。", out reason);
             inventory[index] = previous with { Quantity = (int)quantity };
         }
         if (inventory.Count > 400)
-            return Unavailable("拆开后背包会超过 400 项库存；请先整理背包。");
-        var next = c.ActingCharacter with { Inventory = inventory.ToArray() };
-        if (next.PlayState?.Loadout is { } loadout && EquipmentLoadout.Validate(next, loadout) is { Length: > 0 } reason)
-            return Unavailable(reason);
-        return new(option, next.Inventory);
+            return Unavailable("拆开后背包会超过 400 项库存；请先整理背包。", out reason);
+        var next = character with { Inventory = inventory.ToArray() };
+        if (next.PlayState?.Loadout is { } loadout && EquipmentLoadout.Validate(next, loadout) is { Length: > 0 } invalidHands)
+            return Unavailable(invalidHands, out reason);
+        return next.Inventory;
     }
 }

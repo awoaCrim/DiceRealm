@@ -94,7 +94,7 @@ public sealed partial class GameService
         RequestCharacterPortrait request, CancellationToken ct)
     {
         RequestId(request.RequestId);
-        if (Guid.Parse(request.RequestId) == Guid.Empty || !AssetCatalog.IsHash(request.ExpectedPortraitId) || request.RetryFailureId is null ||
+        if (Guid.Parse(request.RequestId) == Guid.Empty || !JsonFiles.IsHash(request.ExpectedPortraitId) || request.RetryFailureId is null ||
             request.RetryFailureId.Length > 80 || request.RetryFailureId.Any(char.IsControl))
             throw new GameException("invalid_portrait_request", "需要当前头像身份；重试时携带当前 failureId。");
         return store.Access(id, token, false, c =>

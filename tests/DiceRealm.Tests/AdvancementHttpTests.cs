@@ -14,7 +14,7 @@ internal static class AdvancementHttpTests
         var host = await Host.Start(dice: dice);
         string root = host.Root;
         var build = FullCreationTests.Complete("wizard", "dwarf", "sage");
-        var createdResponse = await host.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("Growth integration", build.Identity.Name,
+        var createdResponse = await host.Seed(Fixture.Campaign, new CreateCampaignRequest("Growth integration", build.Identity.Name,
             Adventure: TestContent.Document, Prompts: TestContent.Prompts, StartImmediately: true, Build: build));
         Check.Equal(HttpStatusCode.Created, createdResponse.StatusCode);
         var created = (await createdResponse.Content.ReadFromJsonAsync<CreatedCampaign>())!;

@@ -20,7 +20,7 @@ public sealed record HarnessMemory(int Version, string ActorId, HarnessMemoryEnt
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public HarnessArchiveMemory? Archive { get; init; }
 }
-public sealed record HarnessStartContext(HarnessProfile Profile, HarnessMemory Memory, string? RulesCatalogVersion = null);
+public sealed record HarnessStartContext(HarnessProfile Profile, HarnessMemory Memory, string? RulesCatalogVersion = null, int Version = 0, string? TimelineId = null);
 
 // Derived only from the same seat's already-published outcomes. Never another writable state
 // store, a full transcript, host visibility bypass, or a source of future mechanical effects.

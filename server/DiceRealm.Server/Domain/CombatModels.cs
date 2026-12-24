@@ -4,7 +4,13 @@ public sealed record BattleCell(int X, int Y, string Terrain);
 public sealed record AttackRoll(int[] Rolls, int Selected, int Modifier, int Total, int ArmorClass,
     string Mode, bool Hit, bool Critical, int[] DamageRolls, int[] AlternateRolls,
     int[] EffectiveDice, int DamageModifier, int Damage, bool Graze,
-    string Source = "XPHB", string Ruleset = "dnd2024");
+    string Source = "XPHB", string Ruleset = "dnd2024",
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] AttackExtra[]? Extras = null,
+    // Bless (+d4) and Bane (−d4) dice, signed and already in Modifier, and the spells they come from.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int[]? BonusRolls = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? BonusSource = null);
+// Damage added to a hit by a feature or spell; AttackRoll.Damage already includes it.
+public sealed record AttackExtra(string Name, int[] Rolls, int Damage, string DamageType);
 public sealed record CombatEntry(int Sequence, int Round, string Kind, string ActorId, string Text, AttackRoll? Attack = null, SpellRoll? Spell = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] DiceCheck? Check = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? Audience = null,
@@ -38,18 +44,25 @@ public sealed class CombatUnit
     public string? BoardEntityId { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public BoardCombatPosition? BoardPosition { get; set; }
-    // Nonlethal bridge state only; standard units already own these fields in Standard.
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public BoardCombatBody? BoardBody { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StandardCombatUnit? Standard { get; set; }
+    // Read projections only: how far a party member's ready weapon strikes, for the map's reach overlay.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WeaponReach? Strike { get; set; }
+    // Read projections only: the weapon an enemy's stat block leads with, as an equipment id, for its token.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Weapon { get; set; }
+    // Read projections only: an enemy's painted portrait once it is ready.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ArtView? Portrait { get; set; }
 }
+public sealed record WeaponReach(int Reach, int Normal, int Long);
 public sealed class CombatState
 {
     public string Id { get; set; } = "";
     public string DefinitionId { get; set; } = "";
     public string Title { get; set; } = "";
-    public string Status { get; set; } = "active"; // active | victory | defeated | retreated
+    public string Status { get; set; } = "active"; // active | victory | defeated | retreated | truce
     public int Width { get; set; } = 7;
     public int Height { get; set; } = 5;
     public int CellFeet { get; set; } = 5;

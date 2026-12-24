@@ -9,32 +9,22 @@ public sealed record HarnessCatalogItem(string ItemId, string Name, string Canon
 // Optional detail reads use existing authoritative projections/IDs, never a second item registry.
 public static class HarnessContextReads
 {
-    public static void Validate(HarnessContextReadArgs args, int contract = 23)
+    public static void Validate(HarnessContextReadArgs args)
     {
-        if (!(args.Scope is "context" or "character" or "items" || contract >= 25 && args.Scope is "scene" or "supplies") ||
+        if (!(args.Scope is "context" or "character" or "items" or "scene" or "supplies") ||
             args.Query is null || args.Query.Length > 120 || args.Query.Any(char.IsControl) || args.Offset < 0 || args.Limit is < 1 or > 24 ||
             args.Scope != "items" && args.Query != "" ||
             args.Scope is not ("items" or "supplies") && (args.Offset != 0 || args.Limit != 12))
             throw new GameException("harness_invalid_payload", "上下文范围或物品目录查询参数无效。");
     }
-    public static object Items(int version, HarnessContextReadArgs args, LocalRulesPackage? package = null, int toolContractVersion = 23)
+    public static object Items(int version, HarnessContextReadArgs args, LocalRulesPackage? package = null, ContentItem[]? adventure = null)
     {
-        if (toolContractVersion >= 26) return HarnessItemSearch.Read(version, args, package);
-        Validate(args);
-        var words = args.Query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var entries = Catalog(package).Select(source => source.Item).Where(item => words.All(word => item.ItemId.Contains(word, StringComparison.OrdinalIgnoreCase) ||
-            item.Name.Contains(word, StringComparison.OrdinalIgnoreCase) || item.CanonicalName.Contains(word, StringComparison.OrdinalIgnoreCase) ||
-            item.Aliases.Any(alias => alias.Contains(word, StringComparison.OrdinalIgnoreCase)))).ToArray();
-        if (args.Offset > entries.Length) throw new GameException("harness_invalid_payload", "物品目录游标超出结果范围。");
-        return new
-        {
-            version, scope = "supported_acquisition_catalog", total = entries.Length, chineseNamesAvailable = package is not null,
-            entries = entries.Skip(args.Offset).Take(args.Limit).ToArray(),
-            nextOffset = args.Offset + args.Limit < entries.Length ? (int?)(args.Offset + args.Limit) : null,
-            coverage = "Supported catalog identities only, not possessions or permission to acquire. Search Chinese name or exact ID; missing matches do not prove an object does not exist. Unique non-mechanical props may use empty itemId plus name."
-        };
+        return HarnessItemSearch.Read(version, args, package, adventure);
     }
-    internal static (HarnessCatalogItem Item, LocalRuleEntry? Rule)[] Catalog(LocalRulesPackage? package) => StoryInventory.CatalogIds(includeWearables: true).Select(id =>
+    // The adventure's own magic items come first: their ids are what party_award takes for them.
+    internal static (HarnessCatalogItem Item, LocalRuleEntry? Rule)[] Catalog(LocalRulesPackage? package, ContentItem[]? adventure = null) =>
+        (adventure ?? []).Where(i => i.Magic is not null).Select(i => (new HarnessCatalogItem(i.Id, i.Name, i.Name, []), (LocalRuleEntry?)null))
+        .Concat(StoryInventory.CatalogIds(includeWearables: true).Select(id =>
         {
             string canonical = WearableCatalog.ById(id)?.Name ?? PlayCatalog.ItemName(id);
             string? identity = WearableCatalog.ById(id)?.RulesId ?? ItemMetadata.Find(id, null)?.Id;
@@ -42,7 +32,15 @@ public static class HarnessContextReads
                 (e.Id == identity || e.Id == e.Category + ":" + identity)).ToArray() ?? [];
             var rule = matches.Length == 1 ? matches[0] : null;
             return (new HarnessCatalogItem(id, rule?.Name ?? canonical, canonical, rule?.Aliases ?? []), rule);
-        }).ToArray();
+        })).ToArray();
+
+    // The host may hand out a thing by its name alone: an exact name of the catalogue is that very thing, any other is a prop without rules.
+    public static string IdOf(string? itemId, string? name, LocalRulesPackage? package, ContentItem[]? adventure)
+    {
+        if (itemId is { Length: > 0 } || name?.Trim() is not { Length: > 0 } wanted) return itemId ?? "";
+        return Catalog(package, adventure).Select(source => source.Item).FirstOrDefault(i => i.Name.Equals(wanted, StringComparison.OrdinalIgnoreCase) ||
+            i.CanonicalName.Equals(wanted, StringComparison.OrdinalIgnoreCase) || i.Aliases.Contains(wanted, StringComparer.OrdinalIgnoreCase))?.ItemId ?? "";
+    }
 
     public static void RejectCatalogProps(IEnumerable<(string ItemId, string Name)> items, LocalRulesPackage? package)
     {

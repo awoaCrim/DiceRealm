@@ -1,15 +1,19 @@
 namespace DiceRealm.Server.Domain;
 
-public sealed record AdvancementAward(string ActorId, string Kind, int Value, string Rationale, int Sequence);
+// Source: the written award or encounter the server granted it for (ExperienceAwards), so each is given once.
+public sealed record AdvancementAward(string ActorId, string Kind, int Value, string Rationale, int Sequence,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Source = null);
 public sealed record AwardAdvancementRequest(string RequestId, int ExpectedVersion, string ActorId, string Kind, int Value, string Rationale);
 public sealed record PreviewAdvancementRequest(int ExpectedVersion, AdvancementDraft Draft);
 public sealed record ApplyAdvancementRequest(string RequestId, int ExpectedVersion, AdvancementDraft Draft);
 public sealed record AdvancementClassOption(string Id, string Name, int Level, bool Eligible, string Reason);
+// LevelExperience / NextLevelExperience: the XP table's threshold of the current level and of the next (0 at level 20).
 public sealed record AdvancementView(int Version, int Level, int MaximumLevel, int Experience, bool Available, string Reason,
-    AdvancementClassOption[] Classes, AdvancementPreview? Preview = null);
+    AdvancementClassOption[] Classes, AdvancementPreview? Preview = null, int LevelExperience = 0, int NextLevelExperience = 0);
 
 public static class AdvancementOpportunities
 {
+    public const int MaximumExperience = 355000;
     public static int Experience(Campaign c, string actor) => (c.AdvancementAwards ?? []).Where(a => a.ActorId == actor && a.Kind == "experience").Sum(a => a.Value);
     public static int MaximumLevel(Campaign c, string actor)
     {
@@ -28,7 +32,6 @@ public static class AdvancementOpportunities
         if (ContextualRolls.Current(c) is not null) return "请先确认或放弃待投掷请求。";
         if (ActionUnderstanding.Current(c) is not null) return "请先继续或放弃当前意图。";
         if (CombatEngine.InCombat(c)) return "请先结束战斗。";
-        if (!ContentRuntime.SafeRest(c)) return "请到可安全休整的地点完成成长。";
         if (c.ActingCharacter.Level >= 20) return "角色总等级已达到 20。";
         if (MaximumLevel(c, c.ActingActorId) <= c.ActingCharacter.Level) return "尚未获得下一等级的成长资格。";
         return "";
@@ -50,9 +53,11 @@ public static class AdvancementOpportunities
         {
             CanApply = false, Character = null, Issues = [..preview.Issues, new("growth", "advancement_unavailable", reason, "level")]
         };
-        return new(c.Version, character.Level, MaximumLevel(c, c.ActingActorId), Experience(c, c.ActingActorId), reason == "", reason, options, preview);
+        var table = AdvancementCatalog.Get().Experience; int at = Math.Clamp(character.Level, 1, 20);
+        return new(c.Version, character.Level, MaximumLevel(c, c.ActingActorId), Experience(c, c.ActingActorId), reason == "", reason, options, preview,
+            table[at - 1], at < 20 ? table[at] : 0);
     }
-    public static Resolution Award(Campaign c, AwardAdvancementRequest request)
+    public static Resolution Award(Campaign c, AwardAdvancementRequest request, string? source = null)
     {
         if (request.ActorId is null || !PartyEngine.Characters(c).Any(p => p.Id == request.ActorId)
             || request.Kind is not ("experience" or "milestone") || request.Rationale is null
@@ -61,14 +66,13 @@ public static class AdvancementOpportunities
         var ch = PartyEngine.CharacterFor(c, request.ActorId);
         if (ch.Build is null) throw new GameException("advancement_build_required", "旧预设角色不采用完整建卡的成长奖励。");
         int xp = Experience(c, request.ActorId);
-        if (request.Value < 1 || request.Kind == "experience" && request.Value > 355000 - xp
+        if (request.Value < 1 || request.Kind == "experience" && request.Value > MaximumExperience - xp
             || request.Kind == "milestone" && (request.Value > 20 || request.Value <= Math.Max(ch.Level, MaximumLevel(c, request.ActorId))))
             throw new GameException("invalid_advancement_award", "经验奖励须为正数且累计不超过 355000；里程碑须高于当前已获等级且不超过 20。");
         if ((c.AdvancementAwards?.Count ?? 0) >= 10000) throw new GameException("advancement_award_capacity", "成长依据记录已达到上限，原始记录不会删除。", 409);
         c.AdvancementAwards ??= [];
-        c.AdvancementAwards.Add(new(request.ActorId, request.Kind, request.Value, request.Rationale.Trim(), c.Version + 1));
-        string amount = request.Kind == "experience" ? request.Value + " 经验值" : "升至 " + request.Value + " 级的里程碑资格";
-        return new("resolved", "growth.award", ch.Name + " 获得 " + amount + "。依据：" + request.Rationale.Trim()
-            + "。角色须逐级预览并确认选择；尚未升级或恢复资源。", null, ["growth-opportunity:" + ch.Id]);
+        c.AdvancementAwards.Add(new(request.ActorId, request.Kind, request.Value, request.Rationale.Trim(), c.Version + 1, source));
+        string amount = request.Kind == "experience" ? " 获得 " + request.Value + " 经验值" : " 可以升到 " + request.Value + " 级";
+        return new("resolved", "growth.award", ch.Name + amount + "。依据：" + request.Rationale.Trim() + "。", null, ["growth-opportunity:" + ch.Id]);
     }
 }

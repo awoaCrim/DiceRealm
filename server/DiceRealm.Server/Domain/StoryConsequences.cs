@@ -136,18 +136,19 @@ public static class StoryConsequences
             }
         }
         Views("quest", wa.Quests, wb.Quests, q => q.Id, q => q.Title, q => q.Status + " · " + string.Join("；", q.Objectives.Select(o => (o.Complete ? "✓ " : "○ ") + o.Text)));
-        Views("npc", wa.Npcs, wb.Npcs, n => n.Id, n => n.Name, n => n.SceneId + (n.Met ? " · 已结识" : " · 未结识"));
+        Views("npc", wa.Npcs, wb.Npcs, n => n.Id, n => n.PublicName, n => n.PublicName + " · " + n.SceneId + (n.Met ? " · 已结识" : " · 未结识"));
         Views("faction", wa.Factions, wb.Factions, f => f.Id, f => f.Name, f => f.Reputation + " · " + f.Standing);
         Views("branch", wa.Branches, wb.Branches, x => x.Id, x => x.Label, x => x.Choice);
         return changes;
     }
-    private static string[] KnownFacts(Campaign c)
+    internal static string[] KnownFacts(Campaign c)
     {
         if (c.Adventure is not { } d) return [];
         var facts = new HashSet<string>(StringComparer.Ordinal);
         void Condition(ContentCondition? x) { if (x is not null) foreach (var f in x.All.Concat(x.Any).Concat(x.None)) facts.Add(f); }
         void Effects(IEnumerable<ContentEffect> xs) { foreach (var e in xs.Where(e => e.Op is "fact" or "removeFact")) facts.Add(e.Key); }
         Condition(d.Level2Milestone);
+        foreach (var e in d.Experience ?? []) Condition(e.When);
         foreach (var s in d.Scenes)
         {
             foreach (var e in s.Exits) Condition(e.When);
@@ -156,7 +157,7 @@ public static class StoryConsequences
             if (s.Encounter is { } encounter) { Condition(encounter.When); Effects(encounter.OnStart); Effects(encounter.Victory.Effects); }
         }
         foreach (var q in d.Quests) { Condition(q.Visible); Condition(q.Active); Condition(q.Complete); foreach (var o in q.Objectives) { Condition(o.Complete); Condition(o.Visible); } }
-        foreach (var n in d.Npcs) { Condition(n.Visible); Condition(n.Met); foreach (var l in n.Locations) Condition(l.When); }
+        foreach (var n in d.Npcs) { Condition(n.Visible); Condition(n.Met); Condition(n.Named); foreach (var l in n.Locations) Condition(l.When); }
         foreach (var f in d.Factions) { Condition(f.Visible); foreach (var a in f.Adjustments) Condition(a.When); }
         foreach (var b in d.Branches) Condition(b.When);
         return facts.Where(x => !x.StartsWith("visited:", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray();

@@ -18,10 +18,13 @@ internal static class InitialAdventureTests
         CreatedCampaign owner; InitializeRoomAdventureRequest request; string root = h.Root;
         try
         {
-            var create = await h.Http.PostAsJsonAsync("/api/v1/rooms", new { name = "Blank room" });
-            Check.Equal(HttpStatusCode.Created, create.StatusCode); owner = (await create.Content.ReadFromJsonAsync<CreatedCampaign>())!;
+            // The admin opens a blank room from the workbench; the admin's account hosts it.
+            AccountTests.SeedAdminFixture(h); string admin = (await AccountTests.Login(h)).AccessToken;
+            var create = await h.Http.PostAsJsonAsync("/api/v1/accounts/campaigns", new { name = "Blank room" });
+            Check.Equal(HttpStatusCode.Created, create.StatusCode);
+            string created = (await create.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("campaignId").GetString()!;
+            owner = new(admin, (await h.Get(created))!);
             Check.True(owner.Snapshot.Character is null && owner.Snapshot.Content!.InitialSetup);
-            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
             var guest = await HarnessBoundaryTests.Guest(h, owner);
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
             var before = (await h.Get(owner.Snapshot.Id))!;
@@ -55,7 +58,7 @@ internal static class InitialAdventureTests
     public static async Task LegacyBlankNeverImplicitlyConverts()
     {
         await using var h = await Host.Start(configure: HarnessTests.Configure(new HarnessTests.Model((_, _) => throw new Exception("No calls"))));
-        var created = (await (await h.Http.PostAsJsonAsync("/api/v1/campaigns", new { name = "Old blank" })).Content.ReadFromJsonAsync<CreatedCampaign>())!;
+        var created = (await (await h.Seed(Fixture.Campaign, new { name = "Old blank" })).Content.ReadFromJsonAsync<CreatedCampaign>())!;
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", created.AccessToken);
         Check.True(!created.Snapshot.Content!.InitialSetup);
         var result = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{created.Snapshot.Id}/adventure/setup", new InitializeRoomAdventureRequest(Id(), created.Snapshot.Version, TestContent.Document, "explicit", []));

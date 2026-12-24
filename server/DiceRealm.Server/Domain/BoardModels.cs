@@ -37,6 +37,9 @@ public sealed record BoardStatistics(
     string? Size = null, string? CreatureType = null, string[]? Senses = null, string[]? Languages = null,
     string[]? Resistances = null, string[]? Immunities = null, string[]? Vulnerabilities = null, string? ChallengeRating = null)
 {
+    // Gave up in a fight: alive, disarmed, in the party's hands.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Surrendered { get; init; }
     public bool HasHitPoints => HitPoints.HasValue;
     public bool HasMaxHitPoints => MaxHitPoints.HasValue;
     public bool HasArmorClass => ArmorClass.HasValue;
@@ -71,6 +74,8 @@ public sealed record BoardTokenView(string Id, string Label, string Name, string
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Size { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Surrendered { get; init; }
     public bool HasHitPoints => HitPoints.HasValue;
     public bool HasMaxHitPoints => MaxHitPoints.HasValue;
 }

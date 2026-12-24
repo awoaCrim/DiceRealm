@@ -27,12 +27,20 @@ public static partial class SharedBoard
                 var stats = Statistics(c, e); var p = PlacementOn(e, map.Id)!;
                 return new BoardTokenView(e.Id, e.Id[..8], e.Appearance.Name, e.Kind, e.Appearance.Summary, BoardArt.Icon(e),
                     p.X, p.Y, p.OnMap, CanControl(c, e), e.Appearance.Visibility, stats?.HitPoints, stats?.MaxHitPoints,
-                    stats?.Conditions ?? [], p.Path, e.ActorId) { Size = stats?.Size ?? (e.Source.Kind == "enemy" ? StandardMonsters.Size(e.Source.RulesId) : null) };
+                    stats?.Conditions ?? [], p.Path, e.ActorId) { Surrendered = stats?.Surrendered, Size = stats?.Size ?? (e.Source.Kind == "enemy" ? ContentRuntime.FindEncounter(c, e.Source.EncounterId)?.Enemies.FirstOrDefault(x => x.Id == e.Source.Id)?.Stats?.Size[0] : null) };
             }).ToArray(),
             [], // Legacy response field; operation history is no longer recorded or exposed.
             (c.Board?.Moves ?? []).Where(m => m.Status == "pending" && m.Origin.MapId == map.Id && m.Destination.MapId == map.Id &&
                 ids.Contains(m.EntityId) && (m.ActorId == c.ActingActorId || PartyEngine.IsHost(c)))
                 .Select(m => new BoardMoveView(m.Id, m.EntityId, m.Destination.X, m.Destination.Y, m.Destination.Path, m.RulingId)).ToArray());
+    }
+    // A person who has gone is no longer where their piece last stood; pieces on other maps stay as they were left.
+    public static void TakeOff(Campaign c, string npcId)
+    {
+        if (c.Board is not { } board) return;
+        for (int i = 0; i < board.Entities.Count; i++)
+            if (board.Entities[i] is { Source: { Kind: "npc" } source, Placement: { OnMap: true } at } entity && source.Id == npcId)
+                board.Entities[i] = WithPlacement(entity, at with { OnMap = false, Path = [] });
     }
     public static BoardTokenDetail Detail(Campaign c, string entityId, bool publicOnly = false)
     {
@@ -58,8 +66,9 @@ public static partial class SharedBoard
 
     // The caller owns authentication, expectedVersion and the one transaction/receipt. Narrator is a
     // trusted in-process scope, never accepted in HTTP/tool arguments and never changes ActingActorId.
+    // arrival: the engine setting the travelling party down at a new place; one who cannot move was carried there.
     public static BoardCommandResult Execute(Campaign c, MapAssetView map, BoardCommandRequest request, bool narrator = false, bool controlPlayers = false,
-        int namingVersion = NpcNames.Version)
+        int namingVersion = NpcNames.Version, bool arrival = false)
     {
         ValidateCommand(request);
         map = RuntimeEncounters.TacticalMap(c, map);
@@ -81,14 +90,14 @@ public static partial class SharedBoard
                 spawns.Where(s => s?.Appearance is not null).Select(s => s.Appearance.Name)
                     .Concat(spawns.Where(s => s?.Build?.Identity is not null).Select(s => s.Build!.Identity!.Name))
                     .Concat(spawns.Where(s => s?.Source?.Kind == "npc")
-                        .Select(s => c.Adventure?.Npcs.FirstOrDefault(n => n.Id == s.Source.Id)?.Name).OfType<string>())
+                        .Select(s => c.Adventure?.Npcs.FirstOrDefault(n => n.Id == s.Source.Id) is { } npc ? ContentRuntime.PublicName(c, npc) : null).OfType<string>())
                     .Concat(spawns.Where(s => s?.Source?.Kind == "enemy")
                         .Select(s => ContentRuntime.FindEncounter(c, s.Source.EncounterId)?.Enemies.FirstOrDefault(e => e.Id == s.Source.Id)?.Name).OfType<string>()));
             foreach (var spawn in spawns)
             {
                 var entity = Create(c, entities, spawn, narrator, controlPlayers: controlPlayers,
                     namingVersion: namingVersion, reservedNames: reservedNames);
-                if (entities.Any(e => e.Id == entity.Id) && MovementRestricted(c, entity))
+                if (!arrival && entities.Any(e => e.Id == entity.Id) && MovementRestricted(c, entity))
                     throw new GameException("board_move_restricted", "此实例有已知移动限制；再次摆放不能绕过原移动裁定。", 409);
                 if (changedIds.Contains(entity.Id)) throw Invalid("同一批不能重复摆放同一实例。");
                 if (!CanControl(c, entity, narrator, controlPlayers)) throw new GameException("forbidden", "不能摆放其他玩家的角色。", 403);
@@ -104,6 +113,9 @@ public static partial class SharedBoard
             var entity = Find(c, request.EntityId);
             RequireControl(c, entity, narrator, controlPlayers);
             var placement = PlacementOn(entity, map.Id);
+            // The host's move of someone not yet on this map sets them down there.
+            if (narrator && request.Operation == "move" && placement is not { OnMap: true } && !MovementRestricted(c, entity))
+                placement = new(map.Id, 0, 0, true, []);
             if (placement is null || placement.MapId != map.Id || !placement.OnMap)
                 throw new GameException("board_token_off_map", "此单位不在这张地图上。", 409);
             BoardEntity updated = entity;
@@ -217,21 +229,23 @@ public static partial class SharedBoard
                     var existing = entities.SingleOrDefault(e => e.Source.Kind == "npc" && e.Source.Id == npc.Id);
                     if (existing is not null) return existing;
                     faction = npc.FactionId;
-                    sourceName = npc.Name;
-                    if (namingVersion >= NpcNames.Version && !NpcNames.IsGeneric(npc.Name)) appearance = appearance with { Name = npc.Name };
+                    sourceName = ContentRuntime.PublicName(c, npc);
+                    if (namingVersion >= NpcNames.Version && !NpcNames.IsGeneric(sourceName)) appearance = appearance with { Name = sourceName };
                     break;
                 case "enemy":
                     if (statistics is not null || spawn.Kind != "creature") throw Invalid("遭遇单位的初始数值来自原内容。");
+                    EncounterFit.Freeze(c, source.EncounterId);
                     var encounter = ContentRuntime.FindEncounter(c, source.EncounterId);
                     var enemy = encounter?.Enemies.FirstOrDefault(e => e.Id == source.Id) ?? throw Invalid("找不到遭遇单位来源。");
                     if (!encounterSetup && c.RuntimeEncounters?.Any(e => e.Definition.Id == source.EncounterId) == true)
                         return entities.SingleOrDefault(e => e.Source.EncounterId == source.EncounterId && e.Source.Id == source.Id)
                             ?? throw Invalid("运行时遭遇不允许补造或复制敌方实例。");
-                    if (narrator && ContentRuntime.SceneEncounter(c)?.Id != source.EncounterId) throw Missing();
+                    if (narrator && ContentRuntime.SceneEncounter(c)?.Id != source.EncounterId && ContentRuntime.WrittenHere(c).All(e => e.Id != source.EncounterId)) throw Missing();
                     statistics = new(enemy.HitPoints, enemy.HitPoints, enemy.ArmorClass, enemy.Speed, enemy.InitiativeModifier,
                         SavingThrows: enemy.SavingThrows);
                     source = source with { RulesId = enemy.RulesId ?? "" };
-                    sourceName = enemy.Name;
+                    sourceName = NpcNames.InstanceName(c, encounter, enemy);
+                    if (namingVersion >= NpcNames.Version && !encounterSetup && appearance.Name == NpcNames.EnemyName(c, enemy)) appearance = appearance with { Name = sourceName };
                     break;
                 case "custom":
                     if (source.Id.Length != 0 || source.EncounterId.Length != 0 || source.RulesId.Length != 0) throw Invalid("自定义单位不能冒充规则来源。");

@@ -9,10 +9,10 @@ const part=(n,actorId='self')=>({source:source(n),actorId,text:'你认得门口�
 const snapshot=()=>({id:'campaign',version:4,party:{selfActorId:'self',isHost:false,members:[{id:'self',character:{name:'琳'}},{id:'other',character:{name:'梅拉'}}]},sharedStories:[]});
 const row=(sequence,parts)=>({sequence,actorId:'self',privateParts:parts,narrative:'公共现场。'});
 
-test('retelling sends only explicit words and exact source; legacy pending remains unchanged',async()=>{
+test('retelling sends only explicit words and exact source',async()=>{
   const prepared=prepare('story-share',{requestId:'r',source:{...source(1),text:'injected'},expectedVersion:4,text:'我只告诉队友这一句话。'});
   assert.deepEqual(prepared,{requestId:'r',source:source(1),text:'我只告诉队友这一句话。'});
-  assert.deepEqual(prepare('story-share',{requestId:'legacy',source:source(1)}),{requestId:'legacy',source:source(1)});
+  assert.throws(()=>prepare('story-share',{requestId:'empty',source:source(1)}));
   assert.equal(samePrivateSource(source(1),source(2)),false);
   let selected;const value=snapshot(),entry=row(1,[part(1),part(2,'other')]);
   const nodes=storyMessages(entry,value,[],null,undefined,s=>selected=s);

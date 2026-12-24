@@ -15,7 +15,7 @@ public static class HarnessReadPreloads
 {
     public const int ArrivalBytes = 8 * 1024;
     public const int EncounterBytes = 12 * 1024;
-    private const string SceneNotice = "Current visited scene only. Arrival is imported public entry prose, not a new event or a claim that past conditions persist; current state and later events take precedence. arrivalStatus=included supplies the complete prose; omitted_size/omitted_transport means it was not supplied, NOT absent scenery. Read context_read scope=scene only when the omitted detail is needed.";
+    private const string SceneNotice = "Current visited scene only. Arrival is imported public entry prose, not a new event or a claim that past conditions persist; current state and later events take precedence; it is written for no particular hour, so light, and who would be about, follow the current time of day. arrivalStatus=included supplies the complete prose; omitted_size/omitted_transport means it was not supplied, NOT absent scenery. Read context_read scope=scene only when the omitted detail is needed.";
     public const string Instructions = """
 
         # 已供情境与同轮读取
@@ -51,9 +51,9 @@ public static class HarnessReadPreloads
         ReadPreload = new("dm_only", ["encounter:transport", "rules_scope:transport"])
     };
 
-    public static void Validate(HarnessExecutionFrame frame, int contract)
+    public static void Validate(HarnessExecutionFrame frame)
     {
-        bool expected = contract >= 56 && frame.Agent?.Role != "combat" && frame.Opening?.Generating != true;
+        bool expected = frame.Agent?.Role != "combat" && frame.Opening?.Generating != true;
         if (expected != (frame.ReadPreload is not null) || expected != (frame.ScenePresentation?.ArrivalStatus is not null))
             throw new InvalidDataException("Invalid read preload version or audience.");
         if (frame.ReadPreload is not { } reads) return;
@@ -66,7 +66,7 @@ public static class HarnessReadPreloads
             reads.Encounter is { } encounter && (encounter.ValueKind != JsonValueKind.Object ||
                 !encounter.TryGetProperty("version", out var version) || !version.TryGetInt32(out int actual) || actual != frame.Version || Bytes(encounter) > EncounterBytes) ||
             reads.RulesScope is { ValueKind: not JsonValueKind.Object } ||
-            scene.Notice != SceneNotice || scene.ArrivalStatus is not ("included" or "omitted_size" or "omitted_transport") ||
+            string.IsNullOrEmpty(scene.Notice) || scene.ArrivalStatus is not ("included" or "omitted_size" or "omitted_transport") ||
             scene.ArrivalStatus != "included" && scene.Arrival.Length != 0 || Bytes(scene.Arrival) > ArrivalBytes)
             throw new InvalidDataException("Invalid bounded read preload.");
     }

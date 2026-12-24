@@ -2,6 +2,7 @@ using DiceRealm.Server.Application;
 using DiceRealm.Server.Domain;
 using DiceRealm.Server.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using static DiceRealm.Tests.HarnessTests;
 
 namespace DiceRealm.Tests;
@@ -21,7 +22,7 @@ internal static class NaturalBrowserFixture
                 using var document = System.Text.Json.JsonDocument.Parse(request.Messages.Last(m => m.Name == "context_read").Content);
                 string phrase = n == 2 ? "Second Wind" : "隔离治疗药水";
                 string id = document.RootElement.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
-                    .Single(c => c.GetProperty("category").GetString() == "effect" && c.GetProperty("label").GetString()!.Contains(phrase))
+                    .Single(c => c.GetProperty("category").GetString() == "effect" && c.GetProperty("label").GetString()!.Contains(RuleNames.Text(phrase)))
                     .GetProperty("id").GetString()!;
                 return Tool("actions_propose", new { candidateId = id });
             }
@@ -40,15 +41,14 @@ internal static class NaturalBrowserFixture
             address = h.Http.BaseAddress!.GetLeftPart(UriPartial.Authority);
             if (owner is null)
             {
-                var doc = TestContent.Document with
+                owner = await Create(h, TestContent.Document);
+                // Seed this newly created temporary campaign only: one wound and one healing potion.
+                await h.App.Services.GetRequiredService<CampaignStore>().Access(owner.Snapshot.Id, owner.AccessToken, true, c =>
                 {
-                    Items = [..TestContent.Document.Items, new("fixture-potion", "隔离治疗药水", NaturalActions.HealingPotion)],
-                    Scenes = TestContent.Document.Scenes.Select(s => s.Id == "harbor" ? s with { Actions = [..s.Actions,
-                        new() { Id = "fixture-supply", Kind = "script.supply", Label = "领取隔离验证药水", Success = new("领取一瓶仅供隔离验证的治疗药水。", [new("item", "fixture-potion", 1)]) }] } : s).ToArray()
-                };
-                owner = await Create(h, doc);
-                var state = (await h.Act(owner.Snapshot, "script.supply")).Snapshot;
-                await Post<ActionResponse>(h, state.Id, "characters/adjust", new AdjustCharacterRequest(Id(), state.Version, "player", "隔离治疗夹具起始伤势", "测试夹具", [new("hp", "", 1)]));
+                    c.Character = PlayResources.Ensure(c.Character.Required()) with { HitPoints = 1, Inventory = [..c.Character.Required().Inventory,
+                        new("fixture-potion", "隔离治疗药水", 1, false, Magic: new("恢复 2d4+2 HP。", Potion: new(2, 4, 2)))] };
+                    return Task.FromResult(true);
+                });
             }
             boots++;
             JsonFiles.Write(statePath, new { baseUrl = address, dataPath = root, processId = Environment.ProcessId, boots, campaignId = owner.Snapshot.Id });

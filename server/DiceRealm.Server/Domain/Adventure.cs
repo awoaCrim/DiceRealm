@@ -17,6 +17,9 @@ public static class Adventure
         return new(scene.Id, variant?.Title ?? scene.Title, variant?.Summary ?? scene.Summary, scene.Arrival,
             variant?.ImagePrompt ?? scene.ImagePrompt, scene.Exits.Select(e => e.Target).ToArray(), document.StyleProfile, document.VisualConstraints);
     }
+    // A place's own name, without the state its current variant adds (三猪小径伏击点, not …（伏击者已除）).
+    public static string PlaceName(Campaign c, string sceneId) =>
+        (c.Adventure?.Scenes.FirstOrDefault(s => s.Id == sceneId) ?? WorldRoutes.Scene(c, sceneId))?.Title ?? ForScene(c, sceneId).Title;
     public static ContentExit[] Exits(Campaign c) => WorldRoutes.Exits(c, c.SceneId);
     public static ExplorationMap Map(Campaign c, ActionChoice[] choices)
     {
@@ -29,7 +32,7 @@ public static class Adventure
         {
             bool current = s.Id == c.SceneId, visited = c.VisitedScenes.Contains(s.Id);
             return new MapNode(s.Id, ForScene(c, s.Id).Title, current ? "current" : visited ? "visited" : "discovered", targets.Contains(s.Id),
-                current ? "你在这里" : targets.Contains(s.Id) ? "可沿当前路线前往" : visited ? "已探索 · 请先返回相邻地点" : "已知地点 · 当前没有直达路线",
+                current ? "你在这里" : targets.Contains(s.Id) ? "可沿当前路线前往" : visited ? "已探索" : "未去过",
                 s.X, s.Y, s.Unlocated);
         }).ToArray();
         var edges = scenes.Where(s => s.Id == c.SceneId || c.VisitedScenes.Contains(s.Id))
@@ -42,11 +45,20 @@ public static class Adventure
         if (!ContentRuntime.Ready(c) || !PartyEngine.HasCharacter(c) || !GameLifecycle.CanAct(c)) return [];
         if (CombatEngine.Restricted(c)) return CombatEngine.Choices(c).Where(a => PartyEngine.Allowed(c, a)).ToArray();
         var result = new List<ActionChoice> { new("observe", "", "观察场景") };
-        foreach (var exit in Exits(c))
-            result.Add(new("travel", exit.Target, "前往" + ForScene(c, exit.Target).Title));
+        foreach (var (target, _) in Journeys.Routes(c))
+            result.Add(new("travel", target, "前往" + Revealed.Place(c, target)));
         result.AddRange(ContentRuntime.Choices(c));
+        result.AddRange(Revivals.Choices(c));
         result.AddRange(CombatEngine.Choices(c));
         result.AddRange(GrowthEngine.Choices(c));
         return result.Where(a => PartyEngine.Allowed(c, a)).ToArray();
+    }
+    // What the player's own page offers: the same list plus every cell one walk reaches this turn.
+    // An ambush is not offered before it springs: its start would tell who lies hidden.
+    public static ActionChoice[] PlayerChoices(Campaign c)
+    {
+        var choices = Choices(c);
+        if (ContentRuntime.AvailableEncounter(c) is { Hidden: true }) choices = choices.Where(a => a.Kind != "combat.start").ToArray();
+        return StandardCombatEngine.IsStandard(c) && choices.Any(a => a.Kind == "combat.end_turn") ? [.. choices, .. StandardCombatEngine.FarMoves(c)] : choices;
     }
 }

@@ -6,6 +6,7 @@ public sealed record CampaignLifecycle(string Status, string Message, bool CanAc
 // source of current life/death; zero HP (including stable) alone never means death.
 public static class GameLifecycle
 {
+    public static Character Kill(Character ch, long now) => ch with { Conditions = [.. ch.Conditions.Where(x => x != "Dead"), "Dead"], Dying = null, DiedAtSeconds = now };
     public static bool Dead(Character character) => character.Conditions.Contains("Dead", StringComparer.Ordinal);
     public static bool Dead(Campaign c, string actor) => Dead(PartyEngine.CharacterFor(c, actor)) ||
         CombatEngine.InCombat(c) && c.Combat!.Units.Any(u => u.Id == actor && u.Standard?.Dead == true);
@@ -26,14 +27,15 @@ public static class GameLifecycle
     {
         if (GameOver(c)) return new("game_over", "全体玩家已经死亡，游戏结束。请由 DM 读档或重开。", false);
         bool alive = PartyEngine.HasCharacter(c) && !Dead(c, c.ActingActorId);
-        return new("active", !PartyEngine.HasCharacter(c) ? "" : alive ? "" : "角色已经死亡，不能继续行动。", alive);
+        string way = PartyEngine.HasCharacter(c) && !alive ? Revivals.Way(c, c.ActingCharacter) : "";
+        return new("active", !PartyEngine.HasCharacter(c) || alive ? "" : way == "" ? "你的角色已经死亡，还可以看队友的冒险。" : "你的角色已经死亡，队友还能复活你：" + way + "。", alive);
     }
     internal static void SynchronizeDeaths(Campaign c)
     {
         if (CombatEngine.InCombat(c))
         foreach (var (actor, character) in PartyEngine.Characters(c, includeRevoked: true).ToArray())
             if (!Dead(character) && c.Combat!.Units.Any(u => u.Id == actor && u.Standard?.Dead == true))
-                PartyEngine.SetCharacter(c, actor, character with { Conditions = [.. character.Conditions, "Dead"] });
+                PartyEngine.SetCharacter(c, actor, Kill(character, c.ElapsedSeconds));
         c.GameEnded = GameOver(c);
     }
 }

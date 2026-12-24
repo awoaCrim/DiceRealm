@@ -63,6 +63,42 @@
         }
       ]
     },
+    "partySize": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 8,
+      "description": "How many characters the encounters were written for. A smaller party meets foes with fewer Hit Points, as many as written."
+    },
+    "experience": {
+      "type": "array",
+      "maxItems": 200,
+      "description": "Experience the server grants once, as soon as when holds. each: amount is every member's own; otherwise it is the total the living share.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" },
+          "reason": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "amount": { "type": "integer", "minimum": 1, "maximum": 100000 },
+          "each": { "type": "boolean" },
+          "when": { "$ref": "#/$defs/condition" }
+        },
+        "required": ["id", "reason", "amount", "when"]
+      }
+    },
+    "revival": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Where the dead are brought back for gold: npcId performs the rite in sceneId. prices are gold pieces by the dead character's level, the last for every higher level. What the party cannot pay is owed under the fact revival-owed; removing that fact forgives it.",
+      "properties": {
+        "sceneId": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" },
+        "npcId": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" },
+        "prices": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "integer", "minimum": 1, "maximum": 100000 } },
+        "text": { "type": "string", "minLength": 1, "maxLength": 8000 }
+      },
+      "required": ["sceneId", "npcId", "prices", "text"]
+    },
+    "chapters": {"type": "array", "minItems": 1, "maxItems": 32, "description": "The adventure as its book tells it, chapter by chapter, for the AI host only. The scenes are what the engine can settle by itself; where they fall short, this text decides. Each scene belongs to at most one chapter.", "items": {"type": "object", "additionalProperties": false, "properties": {"id": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"}, "title": {"type": "string", "minLength": 1, "maxLength": 160}, "sceneIds": {"type": "array", "items": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"}}, "text": {"type": "string", "minLength": 1, "maxLength": 60000}}, "required": ["id", "title", "sceneIds", "text"]}},
     "scenes": {
       "type": "array",
       "items": {
@@ -113,7 +149,7 @@
           "items": {
             "$ref": "#/$defs/initialKnowledge"
           },
-          "maxItems": 64
+          "maxItems": 400
         },
         {
           "type": "null"
@@ -250,6 +286,16 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 40
+        },
+        "fall": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Failing by margin or more is a fall of feet: the server rolls the damage and the character lands Prone.",
+          "properties": {
+            "margin": { "type": "integer", "minimum": 1, "maximum": 20 },
+            "feet": { "type": "integer", "minimum": 10, "maximum": 200, "multipleOf": 10 }
+          },
+          "required": ["margin", "feet"]
         }
       },
       "required": [
@@ -435,7 +481,8 @@
           "enum": [
             null,
             "engage",
-            "withdraw"
+            "withdraw",
+            "ranged"
           ]
         },
         "rulesId": {
@@ -443,10 +490,12 @@
             "string",
             "null"
           ],
-          "enum": [
-            null,
-            "xmm:zombie",
-            "xmm:skeleton"
+          "pattern": "^monster:[a-z0-9-]+:[a-z0-9-]+$"
+        },
+        "stats": {
+          "type": [
+            "object",
+            "null"
           ]
         },
         "savingThrows": {
@@ -501,11 +550,22 @@
         "id",
         "name",
         "x",
-        "y",
-        "hitPoints",
-        "armorClass",
-        "speed"
-      ]
+        "y"
+      ],
+      "if": {
+        "properties": {
+          "rulesId": {
+            "type": "null"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "hitPoints",
+          "armorClass",
+          "speed"
+        ]
+      }
     },
     "cell": {
       "type": "object",
@@ -566,7 +626,7 @@
           "items": {
             "$ref": "#/$defs/enemy"
           },
-          "maxItems": 3,
+          "maxItems": 16,
           "minItems": 1
         },
         "cells": {
@@ -755,22 +815,90 @@
           "type": "string",
           "maxLength": 120
         },
-        "rulesId": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "enum": [
-            null,
-            "xdmg:potion-of-healing"
-          ],
-          "description": "Explicit complete 2024 mechanical identity. Omit for narrative-only items."
+        "magic": {
+          "$ref": "#/$defs/magicItem"
         }
       },
       "required": [
         "id",
         "name"
       ]
+    },
+    "magicItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The adventure's own magic item, its mechanics as data (5etools-style fields). What the fields cannot express stays in text for the DM.",
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "base": { "type": "string", "description": "Catalog weapon, armor or shield id, or empty." },
+        "slot": { "type": "string", "enum": ["", "head", "cloak", "hands", "wrists", "feet", "ring", "neck", "waist", "eyes"] },
+        "attunement": { "type": "boolean" },
+        "weaponBonus": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "armorBonus": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "saveBonus": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "walkSpeed": { "type": "integer", "minimum": 0, "maximum": 120, "description": "The wearer's walking speed is at least this, and heavy armor does not lower it." },
+        "potion": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dice": { "type": "integer", "minimum": 0, "maximum": 10 },
+            "die": { "type": "integer", "enum": [0, 4, 6, 8, 10, 12] },
+            "bonus": { "type": "integer", "minimum": 0, "maximum": 50 },
+            "condition": { "type": "string" },
+            "minutes": { "type": "integer", "minimum": 0, "maximum": 1440 },
+            "endsOnAttack": { "type": "boolean" },
+            "cures": { "type": "array", "items": { "type": "string" }, "maxItems": 6 },
+            "exhaustion": { "type": "boolean" }
+          }
+        },
+        "scroll": { "type": "string", "description": "A spell scroll: the catalog spell it holds." },
+        "charges": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maximum": { "type": "integer", "minimum": 1, "maximum": 50 },
+            "recharge": { "type": "string", "enum": ["dawn", "dusk"] },
+            "dice": { "type": "integer", "minimum": 0, "maximum": 10 },
+            "die": { "type": "integer", "enum": [0, 4, 6, 8, 10, 12, 20] },
+            "bonus": { "type": "integer", "minimum": 0, "maximum": 50 },
+            "breakOnEmpty": { "type": "boolean" }
+          },
+          "required": ["maximum", "recharge", "dice", "die", "bonus"]
+        },
+        "spells": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "spellId": { "type": "string" },
+              "charges": { "type": "integer", "minimum": 1 },
+              "maxCharges": { "type": "integer", "minimum": 0, "description": "Spend up to this many charges; each extra charge raises the spell's level by 1." },
+              "saveDc": { "type": "integer", "description": "The item's own save DC; 0 uses the wielder's." },
+              "attackBonus": { "type": "integer", "description": "The item's own spell attack bonus; 0 uses the wielder's." }
+            },
+            "required": ["spellId", "charges"]
+          }
+        },
+        "damage": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "dice": { "type": "integer", "minimum": 1, "maximum": 6 },
+              "die": { "type": "integer", "enum": [4, 6, 8, 10, 12] },
+              "type": { "type": "string" },
+              "against": { "type": "array", "items": { "type": "string" }, "description": "Creature types; empty for any target." }
+            },
+            "required": ["dice", "die", "type", "against"]
+          }
+        },
+        "maximumAgainst": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 4 }
+      },
+      "required": ["text"]
     },
     "objective": {
       "type": "object",

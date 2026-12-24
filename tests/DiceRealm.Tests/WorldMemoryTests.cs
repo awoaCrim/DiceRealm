@@ -80,6 +80,11 @@ internal static class WorldMemoryTests
             new[] { Memory() with { Summary = new string('x', 801) } }, new[] { Memory() with { SceneId = "beacon" } },
             Enumerable.Range(0, 7).Select(i => Memory(name: "too many " + i)).ToArray(), new WorldMemoryProposal[] { null! }
         };
+        // A new record may leave its id out.
+        var told = JsonSerializer.Deserialize<WorldMemoryProposal>("""{"kind":"clue","name":"灌木后的小径","summary":"往西北去。","status":"active","sceneId":"harbor"}""", HarnessJson.Options)!;
+        Check.Equal("灌木后的小径", WorldMemories.Plan(c, [told], ids, scenes, 2, "ai").Single().Name);
+        try { HarnessJson.Read<WorldMemoryProposal>(JsonSerializer.SerializeToElement(new { kind = "clue", name = "x", summary = "y", status = "known" })); throw new Exception("Accepted without its place"); }
+        catch (GameException e) { Check.Equal("运行器或工具参数不符合合同：缺少 sceneId。", e.Message); }
         foreach (var entries in invalid) Check.Throws<GameException>(() => WorldMemories.Plan(c, entries, ids, scenes, 2, "ai"));
         Check.Equal(41, c.WorldMemory.Count);
         var action = context.Intent.Candidates[0].Id;
@@ -93,9 +98,7 @@ internal static class WorldMemoryTests
     {
         var provider = new Director(_ => Narrate(Memory()));
         var h = await Host.Start(interpreter: provider); var owner = await h.Create(); var s = owner.Snapshot;
-        var invite = new InviteRequest(Id(), s.Version, new string('a', 64)); await Post(h, s.Id, "invitations", invite);
-        var join = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/join", new JoinCampaignRequest(Id(), invite.InviteToken, new string('b', 64), "客人", Build: FullCreationTests.Named("客人")));
-        var guest = (await join.Content.ReadFromJsonAsync<CreatedCampaign>())!; guest = await h.ApproveGuest(owner, guest);
+        var guest = await h.Guest(owner, "客人");
         Auth(h, guest.AccessToken); s = guest.Snapshot;
         s = (await Post(h, s.Id, "actions/input", Input(s, "问候旅人"))).Snapshot; int root = s.Version; var memory = s.WorldMemory!.Single();
         var correct = new CorrectWorldMemoryRequest(Id(), s.Version, memory.Id, memory.Revision, "PRIVATE_CORRECTED_NAME", "PRIVATE_CORRECTED_SUMMARY", "known", true, "PRIVATE_CORRECTION_REASON");

@@ -56,7 +56,7 @@ internal static class MapScaleTests
         Check.Equal(.2, SharedBoard.Project(c, town).Tokens.Single().X);
         Check.Equal(.125, SharedBoard.Project(c, local).Tokens.Single().X);
         var saved = JsonSerializer.Serialize(c.Board, JsonFiles.Options);
-        var placements = new[] { new EncounterPlacement("xmm:skeleton", "石牙", "engage", new(.375, .3125)) };
+        var placements = new[] { TestMonsters.Place("monster:xmm:skeleton", "石牙", "engage", new(.375, .3125)) };
         Check.Throws<GameException>(() => RuntimeEncounters.Prepare(c, town, new() { Type = "square", CellPixels = 50 }, "test", c.SceneId, "test", "test", placements, namingVersion: 42));
         Check.Throws<GameException>(() => RuntimeEncounters.Prepare(c, local, local.Grid with { Distance = 5 }, "test", c.SceneId, "test", "test", placements, namingVersion: 42));
         Check.Equal(saved, JsonSerializer.Serialize(c.Board, JsonFiles.Options));
@@ -101,7 +101,7 @@ internal static class MapScaleTests
         try
         {
             var document = StandardCombatTests.Document("withdraw");
-            var response = await h.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("当前图开战", "Arden",
+            var response = await h.Seed(Fixture.Campaign, new CreateCampaignRequest("当前图开战", "Arden",
                 Adventure: document, Prompts: TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Arden")));
             Check.Equal(HttpStatusCode.Created, response.StatusCode);
             var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!; string id = owner.Snapshot.Id;
@@ -162,26 +162,21 @@ internal static class MapScaleTests
             var localGrid = new MapGrid { Type = "square", CellPixels = 100, Distance = 10, Units = "feet", OffsetX = 4, OffsetY = 6, ScaleBasis = new("dm", "本场局部空间采用") };
             var townRequest = new ConfigureMapGridRequest(Id(), town.Version, townGrid, "settlement");
             var localRequest = new ConfigureMapGridRequest(Id(), local.Version, localGrid, "tactical");
-            town = await Post<MapAssetView>(h, id, $"maps/{town.Id}/grid", townRequest);
-            local = await Post<MapAssetView>(h, id, $"maps/{local.Id}/grid", localRequest);
+            var catalog = h.App.Services.GetRequiredService<MapCatalog>();
+            town = catalog.ConfigureGrid(id, town.Id, townRequest);
+            local = catalog.ConfigureGrid(id, local.Id, localRequest);
             Check.True(!town.Published && !local.Published);
             Check.Equal("settlement", town.Purpose); Check.Equal("tactical", local.Purpose);
             Check.Equal(townGrid, town.Grid); Check.Equal(localGrid, local.Grid);
-            Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/maps/{town.Id}/grid", townRequest with { RequestId = Id() })).StatusCode);
-            Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/maps/{town.Id}/grid", townRequest with { Purpose = "region" })).StatusCode);
-            Check.Equal(HttpStatusCode.BadRequest, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/maps/{local.Id}/grid", new ConfigureMapGridRequest(Id(), local.Version, localGrid with { ScaleBasis = new("unknown", "未确定") }, "tactical"))).StatusCode);
             town = await Post<MapAssetView>(h, id, $"maps/{town.Id}/publish", new PublishMapRequest(Id(), town.Version, true, true));
             local = await Post<MapAssetView>(h, id, $"maps/{local.Id}/publish", new PublishMapRequest(Id(), local.Version, true, true));
             var guest = await HarnessBoundaryTests.Guest(h, owner);
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
-            Check.Equal(HttpStatusCode.Forbidden, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/maps/{town.Id}/grid", new ConfigureMapGridRequest(Id(), town.Version, townGrid, "region"))).StatusCode);
             var published = (await h.Http.GetFromJsonAsync<MapLibraryView>($"/api/v1/campaigns/{id}/maps"))!;
             Check.Equal(townGrid, published.Maps.Single(m => m.Id == town.Id).Grid);
             Check.Equal(localGrid, published.Maps.Single(m => m.Id == local.Id).Grid);
             string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root);
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-            var replay = await Post<MapAssetView>(h, id, $"maps/{town.Id}/grid", townRequest);
-            Check.Equal(town.Version, replay.Version); Check.True(replay.Published); Check.Equal(townGrid, replay.Grid);
             var restored = h.App.Services.GetRequiredService<MapCatalog>().Get(id, local.Id, true);
             Check.Equal(localGrid, restored.Grid); Check.Equal("tactical", restored.Purpose);
             var board = (await h.Http.GetFromJsonAsync<BoardView>($"/api/v1/campaigns/{id}/maps/{local.Id}/board"))!;
@@ -189,7 +184,7 @@ internal static class MapScaleTests
             var snapshot = (await h.Get(id))!;
             await Post<DiceRealm.Server.Application.SelectMapResponse>(h, id, $"maps/{town.Id}/select",
                 new DiceRealm.Server.Application.SelectMapRequest(Id(), snapshot.Version, town.Version));
-            await Post<MapAssetView>(h, id, $"maps/{town.Id}/grid", new ConfigureMapGridRequest(Id(), town.Version, townGrid, "settlement"));
+            h.App.Services.GetRequiredService<MapCatalog>().ConfigureGrid(id, town.Id, new ConfigureMapGridRequest(Id(), town.Version, townGrid, "settlement"));
             var fallback = (await h.Http.GetFromJsonAsync<MapLibraryView>($"/api/v1/campaigns/{id}/maps"))!;
             Check.Equal(local.Id, fallback.SelectedMapId);
             var capture = h.App.Services.GetRequiredService<MapCatalog>().CapturePlayerBoard(id, "harbor", [], town.Id);

@@ -34,6 +34,9 @@ public sealed partial class MapCatalog
         public double? AutomaticTacticalExtentFeet { get; init; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public bool AutoPublish { get; init; }
+        // Drawn before the party got there: nobody at the table sees it until they do (Reached).
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool Ahead { get; init; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string, AutomaticMapReceipt>? AutomaticReceipts { get; init; }
         public string[] SceneIds { get; init; } = [];
@@ -65,7 +68,7 @@ public sealed partial class MapCatalog
     private static string Id(string id) => Guid.TryParseExact(id, "D", out var value) && value != Guid.Empty ? value.ToString() : throw new GameException("invalid_map_id", "地图与请求编号必须为非空 UUID。");
     private string Folder(string campaignId) => Path.Combine(records, JsonFiles.CampaignId(campaignId));
     private string PathFor(string campaignId, string id) => Path.Combine(Folder(campaignId), Id(id) + ".json");
-    private void Save(SavedMap map) { ValidateAutomaticState(map); JsonFiles.Write(PathFor(map.CampaignId, map.Id), map); }
+    private void Save(SavedMap map) { ValidateAutomaticState(map); JsonFiles.Write(PathFor(map.CampaignId, map.Id), map); CampaignChanges.Signal(map.CampaignId); }
     private SavedMap Read(string campaignId, string id)
     {
         var path = PathFor(campaignId, id);
@@ -77,7 +80,7 @@ public sealed partial class MapCatalog
     private string ImagePath(string hash) => Path.Combine(images, hash + ".png");
     private bool ValidImage(string hash)
     {
-        if (!AssetCatalog.IsHash(hash)) return false;
+        if (!JsonFiles.IsHash(hash)) return false;
         try
         {
             var file = new FileInfo(ImagePath(hash));
@@ -118,7 +121,7 @@ public sealed partial class MapCatalog
         {
             var folder = Folder(campaignId);
             var maps = CampaignMaps(campaignId).ToArray();
-            return new(maps.Where(m => host && !publishedOnly || IsPlayerMap(m)).OrderByDescending(m => m.CreatedAt).Select(m => View(m, host && !publishedOnly, currentSceneId, markerTargets)).ToArray(),
+            return new(maps.Where(m => !m.Ahead && (host && !publishedOnly || IsPlayerMap(m))).OrderByDescending(m => m.CreatedAt).Select(m => View(m, host && !publishedOnly, currentSceneId, markerTargets)).ToArray(),
                 canManage && !publishedOnly, generator.Enabled, Kinds, GridTypes, CurrentSceneId: currentSceneId);
         }
     }
@@ -127,7 +130,7 @@ public sealed partial class MapCatalog
         lock (gate) { var map = Read(campaignId, id); Authorize(map, host); return View(map, host, currentSceneId, markerTargets); }
     }
     private static void Authorize(SavedMap map, bool host)
-    { if (!host && !IsPlayerMap(map)) throw new GameException("map_not_found", "未找到可访问的地图。", 404); }
+    { if (map.Ahead || !host && !IsPlayerMap(map)) throw new GameException("map_not_found", "未找到可访问的地图。", 404); }
     public MapImageFile Image(string campaignId, string id, bool host)
     {
         lock (gate)
@@ -289,7 +292,31 @@ public sealed partial class MapCatalog
         var path = CachePath(map); if (!File.Exists(path)) return null;
         var hash = JsonFiles.Read<string>(path); return ValidImage(hash) ? hash : null;
     }
+    // Battle maps whose ground nobody has read yet (MapSurveyor).
+    public System.Collections.Concurrent.ConcurrentQueue<(string CampaignId, MapAssetView Map)> Unsurveyed { get; } = new();
+    public void WantTerrain(string campaignId, MapAssetView map)
+    {
+        if (map is { Purpose: "tactical", Status: "ready", ContentHash.Length: > 0 } && Terrain(map) is null && Unsurveyed.All(w => w.Map.ContentHash != map.ContentHash)) Unsurveyed.Enqueue((campaignId, map));
+    }
+    private string TerrainPath(string hash, BoardCombatLayout layout) => Path.Combine(dataRoot, "map-terrain", $"{hash}-{layout.Width}x{layout.Height}.json");
+    public MapTerrain? Terrain(MapAssetView map)
+    {
+        if (!JsonFiles.IsHash(map.ContentHash)) return null;
+        BoardCombatLayout layout;
+        try { layout = BoardCombat.Layout(map); } catch (GameException) { return null; }
+        string path = TerrainPath(map.ContentHash, layout);
+        return File.Exists(path) && JsonFiles.Read<MapTerrain>(path) is { } terrain && terrain.Fits(layout) ? terrain : null;
+    }
+    public void SaveTerrain(MapAssetView map, MapTerrain terrain) => JsonFiles.Write(TerrainPath(map.ContentHash, BoardCombat.Layout(map)), terrain);
+    public byte[] Pixels(MapAssetView map) => File.ReadAllBytes(ImagePath(JsonFiles.IsHash(map.ContentHash) ? map.ContentHash : throw new InvalidDataException("Map has no image.")));
+
     private SavedMap Ready(SavedMap map, string hash)
+    {
+        var drawn = Drawn(map, hash);
+        WantTerrain(map.CampaignId, View(drawn, false));
+        return drawn;
+    }
+    private SavedMap Drawn(SavedMap map, string hash)
     {
         using var file = File.OpenRead(ImagePath(hash)); var header = new byte[24]; file.ReadExactly(header);
         var (width, height) = PngGuard.Dimensions(header);
@@ -297,7 +324,7 @@ public sealed partial class MapCatalog
             ? new MapGrid { Type = "none", CellPixels = 64, Distance = feet * 64 / Math.Max(width, height), Units = "feet",
                 ScaleBasis = new("dm", $"本场局部示意图采用完整成品画布最长边 {feet:G} feet；实际成品 {width}×{height} px，短边同比例。主持设定，非来源测绘。") }
             : GridForActualDimensions(map.Specification, width, height);
-        return map with { Specification = map.Specification with { Grid = grid }, Status = "ready", Published = map.Published || map.AutoPublish && map.AutomaticSceneId is not null, ContentHash = hash, Width = width, Height = height, Error = "", LeaseId = "", RetryAfter = null };
+        return map with { Specification = map.Specification with { Grid = grid }, Status = "ready", Published = map.Published || map.AutoPublish && !map.Ahead && map.AutomaticSceneId is not null, ContentHash = hash, Width = width, Height = height, Error = "", LeaseId = "", RetryAfter = null };
     }
     public MapGenerationJob? Claim()
     {
@@ -326,7 +353,7 @@ public sealed partial class MapCatalog
         {
             if (GameSaveCatalog.IsRestoring(dataRoot, job.CampaignId) || !File.Exists(PathFor(job.CampaignId, job.Id))) return;
             var map = Read(job.CampaignId, job.Id); if (!Owns(map, job)) return;
-            var hash = JsonFiles.Hash(png); JsonFiles.WriteBytes(ImagePath(hash), png); JsonFiles.Write(CachePath(map), hash);
+            var hash = JsonFiles.Hash(png); JsonFiles.WriteBytes(ImagePath(hash), png); JsonFiles.Write(CachePath(map), hash); CampaignChanges.Signal(map.CampaignId);
             Save(Ready(map, hash) with { Version = map.Version + 1 });
         }
     }
@@ -374,14 +401,14 @@ public sealed partial class MapCatalog
                 string.IsNullOrWhiteSpace(style.Title) || style.Title.Length > 160 || style.Title.Any(char.IsControl) || !ValidVisualStyle(style.VisualStyle)))
                 throw new GameException("invalid_map_style", "地图风格引用须含有效原图编号、名称和公开视觉描述。");
         }
-        if (spec.ReferenceImages is null || spec.ReferenceImages.Length > 4 || spec.ReferenceImages.Distinct().Count() != spec.ReferenceImages.Length || spec.ReferenceImages.Any(h => !AssetCatalog.IsHash(h)))
+        if (spec.ReferenceImages is null || spec.ReferenceImages.Length > 4 || spec.ReferenceImages.Distinct().Count() != spec.ReferenceImages.Length || spec.ReferenceImages.Any(h => !JsonFiles.IsHash(h)))
             throw new GameException("invalid_map_references", "只可选择本战役已登记的参考图哈希，最多 4 张且不重复。");
-        if (spec.StyleReference?.Snapshot is { } frozen && (frozen.Version < 1 || !AssetCatalog.IsHash(frozen.ContentHash) ||
-            frozen.Adventure is null || !AssetCatalog.IsHash(frozen.Adventure.Hash) || frozen.ReferenceMode != "description"))
+        if (spec.StyleReference?.Snapshot is { } frozen && (frozen.Version < 1 || !JsonFiles.IsHash(frozen.ContentHash) ||
+            frozen.Adventure is null || !JsonFiles.IsHash(frozen.Adventure.Hash) || frozen.ReferenceMode != "description"))
             throw new GameException("invalid_map_style", "地图风格来源版本无效。");
-        if (spec.GenerationBasis is { } basis && (basis.Adventure is null || !AssetCatalog.IsHash(basis.Adventure.Hash) ||
+        if (spec.GenerationBasis is { } basis && (basis.Adventure is null || !JsonFiles.IsHash(basis.Adventure.Hash) ||
             string.IsNullOrWhiteSpace(basis.SceneId) || basis.StateVersion < 1 || basis.Places is null || basis.Exits is null ||
-            basis.Places.Length > 8 || basis.Exits.Length > 16 || basis.Places.Any(p => p is null || p.Revision < 1 || p.Source is not ("preparation" or "dm" or "host"))))
+            basis.Places.Length > 8 || basis.Exits.Length > MapExits.Capacity || basis.Exits.Any(e => e is null || e.Position.Length > 16 || e.Anchor is { } a && (a.X is < 0 or > 1 || a.Y is < 0 or > 1)) || basis.Places.Any(p => p is null || p.Revision < 1 || p.Source is not ("preparation" or "dm" or "host"))))
             throw new GameException("invalid_map_basis", "地图公开依据无效。");
         ValidateGrid(spec.Grid);
     }
@@ -402,7 +429,7 @@ public sealed partial class MapCatalog
         if (map.Version < 1 || map.Status is not ("draft" or "ready") || map.Attempts != 0 || map.ProviderIdentity != "" ||
             map.LeaseId != "" || map.RetryAfter is not null || map.Error != "" || map.AutomaticSceneId is not null || map.AutoPublish ||
             map.Status == "draft" && (map.Published || map.ContentHash != "" || map.Width != 0 || map.Height != 0) ||
-            map.Status == "ready" && (!AssetCatalog.IsHash(map.ContentHash) || map.Width != map.Specification.Width || map.Height != map.Specification.Height))
+            map.Status == "ready" && (!JsonFiles.IsHash(map.ContentHash) || map.Width != map.Specification.Width || map.Height != map.Specification.Height))
             throw new InvalidDataException("Invalid imported map state.");
     }
     public static void ValidateGrid(MapGrid? grid)

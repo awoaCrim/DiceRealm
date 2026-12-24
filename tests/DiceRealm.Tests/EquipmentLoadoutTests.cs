@@ -61,10 +61,7 @@ internal static class EquipmentLoadoutTests
         old = PlayResources.Ensure(old);
         var c = TestContent.Campaign("harbor"); c.Character = old;
         Apply(c, "grip:one"); Check.Equal("1d6", EquipmentLoadout.Damage(c.Character!, PlayCatalog.Equipment("quarterstaff")!));
-        var attack = new CombatEngine(new SequenceDice(15, 6)).WeaponAttack(c.Character!, 10, savageAttacker: false);
-        Check.Equal(6, attack.DamageRolls.Single());
-        Apply(c, "grip:two"); attack = new CombatEngine(new SequenceDice(15, 8)).WeaponAttack(c.Character!, 10, savageAttacker: false);
-        Check.Equal(8, attack.DamageRolls.Single());
+        Apply(c, "grip:two"); Check.Equal("1d8", EquipmentLoadout.Damage(c.Character!, PlayCatalog.Equipment("quarterstaff")!));
         c = Three(); Apply(c, "assign:melee-main:longsword");
         Check.Equal("1d8", EquipmentLoadout.Damage(c.Character!, PlayCatalog.Equipment("longsword")!));
         Apply(c, "grip:two"); Check.Equal("1d10", EquipmentLoadout.Damage(c.Character!, PlayCatalog.Equipment("longsword")!));
@@ -97,9 +94,6 @@ internal static class EquipmentLoadoutTests
         var c = StandardCombatTests.Campaign(hp: 1); var ch = c.Character.Required();
         ch = PlayResources.Ensure(ch) with { Inventory = [new("dagger", "Dagger", 2, false), new("shortbow", "Shortbow", 1, false)] };
         c.Character = EquipmentLoadout.Commit(ch, new("dagger", "dagger", "shortbow"));
-        Check.True(!BuildRuntime.CanAutomateCombat(c.Character));
-        var legacy = TestContent.Campaign("causeway"); legacy.Character = c.Character;
-        Check.True(!Adventure.Choices(legacy).Any(a => a.Kind == "combat.start"));
         var combat = new CombatEngine(new SequenceDice(20, 1, 15, 4)); combat.Resolve(c, "combat.start", "");
         StandardCombatTests.E(c).X = 2; StandardCombatTests.E(c).Y = 2;
         combat.Resolve(c, "combat.end_turn", ""); Check.Equal(0, c.Character!.HitPoints);
@@ -123,18 +117,21 @@ internal static class EquipmentLoadoutTests
     {
         // A real lethal drop, stable defeat and recovery retain the old board but cannot lock future gear.
         var c = StandardCombatTests.Campaign(hp: 1);
-        var combat = new CombatEngine(new SequenceDice(20, 1, 15, 4, 10, 10, 10, 2));
+        // Between saves the foe swings at the fallen player (advantage: two d20s); natural 1s miss.
+        var dice = new SequenceDice(20, 1, 15, 4, 10, 1, 1, 10, 1, 1, 10, 2); var combat = new CombatEngine(dice);
         combat.Resolve(c, "combat.start", ""); combat.Resolve(c, "combat.end_turn", "");
         for (int i = 0; i < 3; i++) combat.Resolve(c, "combat.death_save", "");
-        combat.Resolve(c, "combat.recover_stable", ""); combat.Resolve(c, "rest.recover", "");
+        new CharacterEngine(dice).Resolve(c, "character.recover_stable", "");
         string board = HarnessJson.Serialize(c.Combat!);
         Check.True(StandardCombatTests.P(c).Standard!.DroppedItems.Length > 0);
+        // What fell is back in hand once the fight is over, and can be put away and taken up like any gear.
+        Check.Equal("greatsword", PlayCatalog.ActiveWeapon(c.Character!)!.Id); Apply(c, "clear:melee-main");
         Check.True(CharacterPlayEngine.View(c).Loadout!.Options.Single(o => o.Key == "assign:melee-main:greatsword").Available);
         Check.True(CharacterEngine.Choices(c).Any(o => o.Kind == "equipment.equip" && o.Target == "greatsword"));
         var legacy = JsonSerializer.Deserialize<Campaign>(JsonSerializer.Serialize(c, JsonFiles.Options), JsonFiles.Options)!;
         Apply(c, "assign:melee-main:greatsword"); Check.Equal("greatsword", PlayCatalog.ActiveWeapon(c.Character!)!.Id);
         Check.Equal(board, HarnessJson.Serialize(c.Combat!));
-        Check.True(HarnessCharacterContext.Capture(c, 20).Loadout!.Slots.Single(s => s.Id == "melee-main").Active);
+        Check.True(HarnessCharacterContext.Capture(c).Loadout!.Slots.Single(s => s.Id == "melee-main").Active);
         new CharacterEngine(new SequenceDice()).Resolve(legacy, "equipment.equip", "greatsword");
         Check.Equal(board, HarnessJson.Serialize(legacy.Combat!));
         // Old action path must pay the same shield cost as the new slot command.
@@ -162,21 +159,12 @@ internal static class EquipmentLoadoutTests
         Check.True(ActivityRecords.Changes(captured, c).Any(x => x.Operation == "loadout" && x.Key == "active-set" && x.After == "远程"));
         return Task.CompletedTask;
     }
-    public static Task FrozenCatalogsAndVersionedSelf()
+    public static Task LoadoutSelf()
     {
-        var golden = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "EquipmentLoadoutV19Golden.json")))!;
-        foreach (var catalog in golden["catalogs"]!.AsArray())
-            Check.Equal(catalog!["hash"]!.GetValue<string>(), HarnessJson.Fingerprint(HarnessJson.Element(HarnessTools.ForVersion(catalog["version"]!.GetValue<int>()))));
-        var c = TestContent.Campaign("harbor"); c.Character = CharacterEngine.Create("Golden", CharacterEngine.Wizard);
-        var self19 = JsonSerializer.SerializeToNode(HarnessCharacterContext.Capture(c, 19), HarnessJson.Options)!;
-        self19["id"] = golden["self"]!["id"]!.GetValue<string>();
-        Check.True(JsonNode.DeepEquals(golden["self"], self19), "v19 self changed from the pre-edit binary");
-        Check.True(self19["loadout"] is null);
-        c = Three(); Apply(c, "assign:melee-main:shortsword"); Apply(c, "assign:melee-off:dagger"); Apply(c, "assign:ranged-main:shortbow");
+        var c = Three(); Apply(c, "assign:melee-main:shortsword"); Apply(c, "assign:melee-off:dagger"); Apply(c, "assign:ranged-main:shortbow");
         var context = AdventureDirecting.Build(c, IntentContexts.Build(c, "装备", [], []));
-        var self = HarnessCharacterContext.Capture(c, 20); Check.Equal("shortsword", self.Loadout!.Slots.Single(s => s.Id == "melee-main").ItemId);
-        var frame = HarnessExecutionProtocol.Capture(c.Version, context, null, self, 20); HarnessExecutionProtocol.Validate(frame, c.Version, 20);
-        Check.Throws<InvalidDataException>(() => HarnessExecutionProtocol.Validate(frame, c.Version, 19));
+        var self = HarnessCharacterContext.Capture(c); Check.Equal("shortsword", self.Loadout!.Slots.Single(s => s.Id == "melee-main").ItemId);
+        var frame = HarnessExecutionProtocol.Capture(c.Version, context, null, self);
         var candidates = ActionUnderstanding.Candidates(c, includeLoadout: true);
         Check.True(candidates.Any(o => o.Character?.Operation == "loadout"));
         Check.True(!candidates.Any(o => o.Action?.Kind == "equipment.equip" || o.Character?.Operation == "equip" && PlayCatalog.Equipment(o.Character.Key)?.Kind is not ("LA" or "MA" or "HA")));
@@ -194,7 +182,7 @@ internal static class EquipmentLoadoutTests
                 Check.True(!frame.GetProperty("self").TryGetProperty("loadout", out _));
                 Check.True(frame.GetProperty("self").GetProperty("coverage").GetString()!.Contains("scope=character"));
                 var candidate = frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
-                    .First(c => c.GetProperty("label").GetString() == "近战主手 → Flail");
+                    .First(c => c.GetProperty("label").GetString() == RuleNames.Label("近战主手 → Flail"));
                 return Tool("actions_propose", new { candidateId = candidate.GetProperty("id").GetString() });
             }
             Check.True(frame.GetProperty("self").TryGetProperty("loadout", out var loadout));
@@ -203,15 +191,12 @@ internal static class EquipmentLoadoutTests
         });
         await using var h = await Host.Start(configure: Configure(model)); var owner = await Create(h); var state = owner.Snapshot;
         var run = await Post<HarnessRunView>(h, state.Id, "harness/runs", new HarnessInputRequest(Id(), state.Version, "装备 近战主手 Flail"));
-        run = await Settled(h, state.Id, run.Id); Check.Equal("waiting", run.Status); Check.Equal("intent", run.Wait!.Kind);
-        state = (await h.Get(state.Id))!;
-        var choice = state.PendingIntent!.Options.Single();
-        var confirmed = await Post<ActionResponse>(h, state.Id, "intents/respond", new IntentResponseRequest(Id(), state.Version, state.PendingIntent.Id, "choose", choice.Id));
-        Check.Equal("flail", confirmed.Snapshot.Character!.PlayState!.Loadout!.MeleeMainHandId);
-        await Post<HarnessRunView>(h, state.Id, $"harness/runs/{run.Id}/resume", new HarnessResumeRequest(Id(), confirmed.Snapshot.Version));
+        // The player said it; changing hands costs nothing, so nobody asks again.
         run = await Settled(h, state.Id, run.Id); Check.Equal("completed", run.Status); Check.Equal(2, model.Calls);
+        state = (await h.Get(state.Id))!; Check.True(state.PendingIntent is null);
+        Check.Equal("flail", state.Character!.PlayState!.Loadout!.MeleeMainHandId);
         var stored = h.App.Services.GetRequiredService<HarnessRunStore>().Read(state.Id, PartyEngine.HostId, run.Id)!;
-        Check.Equal(HarnessTools.CurrentVersion, stored.ToolContractVersion); Check.True(stored.Steps.Where(s => s.Kind == "model").All(s => s.ExecutionFrame!.Self!.Loadout is not null));
+        Check.Equal(HarnessTools.CurrentVersion, stored.ToolContractVersion); Check.True(stored.Steps.Last(s => s.Kind == "model").ExecutionFrame!.Self!.Loadout is not null);
     }
     public static async Task HttpZeroWritesReceiptsAndRestart()
     {

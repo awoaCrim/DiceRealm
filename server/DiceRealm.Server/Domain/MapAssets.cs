@@ -55,7 +55,9 @@ public sealed record MapAdventureSource(string Id, string Version, string Hash);
 public sealed record MapLibrarySource(MapAdventureSource Adventure, string LibraryId, string PackageHash, string File, string ContentHash);
 public sealed record MapStyleSnapshot(int Version, string ContentHash, MapAdventureSource Adventure, string ReferenceMode);
 public sealed record MapSpaceRecord(string Id, int Revision, string Source, string Name, string Summary);
-public sealed record MapPublicExit(string SceneId, string Title, string Source, string RouteId, int Revision);
+// Position is where the route leaves the image, assigned by the engine (MapExits) and drawn to match.
+public sealed record MapPublicExit(string SceneId, string Title, string Source, string RouteId, int Revision, string Position = "",
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BoardPoint? Anchor = null);
 // Frozen, host-only input basis. Public clients receive only MapProvenance below.
 public sealed record MapGenerationBasis(MapAdventureSource Adventure, string SceneId, int StateVersion,
     string Title, string Summary, MapSpaceRecord[] Places, MapPublicExit[] Exits);
@@ -93,6 +95,8 @@ public sealed record MapAssetView(string Id, string Title, string Kind, string E
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Purpose { get; init; }
     public MapMarkerView[] Markers { get; init; } = [];
+    // The ground a fight on it uses; the server's own, never sent.
+    [JsonIgnore] public BattleCell[] Terrain { get; init; } = [];
     // Derived from current public knowledge and authored image anchors; never round-trip these
     // through the manual marker editor or persist them as independent map metadata.
     public MapMarkerView[] AutomaticMarkers { get; init; } = [];

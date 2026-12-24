@@ -35,7 +35,7 @@ internal static class MapMarkerTests
                 Npcs = [new("pin-npc", hiddenNpc, "beacon", "", "Visible NPC summary", condition, new() { All = ["never-met"] }, [])],
                 Quests = [new("pin-quest", hiddenQuest, "Visible quest summary", "", condition, new(), new() { All = ["never-completed"] }, [])]
             };
-            var created = await host.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("Marker QA", "Owner", CharacterEngine.Fighter, document, TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Owner")));
+            var created = await host.Seed(Fixture.Campaign, new CreateCampaignRequest("Marker QA", "Owner", CharacterEngine.Fighter, document, TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Owner")));
             Check.True(created.StatusCode == HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
             var owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!; id = owner.Snapshot.Id; token = owner.AccessToken;
             host.Http.DefaultRequestHeaders.Authorization = new("Bearer", token);
@@ -78,10 +78,7 @@ internal static class MapMarkerTests
             }
             await AssertPublic(path + "?publishedOnly=true", 1, hiddenScene, hiddenNpc, hiddenQuest, unvisited, pins[1].Id);
             var snapshot = (await host.Get(id))!;
-            var invite = new InviteRequest(Guid.NewGuid().ToString(), snapshot.Version, new string('a', 64));
-            Check.Equal(HttpStatusCode.OK, (await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/invitations", invite)).StatusCode);
-            var joined = await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/join", new JoinCampaignRequest(Guid.NewGuid().ToString(), invite.InviteToken, new string('b', 64), "Reader", Build: FullCreationTests.Named("Reader")));
-            var guest = (await joined.Content.ReadFromJsonAsync<CreatedCampaign>())!;
+            var guest = await host.Guest(owner, "Reader");
             host.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
             await AssertPublic(path, 1, hiddenScene, hiddenNpc, hiddenQuest, unvisited, pins[1].Id);
             await AssertPublic(mapPath, 1, hiddenScene, hiddenNpc, hiddenQuest, unvisited, pins[1].Id);
@@ -153,7 +150,7 @@ internal static class MapMarkerTests
         var other = await host.Create("Other");
         Check.Equal(HttpStatusCode.Unauthorized, (await host.Http.PostAsJsonAsync(endpoint, new ConfigureMapMarkersRequest(Guid.NewGuid().ToString(), map.Version, [pin]))).StatusCode);
         Check.Equal(HttpStatusCode.NotFound, (await host.Http.PostAsJsonAsync($"/api/v1/campaigns/{other.Snapshot.Id}/maps/{map.Id}/markers", new ConfigureMapMarkersRequest(Guid.NewGuid().ToString(), map.Version, [pin]))).StatusCode);
-        var blank = (await (await host.Http.PostAsJsonAsync("/api/v1/campaigns", new CreateCampaignRequest("Blank", "Owner", Build: FullCreationTests.Named("Owner")))).Content.ReadFromJsonAsync<CreatedCampaign>())!;
+        var blank = (await (await host.Seed(Fixture.Campaign, new CreateCampaignRequest("Blank", "Owner", Build: FullCreationTests.Named("Owner")))).Content.ReadFromJsonAsync<CreatedCampaign>())!;
         host.Http.DefaultRequestHeaders.Authorization = new("Bearer", blank.AccessToken);
         path = $"/api/v1/campaigns/{blank.Snapshot.Id}/maps";
         Check.Equal(0, (await host.Http.GetFromJsonAsync<MapLibraryView>(path))!.MarkerOptions!.Length);

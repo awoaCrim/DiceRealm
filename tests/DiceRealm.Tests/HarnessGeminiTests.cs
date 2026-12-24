@@ -118,7 +118,7 @@ internal static class HarnessGeminiTests
         Check.Equal(Preset.SystemPrompt, sent.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString());
         Check.Equal(4096, sent.GetProperty("generationConfig").GetProperty("maxOutputTokens").GetInt32());
         Check.True(sent.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("includeThoughts").GetBoolean());
-        Check.Equal("high", sent.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString());
+        Check.Equal("low", sent.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString());
         var declarations = sent.GetProperty("tools")[0].GetProperty("functionDeclarations");
         Check.Equal(HarnessTools.All.Length, declarations.GetArrayLength());
         Check.Equal(HarnessJson.Fingerprint(HarnessTools.All[0].InputSchema), HarnessJson.Fingerprint(declarations[0].GetProperty("parametersJsonSchema")));
@@ -149,7 +149,7 @@ internal static class HarnessGeminiTests
             new { text = "段一", thoughtSignature = Signature },
             new { functionCall = new { name = "context_read", args = new { } }, thoughtSignature = Signature },
             new { text = "段二" },
-            new { functionCall = new { name = "rules_scope", args = new { }, id = "second_id" } },
+            new { functionCall = new { name = "encounter_read", args = new { }, id = "second_id" } },
             new { text = "", thoughtSignature = Signature }
         };
         using var wire = new Wire((i, _) => i == 1 ? Response(nativeParts) : Response([new { text = "完成" }])); using var http = new HttpClient(wire);
@@ -176,7 +176,7 @@ internal static class HarnessGeminiTests
         string campaign = Id(); var parts = Parts(Tool("token_spawn", new { mapId = Id(), spawns = Array.Empty<object>() }));
         using var wire = new Wire((_, _) => Response(parts)); using var http = new HttpClient(wire);
         var model = new GeminiHarnessModel(http, config, budget);
-        var request = Request() with { Tools = HarnessTools.ForVersion(27) };
+        var request = Request() with { Tools = HarnessTools.All };
         var reply = await model.Complete(request, campaign, default);
         Check.Equal("token_spawn", reply.ToolCalls.Single().Name);
         // A previous valid call stays replayable when this frame offers only read tools.
@@ -203,8 +203,8 @@ internal static class HarnessGeminiTests
             HarnessModelReply reply;
             if (i == 1) reply = Tool("token_spawn", new { mapId, spawns = new[]
             {
-                new { existingId = "", kind = "object", source = new { kind = "custom" }, appearance = new { name = "公开示意甲" }, x = .2, y = .3 },
-                new { existingId = "", kind = "object", source = new { kind = "custom" }, appearance = new { name = "公开示意乙" }, x = .6, y = .3 }
+                new { kind = "object", name = "公开示意甲", x = .2, y = .3 },
+                new { kind = "object", name = "公开示意乙", x = .7083333333333334, y = .3 }
             } });
             else
             {
@@ -221,7 +221,9 @@ internal static class HarnessGeminiTests
                 else if (i == 3) reply = Tool("token_read", new { entityId = firstId });
                 else reply = Tool("world_record", new NarrativeHarnessArgs("两件公开物体的位置已保存。", []));
             }
-            return Response(Parts(reply, "board_native_" + i));
+            // Gemini may write a number with 17 digits; the runtime echoes it back in its shortest form.
+            var response = Response(Parts(reply, "board_native_" + i));
+            return i > 1 ? response : Raw(response.Content.ReadAsStringAsync().Result.Replace("0.7083333333333334", "0.70833333333333337"));
         });
         await using var h = await Host.Start(configure: Provider(wire));
         var owner = await Create(h); string id = owner.Snapshot.Id; mapId = SharedBoardTests.Install(h, id).Id;
@@ -338,7 +340,7 @@ internal static class HarnessGeminiTests
             }
             HarnessModelReply reply = i switch
             {
-                1 => Tool("context_read"), 2 => Tool("actions_propose", new { candidateId = candidate }), 3 => Tool("checks_result"),
+                1 => Tool("context_read"), 2 => Tool("actions_propose", new { candidateId = candidate, before = "动静突然变了。" }), 3 => Tool("checks_result"),
                 4 => Tool("world_record", new NarrativeHarnessArgs("原生协议测试记录。", [new("", "clue", "Gemini 回归线索", "非机械测试", "known", "harbor")])),
                 5 => Text("Gemini 原生集成已验证。"), _ => throw new Exception("Unexpected native call")
             };
@@ -430,7 +432,6 @@ internal static class HarnessGeminiTests
     }
     public static async Task CombatChildNativeHistoryAndUnknownIdentity()
     {
-        foreach (int contract in new[] { 44, 45 })
         foreach (bool unknown in new[] { false, true })
         {
             var document = StandardCombatTests.Document();
@@ -441,24 +442,29 @@ internal static class HarnessGeminiTests
                 var contents = body.GetProperty("contents");
                 using var frameJson = JsonDocument.Parse(contents[contents.GetArrayLength() - 1].GetProperty("parts")[0].GetProperty("text").GetString()!);
                 var frame = frameJson.RootElement;
-                int[] expected = i switch { 3 => [2], 4 when contract < 45 => [2, 3], 5 => [1], _ => [] }; 
-                if (i == 4 && contract >= 45)
+                var agent = frame.GetProperty("agent"); bool parentCall = agent.GetProperty("role").GetString() == "exploration";
+                int[] expected = i == 3 && !unknown ? [2] : parentCall && i > 1 ? [1] : [];
+                if (i == 4)
                     Check.True(body.GetRawText().Contains("原生战斗记录3"), "Closed input is supplied as sourced history, without its native Parts.");
                 var history = contents.EnumerateArray().Where(c => c.GetProperty("role").GetString() == "model").ToArray();
-                Check.Equal(expected.Length, history.Length);
-                for (int j = 0; j < expected.Length; j++)
-                    Check.Equal(HarnessJson.Serialize(originals[expected[j]]), HarnessJson.Serialize(history[j].GetProperty("parts")));
-                Check.Equal(i is 1 or 5 ? Preset.SystemPrompt : "独立原生战斗提示", body.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString());
+                // Narration of committed commands is a run of its own; only the scripted dialogue runs pin native history.
+                if (i <= 4 || parentCall)
+                {
+                    Check.Equal(expected.Length, history.Length);
+                    for (int j = 0; j < expected.Length; j++)
+                        Check.Equal(HarnessJson.Serialize(originals[expected[j]]), HarnessJson.Serialize(history[j].GetProperty("parts")));
+                }
+                Check.Equal(parentCall ? Preset.SystemPrompt : "独立原生战斗提示", body.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString());
                 if (unknown && i == 2) throw new IOException("lost first battle provider response");
                 HarnessModelReply reply;
                 if (i == 1) reply = Tool("combat_delegate", new CombatDelegateArgs(frame.GetProperty("agent").GetProperty("encounterId").GetString()!, "真实交锋。", []));
                 else if (i == 2)
                 {
                     string candidate = frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
-                        .Single(c => c.GetProperty("label").GetString() == label).GetProperty("id").GetString()!;
+                        .Single(c => c.GetProperty("label").GetString() == RuleNames.Label(label)).GetProperty("id").GetString()!;
                     reply = Tool("actions_propose", new { candidateId = candidate });
                 }
-                else reply = Tool("world_record", new NarrativeHarnessArgs("原生战斗记录" + i, [], Private: "OWN_BATTLE_PRIVATE_" + i));
+                else reply = Tool("world_record", new NarrativeHarnessArgs("原生战斗记录" + i, parentCall ? [] : null, PrivateMessages: [new([PartyEngine.HostId], "OWN_BATTLE_PRIVATE_" + i)]));
                 var parts = Parts(reply, "battle-native-" + i);
                 originals.Add(i, HarnessJson.Element(parts)); return Response(parts);
             });
@@ -466,13 +472,13 @@ internal static class HarnessGeminiTests
             var h = await Host.Start(dice: dice, configure: Provider(wire));
             try
             {
-                var response = await h.Http.PostAsJsonAsync("/api/v1/harness/campaigns", new CreateHarnessCampaignRequest("原生战斗恢复", "Arden", document,
+                var response = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("原生战斗恢复", "Arden", document,
                     Preset with { CombatSystemPrompt = "独立原生战斗提示" }, Build: FullCreationTests.Named("Arden", CharacterEngine.Fighter)));
                 Check.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
                 var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
                 string id = owner.Snapshot.Id;
                 h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-                var parent = await StartHistorical(h, id, new(Id(), owner.Snapshot.Version, "我守住位置。"), contract);
+                var parent = await StartSeeded(h, id, new(Id(), owner.Snapshot.Version, "我守住位置。"));
                 Check.Equal("delegated", (await Settled(h, id, parent.Id, 3000)).Status);
                 var session = await h.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, false, c => Task.FromResult(CombatAgentSessions.Current(c)!));
                 var child = await Settled(h, id, session.Inputs[0].RunId, 3000);
@@ -495,19 +501,23 @@ internal static class HarnessGeminiTests
                 var next = await Start(h, latest, "我向对方喊话。"); next = await Settled(h, id, next.Id, 3000);
                 if (unknown)
                 {
-                    Check.True(next.Status == "failed" && next.Error == "harness_model_contract", next.Status + ":" + next.Error);
-                    Check.Equal(beforeRestart, wire.Calls); Check.Equal(0, dice.Count); Check.Equal(2, Usage(h, owner));
-                    Check.True(Stored(h, owner, next.Id).CombatHistory!.ProviderIdentities.Length == 1);
+                    // The lost answer is never asked for again; the next words in the same fight go to the newly chosen model.
+                    Check.True(next.Status == "completed", next.Status + ":" + next.Error);
+                    Check.True(wire.Calls > beforeRestart); Check.Equal("unknown", Stored(h, owner, child.Id).Status);
                 }
                 else
                 {
                     Check.True(next.Status == "completed", next.Status + ":" + next.Error);
                     latest = (await h.Get(id))!;
-                    latest = (await h.Act(latest, "combat.disengage")).Snapshot;
-                    latest = (await h.Act(latest, "combat.move", "0," + latest.Combat!.Units.Single(u => u.Id == "player").Y)).Snapshot;
-                    await h.Act(latest, "combat.retreat");
-                    Check.Equal("completed", (await Settled(h, id, parent.Id, 3000)).Status);
-                    Check.Equal(5, wire.Calls); Check.Equal(2, dice.Count);
+                    latest = (await h.Act(latest, "combat.disengage")).Snapshot; await CombatFlow.Narrated(h, owner);
+                    latest = (await h.Act((await h.Get(id))!, "combat.move", "0," + latest.Combat!.Units.Single(u => u.Id == "player").Y)).Snapshot; await CombatFlow.Narrated(h, owner);
+                    await h.Act((await h.Get(id))!, "combat.retreat"); await CombatFlow.Narrated(h, owner);
+                    for (int i = 0; i < 400 && (await h.Get(id))!.Combat?.Status == "active"; i++) await Task.Delay(25);
+                    Check.Equal("retreated", (await h.Get(id))!.Combat!.Status);
+                    var closed = await Settled(h, id, parent.Id, 3000);
+                    for (int i = 0; i < 400 && closed.Status == "delegated"; i++) { await Task.Delay(25); closed = await Settled(h, id, parent.Id, 3000); }
+                    Check.Equal("completed", closed.Status);
+                    Check.Equal(2, dice.Count);
                 }
             }
             finally { await h.DisposeAsync(); }
@@ -564,7 +574,7 @@ internal static class HarnessGeminiTests
                 Check.Equal(0, step.ContextPlan.OmittedExchanges);
                 Check.Equal(17, step.ContextPlan.ReportedInputTokens!.Value);
                 Check.True(step.ContextPlan.InputBudget is null);
-                HarnessContextCompactor.Validate(step.ContextPlan, protectedHistory: true);
+                HarnessContextCompactor.Validate(step.ContextPlan);
             }
             var encounter = saved.Steps.Single(s => s.ToolName == "encounter_read");
             string outputText = HarnessJson.Read<HarnessToolReply>(encounter.Result!.Value).Content;
@@ -574,6 +584,7 @@ internal static class HarnessGeminiTests
             using (var expected = JsonDocument.Parse(outputText))
             using (var actual = JsonDocument.Parse(response.GetProperty("response").GetProperty("output").GetString()!))
                 Check.Equal(HarnessJson.Serialize(expected.RootElement), HarnessJson.Serialize(actual.RootElement));
+            foreach (var step in saved.Steps) step.Supersede(); // what each step was shown goes when the next one is shown the table
             string oldSteps = HarnessJson.Serialize(saved.Steps); int count = saved.Steps.Count;
             string root = h.Root; await h.DisposeAsync();
             h = await Host.Start(root, dice, configure: Provider(wire));
@@ -609,7 +620,7 @@ internal static class HarnessGeminiTests
             Check.Equal("failed", run.Status); Check.Equal(2, model.Calls);
             Check.Equal(owner.Snapshot.Version + 1, run.Version);
             var view = await h.Http.GetFromJsonAsync<AdventureSessionView>($"/api/v1/campaigns/{id}/adventure/sessions/{run.Id}");
-            Check.Equal("failed", view!.Phase); Check.True(view.Notice.Contains("已保存") && view.Notice.Contains("后续回应"));
+            Check.Equal("failed", view!.Phase); Check.True(view.Notice.Contains("保存着") && view.Notice.Contains("主持暂时无法回应"));
             Check.True(!view.Notice.Contains("继续描述行动"));
             var progress = await h.App.Services.GetRequiredService<HarnessRunService>().HostProgress(id, owner.AccessToken, default);
             Check.Equal(view.Notice, progress.Runs.Single(r => r.Id == run.Id).Notice);
@@ -644,7 +655,7 @@ internal static class HarnessGeminiTests
         }, campaign, default), "harness_transport_limit");
         Check.Equal(2, wire.Calls); Check.Equal(2, budget.Read("text", campaign, true).Total);
         await Rejected(() => model.Complete(original, campaign, default), "harness_context_limit");
-        Check.Equal(2, wire.Calls); // old direct-call contract retains its historical limit
+        Check.Equal(2, wire.Calls);
     }
 
     public static async Task ProtectedResponseUsageWithoutPreflight()
@@ -691,38 +702,5 @@ internal static class HarnessGeminiTests
         Check.Equal(2, wire.Calls); Check.Equal(2, budget.Read("text", campaign, true).Total);
     }
 
-    public static async Task CompactionNativeHistory()
-    {
-        var config = Config(); using var data = new DataDirectory(config); var budget = new ProviderBudget(data, config);
-        using var wire = new Wire((i, _) => Response(Parts(Tool("skills_read", new { id = "long-skill" }), "native_" + i)));
-        using var http = new HttpClient(wire); var model = new GeminiHarnessModel(http, config, budget); string campaign = Id();
-        var original = Request(); HarnessPreparedContext? reduced = null;
-        for (int i = 0; i < 8; i++)
-        {
-            var prepared = HarnessContextCompactor.Prepare(original);
-            if (prepared.Plan is not null) reduced = prepared;
-            var reply = await model.Complete(prepared.Request, campaign, default);
-            original = Follow(original, reply);
-            original.Messages[^1] = original.Messages[^1] with { Content = new string('原', 12000) + "END-" + i };
-            original = original with { PriorProviderIdentities = [reply.ProviderContinuation!.Identity] };
-        }
-        Check.True(reduced?.Plan is not null); Check.Equal(8, wire.Calls);
-        var contents = wire.Bodies[^1].GetProperty("contents").EnumerateArray().Where(c => c.GetProperty("role").GetString() == "model").ToArray();
-        Check.Equal(reduced!.Request.ProviderHistory.Length, contents.Length);
-        for (int i = 0; i < contents.Length; i++)
-        {
-            var native = reduced.Request.ProviderHistory[i].Continuation!.Data.GetProperty("parts");
-            Check.Equal(HarnessJson.Fingerprint(native), HarnessJson.Fingerprint(contents[i].GetProperty("parts")));
-        }
-        Check.True(!HarnessJson.Serialize(reduced.Request).Contains(Signature));
-        Check.True(!HarnessJson.Serialize(reduced.Plan).Contains(Secret));
-        var allSummarized = reduced.Request with { Messages = [new("user", "只剩摘要仍不能更换原生供应商身份")], ProviderHistory = [] };
-        config["HarnessAi:Model"] = "changed-model";
-        await Rejected(() => new GeminiHarnessModel(http, config, budget).Complete(allSummarized, campaign, default), "harness_model_contract");
-        Check.Equal(8, wire.Calls); Check.Equal(8, budget.Read("text", campaign, true).Total);
-        config["HarnessAi:Endpoint"] = "openai-chat"; config["HarnessAi:BaseUrl"] = "http://127.0.0.1:1/v1";
-        await Rejected(() => new OpenAiHarnessModel(http, config, budget).Complete(allSummarized, campaign, default), "harness_model_contract");
-        Check.Equal(8, wire.Calls);
-    }
 
 }

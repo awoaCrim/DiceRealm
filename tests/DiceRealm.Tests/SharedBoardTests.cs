@@ -30,6 +30,14 @@ internal static class SharedBoardTests
         if (edition == "player") map = maps.Publish(id, map.Id, new(Id(), map.Version, true, true));
         return map;
     }
+    // A published player map with a calibrated 5 ft square grid on 64 px cells: the only kind an encounter layout may bind.
+    internal static MapAssetView InstallTactical(Host h, string id, byte[]? png = null)
+    {
+        var maps = h.App.Services.GetRequiredService<MapCatalog>();
+        var map = Install(h, id, png: png);
+        map = maps.ConfigureGrid(id, map.Id, new(Id(), map.Version, new() { Type = "square", CellPixels = 64, Distance = 5, Units = "feet", Uncalibrated = false }, "tactical"));
+        return maps.Publish(id, map.Id, new(Id(), map.Version, true, true));
+    }
     private static BoardSpawn Custom(string name, double x, double y, string visibility = "player", BoardStatistics? stats = null) =>
         new("", "creature", new("custom"), new(name, Visibility: visibility), x, y, Statistics: stats);
     private static Task<BoardCommandResponse> Command(Host h, string id, BoardCommandRequest request) => BoardPost<BoardCommandResponse>(h, id, "board/commands", request);
@@ -115,16 +123,15 @@ internal static class SharedBoardTests
             Check.Equal(call == 1 ? 0 : call == 2 ? 1 : 2, progress.GetProperty("recordedSteps").GetArrayLength());
             Check.Equal("ready", board.GetProperty("status").GetString());
             var state = board.GetProperty("state"); var tokens = state.GetProperty("tokens");
-            Check.Equal(0, state.GetProperty("recentOperations").GetArrayLength());
-            Check.Equal(frame.GetProperty("version").GetInt32(), state.GetProperty("version").GetInt32());
-            Check.Equal(1, request.Messages.Last().Images.Length);
-            imageHashes.Add(JsonFiles.Hash(Convert.FromBase64String(request.Messages.Last().Images.Single().Base64)));
-            Check.Equal(imageHashes.Last(), board.GetProperty("images")[0].GetProperty("hash").GetString());
+            Check.True(!state.TryGetProperty("recentOperations", out _) && !state.GetProperty("map").TryGetProperty("contentHash", out _)); // the model gets the table, not the bookkeeping
+            // Nobody has touched the map yet: its words are enough. From the first placing on, the picture goes along.
+            Check.Equal(call == 1 ? 0 : 1, request.Messages.Last().Images.Length); Check.Equal(call > 1, board.TryGetProperty("images", out _));
+            imageHashes.Add(call == 1 ? "" : JsonFiles.Hash(Convert.FromBase64String(request.Messages.Last().Images.Single().Base64)));
             if (call == 1)
             {
                 Check.Equal(0, tokens.GetArrayLength());
                 return Tool("token_spawn", new { mapId, spawns = Enumerable.Range(0, 4).Select(i => new
-                { existingId = "", kind = "creature", source = new { kind = "custom" }, appearance = new { name = "Batch " + i }, x = .2 + i * .15, y = .4 }).ToArray() });
+                { name = "Batch " + i, x = .2 + i * .15, y = .4 }).ToArray() });
             }
             Check.Equal(4, tokens.GetArrayLength());
             ids = tokens.EnumerateArray().Select(t => t.GetProperty("id").GetString()!).ToArray();
@@ -151,7 +158,7 @@ internal static class SharedBoardTests
         {
             var owner = await Create(h); string id = owner.Snapshot.Id; mapId = Install(h, id).Id;
             var input = new HarnessInputRequest(Id(), owner.Snapshot.Version, "在当前图放四个测试单位，再移动第一个并查看详情。");
-            var run = await StartHistorical(h, id, input, 30);
+            var run = await StartSeeded(h, id, input);
             run = await Settled(h, id, run.Id, maximumPolls: 2400); Check.Equal("completed", run.Status); Check.Equal(4, model.Calls);
             Check.True(imageHashes[0] != imageHashes[1] && imageHashes[1] != imageHashes[2]); Check.Equal(imageHashes[2], imageHashes[3]);
             var board = (await Board(h, id, mapId))!; Check.Equal(4, board.Tokens.Length); Check.Equal(.3, board.Tokens.Single(t => t.Id == ids[0]).X);
@@ -195,27 +202,29 @@ internal static class SharedBoardTests
         var gear = sheet.Equipment.First(e => e.Available);
         var equipped = await Post<ActionResponse>(h, id, "character/commands", new CharacterPlayRequest(Id(), spawned.Board.Version, "equip", gear.Id, gear.Equipped ? 0 : 1));
         var game = h.App.Services.GetRequiredService<GameService>();
-        var frame = await game.ReadHarnessExecution(id, owner.AccessToken, "player", Id(), "查看当前棋盘", equipped.Snapshot.Version, default, 27, true);
+        var frame = await game.ReadHarnessExecution(id, owner.AccessToken, "player", Id(), "查看当前棋盘", equipped.Snapshot.Version, default, true);
         Check.Equal(!gear.Equipped, frame.Self!.Inventory.Single(i => i.Id == gear.Id).Equipped);
         Check.Equal(equipped.Snapshot.Character!.ArmorClass, frame.Self.ArmorClass);
         Check.Equal("ready", frame.Board!.Status); Check.Equal(2, frame.Board.Images.Length); Check.Equal(1, frame.Board.State!.Tokens.Length);
         Check.Equal(map.Id, frame.Board.State.Map.Id); Check.Equal(map.ContentHash, frame.Board.State.Map.ContentHash);
         Check.Equal(0, frame.Board.State.RecentOperations.Length);
         Check.True(!HarnessJson.Serialize(frame.Board).Contains("SECRET_NPC"));
-        var request = new HarnessModelRequest(Preset.SystemPrompt, [new("user", HarnessJson.Serialize(new { input = "查看当前棋盘", ruleset = "dnd2024", memory = new { } }))], HarnessTools.ForVersion(27), 4096);
-        request = HarnessExecutionProtocol.Project(request, frame, 27);
+        var request = new HarnessModelRequest(Preset.SystemPrompt, [new("user", HarnessJson.Serialize(new { input = "查看当前棋盘", ruleset = "dnd2024", memory = new { } }))], HarnessTools.All, 4096);
+        Check.Equal(0, HarnessExecutionProtocol.Project(request, frame).Messages.Last().Images.Length);
+        request = HarnessExecutionProtocol.Project(request with { Messages = [.. request.Messages, new("assistant", "", [new("look", "map_look", HarnessJson.Element(new { }))]), new("tool", "{}", ToolCallId: "look", Name: "map_look")] }, frame);
+        request = request with { Messages = [request.Messages[0], request.Messages[^1]] };
         Check.Equal(2, request.Messages.Last().Images.Length); Check.True(!request.Messages.Last().Content.Contains("base64"));
         Check.True(!HarnessJson.Serialize(request).Contains(frame.Board.Images[0].Base64));
         var frozen = HarnessJson.Serialize(frame);
         var noIcon = await Command(h, id, new(Id(), equipped.Snapshot.Version, map.Id, "update", spawned.Result.EntityIds[0], Appearance: new("Visible")));
-        var noIconFrame = await game.ReadHarnessExecution(id, owner.AccessToken, "player", Id(), "查看当前棋盘", noIcon.Board.Version, default, 27, true);
+        var noIconFrame = await game.ReadHarnessExecution(id, owner.AccessToken, "player", Id(), "查看当前棋盘", noIcon.Board.Version, default, true);
         // The BG3 token art is local only (never published); without it the renderer draws the plain marker.
         if (File.Exists(Path.Combine(AppContext.BaseDirectory, "board-icons", "goblin.png")))
             Check.True(frame.Board.Images[0].Hash != noIconFrame.Board!.Images[0].Hash, "Registered BG3 appearance must change the actual screenshot");
         else Check.Equal(frame.Board.Images[0].Hash, noIconFrame.Board!.Images[0].Hash);
         var moved = await Command(h, id, new(Id(), noIcon.Board.Version, map.Id, "move", spawned.Result.EntityIds[0], Destination: new(.6, .5)));
         Check.Equal(frozen, HarnessJson.Serialize(frame));
-        var newer = await game.ReadHarnessExecution(id, owner.AccessToken, "player", Id(), "查看当前棋盘", moved.Board.Version, default, 27, true);
+        var newer = await game.ReadHarnessExecution(id, owner.AccessToken, "player", Id(), "查看当前棋盘", moved.Board.Version, default, true);
         Check.Equal(moved.Board.Version, newer.Board!.Version); Check.Equal(.6, newer.Board.State!.Tokens.Single().X);
         Check.True(frame.Board.Images[0].Hash != newer.Board.Images[0].Hash);
         foreach (bool gemini in new[] { false, true })
