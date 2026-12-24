@@ -103,9 +103,13 @@ public static class DiceRealmHost
         builder.Services.AddHostedService<PortraitWorker>();
         builder.Services.AddHostedService<ArtWorker>();
         configure?.Invoke(builder);
+        var saved = new RuntimeOverlay();
+        ((IConfigurationBuilder)builder.Configuration).Add(saved);
+        builder.Services.AddSingleton(saved);
         var app = builder.Build();
         _ = app.Services.GetRequiredService<DataDirectory>();
         _ = app.Services.GetRequiredService<AccountStore>();
+        _ = app.Services.GetRequiredService<AiConfigurationStore>();
         app.Use(async (context, next) =>
         {
             if (context.Request.Path.StartsWithSegments("/api")) context.Response.Headers.CacheControl = "no-store";

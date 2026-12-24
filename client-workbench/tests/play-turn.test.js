@@ -197,7 +197,9 @@ test('party chips: concentration, effects and resources other than hit dice', as
   const chips=statusChips({concentration:{spellId:'bless'},effects:[{id:'e1',label:'Bless'}],
     resources:[{name:'Spell Slots (1st)',current:0,maximum:2},{name:'Hit Dice (d8)',current:1,maximum:1},{name:'Second Wind',current:1,maximum:2}]});
   assert.deepEqual(chips.map(c=>c.kind),['focus','buff','res','res']);
-  assert.deepEqual([chips[0].spell,chips[2].level,chips[2].current,chips[3].action],['bless','1',0,'second-wind'],'what each chip is drawn as');
+  assert.deepEqual(chips.map(c=>c.tag+(c.maximum?' '+c.current+'/'+c.maximum:'')).slice(2),['1环 0/2','回气 1/2']);
+  assert.ok(chips.every(c=>c.facts),'each says what it is');
+  assert.deepEqual([chips[0].spell,chips[2].level,chips[2].current,chips[3].resource],['bless','1',0,'Second Wind'],'what each chip is drawn as');
   assert.ok(!chips.some(c=>/Hit Dice|生命骰/.test(c.text)));
   assert.deepEqual(statusChips(null),[]);
 });

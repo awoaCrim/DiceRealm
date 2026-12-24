@@ -25,27 +25,23 @@ public sealed class ProviderBudget
 {
     private readonly string path;
     private readonly object gate = new();
-    private readonly Dictionary<string, (int Daily, int Campaign, int Total)> limits;
+    private readonly IConfiguration configuration;
     private readonly TimeProvider clock;
     public ProviderBudget(DataDirectory directory, IConfiguration configuration, TimeProvider? clock = null)
     {
         path = Path.Combine(directory.Root, "provider-usage.sqlite");
         this.clock = clock ?? TimeProvider.System;
-        limits = new()
-        {
-            ["text"] = (Limit(configuration, "TextDaily", -1), Limit(configuration, "TextCampaignDaily", -1), Limit(configuration, "TextTotal", -1)),
-            ["image"] = (Limit(configuration, "ImageDaily", -1), Limit(configuration, "ImageCampaignDaily", -1), Limit(configuration, "ImageTotal", -1))
-        };
+        this.configuration = configuration;
+        _ = Limits("text"); _ = Limits("image");
         using var db = Open(); using var cmd = db.CreateCommand();
         cmd.CommandText = "CREATE TABLE IF NOT EXISTS usage (kind TEXT NOT NULL, period TEXT NOT NULL, scope TEXT NOT NULL, count INTEGER NOT NULL CHECK(count>=0), PRIMARY KEY(kind,period,scope));" +
             "CREATE TABLE IF NOT EXISTS token_usage(period TEXT NOT NULL,scope TEXT NOT NULL,input INTEGER NOT NULL,output INTEGER NOT NULL,reported INTEGER NOT NULL,missing INTEGER NOT NULL,PRIMARY KEY(period,scope));";
         cmd.ExecuteNonQuery();
     }
-    private static int Limit(IConfiguration c, string key, int fallback)
+    private (int Daily, int Campaign, int Total) Limits(string kind)
     {
-        int value = c.GetValue("ProviderLimits:" + key, fallback);
-        if (value is < -1 or > 1000000) throw new InvalidOperationException("ProviderLimits:" + key + " must be -1 (unlimited) or in 0..1000000 (0 disables calls).");
-        return value;
+        string prefix = "ProviderLimits:" + (kind == "text" ? "Text" : "Image");
+        return (RuntimeSettings.Read(configuration, prefix + "Daily"), RuntimeSettings.Read(configuration, prefix + "CampaignDaily"), RuntimeSettings.Read(configuration, prefix + "Total"));
     }
     private SqliteConnection Open()
     {
@@ -66,7 +62,7 @@ public sealed class ProviderBudget
     }
     private ProviderUsage Read(SqliteConnection db, SqliteTransaction? tx, string kind, string scope, bool enabled)
     {
-        var cap = limits[kind]; string day = clock.GetUtcNow().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var cap = Limits(kind); string day = clock.GetUtcNow().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         int global = Count(db, tx, kind, day, "all"), campaign = Count(db, tx, kind, day, scope), total = Count(db, tx, kind, "total", "all");
         static int Remaining(int limit, int used) => limit < 0 ? int.MaxValue : Math.Max(0, limit - used);
         bool unlimited = cap.Daily < 0 && cap.Campaign < 0 && cap.Total < 0;

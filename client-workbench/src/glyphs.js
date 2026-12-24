@@ -39,6 +39,20 @@ const DRAWINGS={
   book:['M12 6C9.500 4 6 3.500 2 4v14.500c4-.5 7.500 0 10 2 2.500-2 6-2.500 10-2V4c-4-.5-7.500 0-10 2zM11 8v9.700C9 16.600 6.500 16.200 4 16.400V5.900C7 5.800 9.300 6.500 11 8z'],
   people:['M8.500 11.200a3.700 3.700 0 1 0 0-7.400 3.700 3.700 0 0 0 0 7.400zM2 20c0-4.500 2.700-7 6.500-7s6.500 2.500 6.500 7zM16.500 11.500a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM16.300 13c3.500 0 5.700 2.300 5.700 7h-5.300c0-2.800-.6-5-2-6.600.5-.3 1-.4 1.600-.4z'],
   sign:['M11 2h2v2h6.500L22 6.700l-2.500 2.800H13V12h6v5.500h-6V22h-2v-4.500H4.500L2 14.700 4.500 12H11V9.500H5V4h6z'],
+  gem:['M6 3h12l4 6-10 12.500L2 9zM7.500 5.500l-2 3h4zM16.500 5.500l-2 3h4z'],
+  hand:['M7 11V6a1.500 1.500 0 0 1 3 0V4.500a1.500 1.500 0 0 1 3 0V6a1.500 1.500 0 0 1 3 0v1.500a1.500 1.500 0 0 1 3 0V15c0 4-2.500 7-7 7-3.500 0-5-1.500-7-5l-2-4c-.6-1.500 1.500-2.500 2.500-1.200z'],
+  blind:['','M3 12c2.500-4 5.500-6 9-6s6.500 2 9 6c-2.500 4-5.500 6-9 6s-6.500-2-9-6zM4 20L20 4'],
+  deaf:['','M8 19c0-3-3-4.500-3-9a7 7 0 0 1 14 0c0 4-3 4.500-4 7.500-.7 2-1.700 3-3.500 3M9 10a3 3 0 0 1 6 0M3 21L21 3'],
+  fear:['M12 2l2.200 4.600 5-1.200-1.300 4.900 4.100 3-4.700 1.900.6 5-4.600-2.200L12 22l-1.300-4-4.600 2.200.6-5L2 13.300l4.100-3-1.300-4.900 5 1.200zM11 7.500h2v5.500h-2zM11 14.500h2v2h-2z'],
+  daze:['','M12 12c0-1.500 2.500-1.500 2.500.5 0 2.500-5 2.500-5-.8 0-4 8-4.200 8 .8 0 5.500-11 5.500-11-.8C6.500 4.500 20.500 4 20.500 12'],
+  unseen:['','M12 3a4.500 4.500 0 0 1 4.500 4.500M12 12a4.500 4.500 0 0 1-4.500-4.500M4 21c0-2 .7-3.700 2-5M10 14.300c2.500-.5 5 0 7 1.700M19.500 18.500c.3.800.5 1.600.5 2.500'],
+  stone:['M7 4h9l5 7-3 9H6l-3-8zM9 7l-2.500 5L9 17l3-5z'],
+  prone:['M5.500 8a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM10 9h9a3 3 0 0 1 3 3v3H10zM2 17.500h20V20H2z'],
+  chain:['','M10 14a4 4 0 0 1 0-5.700l3-3a4 4 0 0 1 5.700 5.700l-1.500 1.500M14 10a4 4 0 0 1 0 5.700l-3 3a4 4 0 0 1-5.700-5.700l1.500-1.500'],
+  hourglass:['M6 2h12v3c0 3-2 5-4.500 7 2.500 2 4.500 4 4.500 7v3H6v-3c0-3 2-5 4.500-7C8 10 6 8 6 5z'],
+  offline:['','M3 3l18 18M8.500 16.500a5 5 0 0 1 7 0M5 13a10 10 0 0 1 4-2.500M15 10.500c1.500.5 2.900 1.400 4 2.500M12 20h.01'],
+  back:['M10 5v4h11v6H10v4L2 12z'],down:['M9 3h6v10h5l-8 9-8-9h5z'],
+  aim:['','M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM12 2v5M12 17v5M2 12h5M17 12h5'],
   helm:['M12 2c5 0 8 3.500 8 9v8l-5 3v-7l2.500-3.500L13 12v10h-2V12l-4.500-.5L9 15v7l-5-3v-8c0-5.500 3-9 8-9z']
 };
 export function glyph(name,hint='',className=''){
@@ -52,13 +66,17 @@ export function glyph(name,hint='',className=''){
   return box;
 }
 
-// The few words whose sign anyone reads at a glance. A word that would have to be guessed at (恐慌, 束缚,
-// 命中) stays a word; a damage type's sign only colours the word beside it.
+// The sign of a rule's word: conditions, what a fighter is doing, damage types. It goes beside the word; only the skull and
+// the sleep sign are read without one.
 const WORDS={
-  死亡:'skull',昏迷:'sleep',
+  死亡:'skull',昏迷:'sleep',目盲:'blind',魅惑:'heart',耳聋:'deaf',恐慌:'fear',擒抱:'hand',失能:'daze',隐形:'unseen',麻痹:'bolt',石化:'stone',中毒:'flask',倒地:'prone',束缚:'chain',震慑:'star',力竭:'hourglass',被突袭:'fear',
+  离线:'offline',已稳定:'heart',闪避中:'shield',撤离中:'back',狂暴:'fire',鲁莽攻击:'sword',攻势受挫:'down',减速:'hourglass',露出破绽:'aim',受牵制:'hand',
   钝击:'hammer',穿刺:'pierce',挥砍:'slash',火焰:'fire',寒冷:'cold',闪电:'bolt',强酸:'acid',酸蚀:'acid',毒素:'flask',黯蚀:'skull',死灵:'skull',光耀:'sun',心灵:'eye',雷鸣:'thunder',力场:'spark'
 };
-export const wordGlyph=(word,className='')=>Object.hasOwn(WORDS,word)?glyph(WORDS[word],word,className):null;
+export const wordGlyph=(word,className='')=>{
+  const name=Object.hasOwn(WORDS,word)?WORDS[word]:/^协助/.test(word)?'hand':/^力竭/.test(word)?'hourglass':'';
+  return name?glyph(name,word,className):null;
+};
 
 // Remaining uses as pips while they fit; a larger pool as a number.
 export function pips(current,maximum){

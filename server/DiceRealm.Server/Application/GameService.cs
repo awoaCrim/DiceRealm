@@ -9,7 +9,7 @@ public sealed partial class GameService(
     CampaignStore store, RulesEngine rules, CombatEngine combat, CharacterEngine characters, CharacterPlayEngine characterPlay, GrowthEngine growth, RulingEngine rulings, SceneArtCatalog sceneArt, NpcPortraitCatalog npcPortraits, SceneReferences references,
     IIntentInterpreter interpreter, INarrator narrator, ILogger<GameService> logger, IConfiguration configuration, ProviderBudget budget, IMapImageGenerator imageGenerator, MapCatalog mapCatalog, HarnessWorkspaceCatalog workspaces, LocalRulesCatalog localRules, AdventureLibrary adventureLibrary, PortraitCatalog portraitCatalog, HarnessRunStore historyRuns, PrivateStoryRetellings retellings)
 {
-    private readonly TimeSpan textDeadline = TimeSpan.FromSeconds(Math.Clamp(configuration.GetValue("TextAi:TimeoutSeconds", 8), 1, 45));
+    private TimeSpan TextDeadline => RuntimeSettings.Seconds(configuration, "TextAi:TimeoutSeconds");
 
     // Campaigns whose host plays a character, made directly by the regression suite. Players and rooms
     // come only through accounts (AccountEndpoints, RoomService); no HTTP route creates these.
@@ -150,7 +150,7 @@ public sealed partial class GameService(
             if (request.Kind == "natural" && (systemAction || campaign.OfflineTrial)) intent = null;
             else if (request.Kind == "natural")
             {
-                using var timeout = new CancellationTokenSource(textDeadline);
+                using var timeout = new CancellationTokenSource(TextDeadline);
                 try
                 {
                     intent = await interpreter.Interpret(request.Text, Adventure.Choices(campaign), timeout.Token, campaign.Id, campaign.Prompts).WaitAsync(timeout.Token);
@@ -244,7 +244,7 @@ public sealed partial class GameService(
         long originTime = campaign.ElapsedSeconds;
         var originScene = Adventure.Current(campaign);
         string originName = campaign.ActingCharacter.Name;
-        string originLabel = request.Kind == "natural" || intent is null ? "自由行动" : Adventure.PlayerChoices(campaign).FirstOrDefault(a => a.Kind == intent.Kind && a.Target == intent.Target)?.Label ?? intent.Kind;
+        string originLabel = request.Kind == "natural" || intent is null ? "自由行动" : intent.Kind == "combat.start" ? Revealed.RollLabel(campaign, new(intent.Kind, intent.Target, intent.Kind)) : Adventure.PlayerChoices(campaign).FirstOrDefault(a => a.Kind == intent.Kind && a.Target == intent.Target)?.Label ?? intent.Kind;
         PrepareBoardCombat(campaign, intent, useCurrentBoardMap);
         var resolution = intent is null ? Adjudicate(campaign, request.Text) : GrowthEngine.Kinds.Contains(intent.Kind)
             ? growth.Resolve(campaign, intent.Kind, intent.Target) : CharacterEngine.Kinds.Contains(intent.Kind)
@@ -270,7 +270,7 @@ public sealed partial class GameService(
         if (campaign.Harness is not null) narrative = new("", "harness");
         else if (campaign.OfflineTrial) narrative = new("", "offline-trial");
         else if (systemAction || !GameLifecycle.CanAct(campaign)) narrative = new("", "system");
-        else using (var timeout = new CancellationTokenSource(textDeadline))
+        else using (var timeout = new CancellationTokenSource(TextDeadline))
         {
             try { narrative = await narrator.Narrate(context, timeout.Token, campaign.Id, campaign.Prompts).WaitAsync(timeout.Token); }
             catch (ProviderQuotaException)

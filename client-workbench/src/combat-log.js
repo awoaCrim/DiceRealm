@@ -104,7 +104,7 @@ export function battleRollLine(entry,{nameFor=id=>id,die=()=>null}={}){
   const math=(rolls,selected,modifier,total,bonus=[])=>'d20 '+(rolls.length>1?rolls.join(' / ')+' 取 '+selected:rolls[0])+
     (modifier?(modifier>0?' + ':' − ')+Math.abs(modifier):'')+signedDice(bonus)+' = '+total;
   const line=(outcome,label,...parts)=>h('div.msg.msg-roll.msg-battle',{'data-outcome':outcome,'data-combat-sequence':String(entry.sequence)},
-    h('p.roll-line.msg-c',{},die(),h('span.roll-name',{},actor),h('span.roll-label',{},...[label].flat()),...parts.filter(Boolean)));
+    h('p.roll-line.msg-c',{},die(),h('span.roll-name',{'data-unit':entry.actorId||null},actor),h('span.roll-label',{},...[label].flat()),...parts.filter(Boolean)));
   const sep=()=>h('span.roll-sep',{'aria-hidden':'true'},'·');
   if(attack&&Array.isArray(attack.rolls)&&attack.rolls.length){
     const target=(entry.presentation?.units||[]).find(unit=>unit.id!==entry.actorId),verdict=attack.critical?'重击':attack.hit?'命中':attack.graze?'擦掠':'未命中';
@@ -115,7 +115,7 @@ export function battleRollLine(entry,{nameFor=id=>id,die=()=>null}={}){
       h('span.roll-math',{},(used.length?used.join(' + '):'')+(used.length&&attack.damageModifier?(attack.damageModifier>0?' + ':' − ')+Math.abs(attack.damageModifier):'')+
         (mixed&&type?' '+ruleName(type):'')+extras.map(e=>' + '+e.name+' '+e.damage+(mixed?' '+ruleName(e.damageType):'')).join('')+(used.length?' = ':'')),
       h('b.roll-total',{},String(attack.damage)),type&&!mixed?h('span',{},ruleName(type)):null):null;
-    const node=line(attack.hit||attack.critical?'success':attack.graze?'neutral':'failure',[glyph('sword','攻击'),target?nameFor(target.id):''],
+    const node=line(attack.hit||attack.critical?'success':attack.graze?'neutral':'failure',[glyph('sword','攻击'),target?h('span.roll-target',{'data-unit':target.id},nameFor(target.id)):null],
       modes[attack.mode]&&attack.mode!=='normal'?h('span.roll-dc',{},modes[attack.mode]):null,sep(),
       h('span.roll-math',{},math(attack.rolls,attack.selected,attack.modifier-(attack.bonusRolls||[]).reduce((a,b)=>a+b,0),attack.total,attack.bonusRolls||[])),h('span.roll-dc',{},glyph('shield','护甲等级'),number(attack.armorClass)),
       h('span.roll-result',{},verdict));

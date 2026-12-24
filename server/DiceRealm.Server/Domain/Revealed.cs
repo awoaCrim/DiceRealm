@@ -16,12 +16,16 @@ public static class Revealed
         choice.Kind == "combat.start" ? ContentRuntime.AvailableEncounter(c) is { } fight ? "与" + Fight(c, fight) + "交战" : choice.Label :
         ContentRuntime.IsContentKind(choice.Kind) && ContentRuntime.FindAction(c, choice.Kind, choice.Target)?.Check is not null ? Check : choice.Label;
 
+    public const string Unseen = "没现身的敌人";
+    // Nobody has shown themselves yet: that a fight can begin here is the host's to know, never an option on a player's page.
+    public static bool Ambush(Campaign c) => ContentRuntime.AvailableEncounter(c) is { } fight && (fight.Hidden || Fight(c, fight) == Unseen);
+
     // A fight goes by who is fought, as the party knows them: its title in the script (双子池守卫) names a place nobody has heard of.
     // Nor whoever still hides from the party.
     public static string Fight(Campaign c, ContentEncounter encounter) => encounter.Enemies.Where(e => c.Board?.Entities.FirstOrDefault(p =>
             p.Source.Kind == "enemy" && p.Source.EncounterId == encounter.Id && p.Source.Id == e.Id) is not { } piece || SharedBoard.CanView(c, piece, true)).Select(e => NpcNames.EnemyName(c, e)).Distinct(StringComparer.Ordinal).ToArray() switch
     {
-        [] => "没现身的敌人",
+        [] => Unseen,
         { Length: <= 2 } names => string.Join("、", names),
         var names => names[0] + "、" + names[1] + "等"
     };

@@ -46,6 +46,15 @@ public static class RuleNames
         return Domain.Rules.Skills.FirstOrDefault(s => s.Equals(key, StringComparison.OrdinalIgnoreCase) || s.Replace(" ", "").Equals(key, StringComparison.OrdinalIgnoreCase) || Name(s) == key) ?? name ?? "";
     }
 
+    // A damage type in any spelling, or by the name the table uses (钝击); anything else as written.
+    public static string DamageType(string? name)
+    {
+        string key = (name ?? "").Trim();
+        return Domain.Rules.DamageTypes.FirstOrDefault(t => t.Equals(key, StringComparison.OrdinalIgnoreCase) || Name(t) == key || Name(t) + "伤害" == key) ?? key;
+    }
+    // Everything a field accepts, spelled as it must be written, for whoever wrote something else.
+    public static string Listed(IEnumerable<string> values) => string.Join("、", values.Select(v => Name(v) is var name && name != v ? v + "（" + name + "）" : v));
+
     // Prose with English names in it: whole names only, longest first, never inside a longer word.
     public static string Text(string text)
     {

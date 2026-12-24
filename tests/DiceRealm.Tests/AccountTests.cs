@@ -158,7 +158,6 @@ internal static class AccountTests
         Check.Equal(HttpStatusCode.Forbidden, (await host.Http.PostAsJsonAsync("/api/v1/accounts/users", new CreateAccountRequest("forged", UserPassword))).StatusCode);
         Check.Equal(HttpStatusCode.Forbidden, (await host.Http.PostAsJsonAsync($"/api/v1/accounts/users/{bob.Id}/status", new AccountStatusRequest(true))).StatusCode);
         Check.Equal(HttpStatusCode.Forbidden, (await host.Http.PostAsJsonAsync($"/api/v1/accounts/users/{bob.Id}/password", new AccountPasswordRequest(NewPassword))).StatusCode);
-        host.Http.DefaultRequestHeaders.Add("X-DiceRealm-Local-Settings", "1");
         Check.Equal(HttpStatusCode.Forbidden, (await host.Http.GetAsync("/api/v1/operator/ai-settings")).StatusCode);
         Check.Equal(HttpStatusCode.Forbidden, (await host.Http.PostAsJsonAsync("/api/v1/operator/ai-settings", new { })).StatusCode);
         Check.Equal(HttpStatusCode.Forbidden, (await host.Http.PostAsJsonAsync("/api/v1/operator/ai-settings/test", new { })).StatusCode);
@@ -225,7 +224,6 @@ internal static class AccountTests
             Check.Equal(HttpStatusCode.OK, archived.StatusCode);
             Check.True((await Campaigns(host)).Single(c => c.Id == oldSqliteId).Archived);
             Bearer(host, oldToken); Check.True((await host.Get(oldSqliteId))!.Party!.IsHost);
-            host.Http.DefaultRequestHeaders.Add("X-DiceRealm-Local-Settings", "1");
             Check.Equal(HttpStatusCode.Unauthorized, (await host.Http.GetAsync("/api/v1/operator/ai-settings")).StatusCode);
             Bearer(host, guestToken); Check.True(!(await host.Get(oldSqliteId))!.Party!.IsHost);
             Check.Equal(oldSqliteId, (await Campaigns(host)).Single().Id);

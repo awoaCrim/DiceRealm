@@ -42,21 +42,26 @@ internal static class HarnessProviderRetry
         string campaignId, Func<CancellationToken, Task<T>> send, Func<CancellationToken, Task>? beforeRetry,
         ILogger? logger, CancellationToken ct)
     {
+        bool open = false; // an earlier request reached the provider and its end is not known
         for (int attempt = 0; ; attempt++)
         {
             ct.ThrowIfCancellationRequested();
             if (attempt > 0 && beforeRetry is { } before) await before(ct);
             ct.ThrowIfCancellationRequested();
             try { budget.Reserve("text", campaignId); }
-            catch (ProviderQuotaException) when (attempt == 0) { throw new HarnessModelNotSentException(HarnessModelRejection.Quota); }
-            // A quota/permission/cancellation failure after an earlier send must never acquire
-            // the first-attempt NotSent proof. The unresolved slot remains conservative unknown.
+            catch (ProviderQuotaException) when (!open) { throw new HarnessModelNotSentException(HarnessModelRejection.Quota); }
+            // A quota/permission/cancellation failure after a request that got through must never acquire
+            // the NotSent proof. The unresolved slot remains conservative unknown.
             if (ModelRequestScope.Current is { } scope) ModelRequestScope.Current = scope with { Attempt = attempt + 1 };
             using var attemptTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             attemptTimeout.CancelAfter(settings.AttemptTimeout);
             try { return await send(attemptTimeout.Token); }
+            // An empty account, a dead key, an unknown model: the provider answered, and it wrote nothing.
+            catch (HttpRequestException ex) when (!open && ex.StatusCode is { } status && (int)status is >= 400 and <= 499 && !Transient(status))
+            { throw new HarnessModelNotSentException(HarnessModelRejection.Refused); }
             catch (Exception ex) when (attempt < settings.Retries((ex as TransientStatus)?.StatusCode) && Retryable(ex, ct))
             {
+                open |= ex is not HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError };
                 var delay = settings.RetryDelay(attempt + 1);
                 if (ex is TransientStatus { RetryAfter: { } required } && required > delay) delay = required;
                 logger?.LogWarning("Harness provider retry: retry={Retry}, delayMs={DelayMs}, error={ErrorType}",

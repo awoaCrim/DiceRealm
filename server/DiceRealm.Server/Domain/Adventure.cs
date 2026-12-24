@@ -58,7 +58,7 @@ public static class Adventure
     public static ActionChoice[] PlayerChoices(Campaign c)
     {
         var choices = Choices(c);
-        if (ContentRuntime.AvailableEncounter(c) is { Hidden: true }) choices = choices.Where(a => a.Kind != "combat.start").ToArray();
+        if (Revealed.Ambush(c)) choices = choices.Where(a => a.Kind != "combat.start").ToArray();
         return StandardCombatEngine.IsStandard(c) && choices.Any(a => a.Kind == "combat.end_turn") ? [.. choices, .. StandardCombatEngine.FarMoves(c)] : choices;
     }
 }

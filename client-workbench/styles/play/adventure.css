@@ -78,6 +78,15 @@ body.play{overflow:hidden}
 .pl-win:hover .pl-win-close,.pl-win-close:focus-visible{opacity:1}
 .pl-win-grow svg{width:16px;height:16px}
 .pl-win-close:hover{color:var(--text)}
+.pl-win-hands{opacity:1}
+.pl-win-hands .glyph{width:18px;height:18px}
+/* 页面太窄、几个窗口轮流用一块地方时的页签。 */
+.pl-win-tabs{position:absolute;display:flex;gap:8px;height:40px}
+.pl-win-tabs[hidden]{display:none}
+.pl-win-tab{position:relative;flex:1;height:40px;border:1px solid var(--bronze);border-radius:var(--cut-2);corner-shape:bevel;background:var(--panel);color:var(--text-2);font-family:var(--story);font-size:var(--fs-md);font-weight:600;letter-spacing:.12em}
+.pl-win-tab:hover{color:var(--text)}
+.pl-win-tab[aria-selected=true]{border-color:var(--accent);background:var(--panel-raised);color:var(--accent)}
+.pl-win-tab .pl-unread{opacity:1}
 .pl-win-body{flex:1;min-height:0;display:flex;flex-direction:column;padding:12px 16px}
 .pl-win[data-win=party] .pl-win-body{overflow-y:auto;overscroll-behavior:contain}
 .pl-win .pl-composer.is-focus{border-color:var(--accent)}
@@ -140,6 +149,15 @@ body.play{overflow:hidden}
 .pl-member.is-me .pl-seal{border-color:var(--accent);color:var(--accent)}
 .pl-member.is-foe .pl-seal{border-color:var(--danger);color:var(--danger);background:var(--danger-soft)}
 .pl-member.is-current{background:linear-gradient(90deg,var(--accent-select),transparent)}
+/* 战斗里左边一道色条分敌我；死了、离场的压暗，收成一行。 */
+.is-fighting .pl-member{padding-left:16px}
+.is-fighting .pl-member::before{content:"";position:absolute;left:4px;top:8px;bottom:8px;width:4px;background:var(--accent-deep)}
+.is-fighting .pl-member.is-foe::before{background:var(--danger)}
+.pl-member.is-gone{align-items:center;min-height:32px;padding-block:0;opacity:.5}
+.pl-member.is-gone::before{top:4px;bottom:4px}
+.pl-member.is-gone :is(.pl-seal,.pl-m-line2,.pl-ac){display:none}
+.pl-member.is-gone .pl-m-name{font-size:var(--fs-sm)}
+.pl-member.is-linked{background:rgba(255,220,160,.12)}
 .pl-member.is-current .pl-seal{border-color:var(--accent);box-shadow:0 0 0 2px #100C08,0 0 0 4px var(--accent),0 0 16px 4px var(--accent-glow)}
 .pl-m-body{flex:1;min-width:0;display:grid;gap:4px}
 .pl-m-line1{display:flex;align-items:center;gap:8px;min-width:0}
@@ -155,7 +173,6 @@ body.play{overflow:hidden}
 .pl-ac .glyph{width:16px;height:16px;color:var(--bronze-lit)}
 .pl-wound{flex:none;color:#E9A04C;font-size:var(--fs-sm);font-weight:600;white-space:nowrap}
 .pl-wound[data-level=grave]{color:var(--danger)}
-.pl-tag-sign{width:20px;height:20px;color:var(--danger)}
 /* 死亡豁免：三颗心、三个骷髅。 */
 .pl-saves{display:inline-flex;align-items:center;gap:8px}
 .pl-saves .glyph{width:16px;height:16px;color:var(--ok)}
@@ -164,7 +181,7 @@ body.play{overflow:hidden}
 .pl-hp-n{flex:none;font-size:var(--fs-sm);font-variant-numeric:tabular-nums;color:var(--text-2)}
 .pl-wound[data-level=out]{color:var(--text-3)}
 .pl-tags{display:flex;flex-wrap:wrap;gap:4px;padding-top:4px}
-.pl-tag{padding:0 8px;border-radius:var(--cut-1);corner-shape:bevel;background:var(--surface-3);color:var(--text-2);font-size:var(--fs-sm);line-height:24px;white-space:nowrap}
+.pl-tag{display:inline-flex;align-items:center;gap:4px;padding:0 8px;border-radius:var(--cut-1);corner-shape:bevel;background:var(--surface-3);color:var(--text-2);font-size:var(--fs-sm);line-height:24px;white-space:nowrap}
 
 .pl-goal{display:flex;align-items:center;gap:12px;width:calc(100% + 16px);margin:0 -8px;padding:8px;border:0;border-radius:var(--cut-2);corner-shape:bevel;background:none;color:inherit;text-align:left;transition:background .16s var(--ease)}
 .pl-goal:hover,.pl-goal:focus-visible{background:var(--surface)}
@@ -316,6 +333,8 @@ body.play{overflow:hidden}
 .pl-turn.is-down{opacity:.45}
 .pl-turn{position:relative}
 .pl-turn-mark{position:absolute;right:4px;bottom:10px;min-width:18px;padding:0 4px;border:1px solid var(--bronze-lit);border-radius:var(--cut-1);corner-shape:bevel;background:#100C08;color:var(--title);font:600 12px/16px var(--ui);text-align:center}
+.pl-turn{cursor:pointer}
+.pl-turn:is(.is-linked,:hover) .pl-turn-face{box-shadow:0 0 0 2px var(--title)}
 .pl-turn-hp{width:44px;height:6px;overflow:hidden;border:1px solid var(--bronze);background:#0C0907}
 .pl-turn-hp i{display:block;height:100%;background:var(--hp-fill)}
 .pl-turn.is-foe .pl-turn-hp i{background:var(--foe-fill)}
@@ -398,6 +417,21 @@ body.play{overflow:hidden}
 .pl-zoom[hidden]{display:none}
 .pl-zoom button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:var(--cut-1);corner-shape:bevel;background:none;color:var(--text-2);transition:background .16s var(--ease),color .16s var(--ease)}
 .pl-zoom button:hover,.pl-zoom button:focus-visible{background:rgba(255,244,224,.06);color:var(--text);outline:none}
+.pl-zoom .pl-legend-btn{width:auto;padding:0 8px;font-size:var(--fs-sm)}
+.pl-zoom .pl-legend-btn[hidden]{display:none}
+.pl-zoom .pl-legend-btn[aria-pressed=true]{color:var(--accent)}
+.pl-legend{position:absolute;right:12px;z-index:6;display:grid;gap:4px;margin:0;padding:8px 12px;border:1px solid var(--bronze);border-radius:var(--cut-2);corner-shape:bevel;background:var(--panel-raised);color:var(--text-2);font-size:var(--fs-sm);line-height:24px;list-style:none}
+.pl-legend[hidden]{display:none}
+.pl-legend li{display:flex;align-items:center;gap:12px}
+.pl-legend i{display:grid;place-items:center;flex:none;width:20px;height:20px;box-sizing:border-box}
+.pl-legend i[data-mark=move]{border:2px solid rgba(255,222,160,.95);background:rgba(255,214,140,.14)}
+.pl-legend i[data-mark=risk]{background:repeating-linear-gradient(135deg,rgba(230,110,90,.6) 0 2px,transparent 2px 6px),rgba(240,190,100,.16)}
+.pl-legend i:is([data-mark=melee],[data-mark=normal]){border:2px dashed #F08A74}
+.pl-legend i[data-mark=long]{border:2px dotted rgba(240,138,116,.7)}
+.pl-legend i[data-mark=difficult]{background:radial-gradient(var(--text-2) 1.5px,transparent 2px) 0 0/7px 7px}
+.pl-legend i[data-mark=blocked]{background:repeating-linear-gradient(45deg,var(--text-3) 0 2px,transparent 2px 7px)}
+.pl-legend i[data-mark=retreat]{border:2px dashed rgba(240,190,100,.7)}
+.pl-legend .glyph{width:16px;height:16px;color:var(--bronze-lit)}
 .pl-map-hint{left:calc(var(--free-left) + (100% - var(--free-left))/2);transform:translateX(-50%);color:var(--accent)}
 .pl-map-empty{position:absolute;inset:0 48px 0 calc(var(--free-left) + 48px);display:grid;place-items:center;margin:0;color:var(--text-3);text-align:center;pointer-events:none}
 /* 战斗格位。格宽由 JS 写入 --cell。 */
@@ -410,10 +444,10 @@ body.play{overflow:hidden}
   background-size:var(--cell) var(--cell),var(--cell) var(--cell),100% 100%,256px 256px,100% 100%;
   box-shadow:0 12px 40px rgba(0,0,0,.45)}
 .pl-cell{position:absolute;margin:0;padding:0;border:0;background:none}
-/* 武器的攻击范围：近战触及一圈红色虚线框，远程到正常射程、更淡的长射程；瞄准时加深。 */
-.pl-reach{position:absolute;border:3px dashed #F08A74;border-radius:6px;box-shadow:0 0 0 1px rgba(8,7,6,.6),inset 0 0 0 1px rgba(8,7,6,.6);pointer-events:none}
-.pl-reach[data-kind=normal]{border-color:rgba(240,138,116,.8)}
-.pl-reach[data-kind=long]{border-style:dotted;border-color:rgba(240,138,116,.5)}
+/* 武器的攻击范围：近战触及、正常射程、远射程。平时只是一道细虚线；瞄准、指着自己或打开图例时才亮起来。 */
+.pl-reach{position:absolute;border:calc(1px * var(--inv,1)) dashed rgba(240,138,116,.55);border-radius:4px;pointer-events:none;transition:border-color .16s var(--ease)}
+.pl-reach[data-kind=long]{border-style:dotted;border-color:rgba(240,138,116,.4)}
+.pl-grid:has(.pl-token[data-self=true].is-linked) .pl-reach,.pl-plate-in:has(>.pl-legend:not([hidden])) .pl-reach,.pl-reach[data-aiming=true]{border-width:calc(3px * var(--inv,1));border-color:#F08A74;box-shadow:0 0 0 1px rgba(8,7,6,.6),inset 0 0 0 1px rgba(8,7,6,.6)}
 .pl-reach[data-aiming=true]{background:rgba(240,138,116,.18);border-style:solid}
 .pl-reach[data-kind=long][data-aiming=true]{background:none;border-style:dotted}
 .pl-cell[data-terrain=blocked]{background:repeating-linear-gradient(45deg,var(--map-mark) 0 calc(2px * var(--inv,1)),transparent calc(2px * var(--inv,1)) calc(9px * var(--inv,1)))}
@@ -455,6 +489,9 @@ body.play{overflow:hidden}
 /* 敌方没有头像：武器剪影压成骨白色。 */
 .pl-token i[data-face=weapon] img{width:70%;height:70%;object-fit:contain;filter:brightness(0) invert(.86) sepia(.35) drop-shadow(0 1px 1px rgba(0,0,0,.8))}
 .pl-token-tag{position:absolute;right:8%;top:6%;display:grid;place-items:center;width:30%;height:30%;border:1px solid #7E2E24;border-radius:50%;background:var(--enemy);color:var(--danger);font-family:var(--story);font-size:.55em;font-style:normal;line-height:1}
+/* 同名敌人的号码：棋子、先攻条、队伍窗写同一个。 */
+.pl-token-mark{position:absolute;right:4%;bottom:14%;display:grid;place-items:center;min-width:1.5em;height:1.5em;padding:0 .2em;border:1px solid var(--bronze-lit);border-radius:var(--cut-1);corner-shape:bevel;background:#100C08;color:var(--title);font:600 .72em/1 var(--ui)}
+.pl-token.is-linked i{box-shadow:0 0 0 3px var(--title),0 0 16px 4px var(--accent-glow)}
 .pl-token-hp{position:absolute;left:14%;right:14%;bottom:0;height:max(6px,8%);overflow:hidden;border:1px solid var(--bronze-lit);background:#0C0907;box-shadow:0 0 0 1px rgba(8,7,6,.8)}
 .pl-token-hp s{display:block;height:100%;background:var(--hp-fill);text-decoration:none}
 .pl-token[data-team=enemy] .pl-token-hp{border-color:#7E2E24}
@@ -538,11 +575,8 @@ body.play{overflow:hidden}
 .pl-loc[data-rank=discovered] .pl-loc-name{color:var(--text-3)}
 @media (hover:hover){.btn.pl-loc-go{opacity:0;transition:opacity .16s var(--ease)}.pl-loc:hover .btn.pl-loc-go,.btn.pl-loc-go:focus-visible{opacity:1}}
 
-/* ── 投掷 / 选择卡：落在桌面中央 ── */
-.pl-modal{position:absolute;inset:0;z-index:12;display:grid;place-items:center;animation:pl-fade .24s var(--ease)}
-@keyframes pl-fade{from{opacity:0}to{opacity:1}}
-.pl-dim{position:absolute;inset:0;background:var(--scrim-modal)}
-.pl-card{position:relative;width:min(440px,calc(100% - 48px));max-height:calc(100% - 48px);overflow:auto;border:6px solid transparent;border-image:var(--panel-frame);border-radius:var(--cut-4);corner-shape:bevel;background:var(--panel);background-origin:border-box;box-shadow:var(--panel-lift);animation:pop-in .24s var(--ease)}
+/* ── 投掷 / 选择卡：停在剧情窗或行动栏上，后面的桌面不压暗 ── */
+.pl-card{position:relative;overflow:auto;border:6px solid transparent;border-image:var(--panel-frame);border-radius:var(--cut-4);corner-shape:bevel;background:var(--panel);background-origin:border-box;box-shadow:var(--panel-lift);animation:pop-in .24s var(--ease)}
 .pl-card-in{position:relative;display:flex;flex-direction:column;align-items:center;padding:40px 32px 32px;text-align:center}
 .pl-card-close{position:absolute;top:12px;right:12px;z-index:1;width:40px;height:40px;border:0;border-radius:var(--cut-1);corner-shape:bevel;background:none}
 .pl-card-close::before,.pl-card-close::after{content:'';position:absolute;left:11px;top:19px;width:18px;height:1.5px;border-radius:1px;background:var(--text-3);transform:rotate(45deg)}
@@ -665,18 +699,16 @@ body.play{overflow:hidden}
 .pl-level[aria-checked=true]{border-color:var(--accent);color:var(--accent)}
 .pl-card-pay{margin-top:8px;color:var(--text-3);font-size:var(--fs-sm)}
 
-/* 决定卡在剧情窗里、输入框上方：不压暗、不挡地图。 */
+/* 决定卡在剧情窗里、输入框上方，不挡地图。 */
 .pl-card-slot{flex:none;max-height:80%;display:flex;flex-direction:column;min-height:0}
-.pl-card-slot .pl-modal{position:relative;inset:auto;display:flex;flex-direction:column;min-height:0;margin-bottom:12px}
-.pl-card-slot .pl-dim{display:none}
 /* 剧情窗自己有铜框：里面的决定卡只要一道边。 */
-.pl-card-slot .pl-card{border:1px solid var(--bronze-lit);border-image:none;border-radius:var(--cut-3);width:100%;max-height:none;min-height:0;overflow:auto}
+.pl-card-slot .pl-card{border:1px solid var(--bronze-lit);border-image:none;border-radius:var(--cut-3);width:100%;min-height:0;margin-bottom:12px}
 .pl-card-slot .pl-card-in{padding:32px 20px 20px}
 /* 战斗里决定卡停在行动栏正上方。 */
+/* 靠行动栏右端，地图中间留给棋子。 */
+.pl-card-dock{align-self:flex-end;max-width:100%}
 .pl-card-dock:empty{display:none}
-.pl-card-dock .pl-modal{position:relative;inset:auto;display:block}
-.pl-card-dock .pl-dim{display:none}
-.pl-card-dock .pl-card{width:400px;max-width:100%;max-height:calc(100vh - 288px)}
+.pl-card-dock .pl-card{width:360px;max-width:100%;max-height:calc(100vh - 288px)}
 .pl-card-dock .pl-card-in{padding:20px 20px 16px}
 .pl-card-dock .pl-card-actions{margin-top:20px;gap:12px}
 /* 停在窗里或行动栏上时骰子小一号，让「投掷」不被挤出去。 */
@@ -719,8 +751,8 @@ body.play{overflow:hidden}
 .pl-chip-s>.glyph{width:18px;height:18px}
 .pl-chip-tag{white-space:nowrap}
 .pl-chip-s:hover .pl-chip-tag{color:var(--text)}
-.pl-chip-s .sheet-pips{gap:5px}
-.pl-chip-s .sheet-pips i{width:7px;height:7px}
+.pl-chip-s b{color:var(--text);font-weight:600}
+.pl-chip-s.is-spent b{color:inherit}
 .pl-chip-s.is-spent>.art{filter:grayscale(1) brightness(.5)}
 .pl-chip-s[data-kind=focus]{color:var(--accent)}
 .pl-chip-s.is-spent{color:var(--text-3)}
@@ -833,6 +865,8 @@ body:has(dialog[open]) .pl-tip{visibility:hidden}
 .pop-amount{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 12px;color:var(--text-3);font-size:var(--fs-sm)}
 .pop-amount input{width:72px;height:32px;padding:0 8px;border:1px solid var(--line-strong);border-radius:var(--cut-1);background:var(--bg);color:var(--text);font:inherit;font-variant-numeric:tabular-nums;text-align:right}
 .pop-coins{display:grid;gap:0}
+.pop-menu select{width:calc(100% - 24px);height:40px;margin:0 12px 4px;padding:0 8px;border:1px solid var(--line-strong);border-radius:var(--cut-1);background:var(--bg);color:var(--text);font:inherit;font-size:var(--fs-sm)}
+.pop-amount[hidden]{display:none}
 .pl-gesture{display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:0;border-radius:var(--cut-2);corner-shape:bevel;background:none;color:var(--text-3);cursor:pointer}
 .pl-gesture:hover,.pl-gesture:focus-visible{color:var(--accent);background:var(--accent-soft);outline:none}
 .pl-m-help{position:absolute;right:8px;bottom:8px;display:grid;place-items:center;width:28px;height:28px;padding:0;border:1px solid var(--line-strong);border-radius:var(--cut-1);corner-shape:bevel;background:var(--panel);color:var(--text-2);cursor:pointer;opacity:0;transition:opacity .16s var(--ease)}

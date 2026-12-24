@@ -94,7 +94,7 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
             var heard = active.Where(a => a.Value.Campaign == campaign && !a.Value.Command).Select(a => a.Key.Split(':')[1]).ToHashSet(StringComparer.Ordinal);
             if (table.TryGetValue(campaign, out var spoken)) heard.UnionWith(spoken.Where(l => l.RunId is not null).Select(l => l.ActorId));
             var waits = await game.SeatWaits(campaign, token, ct);
-            var seats = (auth.Party ?? []).Select(actor => waits.FirstOrDefault(w => w.ActorId == actor && w.State is not "turn") ??
+            var seats = (auth.Party ?? []).Select(actor => waits.FirstOrDefault(w => w.ActorId == actor && w is not ({ State: "turn" } or { State: "roll", Done: true })) ??
                 (heard.Contains(actor) ? new AdventureSeat(actor, "host") : runs.ListActive(campaign, actor).Any(Asks) ? new AdventureSeat(actor, "asked") : waits.FirstOrDefault(w => w.ActorId == actor)))
                 .OfType<AdventureSeat>().ToArray();
             var words = table.TryGetValue(campaign, out var lines) ? lines.Select(l => new AdventureWord(l.Id, l.ActorId, l.ActionId, l.Text,
@@ -227,8 +227,8 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
         Id = id, IntentId = Guid.NewGuid().ToString(), CampaignId = campaign, ActorId = actor, Fingerprint = fingerprint,
         Input = text, TimelineId = context.TimelineId, Opening = opening, Aside = aside, Profile = context.Profile, MemorySnapshot = context.Memory, Version = context.Version,
         ToolContractVersion = HarnessTools.CurrentVersion, RulesCatalogVersion = context.RulesCatalogVersion,
-        Limits = new(Math.Clamp(configuration.GetValue("Harness:MaxModelCalls", 16), 1, 16),
-            Math.Clamp(configuration.GetValue("Harness:MaxToolCalls", 32), 1, 32), ProviderDefaultOutput: true),
+        Limits = new(RuntimeSettings.Read(configuration, "Harness:MaxModelCalls"),
+            RuntimeSettings.Read(configuration, "Harness:MaxToolCalls"), ProviderDefaultOutput: true),
         Turns = [HarnessJson.Serialize(new { input = text, ruleset = "dnd2024", memory = context.Memory })],
         TurnVersions = [context.Version]
     };
@@ -393,7 +393,7 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
     private async Task Execute(HarnessRun run, string token, CancellationToken cancel)
     {
         using var timeline = CampaignTimeline.Bind(run.TimelineId, mutation: true);
-        long maximum = Math.Clamp(configuration.GetValue("Harness:TimeoutSeconds", 750), 1, 1800) * 1000L;
+        long maximum = RuntimeSettings.Read(configuration, "Harness:TimeoutSeconds") * 1000L;
         // A crash conservatively counts the entire elapsed outstanding lease, never resets it.
         SettleOutstandingLease(run);
         var stopwatch = Stopwatch.StartNew();
@@ -650,14 +650,22 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
                 (chosen == "" || run.OfferedIds.Contains(chosen));
             var shown = run.Steps.LastOrDefault(s => s.Kind == "model" && s.Status == "done")?.ExecutionFrame;
             string[] left = [], replied = [];
-            if (toolRequest.Name == "world_record") { left = Names(toolRequest, "left"); replied = Names(toolRequest, "answered"); }
-            var answered = replied.Length == 0 || run.CombatSessionId is not null ? [] : Asked(run, await game.ReadTable(run.CampaignId, token, ct, authority)).Where(a => replied.Contains(a.Name)).ToArray();
-            string[] agreed = Names(toolRequest, "agreed") is { Length: > 0 } willing ? (run.Words ?? []).Where(w => willing.Contains(w.Name)).Select(w => w.ActorId).ToArray() : [];
+            string? misnamed = null;
+            if (toolRequest.Name == "world_record") { (toolRequest, left, misnamed) = await SetApart(run, token, authority, toolRequest, shown?.Self?.Name ?? "", ct); replied = Names(toolRequest, "answered"); }
+            (HarnessRun Run, string Name)[] answered = [];
+            if (replied.Length > 0 && run.CombatSessionId is null)
+            {
+                var asked = Asked(run, await game.ReadTable(run.CampaignId, token, ct, authority)); string[] names = [.. asked.Select(a => a.Name).Distinct(StringComparer.Ordinal)];
+                replied = [.. replied.Select(n => Meant(n, names)).OfType<string>()]; answered = [.. asked.Where(a => replied.Contains(a.Name))];
+            }
+            string[] said = [.. (run.Words ?? []).Select(w => w.Name).Distinct(StringComparer.Ordinal)], willing = [.. Names(toolRequest, "agreed").Select(n => Meant(n, said)).OfType<string>()];
+            string[] agreed = [.. (run.Words ?? []).Where(w => willing.Contains(w.Name)).Select(w => w.ActorId)];
             var voices = (run.Words ?? []).Where(w => !left.Contains(w.Name)).Select(w => new TableVoice(w.Id, w.ActorId, w.Text))
                 .Concat(answered.Select(a => new TableVoice(a.Run.IntentId, a.Run.ActorId, a.Run.Input))).ToArray();
             try
             {
-                outcome = run.CombatSessionId is null && toolRequest!.Name == "world_record" && toolRequest.Arguments.ValueKind == JsonValueKind.Object &&
+                outcome = misnamed is not null ? HarnessExecutionProtocol.ArgumentsRejected(run.Version, toolRequest.Name, "unknown_speaker", misnamed)
+                    : run.CombatSessionId is null && toolRequest!.Name == "world_record" && toolRequest.Arguments.ValueKind == JsonValueKind.Object &&
                     toolRequest.Arguments.TryGetProperty("narrative", out var passage) && passage.ValueKind == JsonValueKind.String && passage.GetString() is { Length: > 0 } written &&
                     await game.ToldBeside(run, token, written, ct, authority) is { } beside
                     ? HarnessExecutionProtocol.ArgumentsRejected(beside.Version, toolRequest.Name, "told_meanwhile",

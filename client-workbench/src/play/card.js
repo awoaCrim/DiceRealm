@@ -1,7 +1,7 @@
 // The decision card (visual-v3 §3, §5): roll consent, the action or spell choice, and picking one of
 // several own actions. Only a decision opens it; a result goes to the events as one roll line. It sits in
-// the story window above the input, so the map and places stay in view.
-// Closing is never cancelling: the notice bar reopens it. Every decision goes back to main.js.
+// the story window above the input (in a fight, above the action bar), never dimming what is behind it.
+// Closing is never cancelling: the notice bar or the action bar reopens it. Every decision goes back to main.js.
 import {h,signed} from '../dom.js';
 import {d20} from '../d20.js';
 import {recordedCheckParts} from '../combat-log.js';
@@ -41,9 +41,8 @@ export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onA
   const rollWithAids=()=>onRoll([...aids.chosen].filter(id=>view?.roll?.aids?.some(a=>a.id===id)));
   const body=h('div.pl-card-in');
   const card=h('div.pl-card',{role:'dialog','aria-label':'待处理事项'},
-    h('button.pl-card-close',{type:'button','aria-label':'关闭',onclick:()=>hide()}),body);
-  const modal=h('div.pl-modal',{hidden:true},h('div.pl-dim',{onclick:()=>hide()}),card);
-  host.append(modal);
+    h('button.pl-card-close',{type:'button','aria-label':'关闭','data-hint':'关闭不等于取消，可在底部重开',onclick:()=>hide()}),body);
+  card.hidden=true;host.append(card);
 
   function rollView({roll,ready,note,busy}){
     const preview=roll.preview,parts=preview?recordedCheckParts(preview):null;
@@ -146,8 +145,8 @@ export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onA
   // landing: a thrown die stays on the card showing how it fell for a moment; a show or hide asked
   // meanwhile (the next roll, the wait ending) happens when it is over, the last one asked winning.
   let landing=null,throwing='';
-  function show(next){if(landing){landing.next=next;return;}view=next;modal.hidden=false;draw();onShow();}
-  function hide(){if(landing){landing.next=null;return;}const was=view;view=null;modal.hidden=true;if(was)onHide(was);}
+  function show(next){if(landing){landing.next=next;return;}view=next;card.hidden=false;draw();onShow();}
+  function hide(){if(landing){landing.next=null;return;}const was=view;view=null;card.hidden=true;if(was)onHide(was);}
   // The roll's result on the die: its face, the total against the DC or AC and whether it passed.
   function land(check){
     const die=body.querySelector('.pl-die');
@@ -170,6 +169,6 @@ export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onA
     return false;
   }
   // Where the card opens: the story window, or (in a fight) above the action bar.
-  function mount(next){if(modal.parentNode!==next)next.append(modal);}
+  function mount(next){if(card.parentNode!==next)next.append(card);}
   return {show,hide,land,space,mount,get view(){return view;},get landing(){return !!landing;}};
 }

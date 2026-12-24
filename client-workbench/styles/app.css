@@ -451,6 +451,11 @@ ol.steps li+li{margin-top:8px}
 .ai-provider h4{margin:0 0 20px;font-family:var(--story);font-size:var(--fs-lg);font-weight:400}
 .ai-field-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
 .ai-field-row .f{min-width:0}
+.ai-runtime+.ai-runtime{margin-top:32px}
+.ai-runtime h5{margin:0 0 12px;color:var(--text);font-size:var(--fs-md);font-weight:600}
+.ai-runtime .check{align-self:end}
+.ai-unit input{color:var(--text)}
+.ai-unit{display:grid;grid-template-columns:minmax(0,1fr) 2.5em;align-items:center;gap:8px;color:var(--text-2)}
 .ai-test{margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
 .ai-test h5{margin:0;font-size:var(--fs-sm)}
 .ai-test .hint{max-width:60ch;margin:8px 0 12px;font-size:var(--fs-sm);line-height:1.7}

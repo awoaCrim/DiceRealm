@@ -212,7 +212,12 @@ public static class ActionUnderstanding
         if (includeStandard && available.Any(a => a.Kind == "combat.move")) available = [.. available, .. StandardCombatEngine.Approaches(c)];
         available = StandardCombatEngine.Placed(available);
         foreach (var choice in ActionInformation.Build(c, available).Where(a => available.Any(x => x.Kind == a.Kind && x.Target == a.Target)))
-            Add(choice.Label, "action", choice.Details ?? new("", "", ""), new(choice.Kind, choice.Target));
+        {
+            // An option's words travel: into questions, handoffs and records. While the foes lie hidden, its start names nobody.
+            bool ambush = choice.Kind == "combat.start" && ContentRuntime.AvailableEncounter(c) is { Hidden: true };
+            var details = choice.Details ?? new("", "", "");
+            Add(ambush ? "开战" : choice.Label, "action", ambush ? details with { TargetLabel = Revealed.Unseen } : details, new(choice.Kind, choice.Target));
+        }
         var sheet = CharacterPlayEngine.View(c, executingIntentId: rootId);
         if (!sheet.Enabled) return result.ToArray();
         foreach (var equipment in sheet.Equipment.Where(e => e.Available && (!includeLoadout || PlayCatalog.Equipment(e.Id)?.Kind is "LA" or "MA" or "HA")))

@@ -39,10 +39,11 @@ public sealed partial class GameService
     private static SceneHarm Harm(Campaign c, HarnessHarm h, string quote, bool savingThrow)
     {
         RuleDamage? damage = null; var conditions = h.Conditions ?? [];
-        if (h.Damage is { } d)
+        if (h.Damage is { } given)
         {
+            var d = given with { Type = RuleNames.DamageType(given.Type) };
             if (!Rules.DamageTypes.Contains(d.Type) && d.Source != "falling")
-                throw new GameException("invalid_check_harm", "伤害类型须是2024规则的伤害类型之一。");
+                throw new GameException("invalid_check_harm", $"onFailure.damage.type 不能是「{given.Type}」，只能是：{RuleNames.Listed(Rules.DamageTypes)}。");
             damage = d.Source switch
             {
                 "setback" or "deadly" => HarnessDmTools.Severity(c.ActingCharacter.Level, d.Source, d.Type),
@@ -57,7 +58,7 @@ public sealed partial class GameService
         }
         var harm = new SceneHarm(damage, h.HalfOnSuccess && savingThrow, conditions, h.Minutes, h.Exhaustion);
         if (h.HalfOnSuccess && !savingThrow || !ExplorationHarm.Valid(harm))
-            throw new GameException("invalid_check_harm", "onFailure 不完整：成功减半只用于豁免；状态须是可用状态（最多3个），倒地以外的状态须给持续分钟1..1440；力竭0..2。");
+            throw new GameException("invalid_check_harm", $"onFailure 不完整：halfOnSuccess 只用于豁免；conditions 最多3个，只能是：{RuleNames.Listed(ExplorationHarm.Conditions)}；倒地以外的状态须给 minutes 1..1440；exhaustion 0..2。");
         return harm;
     }
 

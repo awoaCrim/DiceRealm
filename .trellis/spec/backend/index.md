@@ -6,7 +6,7 @@
 
 - 读 [目录与职责](directory-structure.md)，找到行为所有者；新增代码按职责放置，不继续扩大入口文件。
 - 写命令/DTO/权限时读 [跨端契约](../contracts.md) 与 [错误、安全及日志](error-handling.md)；账户登录、用户归属与admin权限读 [账户规范](accounts.md)。
-- 改本机AI配置、用量或输出Token默认时读 [AI设置与用量](ai-settings.md)。
+- 改AI配置、运行参数、用量或输出Token默认时读 [AI设置与用量](ai-settings.md)。
 - 改状态、回执、历史或存档时读 [持久化](database-guidelines.md)。
 - 涉及 AI、内容、地图或 D&D 来源时读 [外部集成与规则边界](integrations.md)。
 - 改主输入能力、物品、来源法术或已记录检定后果时读 [自然效果](natural-effects.md)。

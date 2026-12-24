@@ -221,6 +221,30 @@ public sealed partial class HarnessRunService
     private static string[] Names(HarnessToolRequest request, string field) =>
         request.Arguments.ValueKind == System.Text.Json.JsonValueKind.Object && request.Arguments.TryGetProperty(field, out var names) && names.ValueKind == System.Text.Json.JsonValueKind.Array
             ? names.EnumerateArray().Where(n => n.ValueKind == System.Text.Json.JsonValueKind.String).Select(n => n.GetString()!).ToArray() : [];
+    // Whom the host means by a name it wrote: the full name, or the one person a shortened or longer one can stand for.
+    private static string? Meant(string written, string[] names)
+    {
+        string name = written.Trim().Trim('「', '」', '“', '”', '"');
+        return names.Contains(name) ? name : name.Length > 0 && names.Where(n => n.Contains(name, StringComparison.Ordinal) || name.Contains(n, StringComparison.Ordinal)).ToArray() is [var only] ? only : null;
+    }
+    // Whose words the host sets apart, by their full names. A name that fits nobody is refused, for taking the passage without it
+    // would count those words as answered and drop them; a teammate who said nothing this round has nothing to lose.
+    private async Task<(HarnessToolRequest Request, string[] Left, string? Refusal)> SetApart(HarnessRun run, string token, CombatRunAuthority? authority, HarnessToolRequest request, string leadName, CancellationToken ct)
+    {
+        string[] written = Names(request, "left");
+        if (written.Length == 0) return (request, [], null);
+        string[] speakers = [.. (run.Words ?? []).Select(w => w.Name).Append(leadName).Where(n => n.Length > 0).Distinct(StringComparer.Ordinal)];
+        var left = new List<string>(); string[]? party = null;
+        foreach (string name in written)
+        {
+            if (Meant(name, speakers) is { } speaker) { left.Add(speaker); continue; }
+            party ??= [.. (await game.ReadTable(run.CampaignId, token, ct, authority)).Names.Values];
+            if (!party.Contains(name)) return (request, [], $"left 里的「{name}」对不上这一轮说过话的人，只能写：{string.Join("、", speakers)}。什么都没有保存；改好 left 再交一次，正文照旧。");
+        }
+        var arguments = System.Text.Json.Nodes.JsonNode.Parse(request.Arguments.GetRawText())!.AsObject();
+        arguments["left"] = new System.Text.Json.Nodes.JsonArray(left.Distinct(StringComparer.Ordinal).Select(n => (System.Text.Json.Nodes.JsonNode?)n).ToArray());
+        return (request with { Arguments = HarnessJson.Element(arguments) }, [.. left.Distinct(StringComparer.Ordinal)], null);
+    }
     private async Task Sort(HarnessRun run, string leadName, string[] left, (HarnessRun Run, string Name)[] answered, CancellationToken ct)
     {
         if (left.Length == 0 && answered.Length == 0) return;
@@ -237,14 +261,16 @@ public sealed partial class HarnessRunService
         finally { scheduling.Release(); }
     }
 
-    // A run is over: its words are on record. What the host set apart, or a teammate's words that went down with it, wait again.
+    // A run is over: its words are on record. What the host set apart, and whatever went down with a run that failed, waits again.
+    // The words a failed run began with, and the answers to its questions, stay with it, on the speaker's page; a player who stops a run takes back all they said in it.
     private void Settle(HarnessRun run)
     {
         if (run.Status is "running" or "waiting" || run is { Status: "delegated", CancelRequested: false } || !table.TryGetValue(run.CampaignId, out var lines)) return;
         foreach (var line in lines.Where(l => l.RunId == run.Id).ToArray())
         {
-            bool apart = line.Apart && run.Status == "completed";
-            if (!apart && (run.Status is "completed" or "delegated" || line.RequestId == run.Id || line.ActorId == run.ActorId)) { lines.Remove(line); continue; }
+            bool stopped = run.CancelRequested || run.Status == "cancelled", own = line.ActorId == run.ActorId;
+            bool apart = line.Apart && !(stopped && own);
+            if (!apart && (run.Status is "completed" or "delegated" || line.RequestId == run.Id || line.Answers == run.Id || stopped && own)) { lines.Remove(line); continue; }
             line.Return(); line.OwnTurn = apart && run.CombatSessionId is not null;
             if (run.Aside) { line.Main = true; line.Apart = false; }
         }
@@ -324,18 +350,23 @@ public sealed partial class GameService
     {
         var ask = c.PendingIntents.FirstOrDefault(i => i.Status == "pending" && i.Consent is { Length: > 0 });
         var fight = c.Combat is { Status: "active" } b ? b : null;
+        // A check the party makes together is waited on until its last roll: whoever has rolled is shown as done till then.
+        static string Together(PendingRoll roll) => roll.JoinsRollId ?? roll.Id;
+        var open = PartyEngine.Characters(c).Select(p => ContextualRolls.Current(c, p.Id)).OfType<PendingRoll>().Where(r => r.SceneCheck is not null).Select(Together).ToHashSet(StringComparer.Ordinal);
         return Task.FromResult(PartyEngine.Characters(c).Where(p => !GameLifecycle.Dead(p.Character)).Select(p =>
         {
+            AdventureSeat Checked(SceneCheckSpecification check, bool done) => new(p.Id, "roll", check.Skill is { Length: > 0 } skill ? skill : check.Ability, check.CheckType == "save", done);
             if (ContextualRolls.Current(c, p.Id) is { } roll)
                 return roll.GroupId != "" ? new AdventureSeat(p.Id, "initiative", Done: roll.Confirmed)
-                    : roll.SceneCheck is { } check ? new(p.Id, "roll", check.Skill is { Length: > 0 } skill ? skill : check.Ability, check.CheckType == "save")
+                    : roll.SceneCheck is { } check ? Checked(check, false)
                     : new(p.Id, "roll", roll.Intent?.Kind is "combat.death_save" or "character.death_save" ? "death" : null);
             // The host is done with whoever proposed: the table is waiting for the others.
             if (ask?.ActorId == p.Id) return new(p.Id, "proposed");
             if (ask?.Consent!.Any(v => v.ActorId == p.Id && v.Answer == "") == true) return new(p.Id, "consent");
             if (c.PendingIntents.Any(i => i.ActorId == p.Id && i.Status == "pending" && i != ask)) return new(p.Id, "choice");
             if (fight?.Standard?.Wait is { } wait) return wait.ActorId == p.Id ? new(p.Id, "react", wait.Kind) : null;
-            return fight?.ActiveActorId == p.Id ? new AdventureSeat(p.Id, "turn") : null;
+            if (fight?.ActiveActorId == p.Id) return new(p.Id, "turn");
+            return c.PendingRolls.LastOrDefault(r => r.ActorId == p.Id && r.Status == "resolved" && r.SceneCheck is not null && open.Contains(Together(r)))?.SceneCheck is { } rolled ? Checked(rolled, true) : null;
         }).OfType<AdventureSeat>().ToArray());
     }, ct);
 

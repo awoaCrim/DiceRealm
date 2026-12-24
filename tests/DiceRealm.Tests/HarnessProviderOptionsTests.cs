@@ -348,8 +348,17 @@ internal static class HarnessProviderOptionsTests
         foreach (var status in new[] { HttpStatusCode.BadRequest, HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden, HttpStatusCode.NotFound })
         {
             using var wire = new Wire((_, _, _) => Task.FromResult(Raw(Secret, status))); using var http = new HttpClient(wire);
-            await Failure(() => new OpenAiHarnessModel(http, config, budget).Complete(Request(), campaign, default)); Check.Equal(1, wire.Calls);
+            var refused = await Failure(() => new OpenAiHarnessModel(http, config, budget).Complete(Request(), campaign, default)); Check.Equal(1, wire.Calls);
+            Check.True(refused is HarnessModelNotSentException { Code: "harness_model_refused" });
         }
+        // A refusal after an attempt whose end nobody knows proves nothing about that one.
+        using (var wire = new Wire((i, _, _) => Task.FromResult(Raw("", i == 1 ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.Forbidden))))
+        using (var http = new HttpClient(wire))
+        { Check.True(await Failure(() => new OpenAiHarnessModel(http, config, budget).Complete(Request(), campaign, default)) is HttpRequestException); Check.Equal(2, wire.Calls); }
+        // A connection that never stood carried nothing, so the refusal after it is the whole story.
+        using (var wire = new Wire((i, _, _) => i == 1 ? throw new HttpRequestException(HttpRequestError.SecureConnectionError) : Task.FromResult(Raw("", HttpStatusCode.Forbidden))))
+        using (var http = new HttpClient(wire))
+        { Check.True(await Failure(() => new OpenAiHarnessModel(http, config, budget).Complete(Request(), campaign, default)) is HarnessModelNotSentException { Code: "harness_model_refused" }); Check.Equal(2, wire.Calls); }
         foreach (string body in new[] { "{\"choices\":[{\"finish_reason\":\"content_filter\",\"message\":{}}]}", "{\"choices\":[{\"finish_reason\":\"length\",\"message\":{}}]}" })
         {
             using var wire = new Wire((_, _, _) => Task.FromResult(Raw(body))); using var http = new HttpClient(wire);

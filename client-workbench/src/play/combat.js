@@ -8,6 +8,7 @@ import {actionLabel} from '../rule-labels.js';
 import {detailLines,playerText,costText,noteText,spellSummary,payText} from './wording.js';
 import {art,hasArt} from './art.js';
 import {createPop} from './pop.js';
+import {nameUnits} from './units.js';
 
 // Unity sent these without a review step; everything else shows its price first. A death save and
 // the final missile cast only open the server's own consent card, which states the cost.
@@ -42,7 +43,13 @@ export function respondModel(s){
 export function offeredChoices(s,keep){
   const allowed=new Set((s?.availableActions||[]).map(a=>a.kind+'\n'+a.target));
   const listed=s?.actionOptions?.length?s.actionOptions:s?.availableActions||[];
-  return listed.filter(a=>a?.kind&&keep(a)).map(a=>{
+  // A choice aimed at one of several of a name says which, as the map and the turn order do.
+  const units=s?.combat?.status==='active'?s.combat.units||[]:[],named=nameUnits(units);
+  const which=a=>{const unit=units.find(u=>u.id===(a.aim||(a.kind==='combat.attack'?a.target:''))),name=unit&&named.get(unit.id).name;
+    if(!name||name===unit.name)return a;
+    const say=text=>typeof text==='string'?text.replace(unit.name,()=>name):text;
+    return {...a,label:say(a.label),details:a.details?{...a.details,targetLabel:say(a.details.targetLabel)}:a.details};};
+  return listed.filter(a=>a?.kind&&keep(a)).map(which).map(a=>{
     const reason=a.details?.unavailableReason||'';
     const available=allowed.has(a.kind+'\n'+a.target)&&!reason;
     return {kind:a.kind,target:a.target||'',label:actionLabel(a.label)||NAMES[a.kind]||a.kind,details:a.details||null,area:a.area||null,aim:a.aim||null,subject:a.subject||null,hitWhy:a.hitWhy||'',damage:a.damage||'',path:a.path||null,hitChance:a.hitChance??null,available,
@@ -172,18 +179,18 @@ const actIcons={'combat.attack':'target','combat.cast':'wand','combat.dodge':'sh
 // The illustrated picture (art/action) for each kind of action, in the same drawn style as the spells and
 // weapons, so the whole bar reads as one set; the line icons above are only a fallback.
 const ACT_ART={'combat.attack':'attack','combat.offhand':'attack','combat.cleave':'attack','combat.unarmed':'martial-arts','combat.martial_arts':'martial-arts',
-  'combat.shove':'step-of-the-wind','combat.topple':'utilize','combat.escape':'utilize','combat.dodge':'dodge','combat.dash':'dash','combat.quick_dash':'dash','combat.disengage':'disengage',
+  'combat.shove':'shove','combat.topple':'topple','combat.escape':'escape','combat.dodge':'dodge','combat.dash':'dash','combat.quick_dash':'dash','combat.disengage':'disengage',
   'combat.second_wind':'second-wind','combat.action_surge':'action-surge','combat.haste':'dash','combat.search':'search','combat.help':'help','combat.rage':'rage','combat.reckless':'reckless-attack',
   'combat.flurry':'flurry-of-blows','combat.patient_defense':'patient-defense','combat.step_of_the_wind':'step-of-the-wind','combat.cunning':'cunning-action',
   'combat.steady_aim':'steady-aim','combat.lay_on_hands':'lay-on-hands','combat.healing_hands':'healing-hands','combat.innate_sorcery':'innate-sorcery',
-  'combat.adrenaline_rush':'adrenaline-rush','combat.inspire':'bardic-inspiration','combat.channel':'channel-divinity-cleric','combat.cast':'magic','combat.missile_cast':'magic','combat.concentration_end':'magic',
+  'combat.adrenaline_rush':'adrenaline-rush','combat.inspire':'bardic-inspiration','combat.channel':'channel-divinity-cleric','combat.cast':'magic','combat.missile_cast':'magic','combat.concentration_end':'end-concentration',
   'combat.hide':'hide','combat.ready':'ready','combat.maneuver':'bardic-inspiration',
-  'combat.retreat':'spell/expeditious-retreat','combat.react':'opportunity-attack',
-  'combat.stabilize':'help','combat.death_save':'second-wind','combat.stand':'utilize','combat.pick_up':'utilize','combat.switch':'utilize','combat.potion':'utilize'};
+  'combat.retreat':'retreat','combat.react':'opportunity-attack',
+  'combat.stabilize':'stabilize','combat.death_save':'death-save','combat.stand':'stand','combat.pick_up':'pick-up','combat.switch':'switch','combat.potion':'potion'};
 function slotFace(group){
   if(group.picture&&group.subject&&hasArt(group.picture,group.subject))return art(group.picture,group.subject);
-  const [name='',set='action']=(ACT_ART[group.kind]||'').split('/').reverse();
-  return name&&hasArt(set,name)?art(set,name):icon(actIcons[group.kind]||'sparkles');
+  const name=ACT_ART[group.kind];
+  return name&&hasArt('action',name)?art('action',name):icon(actIcons[group.kind]||'sparkles');
 }
 // Which part of the turn a group is paid with, read from the server's own price.
 export function economy(group){

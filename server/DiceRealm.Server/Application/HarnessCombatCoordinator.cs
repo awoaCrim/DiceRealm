@@ -62,8 +62,8 @@ public sealed partial class HarnessRunService
             CombatParentRunId = input.ActorId == session.ParentActorId ? session.ParentRunId : null,
             Status = cancelled ? "cancelled" : "running", CancelRequested = cancelled,
             CombatHistory = HarnessCombatHistories.Capture(runs, campaign, session, input), Words = words is { Count: > 0 } ? words : null,
-            Limits = new(Math.Clamp(configuration.GetValue("Harness:MaxModelCalls", 16), 1, 16),
-                Math.Clamp(configuration.GetValue("Harness:MaxToolCalls", 32), 1, 32), ProviderDefaultOutput: true),
+            Limits = new(RuntimeSettings.Read(configuration, "Harness:MaxModelCalls"),
+                RuntimeSettings.Read(configuration, "Harness:MaxToolCalls"), ProviderDefaultOutput: true),
             Turns = [HarnessJson.Serialize(new { input = input.Input, ruleset = "dnd2024", memory })],
             TurnVersions = [input.AcceptedVersion]
         };

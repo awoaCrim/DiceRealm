@@ -5,7 +5,8 @@ installDom();
 const {createOperatorApi,renderAiSettings}=await import('../src/ai-settings.js');
 const profile=()=>({provider:'openai-chat',baseUrl:'https://fake.invalid/v1',model:'test',hasApiKey:true});
 const image=()=>({endpoint:'https://fake.invalid/v1/images/generations',editsEndpoint:'',model:'image',hasApiKey:true,allowReferenceUpload:false,sendResponseFormat:true});
-const state=version=>({version,main:profile(),helper:profile(),image:image(),thinkingLevel:'high',combatThinkingLevel:'high',helperThinkingLevel:'high'});
+const runtime=()=>[{key:'HarnessAi:AttemptTimeoutSeconds',value:180,minimum:1,maximum:600,flag:false},{key:'HarnessAi:IncludeThoughts',value:1,minimum:0,maximum:1,flag:true},{key:'ProviderLimits:TextDaily',value:-1,minimum:-1,maximum:1000000,flag:false}];
+const state=version=>({version,main:profile(),helper:profile(),image:image(),thinkingLevel:'high',combatThinkingLevel:'high',helperThinkingLevel:'high',runtime:runtime()});
 const button=(mount,label)=>mount.querySelectorAll('button').find(x=>x.textContent===label);
 const click=async el=>{assert.ok(el);el.dispatchEvent({type:'click'});await settle();};
 const field=(mount,label)=>mount.querySelectorAll('input').find(x=>x.getAttribute('aria-label')===label);
@@ -49,7 +50,7 @@ test('operator transport freezes account authority, exact retry body and no redi
   await api.save(body);await api.save(body);
   assert.equal(calls[0].options.body,calls[1].options.body);
   assert.equal(calls[0].options.headers.Authorization,'Bearer account-session');
-  assert.equal(calls[0].options.headers['X-DiceRealm-Local-Settings'],'1');
+  assert.equal(calls[0].options.headers.Authorization,'Bearer account-session');
   assert.equal(calls[0].options.headers['X-DiceRealm-Operator-Token'],undefined);
   assert.equal(calls[0].options.credentials,'omit');assert.equal(calls[0].options.redirect,'error');
 
@@ -198,4 +199,23 @@ test('exploration and combat thinking levels are chosen and saved with the setti
   }finally{globalThis.fetch=originalFetch;}
   const api=createOperatorApi({fetchImpl:async()=>new Response(JSON.stringify({...state(0),thinkingLevel:'max'}))});
   await assert.rejects(api.read(),error=>error.unconfirmed===true);
+});
+
+test('runtime numbers are edited beside the models: empty is no limit, a wrong one is not sent',async()=>{
+  const originalFetch=globalThis.fetch,posts=[];let current=state(0);
+  globalThis.fetch=async(url,options)=>{
+    assert.equal(options.headers['X-DiceRealm-Local-Settings'],undefined);
+    if(options.method==='POST'){posts.push(JSON.parse(options.body));current={...state(1),runtime:runtime().map(r=>({...r,value:posts.at(-1).runtime[r.key]}))};}
+    return new Response(JSON.stringify(current));
+  };
+  try{
+    const mount=document.createElement('div');renderAiSettings(mount,{});await settle();
+    const limit=field(mount,'文字 · 每天'),wait=field(mount,'单次请求最长');
+    assert.equal(limit.value,'');assert.equal(limit.placeholder??limit.getAttribute('placeholder'),'不限');assert.equal(wait.value,'180');
+    wait.value='601';wait.dispatchEvent('input');await click(button(mount,'保存 AI 配置'));
+    assert.equal(posts.length,0);assert.match(mount.textContent,/单次请求最长.*1–600/);
+    wait.value='90';limit.value='500';field(mount,'返回思考内容（仅 Gemini）').checked=false;await click(button(mount,'保存 AI 配置'));
+    assert.deepEqual(posts[0].runtime,{'HarnessAi:AttemptTimeoutSeconds':90,'HarnessAi:IncludeThoughts':0,'ProviderLimits:TextDaily':500});
+    assert.equal(field(mount,'文字 · 每天').value,'500');
+  }finally{globalThis.fetch=originalFetch;}
 });

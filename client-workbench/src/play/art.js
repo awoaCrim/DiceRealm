@@ -22,10 +22,19 @@ export function itemArt(item){
   if(!magic)return item?.id;
   return magic.base||(magic.potion?'vial':magic.scroll?'parchment':worn[magic.slot]||(magic.charges?'wand':'trinket'));
 }
+// The picture of a resource (Second Wind, Spell Slots (1st), Channel Divinity [cleric]): the action it pays for; null without one.
+export function resourceArt(name){
+  const id=String(name).toLowerCase().replace(/[[\]]/g,'').replace(/\s+/g,'-'),free=/^Free: ([a-z0-9-]+) \[/.exec(name)?.[1];
+  const [kind,file]=free?['spell',free]:/^(?:spell|pact)-slots/.test(id)?['action','spell-slots']:/^hit-dice/.test(id)?['interface','dice']:['action',id];
+  return hasArt(kind,file)?art(kind,file):null;
+}
+// A picture already on the page is drawn again in the same frame; loading it lazily again would blank it for a moment.
+const shown=new Set();
 // A square picture, or the first character of `label` on a plain tile when there is none.
 export function art(kind,id,label=''){
   if(kind==='equipment'&&String(id).includes('@'))id=String(id).split('@')[0]||id;
   const name=kind==='ability'?abilities[id]||id:alias[id]||id;
   if(!index[kind]?.includes(name))return h('span.art.is-empty',{'data-kind':kind,'aria-hidden':'true'},initial(label,''));
-  return h('span.art',{'data-kind':kind,'aria-hidden':'true'},h('img',{src:'/art/'+kind+'/'+name+'.png',alt:'',loading:'lazy',decoding:'async',draggable:'false'}));
+  const src='/art/'+kind+'/'+name+'.png',again=shown.has(src);shown.add(src);
+  return h('span.art',{'data-kind':kind,'aria-hidden':'true'},h('img',{loading:again?'eager':'lazy',decoding:again?'sync':'async',src,alt:'',draggable:'false'}));
 }

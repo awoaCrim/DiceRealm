@@ -100,6 +100,43 @@ internal static class TableTests
         Check.True(!late); Check.True((await at.Story(owner)).Any(e => e.Origin?.Input == "你信他吗？" && e.Narrative == ""));
     }
 
+    // Nobody's words get lost on the way: a name the host wrote wrongly is sent back to it, a shortened one is understood, and
+    // what went down with a round that failed comes up again.
+    public static async Task WordsOutliveAWrongNameAndAFailedRound()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string guestName = "", refusal = ""; int main = 0, beside = 0; var heard = new List<string>();
+        var model = new Model(async (_, request, ct) =>
+        {
+            var frame = HarnessExecutionProtocolTests.Frame(request);
+            var table = frame.TryGetProperty("table", out var t) ? t : default;
+            if (table.ValueKind == JsonValueKind.Object && table.TryGetProperty("beside", out var b) && b.GetBoolean())
+            {
+                if (++beside == 1) return Tool("world_record", new { narrative = "掌柜擦着杯子。", left = new[] { "没这个人" } });
+                refusal = JsonDocument.Parse(request.Messages.Last(m => m.Role == "tool").Content).RootElement.GetProperty("reason").GetString()!;
+                return Tool("world_record", new { narrative = "", left = new[] { guestName[..^1] } }, "tool-2");
+            }
+            if (++main == 1) { entered.TrySetResult(); await release.Task.WaitAsync(ct); return Tool("context_read", new { scope = "scene" }); }
+            // The second request of the round has everyone's words in it, and the round fails.
+            if (main == 2) throw new HttpRequestException("harness_model_quota_exceeded");
+            heard.Add(frame.GetProperty("context").GetProperty("intent").GetProperty("text").GetString()!);
+            if (table.ValueKind == JsonValueKind.Object && table.TryGetProperty("words", out var words)) heard.AddRange(words.EnumerateArray().Select(w => w.GetProperty("text").GetString()!));
+            return Text("守卫一一答了。");
+        });
+        await using var h = await Host.Start(configure: Configure(model, new Loop()));
+        var owner = await AdventureBusinessTests.CreateFromContent(h, "直接回应。\n"); var guest = await HarnessBoundaryTests.Guest(h, owner);
+        var at = new Table(h, owner, guest); at.As(guest); guestName = (await h.Get(at.Id))!.Character!.Name;
+        await at.Say(owner, "我向守卫打听"); await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await at.Say(guest, "我也去打听");
+        await at.Until(async () => beside == 2 && (await at.Board(owner)).Words is { Length: 2 } now && now[1].State == "waiting", "the misnamed words are handed back");
+        Check.True(refusal.Contains("没这个人") && refusal.Contains(guestName), refusal);
+        Check.True(!(await at.Story(owner)).Any(e => e.Narrative == "掌柜擦着杯子。"), "nothing of the refused passage is kept");
+        await at.Say(owner, "顺便问问价钱"); release.TrySetResult();
+        await at.Until(async () => (await at.Board(owner)).Words is null, "everything else said is on record");
+        Check.Equal("我也去打听,顺便问问价钱", string.Join(",", heard.Order(StringComparer.Ordinal).Distinct()));
+    }
+
     // Called out of turn, a deed waits for its turn by itself and is then done without anyone asking again.
     public static async Task ADeedCalledOutOfTurnIsDoneInTurn()
     {

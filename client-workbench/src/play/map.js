@@ -10,6 +10,7 @@ import {createPlaces} from './places.js';
 import {createFaces,barShare} from './faces.js';
 import {hasArt} from './art.js';
 import {createPop} from './pop.js';
+import {nameUnits} from './units.js';
 import {health,danger} from './model.js';
 import {playerText} from './wording.js';
 import {combatUnitConditions} from '../combat-reader.js';
@@ -60,16 +61,20 @@ export function gridFrame(layout,onImage){
 // hold: while true the fight's playback waits to start (a die still landing on its card over the map).
 // Ground a fight can use, marked on every map: the sign and what it does (the server's StandardCombatGround).
 const USABLE={fire:['fire','火：踏进或被推进去，受 1d10 火焰伤害'],topple:['barrel','杂物堆：可以推倒砸人，1d10 钝击并倒地'],gap:['pit','边缘：被推下去受 2d6 钝击伤害并倒地']};
-export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,onSay=null,onMapless,inset=()=>0,members=()=>[],people=()=>[],onPlaying=()=>{},onFaces=()=>{},onPing=null,onNatural=()=>{},hold=()=>false,placesSlot=slot,zoomSlot=slot,table:tableTop=null}){
+// What the marks on a battle map mean, for the legend: only those that are on it now are listed.
+const LEGEND=[['move','走得到'],['risk','走过去会引来借机攻击'],['melee','近战够得着'],['normal','正常射程'],['long','远射程，攻击有劣势'],['difficult','困难地形，移动耗费加倍'],['blocked','不可通行'],
+  ...Object.entries(USABLE).map(([kind,[,text]])=>[kind,text]),['retreat','走到这圈边缘可撤退']];
+const LEGEND_KEY='dicerealm.map.legend';
+export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,onSay=null,onMapless,inset=()=>0,members=()=>[],people=()=>[],onPlaying=()=>{},onFaces=()=>{},onPing=null,onArea=()=>{},onNatural=()=>{},hold=()=>false,placesSlot=slot,zoomSlot=slot,table:tableTop=null}){
   // A token is a piece standing on the map: its face, its side's ring, a shadow and a thin health bar.
   const faces=createFaces(read,()=>{redraw();onFaces();});
   // Called again once the art index arrives (the workbench reads it after building the pane).
   function redraw(){drawn='';partyKey='';table();drawGrid();drawParty();}
-  function tokenBody(unit){
+  function tokenBody(unit,mark=''){
     const face=faces.face(unit,members()),share=barShare(unit),bar=share==null?null:h('s');
     if(bar){bar.style.width=Math.round(share*100)+'%';if(unit.team!=='enemy')bar.dataset.level=danger(share);}
     return [h('i',{'data-face':face?.kind||null},face?face.node:(unit.name||'?').slice(0,1)),
-      face?.kind==='weapon'?h('em.pl-token-tag',{},(unit.name||'?').slice(0,1)):null,bar?h('b.pl-token-hp',{},bar):null];
+      face?.kind==='weapon'?h('em.pl-token-tag',{},(unit.name||'?').slice(0,1)):null,mark?h('b.pl-token-mark',{'aria-hidden':'true'},mark):null,bar?h('b.pl-token-hp',{},bar):null];
   }
   const image=h('img.pl-map-img',{alt:'',draggable:'false',hidden:true});
   const table=()=>{if(tableTop&&hasArt('interface','table'))tableTop.style.backgroundImage='url("/art/interface/table.png")';};table();
@@ -86,13 +91,24 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   // An area spell's reach from the centre under the pointer (or keyboard focus) while picking.
   const footprint=h('div.pl-area',{hidden:true}),tokens=new Map();
   const banner=h('div.pl-banner',{hidden:true,'aria-live':'polite'});
+  // The legend stays folded behind its button until asked for; the choice stays on this browser.
+  let legendOpen=false;try{legendOpen=localStorage.getItem(LEGEND_KEY)==='open';}catch{/* Folded. */}
+  const legend=h('ul.pl-legend',{hidden:true,'aria-label':'图例'}),legendButton=h('button.pl-legend-btn',{type:'button',hidden:true,onclick:()=>{
+    legendOpen=!legendOpen;try{localStorage.setItem(LEGEND_KEY,legendOpen?'open':'folded');}catch{/* This visit only. */}drawLegend();}},'图例');
+  let marks=new Set();
   // Zoom in, out, and back to the framing the view opened with (the wheel and a pinch do the same).
-  const zoomer=h('div.pl-zoom',{hidden:true},
+  const zoomer=h('div.pl-zoom',{hidden:true},legendButton,
     h('button',{type:'button','aria-label':'放大',title:'放大',onclick:()=>zoomBy(1)},icon('plus')),
     h('button',{type:'button','aria-label':'缩小',title:'缩小',onclick:()=>zoomBy(-1)},icon('minus')),
     h('button',{type:'button','aria-label':'复位',title:'复位',onclick:()=>{if(view?.combat){fitted='';drawGrid();}else if(!image.hidden)frameExplore();}},icon('target')));
-  for(const type of ['pointerdown','wheel'])zoomer.addEventListener(type,e=>e.stopPropagation(),{passive:true});
-  slot.append(layer,weatherLayer,banner,edges,empty,note,hint);zoomSlot.append(zoomer);
+  function drawLegend(){
+    const list=view?.combat?LEGEND.filter(([kind])=>marks.has(kind)):[];
+    legendButton.hidden=!list.length;legendButton.setAttribute('aria-pressed',String(legendOpen));legend.hidden=!legendOpen||!list.length;
+    legend.replaceChildren(...list.map(([kind,text])=>h('li',{},h('i',{'data-mark':kind,'aria-hidden':'true'},USABLE[kind]?glyph(USABLE[kind][0]):null),h('span',{},text))));
+    if(!legend.hidden)legend.style.top=room().top+'px';
+  }
+  for(const type of ['pointerdown','wheel'])for(const node of [zoomer,legend])node.addEventListener(type,e=>e.stopPropagation(),{passive:true});
+  slot.append(layer,weatherLayer,banner,edges,empty,note,hint,legend);zoomSlot.append(zoomer);
   const pop=createPop(slot);
   // Known places as a list: the pane's content without a map image, a corner button over one.
   const places=createPlaces(placesSlot,{onTravel,onSay});
@@ -234,11 +250,11 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   const damageOf=o=>playerText(o.damage||/\d+d\d+(?:\s*[+-]\s*\d+)?[^，。；（）]*伤害/.exec(o.details?.note||'')?.[0]||'');
   // A token's card: who it is and how it stands, and for a foe on the seat's own turn each attack and spell that can be
   // aimed at it, with what it does and its chance to hit; what is out of reach says why.
-  function targetLines(unit,options,why){
+  function targetLines(unit,options,why,name=unit.name){
     // One line per way, at its lowest price.
     const ways=options.filter((o,i)=>options.findIndex(x=>x.label.split(' / ')[0]===o.label.split(' / ')[0])===i);
     const standing=unit.standard?.dead?['死亡']:[health(unit.hitPoints,unit.maxHitPoints),...combatUnitConditions(unit)];
-    return [h('p.pl-pin-title',{},unit.name),h('p.pl-pin-state',{},standing.join(' · ')),
+    return [h('p.pl-pin-title',{},name),h('p.pl-pin-state',{},standing.join(' · ')),
       ways.length?h('ul.pl-pin-more.pl-odds',{},...ways.map(o=>h('li',{},h('span',{},playerText(o.label.split(' / ')[0]),h('small',{},[o.hitWhy,damageOf(o)].filter(Boolean).join(' · '))),o.hitChance==null?null:h('b',{},o.hitChance+'%')))):null,
       why?h('p.pl-pin-state',{},why):null];
   }
@@ -270,7 +286,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     const combat=view?.combat;
     grid.hidden=!combat;
     note.hidden=!combat||!view.layout||onImage()||loading;
-    if(!combat){drawn='';return;}
+    if(!combat){drawn='';marks=new Set();drawLegend();return;}
     const framed=onImage(),f=gridFrame(view.layout,framed),w=combat.width*f.cell,hgt=combat.height*f.cell;
     if(!framed)size(w,hgt);else size(image.naturalWidth,image.naturalHeight);
     // A new battle (or its map arriving) pushes in once; afterwards the player's pan and zoom stay.
@@ -294,13 +310,13 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     const at=(node,cx,cy)=>{node.style.left=cx*f.cell+'px';node.style.top=cy*f.cell+'px';node.style.width=node.style.height=f.cell+'px';return node;};
     // Where each token stood before this drawing, so a moved one slides from there (FLIP).
     const was=new Map([...tokens].map(([id,t])=>[id,[t.offsetLeft,t.offsetTop]]));
-    const nodes=[];cell=f.cell;tokens.clear();
+    const nodes=[],named=nameUnits(combat.units);cell=f.cell;tokens.clear();marks=new Set();
     for(const cell of combat.cells||[])
       // A drawn map shows its walls and furniture itself; ground that slows is marked on it too.
-      if(cell.terrain&&cell.terrain!=='normal'&&cell.terrain!=='open'&&(cell.terrain==='difficult'||USABLE[cell.terrain]||!framed))nodes.push(at(h('div.pl-cell',{'data-terrain':cell.terrain,...USABLE[cell.terrain]?{title:USABLE[cell.terrain][1]}:{}},USABLE[cell.terrain]?glyph(USABLE[cell.terrain][0]):null),cell.x,cell.y));
+      if(cell.terrain&&cell.terrain!=='normal'&&cell.terrain!=='open'&&(cell.terrain==='difficult'||USABLE[cell.terrain]||!framed))marks.add(cell.terrain),nodes.push(at(h('div.pl-cell',{'data-terrain':cell.terrain,...USABLE[cell.terrain]?{title:USABLE[cell.terrain][1]}:{}},USABLE[cell.terrain]?glyph(USABLE[cell.terrain][0]):null),cell.x,cell.y));
     // Entangle's vines: difficult ground while the spell lasts.
     for(const zone of combat.standard?.zones||[])
-      for(const [x,y] of zone.cells)if(x>=0&&y>=0&&x<combat.width&&y<combat.height)nodes.push(at(h('div.pl-cell',{'data-terrain':'difficult'}),x,y));
+      for(const [x,y] of zone.cells)if(x>=0&&y>=0&&x<combat.width&&y<combat.height)marks.add('difficult'),nodes.push(at(h('div.pl-cell',{'data-terrain':'difficult'}),x,y));
     // The reach of this turn's movement is outlined: a cell draws the sides that face a cell it cannot walk to.
     const reach=new Set([...view.moves.values()].filter(o=>o.available).map(o=>o.target));
     const stand=(combat.units||[]).find(u=>u.id===view.self);if(stand)reach.add(stand.x+','+stand.y);
@@ -308,6 +324,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       const [cx,cy]=option.target.split(',').map(Number);
       if(!Number.isInteger(cx)||!Number.isInteger(cy))continue;
       const cost=option.details?.cost||'',risk=/^会引发借机攻击[^。]*/.exec(option.details?.note||'')?.[0]||'';
+      if(option.available)marks.add(risk?'risk':'move');
       // aria-disabled, not disabled: a closed cell still shows the server's reason on hover.
       nodes.push(at(h('button.pl-cell.is-move',{type:'button','aria-disabled':busy||!option.available?'true':null,'data-risk':risk?'true':null,
         title:option.available?[cost,risk].filter(Boolean).join(' · '):option.reason,'aria-label':option.label+(option.available?'':'，'+option.reason),
@@ -318,11 +335,11 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       if(option.available)nodes.at(-1).dataset.edge=[[0,-1,'t'],[1,0,'r'],[0,1,'b'],[-1,0,'l']].filter(([dx,dy])=>!reach.has((cx+dx)+','+(cy+dy))).map(e=>e[2]).join('');
     }
     // On the seat's own turn the board's edge stands out: from an edge cell the party can leave the fight.
-    if(view.mine&&!targeting&&!picking)nodes.push(h('div.pl-retreat-edge',{'aria-hidden':'true'},h('span',{},'走到边缘可撤退')));
+    if(view.mine&&!targeting&&!picking)marks.add('retreat'),nodes.push(h('div.pl-retreat-edge',{'aria-hidden':'true'},h('span',{},'走到边缘可撤退')));
     // The click shows at once: a faint self stands where it is going until the server's move plays.
     if(!busy)going=null;
     const self=going&&(combat.units||[]).find(u=>u.id===view.self);
-    if(self)nodes.push(at(h('div.pl-token.pl-going',{'data-team':self.team,'data-self':'true','aria-hidden':'true'},...tokenBody(self)),going[0],going[1]));
+    if(self)nodes.push(at(h('div.pl-token.pl-going',{'data-team':self.team,'data-self':'true','aria-hidden':'true'},...tokenBody(self,named.get(self.id).mark)),going[0],going[1]));
     // On the seat's turn its weapon's reach stands around it: melee as far as it strikes, a ranged weapon
     // to its normal range and, fainter, its long range. Distances count every square as 5 feet.
     const me=(combat.units||[]).find(u=>u.id===view.self),strike=view.mine&&!picking?me?.strike:null;
@@ -330,13 +347,14 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       const feet=combat.cellFeet||5;
       for(const [range,kind] of [[strike.long,'long'],[strike.normal,'normal'],[strike.reach,'melee']]){
         if(!(range>0))continue;
+        marks.add(kind);
         const r=Math.floor(range/feet),x0=Math.max(0,me.x-r),y0=Math.max(0,me.y-r),x1=Math.min(combat.width-1,me.x+r),y1=Math.min(combat.height-1,me.y+r);
         const box=h('div.pl-reach',{'data-kind':kind,'data-aiming':String(!!targeting),'aria-hidden':'true'});
         Object.assign(box.style,{left:x0*f.cell+'px',top:y0*f.cell+'px',width:(x1-x0+1)*f.cell+'px',height:(y1-y0+1)*f.cell+'px'});
         nodes.push(box);
       }
     }
-    const unitName=id=>{const u=(combat.units||[]).find(u=>u.id===id);return !u?'':u.name+(u.id===view.self?'（你）':u.team==='enemy'?'':'（同伴）');};
+    const unitName=id=>{const u=(combat.units||[]).find(u=>u.id===id);return !u?'':named.get(id).name+(u.id===view.self?'（你）':u.team==='enemy'?'':'（同伴）');};
     // One cell per place: a spell castable with several slots offers each at the same place, and the
     // card after the click asks which slot pays.
     const places=new Map();
@@ -346,7 +364,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     for(const list of places.values()){
       const first=list.find(o=>o.available)||list[0],a=first.area,open=!!first.available&&!busy;
       const reach=first.available?'波及：'+(a.targets.map(unitName).filter(Boolean).join('、')||'无人'):first.reason;
-      const show=()=>{hover=a;showArea();},leave=()=>{if(hover===a){hover=null;showArea();}};
+      const show=()=>{hover=a;showArea();onArea(a.targets);},leave=()=>{if(hover===a){hover=null;showArea();onArea([]);}};
       nodes.push(at(h('button.pl-cell.is-center',{type:'button','aria-disabled':open?null:'true',title:reach,'aria-label':'位置 '+a.x+','+a.y+'，'+reach,
         onpointerenter:show,onpointerleave:leave,onfocus:show,onblur:leave,onclick:()=>{if(open)onPick(list);}}),a.x,a.y));
       if(many){const cell=nodes.at(-1);cell.dataset.many='true';
@@ -362,19 +380,20 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       // On the seat's own turn an enemy is attacked by clicking it; its hover says why when it cannot be.
       const strike=!targeting&&!picking&&view.mine&&unit.team==='enemy'&&!unit.standard?.dead?view.attacks.get(unit.id)||[]:[];
       const struck=strike.some(o=>o.available)&&!busy;
-      const token=at(h('button.pl-token',{type:'button','data-team':unit.team,
+      const {name,mark}=named.get(unit.id);
+      const token=at(h('button.pl-token',{type:'button','data-unit':unit.id,'data-team':unit.team,
         'data-self':String(unit.id===view.self),'data-current':String(unit.id===combat.activeActorId),'data-dead':String(!!unit.standard?.dead),'data-yielded':String(!!unit.standard?.yielded),
         'data-down':String(!!unit.standard?.zeroHitPointUnconscious&&!unit.standard?.dead),
         'data-aim':aim?(open?'open':'closed'):null,'data-strike':struck?'open':null,'aria-disabled':aim&&open&&!busy||struck?null:'true',
-        'aria-label':unit.name+(aim?(open?'，可'+targeting.verb:'，'+why):struck?'，可攻击':''),
-        onclick:()=>{if(aim&&open&&!busy)onTarget(unit.id,options);else if(struck)onTarget(unit.id,strike);}},...tokenBody(unit)),unit.x,unit.y);
+        'aria-label':name+(aim?(open?'，可'+targeting.verb:'，'+why):struck?'，可攻击':''),
+        onclick:()=>{if(aim&&open&&!busy)onTarget(unit.id,options);else if(struck)onTarget(unit.id,strike);}},...tokenBody(unit,mark)),unit.x,unit.y);
       token.style.fontSize=Math.round(f.cell*.36)+'px';
       const spells=view.mine&&unit.team==='enemy'&&!unit.standard?.dead?(view.groups||[]).flatMap(g=>g.options).filter(o=>o.aim===unit.id&&o.available&&o.hitChance!=null):[];
       const ways=[...(aim&&open?options:strike).filter(o=>o.available),...(aim?[]:spells)],shut=aim&&!open?why:!ways.length&&strike.length?strike[0].reason:'';
-      pop.hover(token,()=>targetLines(unit,ways,shut),{delay:80,side:'over'});
+      pop.hover(token,()=>targetLines(unit,ways,shut,name),{delay:80,side:'over'});
       nodes.push(token);tokens.set(unit.id,token);
     }
-    grid.replaceChildren(...nodes);
+    grid.replaceChildren(...nodes);drawLegend();
     if(!still())for(const [id,token] of tokens){
       const from=was.get(id);if(!from)continue;
       const dx=from[0]-token.offsetLeft,dy=from[1]-token.offsetTop;
@@ -421,7 +440,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     partyLayer.replaceChildren(...list.map(t=>{
       const person=t.actorId?null:people().find(n=>n.name===t.name&&n.portrait);
       const face=faces.face(t.actorId?{id:t.actorId,team:'party',name:t.name}:{team:'enemy',name:t.name,portrait:person?.portrait},members());
-      const node=h('div.pl-token',{'data-actor':t.actorId||null,'data-self':String(!!t.canControl),'data-dead':String((t.conditions||[]).includes('Dead')),title:t.name,'aria-label':t.name},
+      const node=h('div.pl-token',{'data-actor':t.actorId||null,'data-unit':t.actorId||null,'data-self':String(!!t.canControl),'data-dead':String((t.conditions||[]).includes('Dead')),title:t.name,'aria-label':t.name},
         h('i',{'data-face':face?.kind||null},face?.node||(t.name||'?').slice(0,1)));
       node.style.left=t.x*image.naturalWidth+'px';node.style.top=t.y*image.naturalHeight+'px';
       return node;
@@ -568,7 +587,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   }
   function show(next,state={}){
     view=next;targeting=state.targeting||null;picking=state.picking||null;busy=!!state.busy;
-    if(!picking)hover=null;
+    if(!picking&&hover){hover=null;onArea([]);}
     slot.classList.toggle('is-fight',!!view);slot.classList.toggle('is-aiming',targeting||!!picking);slot.classList.toggle('is-picking',!!picking);
     hint.hidden=!view||!targeting&&!picking;
     hint.textContent=picking?'在地图上选择「'+picking.label.replace(/（[^（]*）$/,'')+'」的位置 · Esc 取消':targeting?.hint||'';
@@ -644,6 +663,16 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     x=px-(px-x)*next/scale;y=py-(py-y)*next/scale;scale=next;framing=null;place();
   }
   new ResizeObserver(()=>{if(framing)fit(...framing);else place();}).observe(slot);
+  // A unit picked in the turn order or the party window: its token comes to the middle of the free part of the map and beats once.
+  function centreOn(id){
+    const token=tokens.get(id)||partyLayer.querySelector(`[data-actor="${CSS.escape(id)}"]`);if(!token?.isConnected)return;
+    const box=layer.getBoundingClientRect(),at=token.getBoundingClientRect(),r=view?.combat?room(inset()):room(),from=[x,y];
+    x=Math.round(r.left+r.width/2-(at.left+at.width/2-box.left));y=Math.round(r.top+r.height/2-(at.top+at.height/2-box.top));place();
+    if(x!==from[0]||y!==from[1])framing=null;
+    if(still())return;
+    if(x!==from[0]||y!==from[1])layer.animate?.([{transform:`translate(${from[0]}px,${from[1]}px) scale(${scale})`},{transform:layer.style.transform}],{duration:240,easing:'ease-out'});
+    token.querySelector('i')?.animate?.([{transform:'scale(1)'},{transform:'scale(1.18)'},{transform:'scale(1)'}],{duration:420,delay:200,easing:'ease-out'});
+  }
   // The picture a combatant shows on its token, for the turn order above the map.
   function face(id){const u=view?.combat?.units?.find(x=>x.id===id);return u?faces.face(u,members())?.node||null:null;}
   // A party member's drawn portrait (not the class emblem), in or out of a fight.
@@ -656,5 +685,5 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     (slot.closest?.('.pl-map')||slot).style.setProperty?.('--sky',light?.color||'transparent');
     weatherLayer.dataset.weather=scene?.weather==='rain'||scene?.weather==='fog'?scene.weather:'';
   }
-  return {update:setLibrary,sky,combat:setCombat,unseen,travel:setTravel,reframe,redraw,face,portrait,ping,said,dispose:()=>{clear('');faces.dispose();}};
+  return {update:setLibrary,sky,combat:setCombat,unseen,travel:setTravel,reframe,redraw,face,portrait,ping,said,centreOn,dispose:()=>{clear('');faces.dispose();}};
 }

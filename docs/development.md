@@ -4,7 +4,7 @@
 
 > 新战役不自动套用探索剧本和探索提示词；战斗主持已内置默认稿，自定义稿优先。当前入口、数据格式和限制以 [剧本与提示词导入](content-import.md) 为准；检定、资源、存档和权限规则仍由服务端执行。
 
-AI 接口由主持工作台「系统设置与 AI」页（API `/api/v1/operator/ai-settings`，仅本机操作员）或文件/环境变量配置，详见 [AI 设置规范](../.trellis/spec/backend/ai-settings.md)；模型名不决定协议，主模型与辅助模型均可选 `openai-responses`、`openai-chat` 或 `gemini`。供应商额度 `ProviderLimits` 默认 −1（不限），0 关闭调用。
+AI 接口由主持工作台「系统设置与 AI」页（API `/api/v1/operator/ai-settings`，管理员在哪里登录都能用；超时、重试、调用上限也在这里）或文件/环境变量配置，详见 [AI 设置规范](../.trellis/spec/backend/ai-settings.md)；模型名不决定协议，主模型与辅助模型均可选 `openai-responses`、`openai-chat` 或 `gemini`。供应商额度 `ProviderLimits` 默认 −1（不限），0 关闭调用。
 
 ---
 

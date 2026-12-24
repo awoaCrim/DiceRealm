@@ -9,7 +9,7 @@ import {proseText} from '../rule-labels.js';
 import {icon} from '../icons.js';
 import {d20} from '../d20.js';
 import {glyph,wordGlyph,pips} from '../glyphs.js';
-import {art,hasArt} from './art.js';
+import {art,hasArt,resourceArt} from './art.js';
 import {installHints} from './hint.js';
 import {soundOn,setSound,ambienceOn,setAmbienceOn,soundVolume,setVolume,ambience,music,musicVolume,setMusicVolume,fate} from './sfx.js';
 import {pieceFor} from './music.js';
@@ -17,18 +17,19 @@ import {skyLight,WEATHER} from './sky.js';
 import {createWindows} from './windows.js';
 import {createDetail} from './detail.js';
 import {createPop} from './pop.js';
-import {danger} from './model.js';
+import {danger,MEANS} from './model.js';
+import {linkUnits} from './units.js';
 import {memberLines} from './member-card.js';
 import {ruleCard} from './rule-card.js';
 import {ruleId} from './rulebook.js';
 import {WORDS,dropOn} from './hands.js';
 
 // What a member holds, as its picture (the spell, the action it pays for), else its sign.
-const chipFace=s=>s.level?null:s.spell&&hasArt('spell',s.spell)?art('spell',s.spell):s.action&&hasArt('action',s.action)?art('action',s.action):glyph(s.kind==='focus'?'focus':'spark');
+const chipFace=s=>s.spell&&hasArt('spell',s.spell)?art('spell',s.spell):s.resource&&resourceArt(s.resource)||glyph(s.level?'gem':s.kind==='focus'?'focus':'spark');
 // Death saves so far: three hearts, three skulls.
 const saves=text=>{const m=/^死亡豁免 成功(\d) · 失败(\d)$/.exec(text);
   return m&&h('span.pl-saves',{'data-hint':text,role:'img','aria-label':text},glyph('heart'),pips(Number(m[1]),3),glyph('skull'),pips(Number(m[2]),3));};
-const tagNode=text=>saves(text)||wordGlyph(text,'pl-tag-sign')||h('span.pl-tag',{},text);
+const tagNode=text=>saves(text)||h('span.pl-tag',{},wordGlyph(text),text);
 // A host turn can take from half a minute to several (provider speed varies). Past ten seconds the
 // waiting line says how long it has been, so a slow answer does not look like a stuck page.
 function waitClock(line){
@@ -44,10 +45,7 @@ function waitClock(line){
   };
 }
 
-// Foes of a kind share a face; what tells them apart is the end of their name (红标帮恶霸甲, 地精2),
-// so that stands on the face. Every name is on the hover card.
-export const turnMark=name=>/[^\d](\d{1,2}|[甲乙丙丁戊己庚辛壬癸])$/.exec(String(name??''))?.[1]||'';
-export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},onNotice=()=>{},onCharacter=null,onJournal,onMap,onQuick=()=>{},onTab,onDisconnect,onWord=null,onHost=null,onHelp=null,onDrop=null,face=()=>null,
+export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},onNotice=()=>{},onCharacter=null,onJournal,onMap,onQuick=()=>{},onTab,onDisconnect,onWord=null,onHost=null,onHelp=null,onDrop=null,onUnit=()=>{},onHands=null,face=()=>null,
   onMember=null,onDraw=()=>{},onReport=()=>{},portrait=()=>null,rulebook=null,details=[],host=null}){
   // A party member opens their sheet: the host's window with its commands, a player's read-only.
   const openMember=host?.onMember||onMember;
@@ -60,7 +58,7 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   // Sound is on until the player turns it off; the choice stays on this browser.
   // A toolbar button is its picture and its name; the key shows on hover. The pictures are the local art's
   // gilded ones, or a sign where there is none; they are listed after the page starts, so `faces` draws them again.
-  const PICTURES={story:['spells','book'],map:['map','sign'],party:['character','people'],events:['dice','die'],host:['','star'],character:['character','helm'],more:['menu','']};
+  const PICTURES={story:['spells','book'],map:['map','sign'],party:['character','people'],events:['dice','die'],host:['host','star'],character:['character','helm'],more:['menu','']};
   const entryFaces=[],faces=()=>{for(const [node,id] of entryFaces){
     const [picture,sign]=PICTURES[id],face=()=>picture&&hasArt('interface',picture)?art('interface',picture):sign?glyph(sign):icon('more');
     // The party is the character's helmet twice over.
@@ -145,7 +143,7 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
     clock.setAttribute('aria-label',(c.day?'第 '+c.day+' 天 ':'')+clockTime.textContent+' '+c.daypart);
   }
   // Who the host is answering and who the table waits on (model.js seatsModel, whoModel): beside the toolbar, there even when it is folded.
-  const who=h('ul.pl-who',{hidden:true,role:'status','aria-label':'桌面状态'});let whoKey='';
+  const who=h('ul.pl-who',{hidden:true,role:'status','aria-label':'桌面状态'});let whoKey='',waiting=[];
   // The game table: the background under every window (spec/frontend/visual-game.md).
   const table=h('div.pl-table',{'aria-hidden':'true'});
   // The toolbar rests folded into its seal and opens out while the pointer or focus is on it, folding back
@@ -223,7 +221,9 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   windows.add('story',{title:place,label:'剧情',head:[tabs],body:[h('div.pl-feed-wrap',{},feed,skeleton,thinking,asked,ask,writing,tryBox),cardSlot,status,composer]});
   windows.add('events',{title:'事件',body:[events],fit:!host});
   // The host sees everyone's hit points, a line more per member.
-  windows.add('party',{title:'队伍',body:[party,goal],fit:true});
+  // Sharing out money and handing things over start from the party's own window.
+  const handsButton=onHands?h('button.pl-win-close.pl-win-hands',{type:'button','data-hint':'分钱、递东西','aria-label':'分钱、递东西','aria-haspopup':'menu'},glyph('gift')):null;
+  windows.add('party',{title:'队伍',head:handsButton?[handsButton]:[],body:[party,goal],fit:true});
   // The host's window: what needs the host, the party's state, the scene's secrets and the host's commands.
   if(host)windows.add('host',{title:'主持',body:host.body,fit:true});
 
@@ -253,6 +253,11 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   const element=h('div.pl-stage'+(host?'.is-host':''),{},table,windows.element,turns,dock,hud,arrival,fateCard);
   // One hover card (visual-v3 §5): beside the entry under the pointer or keyboard focus.
   const pop=createPop(element);
+  // Pointing at a combatant anywhere lights the same one everywhere (units.js); a press on it in a list finds it on the map.
+  const units=linkUnits(element),find=id=>{pop.hide();units.pick(id);onUnit(id);};
+  if(handsButton)pop.menu(handsButton,()=>onHands(handsButton,pop));
+  // Who each seat is waited on for, seat by seat, with the words the host is on in full.
+  pop.hover(who,()=>waiting.flatMap(w=>w.each||[]).length?[h('dl.pl-hc-rows',{},...waiting.flatMap(w=>w.each||[]).flatMap(x=>[h('dt',{},x.name),h('dd',{},x.label,x.text?h('q',{},x.text):null)]))]:[],{delay:120,side:'under'});
   pop.hover(goal,()=>goalLines());
   if(hostEntry)pop.menu(hostEntry,onHost);
   if(gesture)pop.menu(gesture,()=>Object.entries(WORDS).map(([id,word])=>h('button.btn.btn-sm',{type:'button',onclick:()=>onWord(id)},word)));
@@ -266,9 +271,11 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   // A resource or a spell at work: its name, what is left and when it comes back, at once; then the spell's own text.
   function chip(s,node){pop.hover(node,()=>ruleCard(rulebook,s.spell?ruleId.spell(s.spell):'',s.text,s.facts),{delay:0});return node;}
   // A condition's rule, on the word itself.
-  function tagged(m,text){const node=tagNode(text),id=m.conditions?.[text];if(id)pop.hover(node,()=>ruleCard(rulebook,ruleId.condition(id),text),{delay:0});return node;}
+  function tagged(m,text){const node=tagNode(text),id=m.conditions?.[text];if(id||MEANS[text])pop.hover(node,()=>ruleCard(rulebook,id?ruleId.condition(id):'',text,MEANS[text]),{delay:0});return node;}
   let partyKey='';
-  function drawParty(members){
+  function drawParty(list){
+    // The turn order runs along the top; here one's own side comes first, then its foes, and those out of the fight last on theirs.
+    const members=[...list].sort((a,b)=>(a.foe?1:0)-(b.foe?1:0)||(a.gone?1:0)-(b.gone?1:0));
     // A member's seal is their portrait once it is drawn, else their class's picture, else a letter; a
     // foe's, its painted portrait once ready.
     const pictures=members.map(m=>m.foe?(f=>f?.classList?.contains('is-weapon')?null:f)(face(m.id)):portrait(m.id));
@@ -276,11 +283,13 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
     party.replaceChildren(...members.map((m,i)=>{
       // How someone stands is a sign beside their name; everyone has a bar, but only your own has numbers.
       const wound=['完好','轻伤'].includes(m.health)?null:h('span.pl-wound',{'data-level':m.health==='重伤'?'grave':m.health==='浴血'?'hurt':'out'},m.health);
-      const entry=h('li.pl-member'+(m.self?'.is-me':'')+(m.foe?'.is-foe':'')+(m.current?'.is-current':''),
-        {tabindex:'0','aria-label':m.name+(m.self?'（你）':'')+(m.current?'，正在行动':'')+' · '+(m.self?'生命 '+m.hp+'/'+m.maxHp:m.health)+
+      // In a fight the entry finds its token and the face opens the sheet; out of one the whole entry does.
+      const fighter=m.foe!=null,sheet=openMember&&!m.foe?()=>{pop.hide();openMember(m.id);}:null;
+      const entry=h('li.pl-member'+(m.self?'.is-me':'')+(m.foe?'.is-foe':'')+(m.current?'.is-current':'')+(m.gone?'.is-gone':''),
+        {tabindex:'0','data-unit':m.id,'aria-label':m.name+(m.self?'（你）':'')+(m.current?'，正在行动':'')+' · '+(m.self?'生命 '+m.hp+'/'+m.maxHp:m.health)+
           (m.card.rows.length?'；'+m.card.rows.map(([label,value])=>label+' '+value).join('，'):''),
-          onclick:openMember&&!m.foe?()=>{pop.hide();openMember(m.id);}:null,
-          onkeydown:openMember&&!m.foe?e=>{if(e.key==='Enter'){pop.hide();openMember(m.id);}}:null},
+          onclick:event=>{if(fighter&&!(sheet&&event.target.closest?.('.pl-seal')))find(m.id);else sheet?.();},
+          onkeydown:event=>{if(event.key==='Enter'){if(sheet)sheet();else find(m.id);}}},
         h('span.pl-seal'+(pictures[i]?'.is-portrait':''),{'aria-hidden':'true'},pictures[i]||(hasArt('class',m.classId)?art('class',m.classId):h('i',{},m.name.slice(0,1)||'?'))),
         h('div.pl-m-body',{},
           h('p.pl-m-line1',{},h('span.pl-m-name',{},m.name),m.self?h('span.pl-m-you',{},'你'):null,wound,
@@ -288,7 +297,7 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
           h('p.pl-m-line2',{},h('span.pl-hp'+(m.foe?'.is-foe':''),{'aria-hidden':'true'},hpFill(m)),m.self||m.exact?h('span.pl-hp-n',{},m.hp+'/'+m.maxHp):null),
           m.tags.length?h('p.pl-tags',{},...m.tags.map(t=>tagged(m,t))):null,
           m.status?.length?h('p.pl-m-status',{},...m.status.map(s=>chip(s,h('span.pl-chip-s'+(s.maximum>0&&s.current<=0?'.is-spent':''),{'data-kind':s.kind,role:'img','aria-label':[s.text,s.facts].filter(Boolean).join('，')},
-            chipFace(s),h('span.pl-chip-tag',{},s.tag),s.maximum>1?s.maximum<=4?pips(s.current,s.maximum):h('small',{},String(s.current)):null)))):null),
+            chipFace(s),h('span.pl-chip-tag',{},s.tag),s.maximum>0?h('b',{},s.current+'/'+s.maximum):null)))):null),
         m.draw?h('button.pl-m-draw',{type:'button','data-hint':'生成我的角色像','aria-label':'生成我的角色像',onclick:event=>{event.stopPropagation();event.currentTarget.disabled=true;onDraw(m.draw);}},icon('sparkles')):null,
         // Standing by a teammate for their next ability check.
         m.helped!=null&&onHelp?h('button.pl-m-help',{type:'button','aria-pressed':String(m.helped),'data-hint':m.helped?'不再协助':'协助：下次检定用你熟练的技能时有优势','aria-label':(m.helped?'不再协助':'协助')+m.name,
@@ -311,10 +320,11 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
     const key=JSON.stringify([members,round,pictures.map(p=>p?.getAttribute?.('src')||'')]);if(key===turnsKey)return;turnsKey=key;
     // The round heads the turn order.
     turns.replaceChildren(...(round?[h('li.pl-turn-round',{'aria-label':'第 '+round+' 轮',},h('b',{},String(round)),h('span',{},'轮'))]:[]),...members.map((m,i)=>{
-      const share=hpShare(m),mark=turnMark(m.name);
+      const share=hpShare(m),mark=m.mark;
       const bar=share==null?null:h('i');if(bar){bar.style.width=Math.round(share*100)+'%';if(!m.foe)bar.dataset.level=danger(share);}
       const entry=h('li.pl-turn'+(m.self?'.is-me':'')+(m.foe?'.is-foe':'')+(m.current?'.is-current':'')+(['倒地','死亡','投降'].includes(m.health)?'.is-down':''),
-        {tabindex:'0','aria-label':m.name+(m.current?'，正在行动':'')+' · '+(m.self?'生命 '+m.hp+'/'+m.maxHp:m.health)},
+        {tabindex:'0','data-unit':m.id,'aria-label':m.name+(m.current?'，正在行动':'')+' · '+(m.self?'生命 '+m.hp+'/'+m.maxHp:m.health),
+          onclick:()=>find(m.id),onkeydown:event=>{if(event.key==='Enter')find(m.id);}},
         h('span.pl-turn-face',{'aria-hidden':'true'},pictures[i]||(hasArt('class',m.classId)?art('class',m.classId):h('b',{},m.name.slice(0,1)||'?'))),
         mark?h('b.pl-turn-mark',{'aria-hidden':'true'},mark):null,bar?h('span.pl-turn-hp',{'aria-hidden':'true'},bar):null);
       pop.hover(entry,()=>memberLines(m),{side:'under'});
@@ -394,9 +404,9 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
     const questions=m.asked||[];
     if(JSON.stringify(questions)!==askedKey){askedKey=JSON.stringify(questions);asked.hidden=!questions.length;
       asked.replaceChildren(...questions.map(q=>h('p.pl-ask',{},h('span.pl-ask-tag',{},'主持问 '+q.name),h('span',{},q.question))));}
-    const waits=m.who||[];
+    const waits=m.who||[];waiting=waits;
     if(JSON.stringify(waits)!==whoKey){whoKey=JSON.stringify(waits);who.hidden=!waits.length;
-      who.replaceChildren(...waits.map(w=>h('li.pl-who-item',{'data-state':w.state},h('b',{},w.name),h('span',{},w.label),w.text&&waits.length===1?h('q',{title:w.text},w.text):null)));}
+      who.replaceChildren(...waits.map(w=>h('li.pl-who-item',{'data-state':w.state},h('b',{},w.name),h('span',{},w.label),w.text&&waits.length===1?h('q',{},w.text):null)));}
     skeleton.hidden=!(m.thinking||m.loading)||!!feed.querySelector('.msg');
     const examples=m.examples||[];tryBox.hidden=!examples.length;
     if(JSON.stringify(examples)!==tryKey){tryKey=JSON.stringify(examples);tryRow.replaceChildren(h('span.pl-try-label',{},'试试'),...examples.map(text=>h('button.pl-try-act',{type:'button',
@@ -442,5 +452,5 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   element.addEventListener('dispose',()=>{detail.dispose();windows.dispose();},{once:true});
   // The local pictures were listed after the table was first drawn: the next update draws every face again.
   const redraw=()=>{partyKey='';turnsKey='';faces();};
-  return {element,drama,map,mapSlot,zoomSlot,cardSlot,cardDock,placesSlot,table,input,update,redraw,openMap,mapless,pictured,windows,detail,get isMapless(){return element.classList.contains('is-mapless');},get mapOpen(){return element.classList.contains('is-map-open');}};
+  return {element,units,drama,map,mapSlot,zoomSlot,cardSlot,cardDock,placesSlot,table,input,update,redraw,openMap,mapless,pictured,windows,detail,get isMapless(){return element.classList.contains('is-mapless');},get mapOpen(){return element.classList.contains('is-map-open');}};
 }

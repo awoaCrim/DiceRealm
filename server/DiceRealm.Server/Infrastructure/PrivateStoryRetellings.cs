@@ -53,7 +53,7 @@ public sealed class PrivateStoryRetellings(DataDirectory directory, AiConfigurat
             message.Options.Set(ModelRequestLogHandler.Operation, "story-retelling");
             using var http = clients.CreateClient(nameof(PrivateStoryRetellings));
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(configuration.GetValue("TextAi:TimeoutSeconds", 180), 1, 750)));
+            deadline.CancelAfter(RuntimeSettings.Seconds(configuration, "TextAi:RetellingTimeoutSeconds"));
             var saved = new Saved(1, fingerprint, timeline, "issued");
             // Durable before reserve/send. No automatic provider retry, including after restart.
             JsonFiles.Write(path, saved);

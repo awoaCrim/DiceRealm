@@ -3,8 +3,8 @@
 // server's character; `operations` and `itemActions` add the commands the seat may send.
 import {h,number,signed} from '../dom.js';
 import {ruleName,buildName,abilityName,featureText,sizeName,resourceName,trainingName} from '../rule-labels.js';
-import {pips} from '../glyphs.js';
-import {art,hasArt,itemArt} from './art.js';
+import {glyph,wordGlyph,pips} from '../glyphs.js';
+import {art,hasArt,itemArt,resourceArt} from './art.js';
 import {createPop} from './pop.js';
 import {basicCard} from './basics.js';
 import {ruleBody,ruleId} from './rulebook.js';
@@ -21,8 +21,6 @@ const chatLine=()=>h('p.pop-chat',{},'在聊天里描述，由主持裁定。');
 const fact=(label,value,act=null)=>value===''||value==null?null:h('div.sheet-fact',{},h('span',{},label),h('b',{},value),act);
 const facts=(...pairs)=>{const rows=pairs.filter(Boolean).map(([label,value])=>fact(label,value)).filter(Boolean);return rows.length?h('div.sheet-facts',{},...rows):null;};
 const tags=list=>{const items=values(list).filter(Boolean);return items.length?h('div.sheet-tags',{},...items.map(text=>h('span',{},text))):null;};
-// A resource's picture: the action it pays for, when that has one.
-const poolArt=name=>{const action=String(name).toLowerCase().replace(/[[\]]/g,'').replace(/\s+/g,'-');return hasArt('action',action)?art('action',action):null;};
 // An entry opens with a block of "标签：值" lines. A spell shows them as its facts; an item drops them,
 // because the sheet already shows this character's own numbers for it.
 function splitLead(text){
@@ -115,8 +113,8 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',selec
   function actionsPage(){
     const inHand=values(ch.inventory).filter(i=>hands.has(i.id)).map(i=>({item:i,equipment:equipmentOf(i.id)})).filter(w=>w.equipment?.weaponCategory);
     const card=(name,kind,note,extra=[],pic=null)=>[pic?h('header.pop-head',{},pic,h('p.pop-title',{},name)):h('p.pop-title',{},name),kind?h('p.pop-kicker',{},kind):null,note?h('p',{},note):null,...extra];
-    const states=statusItems().map(x=>tip('span.sheet-chip.is-state',[h('b',{},x.name),x.sub?h('small',{},x.sub):null],x.card?()=>card(x.name,'',null,[x.card()]):null));
-    const pools=resources.map(r=>{const name=resourceName(r.name),picture=poolArt(r.name);return tip('span.sheet-chip',[picture,h('span',{},name),pips(r.current,r.maximum)],
+    const states=statusItems().map(x=>tip('span.sheet-chip.is-state',[wordGlyph(x.name),h('b',{},x.name),x.sub?h('small',{},x.sub):null],x.card?()=>card(x.name,'',null,[x.card()]):null));
+    const pools=resources.map(r=>{const name=resourceName(r.name),picture=resourceArt(r.name)||glyph('spark');return tip('span.sheet-chip',[picture,h('span',{},name),pips(r.current,r.maximum)],
       ()=>card(name,[r.current+' / '+r.maximum,recoveries[r.recovery]??r.recovery].filter(Boolean).join(' · '),r.description||''));});
     // Spells cast as a bonus action or reaction join those groups; the rest are the Magic action.
     const spellsBy=new Map();

@@ -4,6 +4,7 @@ using System.Text.Json;
 using DiceRealm.Server.Application;
 using DiceRealm.Server.Domain;
 using DiceRealm.Server.Infrastructure;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -81,6 +82,33 @@ internal static class AiSettingsTests
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { data = new[] { new { b64_json = Convert.ToBase64String(AssetTests.Png) } } }) };
         }
     }
+    // The numbers the service runs by are saved with the models, hold from that moment and after a restart, and give
+    // way to the environment's again when set back to it.
+    public static async Task RuntimeNumbersHoldAtOnce()
+    {
+        string root;
+        void Environment(WebApplicationBuilder b) => b.Configuration["ProviderLimits:TextDaily"] = "7";
+        await using (var host = await Host.Start(configure: Environment))
+        {
+            root = host.Root;
+            var store = host.App.Services.GetRequiredService<AiConfigurationStore>(); var budget = host.App.Services.GetRequiredService<ProviderBudget>();
+            int Shown(string key) => store.Read().Runtime!.Single(r => r.Key == key).Value;
+            Check.Equal(7, Shown("ProviderLimits:TextDaily")); Check.Equal(180, Shown("HarnessAi:AttemptTimeoutSeconds")); Check.Equal(7, budget.Read("text", "", true).GlobalDailyLimit);
+            store.Save(Edit(0) with { Runtime = new() { ["ProviderLimits:TextDaily"] = 3, ["HarnessAi:AttemptTimeoutSeconds"] = 90, ["HarnessAi:IncludeThoughts"] = 0 } });
+            Check.Equal(3, budget.Read("text", "", true).GlobalDailyLimit);
+            var running = host.App.Configuration;
+            Check.Equal(TimeSpan.FromSeconds(90), RuntimeSettings.Seconds(running, "HarnessAi:AttemptTimeoutSeconds")); Check.Equal(0, RuntimeSettings.Read(running, "HarnessAi:IncludeThoughts"));
+            Check.Throws<GameException>(() => store.Save(Edit(1) with { Runtime = new() { ["HarnessAi:AttemptTimeoutSeconds"] = 601 } }));
+            Check.Throws<GameException>(() => store.Save(Edit(1) with { Runtime = new() { ["Harness:AgentHostPath"] = 1 } }));
+            // A save that says nothing of them leaves them.
+            store.Save(Edit(1)); Check.Equal(90, Shown("HarnessAi:AttemptTimeoutSeconds"));
+        }
+        await using var restarted = await Host.Start(root, configure: Environment);
+        var again = restarted.App.Services.GetRequiredService<AiConfigurationStore>(); var limits = restarted.App.Services.GetRequiredService<ProviderBudget>();
+        Check.Equal(3, limits.Read("text", "", true).GlobalDailyLimit);
+        again.Save(Edit(2) with { Runtime = new() { ["ProviderLimits:TextDaily"] = 7 } });
+        Check.Equal(7, limits.Read("text", "", true).GlobalDailyLimit); Check.Equal(90, again.Read().Runtime!.Single(r => r.Key == "HarnessAi:AttemptTimeoutSeconds").Value);
+    }
     public static async Task HttpAuthorizationAndAtomicReceipts()
     {
         string root;
@@ -90,16 +118,17 @@ internal static class AiSettingsTests
             root = host.Root;
             await host.Create();
             // A valid DM campaign bearer is deliberately insufficient.
-            Check.Equal(HttpStatusCode.Forbidden, (await host.Http.GetAsync("/api/v1/operator/ai-settings")).StatusCode);
-            Check.True(!File.Exists(Path.Combine(root, "operator", "access-token.txt")));
-            host.Http.DefaultRequestHeaders.Add("X-DiceRealm-Local-Settings", "1");
             Check.Equal(HttpStatusCode.Unauthorized, (await host.Http.GetAsync("/api/v1/operator/ai-settings")).StatusCode);
+            Check.True(!File.Exists(Path.Combine(root, "operator", "access-token.txt")));
             AccountTests.SeedAdminFixture(host);
             await AccountTests.Login(host);
             Check.Equal(HttpStatusCode.OK, (await host.Http.GetAsync("/api/v1/operator/ai-settings")).StatusCode);
-            host.Http.DefaultRequestHeaders.Add("Origin", "https://foreign.invalid");
-            Check.Equal(HttpStatusCode.Forbidden, (await host.Http.PostAsJsonAsync("/api/v1/operator/ai-settings", request)).StatusCode);
-            host.Http.DefaultRequestHeaders.Remove("Origin");
+            // The admin's session is enough from anywhere: here under the public name a tunnel passes on.
+            using (var remote = new HttpRequestMessage(HttpMethod.Get, "/api/v1/operator/ai-settings"))
+            {
+                remote.Headers.Host = "play.example.test"; remote.Headers.Add("Origin", "https://play.example.test");
+                Check.Equal(HttpStatusCode.OK, (await host.Http.SendAsync(remote)).StatusCode);
+            }
             var response = await host.Http.PostAsJsonAsync("/api/v1/operator/ai-settings", request);
             Check.Equal(HttpStatusCode.OK, response.StatusCode);
             string body = await response.Content.ReadAsStringAsync();

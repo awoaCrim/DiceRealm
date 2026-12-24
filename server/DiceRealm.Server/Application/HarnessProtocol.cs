@@ -142,9 +142,9 @@ public interface IHarnessModel
     Task<HarnessModelReply> Complete(HarnessModelRequest request, string campaignId, CancellationToken ct);
 }
 
-// Only a trusted model adapter may assert rejection before generation was sent.
-// This is an in-process port contract, never evidence derived from model/wire error strings.
-public enum HarnessModelRejection { Disabled, Endpoint, Contract, ContextLimit, Quota, Credentials, TransportLimit, BudgetUnknown, ContextPreparation }
+// Only a trusted model adapter may assert that no generation happened: it was never sent, or the provider refused the
+// one request outright (Refused, by its HTTP status). In-process port contract, never evidence derived from error strings.
+public enum HarnessModelRejection { Disabled, Endpoint, Contract, ContextLimit, Quota, Credentials, TransportLimit, BudgetUnknown, ContextPreparation, Refused }
 public sealed class HarnessModelNotSentException(HarnessModelRejection reason) : Exception("Model generation rejected before send.")
 {
     public string Code { get; } = reason switch
@@ -158,6 +158,7 @@ public sealed class HarnessModelNotSentException(HarnessModelRejection reason) :
         HarnessModelRejection.BudgetUnknown => "harness_context_budget_unknown",
         HarnessModelRejection.ContextPreparation => "harness_context_preparation_failed",
         HarnessModelRejection.Quota => "harness_model_quota_exceeded",
+        HarnessModelRejection.Refused => "harness_model_refused",
         _ => throw new ArgumentOutOfRangeException(nameof(reason))
     };
 }

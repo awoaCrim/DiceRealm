@@ -30,7 +30,7 @@ public static class ActionInformation
                 var legs=Journeys.Route(c,a.Target)!;
                 cost="约 "+Time(Journeys.Seconds(legs));
                 note=legs.Length>1?"经"+string.Join("、",legs[..^1].Select(l=>Revealed.Place(c,l.Target)))+"，"+Together+Stops:Together+"。";break;
-            case "combat.start":target=ContentRuntime.AvailableEncounter(c)?.Title??"当前遭遇";cost="全队各自确认后掷先攻";note="真刀真枪的战斗：可能倒地，甚至死亡。";break;
+            case "combat.start":target=ContentRuntime.AvailableEncounter(c) is { } fight?Revealed.Fight(c,fight):"当前遭遇";cost="全队各自确认后掷先攻";note="真刀真枪的战斗：可能倒地，甚至死亡。";break;
             case "equipment.equip":target=ch.Inventory.FirstOrDefault(i=>i.Id==a.Target)?.Name??a.Target;range="战斗外";note="收起原来的武器，换上这一把。";break;
             case "rest.short":
                 range="任何地方（不安全处可能被打扰）";cost="约 1 小时";

@@ -165,6 +165,11 @@ internal static class StandardCombatTests
         var c = Ambush();
         Check.True(Has(c, "combat.start"), "the host may spring it");
         Check.True(!Adventure.PlayerChoices(c).Any(a => a.Kind == "combat.start"), "the player is not told it is there");
+        // The host's own option keeps it startable however crowded the list, but in words that name nobody.
+        var start = IntentContexts.SelectCandidates(ActionUnderstanding.Candidates(c), "我继续往前走").Single(o => o.Action?.Kind == "combat.start");
+        Check.True(start.Label == "开战" && start.Details.TargetLabel == Revealed.Unseen, start.ToString());
+        var foe = c.Adventure!.Scenes.Single(s => s.Id == c.SceneId).Encounter!;
+        Check.True(ActionUnderstanding.Candidates(Campaign()).Single(o => o.Action?.Kind == "combat.start").Label == foe.StartLabel, "an open fight keeps its own words");
         int passive = RulesEngine.PassivePerception(c.Character.Required());
         // Initiative 10 and 10 as the units are made, Stealth 20 (beats any passive at level 1), then the surprised reroll 15 and 3.
         new CombatEngine(new SequenceDice(10, 10, 20, 15, 3)).Resolve(c, "combat.start", "");

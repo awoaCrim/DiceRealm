@@ -120,7 +120,8 @@ export function createPop(host){
     target.addEventListener('contextmenu',event=>{if(show(event.clientX,event.clientY))event.preventDefault();});
     target.addEventListener('click',()=>{const box=target.getBoundingClientRect();show(box.left+24,box.bottom+4);});
   }
-  menu.addEventListener('click',event=>{if(event.target.closest?.('button'))setTimeout(closeMenu);});
+  // A choice closes the menu, unless it led to another.
+  menu.addEventListener('click',event=>{const was=menu.firstChild;if(event.target.closest?.('button'))setTimeout(()=>{if(menu.firstChild===was)closeMenu();});},{capture:true});
   const isOpen=()=>!!menu.matches?.(':popover-open');
   let watching=false;
   function closeMenu(){close(menu);if(!watching)return;watching=false;document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',escape,true);}

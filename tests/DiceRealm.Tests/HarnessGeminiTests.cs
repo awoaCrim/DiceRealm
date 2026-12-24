@@ -265,6 +265,8 @@ internal static class HarnessGeminiTests
         config["HarnessAi:ApiKey"] = Secret;
         config["ProviderLimits:TextTotal"] = "1";
         await Rejected(() => new GeminiHarnessModel(http, config, new ProviderBudget(data, config)).Complete(Request(), campaign, default), "harness_model_quota_exceeded");
+        // Limits hold from the moment they change, for a budget already in use as well.
+        config["ProviderLimits:TextTotal"] = "20";
         config["HarnessAi:ApiKey"] = ""; await Fail(Request(), "harness_model_disabled"); config["HarnessAi:ApiKey"] = Secret;
         // Selecting an OpenAI endpoint is explicit even when the model name mentions Gemini.
         config["HarnessAi:Endpoint"] = "openai-chat"; config["HarnessAi:BaseUrl"] = "http://127.0.0.1:1/custom/v1";

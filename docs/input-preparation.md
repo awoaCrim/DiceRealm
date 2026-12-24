@@ -72,7 +72,7 @@
 
 准备供应商沿用服务端 `TextAi:Endpoint/ApiKey/Model`，缺少 key 或 model 时不选择默认模型。系统消息仅包含主持提供的准备提示词原文；受限机器输出合同放在 user 数据内。这里只外发本次明确提交的 source/intent，不读取其他战役内容；普通玩家理解/叙事仍使用有界公开上下文，不能借准备功能恢复发送完整 sourceText、facts、主持秘密或未到达知识。
 
-`PreparationAi:TimeoutSeconds` 默认 120，限制 5–300；`PreparationAi:MaximumTokens` 默认 4096，限制 256–16384。浏览器现有请求超时为 60 秒，超时后保持原请求恢复，不自动追加调用。环境变量写法见 [.env.example](../.env.example)。
+`PreparationAi:TimeoutSeconds` 默认 120，限制 5–300。浏览器现有请求超时为 60 秒，超时后保持原请求恢复，不自动追加调用。环境变量写法见 [.env.example](../.env.example)。
 
 服务端 `data/preparation/{campaignId}.json` 独立原子保存回执，单数据目录仍只允许一个服务写入。同战役准备调用串行，同 ID 并发只外发一次；供应商等待不长期持有 CampaignStore 游戏锁。记录损坏或未知 schema 拒绝并保留原文件，不初始化空记录覆盖。调用前持久保存 unknown，再预留文本尝试额度；失败与超时仍计尝试，额度不是金额上限。
 

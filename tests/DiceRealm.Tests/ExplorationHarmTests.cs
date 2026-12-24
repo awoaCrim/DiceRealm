@@ -102,8 +102,11 @@ internal static class ExplorationHarmTests
             catch (GameException e) { Check.Equal("invalid_check_harm", e.Code); }
             Check.Equal(version, (await room.H.Get(room.Id))!.Version);
         }
+        // A type that is none is answered with every one there is; the table's own word for one is that one.
+        try { await room.Call(Save(new { damage = new { source = "setback", type = "尖刺" } })); throw new Exception("Unknown damage accepted"); }
+        catch (GameException e) { Check.True(e.Message.Contains("「尖刺」") && DiceRealm.Server.Domain.Rules.DamageTypes.All(e.Message.Contains) && e.Message.Contains("Slashing（挥砍）"), e.Message); }
         // A setback hazard at level 1 is 1d10 (XDMG damage by severity).
-        var waiting = await room.Call(Save(new { damage = new { source = "setback", type = "Fire" }, halfOnSuccess = true }));
+        var waiting = await room.Call(Save(new { damage = new { source = "setback", type = "火焰" }, halfOnSuccess = true }));
         Check.True((await room.H.Get(room.Id))!.PendingRoll!.Description.Contains("1d10 Fire伤害（成功减半）"));
     }
     public static async Task FallDropsAndMassiveDamageKills()
@@ -201,11 +204,17 @@ internal static class ExplorationHarmTests
         room.H.Http.DefaultRequestHeaders.Authorization = new("Bearer", lyra.AccessToken);
         var share = (await room.H.Get(room.Id))!.PendingRoll!;
         Check.True(share.Standing);
+        // The table sees who of the check made together has rolled, until the last of them has.
+        async Task<string> Rolls() => string.Join(" ", ((await room.H.Http.GetFromJsonAsync<AdventureBoard>($"/api/v1/campaigns/{room.Id}/adventure"))!.Seats ?? []).Where(s => s.State == "roll")
+            .OrderBy(s => s.Done).Select(s => (s.ActorId == lyraId ? "Lyra" : "Arden") + (s.Save ? " save" : "") + (s.Done ? " done" : "")));
+        Check.Equal("Arden save", (await Rolls()).Replace("Lyra save", "").Trim());
         await room.Roll(share.Id, share.Version);
         room.H.Http.DefaultRequestHeaders.Authorization = new("Bearer", room.Token);
+        Check.Equal("Arden save Lyra save done", await Rolls());
         var own = (await room.H.Get(room.Id))!;
         Check.True(own.PendingRoll is { Available: true } r && r.Version == own.Version, own.PendingRoll?.Reason ?? "no roll");
         await room.Roll(own.PendingRoll!.Id, own.Version);
+        Check.Equal("", await Rolls());
         var arden = await room.Character();
         Check.Equal(arden.MaxHitPoints - 4, arden.HitPoints);
     }

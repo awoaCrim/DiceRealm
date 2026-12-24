@@ -13,7 +13,7 @@ public sealed class PreparationService(CampaignStore store, PreparationCatalog c
     IConfiguration configuration, ILogger<PreparationService> logger)
 {
     public const int MaximumRequestBytes = PreparationLimits.MaximumRequestBytes;
-    private readonly TimeSpan deadline = TimeSpan.FromSeconds(Math.Clamp(configuration.GetValue("PreparationAi:TimeoutSeconds", 120), 5, 300));
+    private TimeSpan Deadline => RuntimeSettings.Seconds(configuration, "PreparationAi:TimeoutSeconds");
 
     public Task<PreparationStatus> Status(string id, string token, CancellationToken ct) =>
         store.Access(id, token, false, c =>
@@ -83,7 +83,7 @@ public sealed class PreparationService(CampaignStore store, PreparationCatalog c
             try
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(deadline);
+                timeout.CancelAfter(Deadline);
                 var proposal = await provider.Generate(
                     new(request.Input.SourceText, request.Input.Intent, request.Prompt.Text), timeout.Token, campaign.Id);
                 var outcome = PreparationProjection.Project(request.Input, proposal);

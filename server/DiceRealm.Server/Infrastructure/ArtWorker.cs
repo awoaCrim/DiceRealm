@@ -19,7 +19,7 @@ public sealed class ArtWorker(SceneArtCatalog scenes, NpcPortraitCatalog portrai
                 try
                 {
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-                    timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(configuration.GetValue("ImageAi:TimeoutSeconds", 180), 15, 300)));
+                    timeout.CancelAfter(RuntimeSettings.Seconds(configuration, "ImageAi:TimeoutSeconds"));
                     var png = await generator.Generate(job.Request, timeout.Token).WaitAsync(timeout.Token);
                     catalog.Complete(job, png);
                 }

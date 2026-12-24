@@ -29,6 +29,7 @@ import {matesOf} from './play/hands.js';
 import {natural,recordedCheckText,recordedCheckParts,recordedCheckDice,combatEntryCard,combatEntryText,combatRollFacts,battleRollLine,activityResultItems,duplicatesCombatNarrative} from './combat-log.js';
 import {watchStoryProgress,storyProgressMessage,createStoryProgress} from './story-progress.js';
 import {createMapPane} from './play/map.js';
+import {nameUnits} from './play/units.js';
 import {combatView} from './play/combat.js';
 import {loadArt} from './play/art.js';
 import {createScreen} from './play/screen.js';
@@ -153,7 +154,7 @@ export function storyMessages(entry,snapshot,progress=[],openCharacter,progressM
     // shownThrough: while the map plays this fight back, a record waits until the board reaches it.
     if(Number.isFinite(shownThrough)&&item.entry&&snapshot?.combat&&item.entry.presentation?.combatId===snapshot.combat.id&&item.entry.sequence>shownThrough)continue;
     if(item.type==='check'){messages.push(rollCard(item.check,name,time));if(standing)messages.push(h('p.msg-system.msg-result',{},playerText(standing)));continue;}
-    const nameFor=id=>(snapshot.combat&&item.entry.presentation?.combatId===snapshot.combat.id?snapshot.combat.units.find(unit=>unit.id===id)?.name:'')
+    const nameFor=id=>(snapshot.combat&&item.entry.presentation?.combatId===snapshot.combat.id?nameUnits(snapshot.combat.units).get(id)?.name:'')
       ||memberFor(snapshot,id)?.character.name||id;
     const card=()=>combatEntryCard(item.entry,{host,includeCheck:item.includeCheck,compact:true,nameFor});
     if(!player)combatDetails.push(card());
@@ -168,7 +169,7 @@ export function storyMessages(entry,snapshot,progress=[],openCharacter,progressM
     if(roll){messages.push(roll);struck=item.entry.attack?.damage>0;continue;}
     // A record without dice is one line of the fight, not an engine card.
     const told=combatEntryText(item.entry);
-    if(told&&!narrated&&(!player||!combatRollFacts(item.entry).length)){messages.push(h('p.msg-system.msg-fight',{'data-combat-sequence':String(item.entry.sequence)},told));continue;}
+    if(told&&!narrated&&(!player||!combatRollFacts(item.entry).length)){messages.push(h('p.msg-system.msg-fight',{'data-combat-sequence':String(item.entry.sequence),'data-unit':item.entry.actorId||null},told));continue;}
     // A player reads the narration that tells a record without dice; the record itself is the host's.
     if(player&&!narrated)messages.push(card());
   }
@@ -523,7 +524,7 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
     const fight=(ctx.snapshot.fights||[]).find(f=>f.id===combat.id),told=new Set();
     for(const entry of entries.values())for(const item of activityResultItems(entry))
       if(item.entry&&(item.entry.presentation?.combatId===combat.id||fight&&fightOf([fight],entry.sequence)))told.add(item.entry.sequence);
-    const last=Math.max(0,...told),units=new Map((combat.units||[]).map(u=>[u.id,u]));
+    const last=Math.max(0,...told),units=nameUnits(combat.units);
     const nameFor=id=>units.get(id)?.name||memberFor(ctx.snapshot,id)?.character.name||id;
     const rows=[];let struck=false;
     for(const log of combat.log||[]){
@@ -536,7 +537,7 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
       if(roll){roll.dataset.side=memberFor(ctx.snapshot,log.actorId)?'party':'foe';struck=log.attack?.damage>0;}
       const text=roll?null:combatEntryText(log);
       if(roll||text)rows.push({order:Infinity,key:'fight-log:'+combat.id+':'+log.sequence,node:h('div.msg-group',{'data-message':'fight-log:'+log.sequence},
-        roll||h('p.msg-system.msg-fight',{'data-combat-sequence':String(log.sequence)},text))});
+        roll||h('p.msg-system.msg-fight',{'data-combat-sequence':String(log.sequence),'data-unit':log.actorId||null},text))});
     }
     return rows;
   }
@@ -772,7 +773,7 @@ export async function renderStory(mount,ctx){
   const travelTo=go=>{if(!ctx.busy?.())void ctx.submit('party/travel',{requestId:newUuid(),expectedVersion:ctx.snapshot.version,target:go.target});};
   const hostBody=h('div.pl-host');
   const screen=createScreen({feed:feed.element,events:feed.events,combat:h('div',{hidden:true}),
-    onJournal:openWorld,onMap:open=>openMap(open),onTab:id=>showFight(id),onDisconnect:()=>{location.hash='#/campaigns';},face:id=>mapPane?.face(id)||null,portrait:id=>mapPane?.portrait(id)||null,onReport:showReport,
+    onJournal:openWorld,onMap:open=>openMap(open),onTab:id=>showFight(id),onDisconnect:()=>{location.hash='#/campaigns';},face:id=>mapPane?.face(id)||null,portrait:id=>mapPane?.portrait(id)||null,onUnit:id=>mapPane.centreOn(id),onReport:showReport,
     details:[{id:'world',title:'世界',open:()=>openWorld()},{id:'report',title:'战报',open:showReport}],
     host:{body:[hostBody],onMember:id=>openCharacter(id,null),entries:[
       {label:'休整',title:'全队休整',icon:'moon',onClick:()=>dialogs.open({title:'全队休整',wide:false,render:renderPartyRest(ctx)})},
@@ -781,7 +782,7 @@ export async function renderStory(mount,ctx){
       {label:'剧本',title:'剧本',icon:'castle',onClick:()=>openPage('campaign')},
       {label:'图册',title:'地图图册',icon:'compass',onClick:()=>openPage('maps')}]}});
   const mapPane=createMapPane(screen.mapSlot,{read:ctx.read,placesSlot:screen.placesSlot,zoomSlot:screen.zoomSlot,table:screen.table,onMove:none,onTarget:none,onPick:none,onTravel:travelTo,members:()=>ctx.snapshot.party?.members||[],
-    onMapless:screen.mapless,onFaces:()=>renderTable()});
+    onMapless:screen.mapless,onArea:screen.units.area,onFaces:()=>renderTable()});
   function showReport(){openReport({open:view=>screen.detail.open({...view,id:'report'})},ctx.read,ctx.snapshot);}
   function openWorld(){screen.detail.open({id:'world',title:'世界',render:({body})=>renderWorld(body,ctx)});}
   function openMap(open=!screen.mapOpen){if(open&&screen.isMapless)return;screen.openMap(open);mapPane.reframe();}

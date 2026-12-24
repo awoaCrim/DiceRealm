@@ -14,7 +14,7 @@
 .pco-row-text b{font-weight:500;overflow-wrap:anywhere}
 .pco-row-text span{font-size:var(--fs-sm);color:var(--text-2);overflow-wrap:anywhere}
 .workspace-dialog .pco-row>select{flex:none;width:auto;min-width:120px;height:40px;margin-left:auto}
-.pco-row>.btn{flex:none;opacity:0;transition:opacity .16s var(--ease),background .16s var(--ease),border-color .16s var(--ease)}
+.pco-row>.btn{flex:none;opacity:.6;transition:opacity .16s var(--ease),background .16s var(--ease),border-color .16s var(--ease)}
 .pco-row:hover>.btn,.pco-row:focus-within>.btn,.pco-row>.btn:focus-visible{opacity:1}
 .pco-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px}
 .pco-commit{position:sticky;bottom:0;z-index:1;align-items:center;justify-content:space-between;margin:0 -16px;padding:16px;border-top:1px solid var(--line);background:var(--surface);color:var(--text-2);font-size:var(--fs-sm)}

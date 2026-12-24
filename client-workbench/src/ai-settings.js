@@ -5,12 +5,25 @@ import {newUuid} from './api.js';
 // higher judges and narrates more carefully.
 const THINKING=[['high','高'],['medium','中'],['low','低'],['minimal','最低'],['off','关闭']];
 
-// Independent local-operator authority; never passes through campaign pending/session storage.
+// What the running service waits for, repeats and allows; the server gives value and range. An empty limit is no limit.
+const RUNTIME=[
+  ['主持',[['Harness:TimeoutSeconds','一次主持最长','秒'],['HarnessAi:AttemptTimeoutSeconds','单次请求最长','秒'],
+    ['HarnessAi:FirstAnswerSeconds','等待开始回答最长','秒'],['HarnessAi:RetryCount','失败后重试','次'],
+    ['HarnessAi:RetryInitialDelayMilliseconds','首次重试前等待','毫秒'],['Harness:MaxModelCalls','一次主持最多调用模型','次'],
+    ['Harness:MaxToolCalls','一次主持最多使用工具','次'],['HarnessAi:IncludeThoughts','返回思考内容（仅 Gemini）']]],
+  ['辅助与图片',[['TextAi:TimeoutSeconds','理解与叙事最长','秒'],['TextAi:RetellingTimeoutSeconds','私信转述最长','秒'],
+    ['PreparationAi:TimeoutSeconds','剧本整理最长','秒'],['ImageAi:TimeoutSeconds','单张图片最长','秒']]],
+  ['调用上限',[['ProviderLimits:TextDaily','文字 · 每天','次'],['ProviderLimits:ImageDaily','图片 · 每天','次'],
+    ['ProviderLimits:TextCampaignDaily','文字 · 每个房间每天','次'],['ProviderLimits:ImageCampaignDaily','图片 · 每个房间每天','次'],
+    ['ProviderLimits:TextTotal','文字 · 累计','次'],['ProviderLimits:ImageTotal','图片 · 累计','次']]]
+];
+
+// The admin's own authority; never passes through campaign pending/session storage.
 export function createOperatorApi({fetchImpl=fetch,accessToken=''}={}){
   const endpoint='/api/v1/operator/ai-settings';
   async function request(method,path='',body=null){
     let response;
-    try{response=await fetchImpl(endpoint+path,{method,headers:{'X-DiceRealm-Local-Settings':'1',...(accessToken?{Authorization:'Bearer '+accessToken}:{}),...(body?{'Content-Type':'application/json'}:{})},
+    try{response=await fetchImpl(endpoint+path,{method,headers:{...(accessToken?{Authorization:'Bearer '+accessToken}:{}),...(body?{'Content-Type':'application/json'}:{})},
       ...(body?{body}:{}),cache:'no-store',credentials:'omit',redirect:'error'});}
     catch{throw Object.assign(Error('服务管理请求结果未确认，请保留当前页面并重试原请求。'),{unconfirmed:true});}
     let value;
@@ -23,6 +36,7 @@ export function createOperatorApi({fetchImpl=fetch,accessToken=''}={}){
     }else{
       const image=value?.image;
       if(!Number.isSafeInteger(value?.version)||![value.thinkingLevel,value.combatThinkingLevel,value.helperThinkingLevel].every(v=>THINKING.some(([level])=>level===v))||!value.main||!value.helper||[value.main,value.helper].some(p=>typeof p.hasApiKey!=='boolean'||typeof p.model!=='string'||typeof p.baseUrl!=='string'||Object.hasOwn(p,'apiKey'))
+        ||!Array.isArray(value.runtime)||value.runtime.some(r=>typeof r?.key!=='string'||![r.value,r.minimum,r.maximum].every(Number.isSafeInteger)||typeof r.flag!=='boolean')
         ||!image||(typeof image.endpoint!=='string'||typeof image.editsEndpoint!=='string'||typeof image.model!=='string'
           ||typeof image.hasApiKey!=='boolean'||typeof image.allowReferenceUpload!=='boolean'||typeof image.sendResponseFormat!=='boolean'||Object.hasOwn(image,'apiKey')))
         throw Object.assign(Error('AI 配置响应不完整或包含不应返回的密钥。'),{unconfirmed:true});
@@ -102,6 +116,21 @@ export function renderAiSettings(mount,ctx){
       label('完整生成接口（/images/generations）',endpoint),label('完整编辑接口（/images/edits，使用参考图时需要）',editsEndpoint),
       label('图片模型名称',model),label('密钥',keyAction),apiKey,
       h('label.check',{},allowReferenceUpload,'允许上传选中的参考图'),h('label.check',{},sendResponseFormat,'发送 response_format=b64_json')));
+    const runtime=new Map();
+    for(const saved of state.runtime)runtime.set(saved.key,{...saved,input:saved.flag?h('input',{type:'checkbox',checked:saved.value===1})
+      :h('input',{type:'number',step:'1',min:String(Math.max(0,saved.minimum)),max:String(saved.maximum),value:saved.value<0?'':String(saved.value),placeholder:saved.minimum<0?'不限':''})});
+    for(const {input} of runtime.values())for(const event of ['input','change'])input.addEventListener(event,update);
+    form.append(h('section.ai-provider',{'data-ai-role':'runtime'},h('h4',{},'运行参数'),...RUNTIME.map(([title,rows])=>
+      h('section.ai-runtime',{},h('h5',{},title),h('div.ai-field-row',{},...rows.filter(([key])=>runtime.has(key)).map(([key,name,unit])=>{
+        const {input,flag}=runtime.get(key);input.setAttribute('aria-label',name);
+        return flag?h('label.check',{},input,name):label(name,h('div.ai-unit',{},input,unit));
+      }))))));
+    // null when a number is missing or out of its range.
+    const runtimeValue=({input,flag,minimum,maximum})=>{
+      if(flag)return input.checked?1:0;
+      const text=String(input.value).trim(),number=text===''&&minimum<0?-1:text===''?NaN:Number(text);
+      return Number.isInteger(number)&&number>=minimum&&number<=maximum&&!(input.validity?.badInput)?number:null;
+    };
     // Switching the directory retains the same controls and the single save payload.
     const providerNav=h('nav.ai-provider-nav',{'aria-label':'AI 服务目录'});
     function selectProvider(role){
@@ -109,7 +138,7 @@ export function renderAiSettings(mount,ctx){
       for(const section of form.querySelectorAll('[data-ai-role]'))section.hidden=section.dataset.aiRole!==role;
       for(const button of providerNav.children)button.setAttribute('aria-pressed',String(button.dataset.providerRole===role));
     }
-    providerNav.append(...[['main','DM 叙事主模型'],['helper','轻量辅助模型'],['image',imageTitle]].map(([role,title])=>
+    providerNav.append(...[['main','DM 叙事主模型'],['helper','轻量辅助模型'],['image',imageTitle],['runtime','运行参数']].map(([role,title])=>
       h('button.btn.sheet-entry',{type:'button','data-provider-role':role,onclick:()=>selectProvider(role)},h('strong',{},title))));
     form.append(providerNav);selectProvider(activeRole);
     // The save bar applies to all providers, including hidden, edited sections.
@@ -120,7 +149,8 @@ export function renderAiSettings(mount,ctx){
         const edited=value(role),saved=state[role];
         return edited.provider!==saved.provider||edited.baseUrl!==saved.baseUrl
           ||edited.model!==saved.model||edited.endpointIsComplete!==!!saved.endpointIsComplete||edited.keyAction!=='keep';
-      })||imageChanged()||thinking.value!==state.thinkingLevel||combatThinking.value!==state.combatThinkingLevel||helperThinking.value!==state.helperThinkingLevel;
+      })||imageChanged()||thinking.value!==state.thinkingLevel||combatThinking.value!==state.combatThinkingLevel||helperThinking.value!==state.helperThinkingLevel
+        ||[...runtime.values()].some(r=>runtimeValue(r)!==r.value);
       form.disabled=busy||!!pending||!verified;save.disabled=busy||!!pending||!verified;
       retry.hidden=!pending;retry.disabled=busy;reload.disabled=busy||!!pending;readProbe.hidden=!probeId;readProbe.disabled=busy;
       for(const {test,testHint,role} of tests){
@@ -168,7 +198,10 @@ export function renderAiSettings(mount,ctx){
     }
     async function saveSettings(){
       if(busy||pending||disposed||!verified)return;
-      const payload={requestId:newUuid(),expectedVersion:state.version,main:value('main'),helper:value('helper'),image:value('image'),thinkingLevel:thinking.value,combatThinkingLevel:combatThinking.value,helperThinkingLevel:helperThinking.value};
+      const wrong=[...runtime.values()].find(r=>runtimeValue(r)===null);
+      if(wrong){selectProvider('runtime');wrong.input.focus();message.textContent=`「${wrong.input.getAttribute('aria-label')}」只能填 ${Math.max(0,wrong.minimum)}–${wrong.maximum} 的整数。`;return;}
+      const payload={requestId:newUuid(),expectedVersion:state.version,main:value('main'),helper:value('helper'),image:value('image'),thinkingLevel:thinking.value,combatThinkingLevel:combatThinking.value,helperThinkingLevel:helperThinking.value,
+        runtime:Object.fromEntries([...runtime].map(([key,r])=>[key,runtimeValue(r)]))};
       pending={kind:'save',body:JSON.stringify(payload)};await sendOriginal();
     }
     async function testModel(role){

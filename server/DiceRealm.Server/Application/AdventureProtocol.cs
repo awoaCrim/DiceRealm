@@ -153,6 +153,9 @@ public static class AdventureSessions
     public static bool HasUnconfirmedSteps(HarnessRunView run) =>
         run.Progress?.Any(step => step.Kind == "model" && step.Status == "started") ?? false;
 
+    private static bool Settled(HarnessRunView run) => (run.Progress ?? []).Any(step =>
+        step.Kind == "tool" && step.Status == "done" && step.Version is not null && (step.Tool == "world_record" || Settles(step.Tool)));
+
     public static string Phase(HarnessRunView run) => run.Recovery == "blocked" ? Blocked : run.Recovery is "delegation" or "return" ? Ready : run.Status switch
     {
         "queued" => Queued,
@@ -161,12 +164,13 @@ public static class AdventureSessions
         "waiting" => run.Wait?.Kind == "player" ? NeedsAnswer : NeedsConfirmation,
         "interrupted" => HasUnconfirmedSteps(run) ? Unconfirmed : Ready,
         // The model never answered and nothing had been done yet: the words go back to the player as they were.
-        "unknown" => run.Opening || (run.Progress ?? []).Any(step => step.Kind == "tool" && step.Status == "done" && step.Version is not null && (step.Tool == "world_record" || Settles(step.Tool))) ? Unconfirmed : Failed,
+        "unknown" => run.Opening || Settled(run) ? Unconfirmed : Failed,
         "cancelling" => Stopping,
         "cancelled" => Stopped,
         // A run stopped because its character died or the game ended told everything there was; the end is the outcome.
         "failed" when run.Error is "character_dead" or "game_over" => Done,
-        "failed" => Failed,
+        // What was settled stands: sent again, the same words would do it twice.
+        "failed" => Settled(run) ? Unconfirmed : Failed,
         _ => Done
     };
 
@@ -177,6 +181,8 @@ public static class AdventureSessions
         "harness_transport_limit" => "主持暂时无法回应：这次的资料太大，没能发给模型。已发生的事都保存着，请联系管理员。",
         "harness_context_budget_unknown" => "主持暂时无法回应：模型配置有问题。已发生的事都保存着，请联系管理员。",
         "harness_context_preparation_failed" => "主持暂时无法回应：冒险记录正在整理。已发生的事都保存着，稍后再试。",
+        "harness_model_refused" => "主持暂时无法回应：模型服务拒绝了请求，多半是余额用完或密钥失效。已发生的事都保存着，请联系管理员。",
+        "harness_model_quota_exceeded" => "主持暂时无法回应：模型调用次数已用完。已发生的事都保存着，请联系管理员。",
         "harness_context_limit" => "主持暂时无法回应：资料超出了模型能读的长度。已发生的事都保存着，请联系管理员。",
         _ => ""
     };

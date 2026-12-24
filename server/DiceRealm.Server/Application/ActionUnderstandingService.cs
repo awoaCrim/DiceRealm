@@ -187,12 +187,13 @@ public sealed partial class GameService
     private async Task<Resolution> InterpretIntent(Campaign c, PendingIntent intent, bool root, bool autoExecute = false, string requestId = "")
     {
         string related = intent.Text + " " + string.Join(" ", intent.Clarifications.Select(x => x.Answer));
-        var candidates = IntentContexts.SelectCandidates(ActionUnderstanding.Candidates(c, rootId: intent.Id, includeRecording: false, includeWearables: autoExecute), related);
+        var candidates = IntentContexts.SelectCandidates(ActionUnderstanding.Candidates(c, rootId: intent.Id, includeRecording: false, includeWearables: autoExecute)
+            .Where(o => o.Action?.Kind != "combat.start" || !Revealed.Ambush(c)).ToArray(), related);
         var context = IntentContexts.Build(c, intent.Text, intent.Clarifications.ToArray(), candidates);
         IntentInterpretation decision;
         AdventureDecision? directed = null;
         WorldMemoryEntry[] memoryPlan = [];
-        using var timeout = new CancellationTokenSource(textDeadline);
+        using var timeout = new CancellationTokenSource(TextDeadline);
         try
         {
             IIntentInterpreter provider = c.OfflineTrial ? new OfflineText() : interpreter;

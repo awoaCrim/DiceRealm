@@ -186,7 +186,7 @@ public sealed class MapWorker(MapCatalog catalog, IMapImageGenerator generator, 
                 try
                 {
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-                    timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(configuration.GetValue("ImageAi:TimeoutSeconds", 180), 15, 300)));
+                    timeout.CancelAfter(RuntimeSettings.Seconds(configuration, "ImageAi:TimeoutSeconds"));
                     catalog.RequireGenerationLease(asset);
                     var png = await generator.Generate(asset, timeout.Token);
                     catalog.Complete(asset, png);

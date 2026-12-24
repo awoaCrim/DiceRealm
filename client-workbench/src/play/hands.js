@@ -54,7 +54,20 @@ export function createHands({snapshot,send,portrait}){
     forShared:(holder,item)=>free()?some(item,[holder],()=>'拿走',(from,quantity)=>send({operation:'take',itemId:item.id,quantity,from})):[],
     forPurse(mate){
       const parts=[['金',100],['银',10],['铜',1]].map(([name,cp])=>[count(name,9999,0),cp]);
-      return [h('div.pop-coins',{},...parts.map(([node])=>node)),button('给'+mate.name,()=>{const cp=parts.reduce((sum,[node,worth])=>sum+read(node)*worth,0);if(cp)send({operation:'give',to:mate.id,cp});})];
+      return [h('div.pop-coins',{},...parts.map(([node])=>node)),button('给钱',()=>{const cp=parts.reduce((sum,[node,worth])=>sum+read(node)*worth,0);if(cp)send({operation:'give',to:mate.id,cp});})];
     },
-    split:()=>snapshot().combat?.status!=='active'&&mates().length?h('button.btn.btn-sm.btn-ghost',{type:'button',onclick:()=>send({operation:'split'})},'平分'):null};
+    split:(label='平分')=>snapshot().combat?.status!=='active'&&mates().length?h('button.btn.btn-sm.btn-ghost',{type:'button',onclick:()=>send({operation:'split'})},label):null,
+    // The party window's own menu: the money shared out, or a teammate, and then what to hand them (`to` opens it).
+    menu(to){
+      if(!matesOf(snapshot()).length)return [];
+      const list=mates();if(!list.length)return [h('p.pco-note',{},'轮到自己时才能递东西')];
+      return [this.split('平分金币'),...list.map(m=>button('给'+m.name+'…',()=>to(m)))];
+    },
+    forMate(mate){
+      const items=(snapshot().character?.inventory||[]).filter(i=>i.quantity>0&&givable(i));
+      const pick=h('select',{'aria-label':'物品'},...items.map(i=>h('option',{value:i.id},equipmentName(i.id,i.name)+(i.quantity>1?' ×'+i.quantity:'')))),n=count('数量',9999);
+      const chosen=()=>items.find(i=>i.id===pick.value)||items[0],fit=()=>{const max=chosen().quantity-(chosen().equipped?1:0);n.hidden=max<2;n.querySelector('input').max=String(max);n.querySelector('input').value='1';};
+      if(items.length){pick.addEventListener('change',fit);fit();}
+      return [h('p.pop-menu-title',{},'给'+mate.name),...(items.length?[pick,n,button('递过去',()=>{const max=Number(n.querySelector('input').max),quantity=Math.min(read(n),max);if(quantity)give(chosen(),mate.id,quantity);})]:[]),...this.forPurse(mate)];
+    }};
 }

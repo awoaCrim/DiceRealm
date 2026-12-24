@@ -13,6 +13,7 @@ import {createCard} from './card.js';
 import {memberLines} from './member-card.js';
 import {actorLabel} from '../tasking.js';
 import {createMapPane} from './map.js';
+import {nameUnits} from './units.js';
 import {createBackdrop} from './backdrop.js';
 import {combatView,respondModel,reviewEntries,offeredChoices,createCombatBar,unusedTurn,spellCard,groupPick,aimedCard} from './combat.js';
 import * as turn from './turn.js';
@@ -68,7 +69,7 @@ function play(connection,pending,first){
   // targeting: 'attack' or 'missile' (Magic Missile allocation, one missile per click on the map).
   // queued: the first action written while the entrance is generated, sent once it is saved.
   let heldFor='',heldUntil=0,openingAttempted=false,openingWaits=false,openingError='',autoAttempt='',sentText=null,targeting=null,picking=null,returnedFailure='',queued=false,writingAt=0;
-  const seenRolls=new Set(),seenIntents=new Set(),seenWaits=new Set();
+  const seenRolls=new Set(),seenIntents=new Set(),seenWaits=new Set();let seenAsk='';
   const who=id=>actorLabel(snapshot,id);
   // A teammate's party move or rest this seat has not answered yet.
   const openAsk=()=>{const ask=snapshot?.partyAsk,me=snapshot?.party?.selfActorId;return ask?.consent?.some(v=>v.actorId===me&&v.answer==='')?{...ask,self:me}:null;};
@@ -111,7 +112,7 @@ function play(connection,pending,first){
   const rulebook=createRulebook({auth:()=>({campaignId:connection.campaignId,accessToken:connection.accessToken,timelineId:timeline()})});
   const screen=createScreen({rulebook,feed:feed.element,events:feed.events,combat:bar.element,onSend:submit,onDraft:saveDraft,onNotice:noticeAction,
     onCharacter:()=>toggleDetail('character',()=>character.show()),onMember:id=>openMember(id),onJournal:()=>toggleDetail('journal',openJournal),onMap:openMap,
-    onQuick:act,onHost:hostControls,onWord:word=>signal({kind:'word',word}),onHelp:(to,on)=>void hand({operation:'help',to,on}),onDrop:dropOnMate,onTab:id=>showFight(id),onDisconnect:disconnect,face:id=>map.face(id),portrait:id=>map.portrait(id),onDraw:drawPortrait,onReport:()=>report(),
+    onQuick:act,onHost:hostControls,onWord:word=>signal({kind:'word',word}),onHelp:(to,on)=>void hand({operation:'help',to,on}),onDrop:dropOnMate,onUnit:id=>map.centreOn(id),onHands:(button,pop)=>hands.menu(mate=>pop.menuAt(button,hands.forMate(mate))),onTab:id=>showFight(id),onDisconnect:disconnect,face:id=>map.face(id),portrait:id=>map.portrait(id),onDraw:drawPortrait,onReport:()=>report(),
     details:[{id:'character',title:'角色',open:()=>character.show()},{id:'journal',title:'手记',open:()=>openJournal()},{id:'report',title:'战报',open:()=>report()}]});
   const report=(fight='')=>openReport(read('report'),ctx.read,snapshot,{fight,face:id=>map.portrait(id)});
   // A fight that has ended is worth a card: a plate names its best hand, and the report opens on it.
@@ -146,7 +147,7 @@ function play(connection,pending,first){
   // The map lies in its own window; opened big (M) that window has the whole screen.
   // A battle is framed above the action bar whether or not it is one's turn: hidden, its last height holds.
   let barRoom=172;
-  const map=createMapPane(screen.mapSlot,{read:ctx.read,placesSlot:screen.placesSlot,zoomSlot:screen.zoomSlot,table:screen.table,onSay:say,members:()=>snapshot?.party?.members||[],people:()=>snapshot?.world?.npcs||[],onFaces:()=>render(),onNatural:(face,id)=>{const u=snapshot.combat?.units?.find(x=>x.id===id);screen.drama(face,u?.name||who(id),u?.team==='enemy');},onPing:at=>signal({kind:'ping',...at}),onPlaying:(on,active,through,units,round)=>{replaying=on;replayActive=active||null;replayRound=on?round||0:0;ctx.replayThrough=on?through:null;replayUnits=on?units:null;render();feed.refreshShared();},hold:()=>card.landing,onMapless:screen.mapless,inset:()=>bar.element.hidden?barRoom:(barRoom=bar.element.offsetHeight+24),onMove:option=>/借机攻击/.test(option.details?.note||'')?review('移动',[{...option,label:'移动',details:{...option.details,targetLabel:''}}]):act(option),onTarget:(id,options)=>targeting==='missile'?allocate(options[0]):aim(options,picking?.aim?picking.label:'选择攻击方式'),onPick:pickCentre});
+  const map=createMapPane(screen.mapSlot,{read:ctx.read,placesSlot:screen.placesSlot,zoomSlot:screen.zoomSlot,table:screen.table,onSay:say,members:()=>snapshot?.party?.members||[],people:()=>snapshot?.world?.npcs||[],onArea:screen.units.area,onFaces:()=>render(),onNatural:(face,id)=>{const u=snapshot.combat?.units?.find(x=>x.id===id);screen.drama(face,nameUnits(snapshot.combat?.units).get(id)?.name||who(id),u?.team==='enemy');},onPing:at=>signal({kind:'ping',...at}),onPlaying:(on,active,through,units,round)=>{replaying=on;replayActive=active||null;replayRound=on?round||0:0;ctx.replayThrough=on?through:null;replayUnits=on?units:null;render();feed.refreshShared();},hold:()=>card.landing,onMapless:screen.mapless,inset:()=>bar.element.hidden?barRoom:(barRoom=bar.element.offsetHeight+24),onMove:option=>/借机攻击/.test(option.details?.note||'')?review('移动',[{...option,label:'移动',details:{...option.details,targetLabel:''}}]):act(option),onTarget:(id,options)=>targeting==='missile'?allocate(options[0]):aim(options,picking?.aim?picking.label:'选择攻击方式'),onPick:pickCentre});
   // A first game's guide: what to type, the map, and a fight's attack and end of turn.
   const tips=createTips(storage,{onDone:()=>render()});screen.element.append(tips.element);
   const alerts=createAlerts({onOpen:to=>to.startsWith('report:')?report(to.slice(7)):to==='journal'?openJournal():to==='items'?character.show('items'):to==='character'?character.show('overview'):screen.windows.toggle('events',true),onBack:payload=>void hand(payload)});
@@ -256,7 +257,7 @@ function play(connection,pending,first){
       examples:!tips.seen('acted')&&!opening&&!out&&turn.canSend(t)&&!sending&&!record&&snapshot.combat?.status!=='active'&&session?.phase!=='needsAnswer'?examplesModel(snapshot):[],
       ask:session?.phase==='needsAnswer'?session.question||'':'',asked:othersAsked.map(q=>({name:names([q.actorId])||'队友',question:q.question})),
       status:offline?'连接中断，正在重试…':status||adventureNotice||sessionNote||'',
-      notice:shownNotice(noticeModel(t,{pending:!!record,sending,recovery:recovery()})),busy:sending,
+      notice:shownNotice(noticeModel(t,{pending:!!record,sending,recovery:recovery(),ask:openAsk()})),busy:sending,
       composer:{closed,over:!ending&&turn.partyLost(snapshot),quick:shown.combat?.status==='active'||snapshot.pendingRoll?[]:offeredChoices(snapshot,a=>a.kind.startsWith('rest.')||QUICK.has(a.kind)),editable:(entering||!opening)&&!out,canSend:(entering||!sending&&!record)&&sendable&&!out,needsText:!opening||entering,
         word:opening&&!entering?'开场':session?.phase==='needsAnswer'?'回答':'发送',
         placeholder:out?'昏迷中':opening&&!entering?'':turn.canConfirmRoll(session,snapshot)&&snapshot.pendingRoll.available!==false?'':session?.phase==='needsAnswer'?'回答主持'
@@ -481,7 +482,7 @@ function play(connection,pending,first){
       // A death save comes as a roll with its wait; cancelling the roll must not pop the wait up again.
       seenRolls.add(roll.id);if(wait)seenWaits.add(wait.key);card.show(rollCard());
     }else if(intent&&turn.matchesConfirmation(session,snapshot,'intent',intent.id)&&!seenIntents.has(intentKey(intent))){seenIntents.add(intentKey(intent));card.show(intentCard());}
-    else if(openAsk())card.show(askCard());
+    else if(openAsk()&&seenAsk!==openAsk().intentId){seenAsk=openAsk().intentId;card.show(askCard());}
     else if(wait&&!seenWaits.has(wait.key)){const next=respondCard();if(next){seenWaits.add(wait.key);card.show(next);}}
   }
 
@@ -677,11 +678,12 @@ function play(connection,pending,first){
     return open&&(act===open||act==='respond'&&open==='actions')?null:notice;
   }
   function noticeAction(){
-    const notice=noticeModel(turnState(),{pending:!!pendingRecord(),sending,recovery:recovery()});
+    const notice=noticeModel(turnState(),{pending:!!pendingRecord(),sending,recovery:recovery(),ask:openAsk()});
     switch(notice?.act){
       case 'retry':void send();break;
       case 'roll':if(snapshot.pendingRoll)card.show(rollCard());break;
       case 'intent':if(snapshot.pendingIntent)card.show(intentCard());break;
+      case 'ask':if(openAsk())card.show(askCard());break;
       case 'sessions':card.show({kind:'sessions',sessions:active});break;
       case 'continue':void command('adventure-continue',{sessionId:session.sessionId});break;
       case 'stop':void command('adventure-stop',{sessionId:session.sessionId});break;

@@ -17,13 +17,13 @@ internal sealed class HarnessProviderSettings(IConfiguration configuration)
     public static bool Named(string? endpoint) => endpoint is "gemini" or "openai-chat" or "openai-responses";
     private readonly string exploration = Level(configuration, "ThinkingLevel", "low"), combat = Level(configuration, "CombatThinkingLevel", "low");
     public string ThinkingLevel(bool inCombat) => inCombat ? combat : exploration;
-    public bool IncludeThoughts { get; } = configuration.GetValue("HarnessAi:IncludeThoughts", true);
-    public int RetryCount { get; } = Range(configuration, "RetryCount", 3, 0, 10);
-    public int RetryInitialDelayMilliseconds { get; } = Range(configuration, "RetryInitialDelayMilliseconds", 1000, 1, 60000);
+    public bool IncludeThoughts { get; } = RuntimeSettings.Read(configuration, "HarnessAi:IncludeThoughts") == 1;
+    public int RetryCount { get; } = RuntimeSettings.Read(configuration, "HarnessAi:RetryCount");
+    public int RetryInitialDelayMilliseconds { get; } = RuntimeSettings.Read(configuration, "HarnessAi:RetryInitialDelayMilliseconds");
     // Each HTTP attempt has its own limit so a silent upstream hang becomes a retryable timeout.
-    public TimeSpan AttemptTimeout { get; } = TimeSpan.FromSeconds(Range(configuration, "AttemptTimeoutSeconds", 180, 1, 600));
+    public TimeSpan AttemptTimeout { get; } = RuntimeSettings.Seconds(configuration, "HarnessAi:AttemptTimeoutSeconds");
     // Of answers that came, the slowest began after some eighty seconds in the provider's queue.
-    public TimeSpan FirstAnswer { get; } = TimeSpan.FromSeconds(Range(configuration, "FirstAnswerSeconds", 100, 1, 600));
+    public TimeSpan FirstAnswer { get; } = RuntimeSettings.Seconds(configuration, "HarnessAi:FirstAnswerSeconds");
     // A provider out of capacity (429) is waited out, some four minutes in all; one that is away (502, 503, 504, 529) for
     // about a minute: it may be back in a moment, or closed for the month.
     public int Retries(HttpStatusCode? status) => RetryCount == 0 ? 0 : Math.Max(RetryCount, status switch
@@ -33,12 +33,6 @@ internal sealed class HarnessProviderSettings(IConfiguration configuration)
         _ => 0
     });
     public TimeSpan RetryDelay(int retry) => TimeSpan.FromMilliseconds(Math.Min(60000L, (long)RetryInitialDelayMilliseconds << (retry - 1)));
-    private static int Range(IConfiguration configuration, string key, int fallback, int minimum, int maximum)
-    {
-        int value = configuration.GetValue("HarnessAi:" + key, fallback);
-        if (value < minimum || value > maximum) throw new InvalidOperationException("HarnessAi:" + key + " is out of range.");
-        return value;
-    }
     private static string Level(IConfiguration configuration, string key, string fallback)
     {
         string value = configuration["HarnessAi:" + key] ?? fallback;
