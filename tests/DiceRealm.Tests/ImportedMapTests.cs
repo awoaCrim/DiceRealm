@@ -132,7 +132,7 @@ internal static class ImportedMapTests
             Check.Equal(original.ContentHash, images.Job.Specification.StyleReference.Snapshot.ContentHash);
             Check.Equal("description", images.Job.Specification.StyleReference.Snapshot.ReferenceMode);
             Check.Equal(owner.Snapshot.Content!.Adventure!.Hash, images.Job.Specification.StyleReference.Snapshot.Adventure.Hash);
-            Check.True(images.Job.Specification.Title.EndsWith("（扩展）", StringComparison.Ordinal));
+            Check.Equal("示意地图", images.Job.Specification.Title); // the scene's own title is not for the players yet
             Check.Equal(0, images.Job.Specification.ReferenceImages.Length);
             await AssetTests.Until(() => Task.FromResult(maps.List(id, false, false).Maps.Any(m => m.Id == images.Job.Id)));
             Check.Equal(1, images.Calls); Check.Equal(2, model.Calls);

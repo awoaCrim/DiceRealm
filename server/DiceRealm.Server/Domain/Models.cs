@@ -10,7 +10,9 @@ public sealed record Item(string Id, string Name, int Quantity, bool Equipped,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MagicItemData? Magic = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Charges = null,
     // Its holder keeps it for everybody: any teammate may take it (PartyHand).
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Shared = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Shared = false,
+    // The catalogue picture a thing without rules of its own is drawn as (ItemLooks).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Look = null);
 public sealed record CharacterEquipmentStatus(string Armor, string Current, string Reserve, string[] Issues, string[] ArmorClassSources);
 public sealed record Resource(string Name, int Current, int Maximum, string Recovery = "long", string Description = "", string Source = "XPHB");
 public sealed record Character(
@@ -51,6 +53,8 @@ public sealed record ActionDetails(string TargetLabel, string Cost, string Range
 public sealed record ActionChoice(string Kind, string Target, string Label, ActionDetails? Details = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ActionArea? Area = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Aim = null,
+    // Aims: a spell on several creatures at once is taken by a press on any of them.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Aims = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Subject = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[][]? Path = null,
     // HitChance: the attack's chance to hit in percent, shown on pointing at the target; HitWhy what it is made of, Damage
@@ -60,7 +64,21 @@ public sealed record ActionChoice(string Kind, string Target, string Label, Acti
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Damage = null,
     // "advantage" or "disadvantage", and what gives it (or both, cancelling out).
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Edge = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EdgeWhy = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EdgeWhy = null,
+    // What of the turn it takes: action, bonus, reaction, move, extra (one more thing this turn gives, lost with it) or free.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Economy = null,
+    // What a walk runs into: opportunity (an Opportunity Attack), fire. The note tells of them; Feet is the movement it takes.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Risks = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Feet = null,
+    // The spell or weapon by its name alone; Use one of several things it is used for (移动区域), Source which of several
+    // sources of the same spell, Pay what the casting is paid with ("" for nothing).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Use = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Source = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Pay = null,
+    // What a spell does, and for how many minutes it is concentrated on.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Effect = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? FocusMinutes = null);
 // A square of cells around X,Y within Radius; with Cells, exactly those [x, y] cells (a cube or a cone).
 public sealed record ActionArea(int X, int Y, int Radius, string[] Targets,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[][]? Cells = null);
@@ -74,7 +92,9 @@ public sealed record SceneView(string Id, string Title, string Summary, bool Vis
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Day = null,
     // The music for what is going on here, and the mood the host gave it (SceneMusic).
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Music = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mood = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mood = null,
+    // The place's own name, without the state its title may add (三猪小径伏击点（伏击者已除）).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null);
 // The scene's finished backdrop (Application/SceneArt.cs); absent until it is painted.
 // A finished picture from an art catalog (a scene backdrop, an NPC portrait), fetched by id and content hash.
 public sealed record ArtView(string Id, string ContentHash, int Width, int Height);
@@ -90,7 +110,10 @@ public sealed record Resolution(
     string Status, string Kind, string Summary, DiceCheck? Check, string[] Changes,
     string RulingId = "", CombatEntry[]? CombatLog = null, string ContentActionId = "", string RollId = "", string IntentId = "",
     // What the party earned by it (ExperienceAwards), a line each: told apart from the summary, which may be a place's own prose.
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Awards = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Awards = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LedgerReceipt? Receipt = null);
+// A booking made afterwards from what was told (LedgerClerk): in which run, and the words that say so.
+public sealed record LedgerReceipt(string RunId, string Quote);
 public sealed record GameEvent(
     string Id, int Sequence, string Kind, string Text, string Narrative,
     string NarrativeSource, DateTimeOffset CreatedAt, Resolution? Resolution, string ActorId = "player", PromptCallTrace[]? PromptCalls = null, ActionOrigin? Origin = null, string ReviewActorId = "", bool HostOnly = false, string PrivateText = "",
@@ -105,7 +128,9 @@ public sealed record PendingRuling(string Id, string Text, string Status, string
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PrivateStoryPart? PrivatePart = null);
 public sealed record ReferenceImage(string Id, string Name, int ByteLength, DateTimeOffset CreatedAt);
 public sealed record MapNode(string Id, string Title, string State, bool CanTravel, string Hint, float X, float Y,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unlocated = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unlocated = false,
+    // The players have no name for it yet: Title only says where it is.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unnamed = false);
 public sealed record MapEdge(string From, string To);
 public sealed record ExplorationMap(string Title, MapNode[] Nodes, MapEdge[] Edges);
 public sealed record CampaignChange(long Seen);
@@ -220,12 +245,18 @@ public sealed class Campaign
     // What the players call the places they have walked into: named by the host from what can be seen there, because the
     // adventure's own titles (三猪小径伏击点, 陷阱大厅) say what is about to happen. Null until this campaign first needs one.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? PlaceNames { get; set; }
+    // What the foes met in this room are called (NpcNames).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<GivenName>? GivenNames { get; set; }
+    // Whom and what of the adventure the players have been shown or told of by name (Revealed).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<HeardOf>? Heard { get; set; }
     // The version of each seat's last operation on its own things, which leaves no event: the same seat's older request is stale.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, int>? OwnOperations { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<PartyHelp>? Helps { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public SceneMood? Mood { get; set; }
     // Authorized actual image metadata supplied by Application inside the campaign gate.
     [JsonIgnore] public MapAssetView? BoardMapContext { get; set; }
+    // The fight about to start has no map to be laid on: open ground (BoardCombat.OpenWidth).
+    [JsonIgnore] public bool OpenField { get; set; }
     // Explicit state-only versions in this transaction, never persisted as operation history.
     // Save merges these with event versions to keep detecting accidental missing writes.
     [JsonIgnore] internal List<int> StateOnlyVersions { get; } = [];

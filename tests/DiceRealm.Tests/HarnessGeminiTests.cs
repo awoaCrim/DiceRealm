@@ -246,11 +246,17 @@ internal static class HarnessGeminiTests
         }
         await Fail(follow with { ProviderHistory = [] });
         await Fail(follow with { ProviderHistory = [new(first, null)] });
+        // What the server put in itself (the call for initiative) has no signature to lose, and says so.
+        var own = Config(); using var ownData = new DataDirectory(own); using var ownWire = new Wire((_, _) => Response([new { text = "完成" }])); using var ownHttp = new HttpClient(ownWire);
+        await new GeminiHarnessModel(ownHttp, own, new ProviderBudget(ownData, own)).Complete(follow with { PriorProviderIdentities = [], ProviderHistory = [new(HarnessJson.Read<HarnessModelReply>(HarnessJson.Element(first with { ByServer = true })), null)] }, Id(), default);
+        var put = ownWire.Bodies[0].GetProperty("contents")[1].GetProperty("parts")[0];
+        Check.Equal("context_read", put.GetProperty("functionCall").GetProperty("name").GetString());
+        Check.Equal("skip_thought_signature_validator", put.GetProperty("thoughtSignature").GetString());
         var changed = follow.Messages.ToArray(); changed[1] = changed[1] with { Content = "伪造关联" };
         await Fail(follow with { Messages = changed });
         changed = follow.Messages.ToArray(); changed[^1] = changed[^1] with { ToolCallId = "foreign_call" }; await Fail(follow with { Messages = changed });
         await Fail(Request() with { System = new string('中', 50000) }, "harness_context_limit");
-        await Fail(Request() with { MaxTokens = 4097 });
+        await Fail(Request() with { MaxTokens = -1 });
         config["HarnessAi:Model"] = "changed-model"; await Fail(follow); config["HarnessAi:Model"] = "fake-gemini-model";
         foreach (string address in new[] { "http://not-loopback.invalid/v1beta", "https://user:pass@example.invalid/v1beta", "https://example.invalid/v1beta?key=secret", "https://example.invalid/v1beta#fragment", "relative", "" })
         {
@@ -703,6 +709,9 @@ internal static class HarnessGeminiTests
         }
         catch (GameException ex) { Check.Equal("forbidden", ex.Code); }
         Check.Equal(2, wire.Calls); Check.Equal(2, budget.Read("text", campaign, true).Total);
+        // The server's own errand, reading a battle map: a picture, no tools, a long answer.
+        await model.Complete(new("只输出 JSON。", [new("user", "看图") { Images = [new("image/jpeg", image)] }], [], 16000) { Thinking = "low" }, campaign, default);
+        Check.True(!wire.Bodies[^1].TryGetProperty("tools", out _)); Check.Equal(16000, wire.Bodies[^1].GetProperty("generationConfig").GetProperty("maxOutputTokens").GetInt32());
     }
 
 

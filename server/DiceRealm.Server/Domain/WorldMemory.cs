@@ -8,11 +8,14 @@ namespace DiceRealm.Server.Domain;
 // them visible to players. Legacy records default to public and keep their previous projection.
 public sealed record WorldMemoryEntry(string Id, string Kind, string Name, string Summary, string Status, string SceneId,
     int Revision, int OriginSequence, int UpdatedSequence, string ActorId, string Source, bool Hidden = false,
-    string Visibility = "public", string RevealSceneId = "");
+    string Visibility = "public", string RevealSceneId = "",
+    // A person with a name of their own, as whoever recorded them says; one known only by trade or looks is a passer-by.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Named = false);
 // A new record has no id: it may be left out.
 public sealed record WorldMemoryProposal([Optional, DefaultParameterValue("")] string Id, string Kind, string Name, string Summary, string Status, string SceneId,
     // What is so but the party has not seen: only the host reads it, when the story is at that place.
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Unseen = false);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Unseen = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Named = false);
 public sealed record CorrectWorldMemoryRequest(string RequestId, int ExpectedVersion, string MemoryId, int Revision,
     string Name, string Summary, string Status, bool Hidden, string Reason);
 public sealed record AdventureCorrection(int OriginSequence, string Text, string Reason, string CorrectedBy, DateTimeOffset CorrectedAt, int Sequence);
@@ -61,12 +64,12 @@ public static class WorldMemories
                 throw new GameException("world_memory_capacity", "初始世界信息容量或名称冲突，未启用。", 409);
             index.Upsert(new(entry.Id, entry.Kind, entry.Name, entry.Summary, "known", entry.SceneId, 1, 0,
                 sequence, PartyEngine.HostId, "preparation", Hidden: false, Visibility: entry.Visibility,
-                RevealSceneId: entry.RevealSceneId));
+                RevealSceneId: entry.RevealSceneId, Named: entry.Kind == "npc"));
         }
     }
 
     public static WorldMemoryEntry[] Plan(Campaign c, WorldMemoryProposal[] proposals, IReadOnlySet<string> offeredIds,
-        IReadOnlySet<string> knownScenes, int originSequence, string source, int namingVersion = NpcNames.Version)
+        IReadOnlySet<string> knownScenes, int originSequence, string source)
     {
         if (proposals is null || proposals.Length > MaximumProposals || proposals.Any(p => p is null))
             throw new GameException("invalid_world_memory", "世界信息提议的数量或结构不合法。");
@@ -74,8 +77,9 @@ public static class WorldMemories
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var proposed in proposals)
         {
-            // The same matter told again under a new name is the record it already has, brought up to date.
-            var p = proposed is { Id: "", Unseen: false, Kind: not null, SceneId: not null, Summary: not null } && Same(c, proposed, proposals) is { } told ? proposed with { Id = told.Id } : proposed;
+            // Written again under the name it already has, a public record is brought up to date. Under another name it is another record:
+            // whether two of them are one matter is the host's to say, by the id.
+            var p = proposed is { Id: "", Unseen: false, Kind: not null, Name: not null } && proposals.All(x => x == proposed || x?.Name != proposed.Name) && Known(c, proposed) is { } told ? proposed with { Id = told.Id } : proposed;
             if (p.Id is null || p.SceneId is null || p.Kind is not ("npc" or "quest" or "place" or "clue" or "deed"))
                 throw new GameException("invalid_world_memory", "世界信息只能记录人物、任务、地点、线索或事迹。");
             string name = Text(p.Name, 80), summary = Text(p.Summary, 800, multiline: true);
@@ -96,19 +100,18 @@ public static class WorldMemories
                     throw new GameException("invalid_world_memory", "只能更新此次上下文中提供的同类公开信息。");
                 if (!seen.Add(p.Id)) throw new GameException("invalid_world_memory", "同一信息不能重复更新。");
             }
-            if (namingVersion >= NpcNames.Version && existing is null && p.Kind == "npc" && NpcNames.IsGeneric(name))
-                throw new GameException("invalid_world_memory", "新人物须使用个体名字或绰号；已有棋盘人物请复用工具返回的实际名字，不能只用类型或编号。");
             if (p.SceneId.Length > 0 && c.WorldAtlas?.Places.Any(place => place.MemoryId == p.Id) == true)
                 throw new GameException("invalid_world_memory", "此地点已拥有独立路线，不能用文字关联把它移动到另一个地点。");
             if (planned.Any(m => m.Kind == p.Kind && WorldMemoryIndex.Key(m.Name) == WorldMemoryIndex.Key(name)) || WorldMemoryIndex.For(c).NameExists(p.Kind, name, p.Id))
                 throw new GameException("invalid_world_memory", "同名信息已存在，请使用已提供的引用更新，不能重复建立。");
+            bool named = p.Kind == "npc" && (p.Named || existing?.Named == true);
             // An automatically repeated observation is not new evidence. Validate it first,
             // then preserve its original revision, actor, source and ordering when unchanged.
             if (existing is not null && existing.Name == name && existing.Summary == summary &&
-                existing.Status == status && existing.SceneId == p.SceneId && IsUnseen(existing) == p.Unseen) continue;
+                existing.Status == status && existing.SceneId == p.SceneId && IsUnseen(existing) == p.Unseen && existing.Named == named) continue;
             planned.Add(new(existing?.Id ?? Guid.NewGuid().ToString(), p.Kind, name, summary, status, p.SceneId,
                 (existing?.Revision ?? 0) + 1, existing?.OriginSequence ?? originSequence, c.Version + 1, c.ActingActorId, source,
-                Visibility: p.Unseen ? "host" : existing is not null && !IsUnseen(existing) ? existing.Visibility : "public", RevealSceneId: existing?.RevealSceneId ?? ""));
+                Visibility: p.Unseen ? "host" : existing is not null && !IsUnseen(existing) ? existing.Visibility : "public", RevealSceneId: existing?.RevealSceneId ?? "", Named: named));
         }
         if (WorldMemoryIndex.For(c).Count + planned.Count(m => Find(c, m.Id) is null) > MaximumEntries)
             throw new GameException("world_memory_capacity", "公开冒险信息已达当前容量，未应用新的提议。", 409);
@@ -120,20 +123,10 @@ public static class WorldMemories
                 Find(c, id) is { } entry && (IsPublic(c, entry) || IsUnseen(entry)) ? entry : throw new GameException("invalid_world_memory", "settled 只能写已提供的公开记录 id。"))
             .Where(entry => entry.Status != "resolved")
             .Select(entry => entry with { Status = "resolved", Revision = entry.Revision + 1, UpdatedSequence = c.Version + 1, ActorId = c.ActingActorId, Source = source })];
-    // Records of one kind at one place that share this much of their wording are about one thing (in play the retellings of a
-    // scene share a third to a half, different matters of the same place a tenth).
-    private const double SameMatter = .3;
-    private const int SameMatterWords = 12;
-    private static WorldMemoryEntry? Same(Campaign c, WorldMemoryProposal p, WorldMemoryProposal[] all)
-    {
-        if (p.SceneId.Length == 0) return null;
-        static HashSet<(char, char)> Pairs(string text) => text.Zip(text.Skip(1)).Where(x => char.IsLetterOrDigit(x.First) && char.IsLetterOrDigit(x.Second)).ToHashSet();
-        var words = Pairs(p.Summary);
-        return words.Count < SameMatterWords ? null : Read(c, kind: p.Kind, scenes: [p.SceneId]).Entries
-            .Where(e => all.All(x => x?.Id != e.Id)).Select(e => (Entry: e, Words: Pairs(e.Summary))).Where(x => x.Words.Count >= SameMatterWords)
-            .Select(x => (x.Entry, Share: x.Words.Count(words.Contains) / (double)Math.Min(x.Words.Count, words.Count)))
-            .Where(x => x.Share >= SameMatter).OrderByDescending(x => x.Share).Select(x => x.Entry).FirstOrDefault();
-    }
+    private static WorldMemoryEntry? Known(Campaign c, WorldMemoryProposal p) =>
+        Read(c, [p.Name], p.Kind).Entries.FirstOrDefault(e => WorldMemoryIndex.Key(e.Name) == WorldMemoryIndex.Key(p.Name.Trim()) &&
+            // A guard over there is another guard than the one here, unless "guard" is that person's own name.
+            (p.Kind != "npc" || p.Named || e.Named || p.SceneId.Length == 0 || e.SceneId == p.SceneId));
     public static void Apply(Campaign c, WorldMemoryEntry[] plan)
     {
         foreach (var entry in plan) WorldMemoryIndex.For(c).Upsert(entry);

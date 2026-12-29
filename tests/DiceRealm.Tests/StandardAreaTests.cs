@@ -8,7 +8,7 @@ internal static class StandardAreaTests
 {
     internal static Dictionary<string, int> Saves(int value = 0) => new[] { "strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma" }.ToDictionary(x => x, _ => value);
     internal static AdventureDocument WithEnemies(params ContentEnemy[] enemies) => StandardCombatTests.Document() with
-    { Scenes = StandardCombatTests.Document().Scenes.Select(s => s.Id == "causeway" ? s with { Encounter = s.Encounter! with { Enemies = enemies } } : s).ToArray() };
+    { Scenes = StandardCombatTests.Document().Scenes.Select(s => s.Id == "causeway" ? s with { Encounter = s.Encounter! with { Enemies = [.. enemies.Select(e => e with { Kind = e.Kind ?? "夹具" })] } } : s).ToArray() };
     internal static Character ThunderCaster()
     {
         var build = StandardSpellTests.Wizard(false).Build! with { Cantrips = ["thunderclap", "blade-ward", "mage-hand"] };

@@ -5,7 +5,7 @@ import {h,number} from '../dom.js';
 import {playerSheet} from './sheet.js';
 import {buildName,ruleText,optionName,abilityName} from '../rule-labels.js';
 import * as growthDraft from './growth.js';
-import {spellSummary,payText,detailLines} from './wording.js';
+import {payText,detailLines} from './wording.js';
 import {createPop} from './pop.js';
 import {ruleId} from './rulebook.js';
 import {ruleCard} from './rule-card.js';
@@ -27,6 +27,8 @@ export function choiceRequest(operation,key,count,options,values){
 }
 
 export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,busy,status,send,onClose,portrait=()=>null,hands=null}){
+  // The thing picked in the bag, kept while the window is drawn again.
+  let picked='';
   let open=null,view=null,loading=false,error='',rules=null,rulesKey='',rulesStatus='',drafts=new Map(),growth=null;
 
   function show(section='overview'){
@@ -44,7 +46,7 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
     if(view?.version!==s.version&&!loading&&!error)void readView();
     const key=JSON.stringify([s.party?.selfActorId,s.character.id,s.character.features,s.character.advancement,s.character.build?.selections]);
     if(key!==rulesKey){rulesKey=key;rules=null;rulesStatus='读取中…';void readRules(key);}
-    const signature=JSON.stringify([s.character,s.version,s.elapsedSeconds,view,loading,error,rulesStatus,busy(),status(),!!catalog(),[...drafts],
+    const signature=JSON.stringify([s.character,s.version,s.elapsedSeconds,view,loading,error,rulesStatus,busy(),status(),!!catalog(),[...drafts],portrait()?.src,
       growth&&[growth.view,growth.error,growth.draft,growth.preview,growth.previewed]]);
     if(signature===open.signature)return;
     open.signature=signature;draw();
@@ -66,9 +68,7 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
   }
   function draw(){
     const body=open.body,old=body.querySelector('.sheet-body');
-    const section=old?.dataset.section||open.section,selection=old?.dataset.entry||'';
-    const scrolled=['.sheet-page','.sheet-reader','.sheet-entry-list','.sheet-operations'];
-    const tops=scrolled.map(s=>body.querySelector(s)?.scrollTop||0),top=body.scrollTop;
+    const section=old?.dataset.section||open.section,top=body.querySelector('.sheet-page')?.scrollTop||0;
     // 成长 appears once the character has earned a level it has not taken yet; without one pending,
     // a newer campaign version (an experience award) is read again.
     if(growth?.view&&growth.version!==snapshot().version&&growth.view.maximumLevel<=growth.view.level){clearTimeout(growth.timer);growth=null;}
@@ -76,13 +76,12 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
     // While growth is read again the tab stays where the player is reading it.
     const earned=growth?.view?growth.view.maximumLevel>growth.view.level:section==='growth';
     const s=snapshot(),tabs=[...(view?.restChoices?.length?[['recovery','恢复']]:[]),...(earned?[['growth','成长',true]]:[])];
-    const sheet=playerSheet(s.character,{elapsedSeconds:s.elapsedSeconds,section,selection,rules,view,catalog:catalog(),rulebook,
-      operations:{tabs,render:panel},itemActions,loadoutActions,portrait:portrait()?.cloneNode(true)||null,hands});
+    const sheet=playerSheet(s.character,{elapsedSeconds:s.elapsedSeconds,section,rules,view,catalog:catalog(),rulebook,
+      operations:{tabs,render:panel,lock:()=>view&&(!view.enabled?view.reason||'当前不能操作角色。':view.actionBlock)||''},picked,onPick:key=>{picked=key;},itemActions,spellActions,loadoutActions,portrait:portrait()?.cloneNode(true)||null,hands});
     // The character's name and numbers head the window, where its title would be.
     open.head.replaceChildren(sheet.querySelector('.sheet-head'));
     body.replaceChildren(sheet);
-    scrolled.forEach((sel,i)=>{const n=body.querySelector(sel);if(n)n.scrollTop=tops[i];});
-    body.scrollTop=top;
+    sheet.querySelector('.sheet-page').scrollTop=top;
   }
 
   // ── operations ──
@@ -104,29 +103,20 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
     if(!view)return h('div.pco',{},...head,h('p.pco-note',{},error||'读取中…'),
       error?h('button.btn.btn-sm',{type:'button',onclick:()=>{error='';update();}},'重新读取'):null);
     const s=snapshot(),stale=view.version!==s.version;
-    head.push(!view.enabled?h('p.pco-note',{},view.reason||'当前不能操作角色。'):view.actionBlock?h('p.pco-note',{},view.actionBlock):null,
-      stale?h('p.pco-note',{},'角色有变化，正在刷新…'):null,
+    // The bag says it over its own page.
+    if(section!=='inventory')head.push(!view.enabled?h('p.pco-note',{},view.reason||'当前不能操作角色。'):view.actionBlock?h('p.pco-note',{},view.actionBlock):null);
+    head.push(stale?h('p.pco-note',{},'角色有变化，正在刷新…'):null,
       error?h('p.pco-note',{},error,' ',h('button.btn.btn-sm',{type:'button',onclick:()=>{error='';update();}},'重新读取')):null);
     const content=({inventory,spells,recovery})[section]?.()||[];
     const parts=[...head,...content].filter(Boolean);
     return parts.length?h('div.pco',{},...parts):null;
   }
-  // A spell cast with a pick (Guidance's skill, Resistance's damage type) is one row with the pick beside it.
   function effects(section){
-    const rows=new Map();
-    for(const e of (view.effects||[]).filter(e=>effectSection(e)===section)){
-      const m=e.spellSource?/^(.*?) · ([^（]+)(（.*)$/.exec(e.label):null,id=m?m[1]+m[3]:e.key;
-      if(!rows.has(id))rows.set(id,[]);
-      rows.get(id).push({e,pick:m?.[2]??''});
-    }
-    return [...rows].map(([id,list])=>{
-      const chosen=list.find(x=>x.e.key===drafts.get('effect:'+id))??list[0],e=chosen.e;
-      const pick=list.length>1?h('select',{'aria-label':'选择',onchange:event=>{drafts.set('effect:'+id,event.target.value);open.signature='';update();}},
-        ...list.map(x=>h('option',{value:x.e.key,selected:x===chosen},ruleText(x.pick)))):null;
-      // The server names a feature in both languages (回气 Second Wind); translated, the name stands once.
-      const once=text=>ruleText(text).replace(/(\S+) \1(?=\s|$)/g,'$1'),name=once(list.length>1?id:e.label);
-      return row(name,detailLines(name,e.details).map(once).filter(text=>text!==name).join(' · '),
-        pick,act('使用',{operation:'execute',key:e.key}));
+    // The server names a feature in both languages (回气 Second Wind); translated, the name stands once.
+    const once=text=>ruleText(text).replace(/(\S+) \1(?=\s|$)/g,'$1');
+    return (view.effects||[]).filter(e=>effectSection(e)===section).map(e=>{
+      const name=once(e.label);
+      return row(name,detailLines(name,e.details).map(once).filter(text=>text!==name).join(' · '),act('使用',{operation:'execute',key:e.key}));
     });
   }
   // What can be done with one item, shown where the item is read.
@@ -142,9 +132,10 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
       ...(view.wearables?.options||[]).filter(o=>o.available&&o.itemId===id).map(o=>act('穿戴'+seconds(o.seconds),{operation:'wear',key:o.key})),
       // Drinking a potion, or giving it to someone at hand.
       ...(view.effects||[]).filter(e=>e.itemId===id&&!e.spellSource).map(e=>act(ruleText(e.label),{operation:'execute',key:e.key})),
-      item&&!item.available&&item.reason?h('p.pco-note',{},item.reason):null,
+      // What locks the whole bag is said once, at its top.
+      item&&!item.available&&item.reason&&!view.actionBlock?h('p.pco-note',{},item.reason):null,
       // A pack is read like any item (its rulebook text lists what it holds): taking it out, or why not.
-      ...(view.packs||[]).filter(p=>p.itemId===id).map(p=>p.available?act('取出内容',{operation:'unpack',key:p.key}):h('p.pco-note',{},p.reason))];
+      ...(view.packs||[]).filter(p=>p.itemId===id).map(p=>p.available?act('取出内容',{operation:'unpack',key:p.key}):view.actionBlock?null:h('p.pco-note',{},p.reason))];
   }
   // Switching to the other set (when it holds something) or the grip: under the slots they change.
   // Emptying a hand is 卸下 on what it holds.
@@ -173,30 +164,24 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
       available?h('div.pco-actions',{},act(submitLabel,request,!request||JSON.stringify(request.choices)===JSON.stringify([...selected].sort()),true),
         drafts.has(draftKey)?h('button.btn.btn-sm.btn-ghost',{type:'button',onclick:()=>{drafts.delete(draftKey);open.signature='';update();}},'撤销改动'):null):null];
   }
+  // The list to prepare from, on the days it may change.
   function spells(){
-    return [...preparations(view).map(p=>group('准备法术'+(p.classId?' · '+buildName('class',p.classId):''),
-        chooser('prepare',p.classId,p.count,p.options,p.selected,p.available,p.reason,'确认准备清单',p.maxChanges?'本次最多更换 '+p.maxChanges+' 个':''))),
-      group('快捷施法',spellRows())];
+    return preparations(view).filter(p=>p.available).map(p=>group('准备法术'+(p.classId?' · '+buildName('class',p.classId):''),
+      chooser('prepare',p.classId,p.count,p.options,p.selected,p.available,p.reason,'确认准备清单',p.maxChanges?'本次最多更换 '+p.maxChanges+' 个':'')));
   }
-  // Each spell once (the server lists one choice per target, pick and slot): what it does on one line,
-  // then only the pickers whose choices differ — target, option, what pays — and 施放.
-  function spellRows(){
-    const bySpell=new Map();
-    for(const e of (view.effects||[]).filter(e=>effectSection(e)==='spells')){
-      const [name,...rest]=String(e.label).split(' / '),tail=rest.join(' / ').replace(/（[^（]*）$/,'');
-      const [who='',pick='']=tail.split(' · ');
-      if(!bySpell.has(name))bySpell.set(name,[]);
-      bySpell.get(name).push({e,who:who.trim(),pick:pick.trim(),pay:payText(e.details?.cost)});
-    }
-    return [...bySpell].map(([name,list])=>{
-      const axes=[['who','目标'],['pick','选项'],['pay','消耗']].filter(([k])=>new Set(list.map(x=>x[k])).size>1);
-      const draft=drafts.get('spell:'+name)||{},score=x=>axes.filter(([k])=>draft[k]===x[k]).length;
-      const chosen=list.reduce((best,x)=>score(x)>score(best)?x:best,list[0]);
-      const pickers=axes.map(([k,label])=>h('select',{'aria-label':label,onchange:event=>{drafts.set('spell:'+name,{...draft,[k]:event.target.value});open.signature='';update();}},
-        ...[...new Set(list.map(x=>x[k]))].map(v=>h('option',{value:v,selected:v===chosen[k]},ruleText(v)))));
-      const note=[axes.some(([k])=>k==='pay')?'':chosen.pay,spellSummary(chosen.e.details?.note)].filter(Boolean).join(' · ');
-      return row(ruleText(name),note,...pickers,act('施放',{operation:'execute',key:chosen.e.key}));
-    });
+  // What casts a spell from its row's menu (the server lists one choice per target, pick and slot): a picker for each
+  // thing its choices differ in, and 施放. Null for a spell that cannot be cast this way now.
+  function spellActions(id){
+    const list=(view?.effects||[]).filter(e=>e.cast?.spellId===id).map(e=>({key:e.key,who:e.cast.target,pick:e.cast.pick,pay:payText(e.cast.pay)}));
+    if(!list.length)return null;
+    return ()=>{
+      const axes=[['who','目标'],['pick','选项'],['pay','消耗']].map(([k,label])=>[k,label,[...new Set(list.map(x=>x[k]))]]).filter(([,,options])=>options.length>1);
+      const pickers=axes.map(([,label,options])=>h('select',{'aria-label':label},...options.map(v=>h('option',{value:v},ruleText(v)))));
+      const chosen=()=>list.find(x=>axes.every(([k],i)=>x[k]===pickers[i].value));
+      const cast=h('button.btn.btn-sm',{type:'button',disabled:!ready(),onclick:()=>{const choice=chosen();if(choice&&ready())send('character-command',{operation:'execute',key:choice.key});}},'施放');
+      const fit=()=>{cast.disabled=!chosen()||!ready();};pickers.forEach(p=>p.addEventListener('change',fit));fit();
+      return [...pickers,cast];
+    };
   }
   function recovery(){
     return (view.restChoices||[]).map(c=>group(ruleText(c.label),chooser('rest-choice',c.key,c.count,c.options,c.selected,c.available,c.reason,'确认选择')));
@@ -268,13 +253,10 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
       stale?h('p.pco-note',{},'角色有变化，这次的选择要重来。 ',again):null,
       g.error&&!stale?h('p.pco-note',{},g.error):null];
     if(v.available){
-      parts.push(group('本级提升的职业',h('div.pco-options',{},...v.classes.map(c=>h('button.pco-option'+(g.draft.classId===c.id?'.is-on':''),
-        {type:'button','aria-pressed':String(g.draft.classId===c.id),disabled:!c.eligible||stale,
+      parts.push(group('本级提升的职业',h('div.pco-options',{},...v.classes.filter(c=>c.eligible).map(c=>h('button.pco-option'+(g.draft.classId===c.id?'.is-on':''),
+        {type:'button','aria-pressed':String(g.draft.classId===c.id),disabled:stale,
           onclick:()=>{if(g.draft.classId!==c.id)editGrowth(growthDraft.chooseClass(g.draft,c.id),[]);}},
-        buildName('class',c.id,c.name)+(c.level?' '+c.level+' 级':'')))),
-        // Ineligible classes usually share one reason (multiclass requirements); say each reason once.
-        ...[...new Set(v.classes.filter(c=>!c.eligible).map(c=>c.reason))].map(reason=>h('p.pco-note',{},
-          v.classes.filter(c=>!c.eligible&&c.reason===reason).map(c=>buildName('class',c.id,c.name)).join('、')+'：'+reason))));
+        buildName('class',c.id,c.name)+(c.level?' '+c.level+' 级':''))))));
       const short=[];
       for(const grp of g.groups){
         const chosen=growthDraft.selectedIn(g.draft,grp),label=ruleText(grp.label);

@@ -181,7 +181,7 @@ public sealed partial class StandardCombatEngine
         for (int x = 0; x < b.Width; x++)
         {
             var spot = new CombatUnit { X = x, Y = y };
-            if ((x == p.X && y == p.Y) || CombatGeometry.Obstacle(b, x, y) || b.Units.Any(u => !u.Withdrawn && !Body(u).Dead && u.X == x && u.Y == y) ||
+            if ((x == p.X && y == p.Y) || CombatGeometry.Obstacle(b, x, y) || CombatGeometry.Occupants(b, new() { Team = p.Team, X = x, Y = y }, x, y).Any() ||
                 CombatGeometry.Distance(p, spot) > feet || seen && (CombatGeometry.Cover(b, p, spot) == 99 || Obscured(c, p, spot))) continue;
             yield return (x, y);
         }
@@ -462,15 +462,16 @@ public sealed partial class StandardCombatEngine
     // The damage an effect deals while it lasts (per turn, or Armor of Agathys's cold), grown by TurnUpcast.
     internal static RuleDamage[] Lasting(SpellCard card, RuleDamage[] damage, int above) => card.TurnUpcast.FirstOrDefault() is { } up && above > 0 ?
         damage.Select(d => d with { Count = d.Count + up.Count * above, Bonus = d.Bonus + up.Bonus * above }).ToArray() : damage;
-    private static string CardText(Campaign c, CastChoice o, SpellCard card)
+    // What it does, and after it what any casting of it takes and whom it reaches.
+    private static (string Effect, string Terms) CardText(Campaign c, CastChoice o, SpellCard card)
     {
         var s = o.Source; var ch = PartyEngine.CharacterFor(c, c.ActingActorId); var caster = Unit(c, c.ActingActorId); int above = Above(card, o.SlotLevel);
         if (card.Weapon is { } weapon)
-            return WeaponText(ch, s, card, weapon) + (Gestured(s.SpellId) ? "需要手势（可免费收起一件武器腾出手）。" : "");
+            return (WeaponText(ch, s, card, weapon), Gestured(s.SpellId) ? "需要手势（可免费收起一件武器腾出手）。" : "");
         if (card.Ready && o.TargetId == caster.Id)
-            return $"点燃手中的火焰，持续{card.Duration / 10}分钟；之后每次用Magic动作投掷：{(card.Attack == "melee" ? "近战" : "远程")}法术攻击（{card.Range}尺），" +
-                $"攻击加值{s.AttackBonus:+0;-0}，命中受{CardDamage(card, ch, 0, "").Count}d{card.Damage[0].Die} {card.Damage[0].Type}伤害。" +
-                (Spoken(s.SpellId) ? "须能发声" : "无需发声") + (Gestured(s.SpellId) ? "，且需要手势（可免费收起一件武器腾出手）。" : "。");
+            return ($"点燃手中的火焰，持续{card.Duration / 10}分钟；之后每次用Magic动作投掷：{(card.Attack == "melee" ? "近战" : "远程")}法术攻击（{card.Range}尺），" +
+                $"攻击加值{s.AttackBonus:+0;-0}，命中受{CardDamage(card, ch, 0, "").Count}d{card.Damage[0].Die} {card.Damage[0].Type}伤害。",
+                (Spoken(s.SpellId) ? "须能发声" : "无需发声") + (Gestured(s.SpellId) ? "，且需要手势（可免费收起一件武器腾出手）。" : "。"));
         string Dice(SpellDice d, SpellDice? up, bool ability) => $"{d.Count + (up?.Count ?? 0) * above}d{d.Die}" +
             (d.Bonus + (up?.Bonus ?? 0) * above + (ability ? CharacterEngine.Ability(ch, s.Ability) : 0) is var flat and not 0 ? $"{flat:+0;-0}" : "");
         string Damage(CombatUnit? z = null)
@@ -531,9 +532,9 @@ public sealed partial class StandardCombatEngine
                 (card.Target == "area" && card.Damage.Length > 0 ? "。伤害同次一掷，各自豁免" : "") + "。"
         };
         if (card.Save != "" && card.SavedEffect is { } onSave) text += "豁免成功者" + EffectText(card, onSave, above).TrimStart('，') + "。";
-        return text + LastingText(card) + (card.Concentration ? $"专注最多{Math.Max(1, card.Duration / 10)}分钟，替换原专注。" : "") +
+        return (text, LastingText(card) + (card.Concentration ? $"专注最多{Math.Max(1, card.Duration / 10)}分钟，替换原专注。" : "") +
             (card.Target is "area" or "creatures" ? "目标：" + string.Join("、", named) + "。" : "") +
-            (Spoken(s.SpellId) ? "须能发声" : "无需发声") + (Gestured(s.SpellId) ? "，且需要手势（可免费收起一件武器腾出手）。" : "。");
+            (Spoken(s.SpellId) ? "须能发声" : "无需发声") + (Gestured(s.SpellId) ? "，且需要手势（可免费收起一件武器腾出手）。" : "。"));
     }
     private static string ReviveWindow(long seconds) => seconds <= 60 ? "1分钟" : seconds < 86400 * 365 ? seconds / 86400 + "天" : seconds / (86400 * 365) + "年";
     // What an area that stays does, and what the spell does again on later turns.
@@ -594,44 +595,50 @@ public sealed partial class StandardCombatEngine
         bool beam = NextRay(caster, o.Source);
         if (o.Shift)
             return Choice("combat.cast", o.Key, s.Name + " / 移动区域", target, (card.ZoneMoveTime == "free" ? "随你移动，每回合一次" : o.Bonus ? "1附赠动作" : "1 Magic动作") + "；不消耗法术位",
-                $"把「{card.Label}」移到新位置（最多{card.ZoneMove}尺），仍是原来的专注" + (card.ZoneSave ? "；新覆盖到的生物如同进入区域，结算豁免与伤害" : "") + "。") with
-                { Area = new(o.CenterX, o.CenterY, 0, (o.Targets ?? []).Where(id => PresentedTarget(c, caster, Unit(c, id))).ToArray(), o.Cells!), Subject = s.SpellId };
+                $"把「{card.Label}」移到新位置（最多{card.ZoneMove}尺），仍是原来的专注" + (card.ZoneSave ? "；新覆盖到的生物如同进入区域，结算豁免与伤害" : "") + "。",
+                card.ZoneMoveTime == "free" ? "extra" : o.Bonus ? "bonus" : "action") with
+                { Name = s.Name, Use = "移动区域", Pay = "", Area = new(o.CenterX, o.CenterY, 0, (o.Targets ?? []).Where(id => PresentedTarget(c, caster, Unit(c, id))).ToArray(), o.Cells!), Subject = s.SpellId };
         if (o.Breath && card.Breath is { } breath && Body(caster).Holds.FirstOrDefault(h => h.Action == card.Id && h.Mods?.Breath is [_])?.Mods!.Breath![0] is { } breathed)
             return Choice("combat.cast", o.Key, s.Name + " / 吐息", target, "1 Magic动作；不消耗法术位",
                 $"{breath.Area.Size}尺{(breath.Area.Shape == "cone" ? "锥形" : "线形")}内的生物{Ability3(breath.Save)}豁免（DC{s.SaveDc}），失败受{breathed.Count}d{breathed.Die} {breathed.Type}伤害" +
                 (breath.Half ? "，成功减半" : "") + "。") with
-                { Area = new(o.CenterX, o.CenterY, 0, (o.Targets ?? []).Where(id => PresentedTarget(c, caster, Unit(c, id))).ToArray(), o.Cells!), Subject = s.SpellId };
+                { Name = s.Name, Use = "吐息", Pay = "", Area = new(o.CenterX, o.CenterY, 0, (o.Targets ?? []).Where(id => PresentedTarget(c, caster, Unit(c, id))).ToArray(), o.Cells!), Subject = s.SpellId };
         if (o.Dismiss && card.Dismissal is { } dismissal)
             return Opposed(caster, Unit(c, o.TargetId))
                 ? Choice("combat.cast", o.Key, s.Name + " / 驱逐 " + target, target, "1 Magic动作；不消耗法术位；结束此法术",
-                    $"{target}进行{Ability3(dismissal.Save)}豁免（DC{s.SaveDc}），失败则被逐回其原本的位面；无论成败「{card.Label}」随之结束。") with { Subject = s.SpellId }
+                    $"{target}进行{Ability3(dismissal.Save)}豁免（DC{s.SaveDc}），失败则被逐回其原本的位面；无论成败「{card.Label}」随之结束。") with { Name = s.Name, Use = "驱逐", Pay = "", Aim = o.TargetId, Subject = s.SpellId }
                 : Choice("combat.cast", o.Key, s.Name + " / 破除附魔 " + target, target, "1 Magic动作；不消耗法术位；结束此法术",
-                    $"触碰{target}，解除其身上来自{TypeNames(dismissal.Types)}的魅惑与恐慌；「{card.Label}」随之结束。") with { Subject = s.SpellId };
+                    $"触碰{target}，解除其身上来自{TypeNames(dismissal.Types)}的魅惑与恐慌；「{card.Label}」随之结束。") with { Name = s.Name, Use = "破除附魔", Pay = "", Aim = o.TargetId, Subject = s.SpellId };
         if (o.Answer)
             return Choice("combat.react", o.Key, s.Name + " / " + Unit(c, o.TargetId).Name, Unit(c, o.TargetId).Name, "1反应；不消耗法术位",
-                $"「{card.Label}」回敬{Unit(c, o.TargetId).Name}：{Ability3(card.Answer!.Save)}豁免（DC{s.SaveDc}），失败则{Named(card.Answer.Effect.Conditions)}{Ends(card.Answer.Effect.Ends, 0)}。") with { Subject = s.SpellId };
+                $"「{card.Label}」回敬{Unit(c, o.TargetId).Name}：{Ability3(card.Answer!.Save)}豁免（DC{s.SaveDc}），失败则{Named(card.Answer.Effect.Conditions)}{Ends(card.Answer.Effect.Ends, 0)}。") with { Name = s.Name, Pay = "", Subject = s.SpellId };
         if (o.Maintain)
             return Choice("combat.cast", o.Key, s.Name + "（维持）", "", "1 Magic动作；不消耗法术位",
-                $"维持「{card.Label}」；本回合不维持，回合结束时法术终止。") with { Subject = s.SpellId };
+                $"维持「{card.Label}」；本回合不维持，回合结束时法术终止。") with { Name = s.Name, Use = "维持", Pay = "", Aim = caster.Id, Subject = s.SpellId };
         if (o.Sustain)
             return Choice("combat.cast", o.Key, s.Name + "（延续） / " + target, target, "1附赠动作；不消耗法术位",
-                $"「{card.Label}」的电弧自动对{target}造成{card.Sustain[0].Count}d{card.Sustain[0].Die} {card.Sustain[0].Type}伤害，不需攻击检定。") with { Subject = s.SpellId };
+                $"「{card.Label}」的电弧自动对{target}造成{card.Sustain[0].Count}d{card.Sustain[0].Die} {card.Sustain[0].Type}伤害，不需攻击检定。", "bonus") with { Name = s.Name, Use = "延续", Pay = "", Aim = o.TargetId, Subject = s.SpellId };
         if (o.Move)
             return Choice("combat.cast", o.Key, s.Name + " / 移至" + target + "（" + s.Source + "）", target, "1附赠动作；不消耗法术位",
-                $"把「{card.Label}」移到{target}身上，仍是原来的专注：" + EffectText(card, card.Effect!) + "。") with { Subject = s.SpellId };
+                $"把「{card.Label}」移到{target}身上，仍是原来的专注：" + EffectText(card, card.Effect!) + "。", "bonus") with { Name = s.Name, Use = "移到别人身上", Pay = "", Aim = o.TargetId, Subject = s.SpellId };
         if (o.Leap)
             return Choice("combat.cast", o.Key, s.Name + " / 跳跃至" + target + "（" + s.Source + "）", target, "不消耗动作或法术位",
                 $"宝珠从{Unit(c, Body(caster).Leap!.FromId).Name}跳向{target}：新的法术攻击（加值{s.AttackBonus:+0;-0}）和新的伤害掷骰；伤害骰再出现相同点数可继续跳跃，" +
-                $"本次施法还可跳{Body(caster).Leap!.Remaining}次，每个生物只受一次。") with { Subject = s.SpellId };
+                $"本次施法还可跳{Body(caster).Leap!.Remaining}次，每个生物只受一次。", "extra") with { Name = s.Name, Use = "跳跃", Pay = "", Aim = o.TargetId, Subject = s.SpellId };
         // A spell on yourself needs no target in its name; the source only tells apart the same spell known twice.
         string aimed = card.Target == "self" && !card.Ready ? (o.Type == "" ? "" : " / " + target[(caster.Name.Length + 3)..]) : " / " + target;
         bool sources = CharacterPlayEngine.SpellSources(PartyEngine.CharacterFor(c, caster.Id)).Count(x => x.SpellId == s.SpellId) > 1;
+        string pay = o.Again || card.Level > 0 && s.Resource == "" ? "" : card.Level == 0 ? "戏法" : MagicItems.Spent(s, MagicItems.ReadDc(PartyEngine.CharacterFor(c, caster.Id), s.Resource));
+        var (effect, terms) = CardText(c, o, card);
         return Choice(reaction ? "combat.react" : "combat.cast", o.Key, s.Name + (o.Again ? "（再次）" : "") + aimed + (sources ? "（" + s.Source + "）" : ""), aimed == "" ? "" : target,
             (reaction ? "1反应" : beam ? "下一道射线，不再消耗动作" : o.Again && card.Again == "turn" ? "每回合一次，不消耗动作" : o.Bonus ? "1附赠动作" : "1 Magic动作") + "；" +
-                (o.Again ? "延续专注，不消耗法术位" : card.Level == 0 ? "戏法" : s.Resource == "" ? "此来源无资源消耗" : MagicItems.Spent(s, MagicItems.ReadDc(PartyEngine.CharacterFor(c, caster.Id), s.Resource))),
-            CardText(c, o, card) + (MagicItems.ChargeLevel(s.Resource) == 0 && SlotLevel(s.Resource) > 0 ? "每个回合最多消耗一个法术位。" : "")) with
-            { Area = o.Cells is { } cells ? new(o.CenterX, o.CenterY, 0, (o.Targets ?? []).Where(id => PresentedTarget(c, caster, Unit(c, id))).ToArray(), cells) : null,
-              Aim = card.Target == "creature" && !(card.Ready && o.TargetId == caster.Id) ? o.TargetId : null, Subject = s.SpellId };
+                (o.Again ? "延续专注，不消耗法术位" : pay == "" ? "此来源无资源消耗" : pay),
+            effect + terms + (MagicItems.ChargeLevel(s.Resource) == 0 && SlotLevel(s.Resource) > 0 ? "每个回合最多消耗一个法术位。" : ""),
+            reaction ? "reaction" : beam || o.Again && card.Again == "turn" ? "extra" : o.Bonus ? "bonus" : "action") with
+            { Name = s.Name, Source = sources ? s.Source : null, Pay = pay, Effect = effect, FocusMinutes = card.Concentration && !o.Again ? Math.Max(1, card.Duration / 10) : null,
+              Damage = card.Damage.Length == 0 ? null : PartsText(CardParts(card, PartyEngine.CharacterFor(c, caster.Id), o.SlotLevel, o.Type, card.Target == "creature" ? Unit(c, o.TargetId) : null)) + "伤害", Area = o.Cells is { } cells ? new(o.CenterX, o.CenterY, 0, (o.Targets ?? []).Where(id => PresentedTarget(c, caster, Unit(c, id))).ToArray(), cells) : null,
+              Aim = reaction && card.Target == "self" || card.Target is not ("creature" or "self") ? null : card.Target == "self" ? caster.Id : o.TargetId,
+              Aims = card.Target == "creatures" ? (o.Targets ?? []).Where(id => PresentedTarget(c, caster, Unit(c, id))).ToArray() : null, Subject = s.SpellId };
     }
 
     // ── casting ──
@@ -649,7 +656,7 @@ public sealed partial class StandardCombatEngine
         if (o.Shift)
         {
             var zone = Board(c).Standard!.Zones.First(z => z.CasterId == p.Id && z.SpellId == card.Id);
-            Add(c, "combat.cast", p.Id, $"{s.Name}：移动区域，不消耗法术位。", displayText: $"{p.Name}移动了「{card.Label}」。");
+            AddCast(c, p, card, $"{s.Name}：移动区域，不消耗法术位。", displayText: $"{p.Name}移动了「{card.Label}」。");
             Move(c, zone, o.Cells!, o.CenterX, o.CenterY, "被移入");
             return;
         }
@@ -657,14 +664,14 @@ public sealed partial class StandardCombatEngine
         {
             Concentrate(c, p, s, card, true, o.SlotLevel);
             PartyEngine.SetCharacter(c, p.Id, ch with { Effects = [.. (ch.Effects ?? []).Where(e => e.Id != card.Id), new(card.Id, card.Label, c.ElapsedSeconds + 6 * card.Duration)] });
-            Add(c, "combat.cast", p.Id, $"{s.Name}：手中燃起火焰，持续{card.Duration / 10}分钟；{cost}。", displayText: $"{p.Name}手中燃起一团火焰。");
+            AddCast(c, p, card, $"{s.Name}：手中燃起火焰，持续{card.Duration / 10}分钟；{cost}。", displayText: $"{p.Name}手中燃起一团火焰。");
             return;
         }
         if (o.Sustain) { Sustain(c, p, Unit(c, o.TargetId), card); return; }
         // Slow: a spell with a Somatic component fails one time in four, its slot spent.
         if (!o.Again && Gestured(card.Id) && Modded(p, m => m.Slowed).FirstOrDefault() is { } slow && Roll(4) == 1)
         {
-            Add(c, "combat.cast", p.Id, $"{s.Name}：{slow.Label}拖慢了手势，d4掷出1，法术失败；{cost}。", displayText: $"{p.Name}的手势太慢，「{card.Label}」没能成形。");
+            AddCast(c, p, card, $"{s.Name}：{slow.Label}拖慢了手势，d4掷出1，法术失败；{cost}。", displayText: $"{p.Name}的手势太慢，「{card.Label}」没能成形。");
             return;
         }
         if (card.Teleport > 0) { Teleport(c, p, o, card, cost); return; }
@@ -675,7 +682,7 @@ public sealed partial class StandardCombatEngine
         if (card.Dispels)
         {
             var z = Unit(c, o.TargetId); int mod = CharacterEngine.Ability(ch, s.Ability);
-            Add(c, "combat.cast", p.Id, $"{s.Name} / {z.Name}：{cost}。", target: z.Id, displayText: $"{p.Name}对{z.Name}施放「{card.Label}」。");
+            AddCast(c, p, card, $"{s.Name} / {z.Name}：{cost}。", target: z.Id, displayText: $"{p.Name}对{z.Name}施放「{card.Label}」。");
             foreach (var hold in Body(z).Holds.Where(h => SpellCards.All.ContainsKey(h.Action)).ToArray())
             {
                 int level = SpellCards.Get(hold.Action).Level, roll = level <= o.SlotLevel ? 0 : Roll(20);
@@ -693,7 +700,7 @@ public sealed partial class StandardCombatEngine
             foreach (int sides in dice) ch = MagicItems.Spend(ch, $"Hit Dice (d{sides})");
             PartyEngine.SetCharacter(c, p.Id, ch);
             int healed = Heal(c, p, Math.Max(0, rolls.Sum() + mod));
-            Add(c, "combat.cast", p.Id, $"{s.Name}：消耗生命骰{string.Join("、", dice.Select(d => "d" + d))} [{string.Join(",", rolls)}] {mod:+0;-0} = {rolls.Sum() + mod}，恢复{healed}HP；{cost}。",
+            AddCast(c, p, card, $"{s.Name}：消耗生命骰{string.Join("、", dice.Select(d => "d" + d))} [{string.Join(",", rolls)}] {mod:+0;-0} = {rolls.Sum() + mod}，恢复{healed}HP；{cost}。",
                 displayText: $"{p.Name}汲取自身的生命力，伤口愈合了一些。");
             return;
         }
@@ -702,13 +709,13 @@ public sealed partial class StandardCombatEngine
         if (card.Volley is { } volley)
         {
             SetTurn(p, t => t with { Volley = volley.Attacks });
-            Add(c, "combat.cast", p.Id, $"{s.Name}：本回合可用弓或弩攻击{volley.Attacks}次，不需攻击动作与弹药；{cost}。", displayText: $"{p.Name}的箭袋中凭空生出箭矢。");
+            AddCast(c, p, card, $"{s.Name}：本回合可用弓或弩攻击{volley.Attacks}次，不需攻击动作与弹药；{cost}。", displayText: $"{p.Name}的箭袋中凭空生出箭矢。");
             return;
         }
         if (card.Weapon is { Strike: true })
         {
             var foe = Unit(c, o.TargetId);
-            Add(c, "combat.cast", p.Id, $"{s.Name} / {foe.Name}：以{Weapon(c, p)!.Name}攻击一次；{cost}。", target: foe.Id,
+            AddCast(c, p, card, $"{s.Name} / {foe.Name}：以{Weapon(c, p)!.Name}攻击一次；{cost}。", target: foe.Id,
                 displayText: $"{p.Name}施放「{card.Label}」，{Weapon(c, p)!.Name}泛起光芒。");
             Attack(c, p, foe, false, spell: s);
             return;
@@ -719,7 +726,7 @@ public sealed partial class StandardCombatEngine
         if (card.HpAtMost > 0)
         {
             var z = targets[0]; bool low = z.HitPoints <= card.HpAtMost;
-            Add(c, "combat.cast", p.Id, $"{s.Name} / {z.Name}：HP{(low ? "不超过" : "超过")}{card.HpAtMost}；{cost}。", target: z.Id, displayText: $"{p.Name}对{z.Name}说出「{card.Label}」。");
+            AddCast(c, p, card, $"{s.Name} / {z.Name}：HP{(low ? "不超过" : "超过")}{card.HpAtMost}；{cost}。", target: z.Id, displayText: $"{p.Name}对{z.Name}说出「{card.Label}」。");
             if (low && card.Kills)
             {
                 Die(c, z);
@@ -740,7 +747,7 @@ public sealed partial class StandardCombatEngine
         {
             int each = card.TempHpPool / targets.Length;
             foreach (var z in targets) { Body(z).TemporaryHitPoints = Math.Max(Body(z).TemporaryHitPoints, each); SyncCharacter(c, z); }
-            Add(c, "combat.cast", p.Id, $"{s.Name} / {named}：各获得{each}临时HP；{cost}。", targets: targets.Select(u => u.Id).ToArray(),
+            AddCast(c, p, card, $"{s.Name} / {named}：各获得{each}临时HP；{cost}。", targets: targets.Select(u => u.Id).ToArray(),
                 displayText: $"{p.Name}的话语让{named}坚如磐石。");
             return;
         }
@@ -749,7 +756,7 @@ public sealed partial class StandardCombatEngine
             var up = card.TempHpUpcast;
             var (rolls, amount) = RollSpellDice(temp.Count + (up?.Count ?? 0) * above, temp.Die, temp.Bonus + (up?.Bonus ?? 0) * above, 0);
             int before = Body(p).TemporaryHitPoints; Body(p).TemporaryHitPoints = Math.Max(before, amount); SyncCharacter(c, p);
-            Add(c, "combat.cast", p.Id, $"{s.Name}：{(rolls.Length > 0 ? $"{rolls.Length}d{temp.Die} [{string.Join(",", rolls)}] +{amount - rolls.Sum()} = " : "")}{amount}临时HP；" +
+            AddCast(c, p, card, $"{s.Name}：{(rolls.Length > 0 ? $"{rolls.Length}d{temp.Die} [{string.Join(",", rolls)}] +{amount - rolls.Sum()} = " : "")}{amount}临时HP；" +
                 $"原有{before}，现为{Body(p).TemporaryHitPoints}。{cost}。", displayText: $"{p.Name}施放「{card.Label}」，获得{Body(p).TemporaryHitPoints}点临时生命。");
             // Armor of Agathys: the frost that comes with them.
             if (card.Effect is { } frost) LandSpell(c, p, p, card, s.SaveDc, frost, o.SlotLevel);
@@ -761,7 +768,7 @@ public sealed partial class StandardCombatEngine
             string told = string.Join("和", targets.Select(u => u.Id == p.Id ? "自己" : u.Name));
             // Protection from Poison ends the poison it guards against.
             var cured = card.Cures.Length == 0 ? [] : targets.SelectMany(z => Cure(c, z, card.Cures).Select(x => z.Name + "的" + x)).ToArray();
-            Add(c, "combat.cast", p.Id, $"{s.Name} / {named}：" + (o.Move ? "移动，不消耗法术位" : cost) + (cured.Length > 0 ? "；解除" + string.Join("、", cured) : "") + "。", targets: targets.Select(u => u.Id).ToArray(),
+            AddCast(c, p, card, $"{s.Name} / {named}：" + (o.Move ? "移动，不消耗法术位" : cost) + (cured.Length > 0 ? "；解除" + string.Join("、", cured) : "") + "。", targets: targets.Select(u => u.Id).ToArray(),
                 displayText: p.Name + (o.Move ? $"把「{card.Label}」转到{told}身上。" : card.Who == "foe" ? $"对{told}施放「{card.Label}」。" : $"为{told}施放「{card.Label}」。"));
             foreach (var z in targets)
             {
@@ -804,7 +811,7 @@ public sealed partial class StandardCombatEngine
                 int actual = Heals(card) ? Heal(c, z, amount) : 0; pool -= actual;
                 others |= actual > 0 && z.Id != p.Id;
                 var cured = Cure(c, z, card.CureOne ? [o.Type] : card.Cures);
-                Add(c, "combat.cast", p.Id, $"{s.Name} / {z.Name}：" + (Heals(card) ? $"{how}实际恢复{actual}HP" : "") +
+                AddCast(c, p, card, $"{s.Name} / {z.Name}：" + (Heals(card) ? $"{how}实际恢复{actual}HP" : "") +
                     (cured.Length > 0 ? (Heals(card) ? "，" : "") + "解除" + string.Join("、", cured) : "") + (z == targets[0] ? $"；{cost}" : "") + "。", target: z.Id,
                     displayText: $"{p.Name}对{z.Name}施放「{card.Label}」" + (actual > 0 ? $"，恢复{actual}点生命" : "") + (cured.Length > 0 ? "，解除了" + string.Join("、", cured) : "") + "。" +
                         (Heals(card) && Body(z).Conditions.Contains("Prone") ? "仍然倒地。" : ""));
@@ -819,7 +826,7 @@ public sealed partial class StandardCombatEngine
         if (card.Stabilize)
         {
             MakeStable(c, targets[0]);
-            Add(c, "combat.cast", p.Id, $"{s.Name} / {targets[0].Name}：目标已稳定，仍0HP昏迷；{cost}。", target: targets[0].Id,
+            AddCast(c, p, card, $"{s.Name} / {targets[0].Name}：目标已稳定，仍0HP昏迷；{cost}。", target: targets[0].Id,
                 displayText: $"{p.Name}对{targets[0].Name}施放「{card.Label}」，稳住了伤势。");
             return;
         }
@@ -830,7 +837,7 @@ public sealed partial class StandardCombatEngine
             if (card.Distinct) Body(p).BeamStruck = [.. Body(p).BeamStruck ?? [], z.Id];
             if (o.Leap) Body(p).Leap = Body(p).Leap! with { Ready = false, Remaining = Body(p).Leap!.Remaining - 1 };
             else if (card.Leap > 0) Body(p).Leap = null;
-            Add(c, "combat.cast", p.Id, o.Leap ? $"{s.Name}跳向{z.Name}。" : $"{s.Name} / {z.Name}：{(beam ? "继续下一道射线；" : "")}{cost}。", target: z.Id,
+            AddCast(c, p, card, o.Leap ? $"{s.Name}跳向{z.Name}。" : $"{s.Name} / {z.Name}：{(beam ? "继续下一道射线；" : "")}{cost}。", target: z.Id,
                 displayText: o.Leap ? $"「{card.Label}」从{Unit(c, Body(p).Leap!.FromId).Name}跳向{z.Name}。" : beam ? $"{p.Name}再放出一道「{card.Label}」。" : $"{p.Name}对{z.Name}施放「{card.Label}」。");
             int distance = CombatGeometry.Distance(p, z);
             bool agonizing = Invocation(ch, "agonizing-blast", card.Id);
@@ -861,7 +868,7 @@ public sealed partial class StandardCombatEngine
         // A lasting area's first saves come only when its card says so (Stinking Cloud and Web wait for a turn start or an entrance);
         // one with no save just deals its damage (Cloud of Daggers).
         bool saves = card.ZoneSave ? card.ZoneWhen.Contains("cast") : card.Save != "";
-        Add(c, "combat.cast", p.Id, $"{s.Name}：" + (parts.Length > 0 && saves && card.Save != "" ? $"伤害{rollText}；" : "") +
+        AddCast(c, p, card, $"{s.Name}：" + (parts.Length > 0 && saves && card.Save != "" ? $"伤害{rollText}；" : "") +
             $"{cost}。{(card.Lasting && !saves ? "区域内" : "目标")}：{(named == "" ? "无" : named)}。", targets: targets.Select(u => u.Id).ToArray(),
             displayText: card.Touch ? $"{p.Name}触碰{targets[0].Name}，施放「{card.Label}」。" : $"{p.Name}施放「{card.Label}」。");
         var origin = card.Area?.Origin == "point" ? new CombatUnit { X = o.CenterX, Y = o.CenterY } : p;
@@ -966,7 +973,7 @@ public sealed partial class StandardCombatEngine
         }
         b.TurnOrder = [.. b.TurnOrder[..at], .. made.Select(u => u.Id), .. b.TurnOrder[at..]];
         Measure(c);
-        Add(c, "combat.cast", p.Id, $"{o.Source.Name}：{string.Join("、", made.Select(u => $"{u.Name}出现在({u.X},{u.Y})"))}，AC{stats.ArmorClass}，HP{stats.HitPoints}；{cost}。",
+        AddCast(c, p, card, $"{o.Source.Name}：{string.Join("、", made.Select(u => $"{u.Name}出现在({u.X},{u.Y})"))}，AC{stats.ArmorClass}，HP{stats.HitPoints}；{cost}。",
             target: made[0].Id, displayText: $"{p.Name}召唤出{name}" + (made.Count > 1 ? $"×{made.Count}" : "") + "。");
         RefreshAuras(c);
     }
@@ -992,7 +999,12 @@ public sealed partial class StandardCombatEngine
     private void Teleport(Campaign c, CombatUnit p, CastChoice o, SpellCard card, string cost)
     {
         var b = Board(c); var s = o.Source;
-        int fromX = p.X, fromY = p.Y; p.X = o.CenterX; p.Y = o.CenterY;
+        int fromX = p.X, fromY = p.Y; int[] land = [o.CenterX, o.CenterY];
+        // Somebody lay in wait on that very space: they are found, and the caster appears on the nearest free one.
+        if (Blunder(c, p, land[0], land[1]))
+            land = Enumerable.Range(1, Math.Max(b.Width, b.Height)).SelectMany(r => Block(o.CenterX - r, o.CenterY - r, 2 * r + 1)).FirstOrDefault(xy => CombatGeometry.Inside(b, xy[0], xy[1]) &&
+                !CombatGeometry.Obstacle(b, xy[0], xy[1]) && !b.Units.Any(u => u.Id != p.Id && !u.Withdrawn && !Body(u).Dead && u.X == xy[0] && u.Y == xy[1])) ?? [fromX, fromY];
+        (p.X, p.Y) = (land[0], land[1]);
         string with = "";
         if (o.TargetId != p.Id && Unit(c, o.TargetId) is var friend)
         {
@@ -1005,7 +1017,7 @@ public sealed partial class StandardCombatEngine
             }
         }
         EncounterConcealment.RefreshSight(c, b);
-        Add(c, "combat.cast", p.Id, $"{s.Name}：传送至({p.X},{p.Y}){with}；{cost}。", displayText: $"{p.Name}一闪身，出现在别处。");
+        AddCast(c, p, card, $"{s.Name}：传送至({p.X},{p.Y}){with}；{cost}。", displayText: $"{p.Name}一闪身，出现在别处。");
         Entered(c, p, fromX, fromY); Follow(c, p); RefreshAuras(c);
     }
     // A concentration spell replaces the caster's concentration (unless a mark only moves) and leaves the creatures it held before.

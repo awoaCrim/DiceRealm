@@ -26,7 +26,11 @@ public sealed class PortraitWorker(PortraitCatalog catalog, IMapImageGenerator g
                     if (stoppingToken.IsCancellationRequested) return;
                 }
                 catch (ProviderQuotaException) { catalog.Fail(job, "image_quota_exceeded"); }
-                catch (ImageGenerationException ex) { catalog.Fail(job, ex.Code); }
+                catch (ImageGenerationException ex)
+                {
+                    logger.LogWarning("Portrait refused ({Code}), portrait {PortraitId}: {Detail}", ex.Code, job.Id, ex.Detail);
+                    catalog.Fail(job, ex.Code, away: ex.Retryable);
+                }
                 catch (NotSupportedException) { catalog.Fail(job, "portrait_provider_unsupported"); }
                 catch (Exception ex)
                 {

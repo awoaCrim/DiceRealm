@@ -23,7 +23,7 @@ internal static class HarnessWorldSearchTests
         new("future-secret", "clue", "FUTURE-SECRET", "FUTURE-SECRET-BODY", "", "arrival", "beacon")
     ] };
     private static WorldMemoryProposal Update(string id = OldNpc, string summary = "船长已经核对了旧地图。") =>
-        id == OldQuest ? new(id, "quest", "旧委托", summary, "active", "") : new(id, "npc", "旧船长", summary, "active", "");
+        id == OldQuest ? new(id, "quest", "旧委托", summary, "active", "") : new(id, "npc", "旧船长", summary, "active", "", Named: true);
     private static HarnessModelReply Record(params WorldMemoryProposal[] memory) => Tool("world_record", new NarrativeHarnessArgs("记录新的公开交谈。", memory));
     private static HarnessModelReply Intermediate(params WorldMemoryProposal[] memory) => Tool("world_record", new NarrativeHarnessArgs("记录新的公开交谈。", memory, Complete: false));
     private static JsonElement Output(HarnessModelRequest request, string name) =>
@@ -106,7 +106,7 @@ internal static class HarnessWorldSearchTests
         {
             new[] { Update(), Update(OldQuest) }, new[] { Update(), Update() }, new[] { Update() with { Id = "old.npc" } },
             new[] { Update() with { Kind = "quest" } }, new[] { Update() with { SceneId = "beacon" } },
-            new[] { Update() with { Id = "" } }, new[] { Update() with { Status = "rewarded" } }
+            new[] { Update() with { Status = "rewarded" } }
         }) await Error("invalid_world_memory", () => Call("world_record", new NarrativeHarnessArgs("整批都不能写入。", proposals), found.OfferedMemoryIds));
         foreach (string raw in new[] { "{}", "{\"query\":\"\",\"actor\":\"other\"}", "{\"query\":\"\",\"query\":\"x\"}", "{\"query\":null}", "{\"query\":\"\",\"limit\":1.5}" })
             await Error("harness_invalid_payload", () => Call("world_search", JsonDocument.Parse(raw).RootElement));

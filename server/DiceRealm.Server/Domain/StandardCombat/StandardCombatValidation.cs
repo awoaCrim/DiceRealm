@@ -18,7 +18,7 @@ public sealed partial class StandardCombatEngine
         }
         Require(b.Standard.SchemaVersion == 1 && b.Standard.TurnSerial > 0 && b.Round >= 1 &&
             b.Status is "active" or "victory" or "defeated" or "retreated" or "truce" &&
-            (b.BoardLayout is null ? b.Width == 7 && b.Height == 5 : b.Width == b.BoardLayout.Width && b.Height == b.BoardLayout.Height) && b.CellFeet == 5);
+            (b.BoardLayout is null ? b.Width == 7 && b.Height == 5 || b.Width == BoardCombat.OpenWidth && b.Height == BoardCombat.OpenHeight : b.Width == b.BoardLayout.Width && b.Height == b.BoardLayout.Height) && b.CellFeet == 5);
         Require(b.Cells is not null && b.Cells.Length <= b.Width * b.Height && b.Cells.All(cell => cell is not null && CombatGeometry.Inside(b, cell.X, cell.Y) &&
             MapTerrain.Kinds.Contains(cell.Terrain)) && b.Cells.Select(cell => (cell.X, cell.Y)).Distinct().Count() == b.Cells.Length);
         Require(b.Standard.Zones is not null && b.Standard.Zones.Length <= 8 && b.Standard.Zones.All(z => z is not null && SpellCards.All.TryGetValue(z.SpellId, out var ground) && ground.Lasting &&

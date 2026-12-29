@@ -15,7 +15,7 @@ public static class RuntimeSettings
         new("HarnessAi:AttemptTimeoutSeconds", 180, 1, 600), new("HarnessAi:FirstAnswerSeconds", 100, 1, 600), new("HarnessAi:SilenceSeconds", 45, 1, 600),
         new("HarnessAi:RetryCount", 3, 0, 10), new("HarnessAi:RetryInitialDelayMilliseconds", 1000, 1, 60000),
         new("HarnessAi:IncludeThoughts", 1, 0, 1, true),
-        // Telling the story, and everything else: fights, summaries, helpers, reading a map.
+        // Rounds that only write the story, and every round that judges, calls tools, sums up or reads a picture.
         new("HarnessAi:StoryTemperature", 109, 0, 200, Scale: 100), new("HarnessAi:Temperature", 100, 0, 200, Scale: 100),
         new("TextAi:TimeoutSeconds", 8, 1, 45), new("TextAi:RetellingTimeoutSeconds", 180, 1, 750),
         new("PreparationAi:TimeoutSeconds", 120, 5, 300), new("ImageAi:TimeoutSeconds", 180, 15, 300),

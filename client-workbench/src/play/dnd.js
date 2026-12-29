@@ -46,6 +46,8 @@ const modifier=(character,name)=>{
   const ability=(character.abilities||[]).find(a=>a.name===name);
   return ability?ability.modifier??Math.floor((ability.score-10)/2):0;
 };
+// What every d20 test loses: 2 for each level of Exhaustion, and the ordeal of coming back from the dead.
+export const d20Tax=character=>2*(character.exhaustion||0)+(character.ordeal||0);
 // The attack line of one weapon for this character: ability by the weapon's properties, proficiency
 // when the character is trained in its category.
 export function weaponAttack(character,equipment,{twoHanded=false}={}){
@@ -57,7 +59,7 @@ export function weaponAttack(character,equipment,{twoHanded=false}={}){
   const trained=training.includes(equipment.weaponCategory)||training.includes(equipment.id);
   const dice=twoHanded&&equipment.versatileDamage?equipment.versatileDamage:equipment.damage;
   return {
-    hit:ability+(trained?character.proficiencyBonus||0:0)-2*(character.exhaustion||0),trained,
+    hit:ability+(trained?character.proficiencyBonus||0:0)-d20Tax(character),trained,
     damage:dice+(ability?' '+(ability>0?'+':'−')+' '+Math.abs(ability):''),type:damageType(equipment.id),
     properties:equipment.properties.map(p=>properties[p]||p),
     versatile:twoHanded?'':equipment.versatileDamage||'',

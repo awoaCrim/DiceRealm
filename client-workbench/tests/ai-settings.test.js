@@ -6,7 +6,7 @@ const {createOperatorApi,renderAiSettings}=await import('../src/ai-settings.js')
 const profile=()=>({provider:'openai-chat',baseUrl:'https://fake.invalid/v1',model:'test',hasApiKey:true});
 const image=()=>({endpoint:'https://fake.invalid/v1/images/generations',editsEndpoint:'',model:'image',hasApiKey:true,allowReferenceUpload:false,sendResponseFormat:true});
 const runtime=()=>[{key:'HarnessAi:AttemptTimeoutSeconds',value:180,minimum:1,maximum:600,flag:false,scale:1},{key:'HarnessAi:IncludeThoughts',value:1,minimum:0,maximum:1,flag:true,scale:1},{key:'HarnessAi:StoryTemperature',value:109,minimum:0,maximum:200,flag:false,scale:100},{key:'ProviderLimits:TextDaily',value:-1,minimum:-1,maximum:1000000,flag:false,scale:1}];
-const state=version=>({version,main:profile(),helper:profile(),image:image(),thinkingLevel:'high',combatThinkingLevel:'high',helperThinkingLevel:'high',runtime:runtime()});
+const state=version=>({version,main:profile(),helper:profile(),image:image(),thinkingLevel:'high',combatThinkingLevel:'high',reportThinkingLevel:'low',helperThinkingLevel:'high',runtime:runtime()});
 const button=(mount,label)=>mount.querySelectorAll('button').find(x=>x.textContent===label);
 const click=async el=>{assert.ok(el);el.dispatchEvent({type:'click'});await settle();};
 const field=(mount,label)=>mount.querySelectorAll('input').find(x=>x.getAttribute('aria-label')===label);
@@ -154,7 +154,7 @@ test('helper supports native Gemini and sends the selected protocol and base URL
   globalThis.fetch=async(url,options)=>{
     if(options.method==='POST'){
       const p=JSON.parse(options.body);posts.push(p);
-      current={version:1,main:{...p.main,hasApiKey:true},helper:{...p.helper,hasApiKey:true},image:image(),thinkingLevel:p.thinkingLevel,combatThinkingLevel:p.combatThinkingLevel,helperThinkingLevel:p.helperThinkingLevel};
+      current={version:1,main:{...p.main,hasApiKey:true},helper:{...p.helper,hasApiKey:true},image:image(),thinkingLevel:p.thinkingLevel,combatThinkingLevel:p.combatThinkingLevel,reportThinkingLevel:p.reportThinkingLevel,helperThinkingLevel:p.helperThinkingLevel};
       delete current.main.apiKey;delete current.helper.apiKey;delete current.main.keyAction;delete current.helper.keyAction;
     }
     return new Response(JSON.stringify(current));
@@ -182,7 +182,7 @@ test('helper supports native Gemini and sends the selected protocol and base URL
 test('exploration and combat thinking levels are chosen and saved with the settings',async()=>{
   document.body.replaceChildren();const originalFetch=globalThis.fetch,posts=[];let current=state(0);
   globalThis.fetch=async(url,options)=>{
-    if(options.method==='POST'){const p=JSON.parse(options.body);posts.push(p);current={...state(1),thinkingLevel:p.thinkingLevel,combatThinkingLevel:p.combatThinkingLevel,helperThinkingLevel:p.helperThinkingLevel};}
+    if(options.method==='POST'){const p=JSON.parse(options.body);posts.push(p);current={...state(1),thinkingLevel:p.thinkingLevel,combatThinkingLevel:p.combatThinkingLevel,reportThinkingLevel:p.reportThinkingLevel,helperThinkingLevel:p.helperThinkingLevel};}
     return new Response(JSON.stringify(current));
   };
   try{
@@ -210,12 +210,12 @@ test('runtime numbers are edited beside the models: empty is no limit, a wrong o
   };
   try{
     const mount=document.createElement('div');renderAiSettings(mount,{});await settle();
-    const limit=field(mount,'文字 · 每天'),wait=field(mount,'单次请求最长'),story=field(mount,'写剧情的温度（仅 Gemini）');
+    const limit=field(mount,'文字 · 每天'),wait=field(mount,'单次请求最长'),story=field(mount,'只写正文的温度（仅 Gemini）');
     assert.equal(limit.value,'');assert.equal(limit.placeholder??limit.getAttribute('placeholder'),'不限');assert.equal(wait.value,'180');assert.equal(story.value,'1.09');
     wait.value='601';wait.dispatchEvent('input');await click(button(mount,'保存 AI 配置'));
     assert.equal(posts.length,0);assert.match(mount.textContent,/单次请求最长.*1–600/);
     wait.value='90';story.value='1.095';await click(button(mount,'保存 AI 配置'));
-    assert.equal(posts.length,0);assert.match(mount.textContent,/写剧情的温度.*0–2 的数/);
+    assert.equal(posts.length,0);assert.match(mount.textContent,/只写正文的温度.*0–2 的数/);
     story.value='1.15';limit.value='500';field(mount,'返回思考内容（仅 Gemini）').checked=false;await click(button(mount,'保存 AI 配置'));
     assert.deepEqual(posts[0].runtime,{'HarnessAi:AttemptTimeoutSeconds':90,'HarnessAi:IncludeThoughts':0,'HarnessAi:StoryTemperature':115,'ProviderLimits:TextDaily':500});
     assert.equal(field(mount,'文字 · 每天').value,'500');

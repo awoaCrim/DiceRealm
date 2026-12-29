@@ -88,7 +88,7 @@ h1[tabindex='-1']:focus{outline:none}
 /* ── 页头：标题、说明、操作同行，下沿双线 ─────────────────── */
 
 .view-tabs{display:flex;align-items:baseline;gap:24px}
-.view-sibling{color:var(--text-3);font-family:var(--story);font-size:var(--fs-2xl);line-height:2.5rem;text-decoration:none;transition:color .16s var(--ease)}
+.view-sibling{color:var(--text-3);font-family:var(--story);font-size:var(--fs-xl);line-height:2.5rem;text-decoration:none;transition:color .16s var(--ease)}
 .view-sibling:hover,.view-sibling:focus-visible{color:var(--text-2)}
 
 
@@ -356,7 +356,7 @@ ol.steps li+li{margin-top:8px}
 .main:has(.account-login){display:grid;place-items:center;padding:2rem}
 .main:has(.account-login)>div{width:min(24rem,100%)}
 .login-brand{display:flex;align-items:center;gap:16px;margin-bottom:1.75rem}
-.login-brand .seal{width:48px;height:48px}.login-brand h1{margin:0;font-size:var(--fs-2xl)}
+.login-brand .seal{width:48px;height:48px}.login-brand h1{margin:0;font-size:var(--fs-xl)}
 .login-brand p{margin:2px 0 0;color:var(--text-3);font-size:var(--fs-sm)}
 
 .login-card h2{margin:0.5rem 0 1rem;font-size:var(--fs-lg)}
@@ -372,7 +372,8 @@ ol.steps li+li{margin-top:8px}
 .room-revoke{margin-left:auto;opacity:0;transition:opacity .16s var(--ease)}
 .room-members li:hover .room-revoke,.room-revoke:focus-visible,.room-revoke[data-armed=true]{opacity:1}
 .room-archive{margin-top:48px}
-.sheet-host-actions{display:flex;gap:4px;margin-left:auto}
+.sheet-host-actions{display:grid;margin-top:auto}
+.sheet-host-actions .btn{height:36px;padding:0;font-size:var(--fs-xs)}
 .host-form{display:grid;gap:16px}
 .host-options{display:grid;gap:12px;margin:16px 0}
 .host-option{display:flex;align-items:center;gap:12px}
@@ -450,6 +451,7 @@ ol.steps li+li{margin-top:8px}
 .ai-provider{grid-column:2;grid-row:1;min-width:0;padding:24px 28px;border:0}
 .ai-provider h4{margin:0 0 20px;font-family:var(--story);font-size:var(--fs-lg);font-weight:400}
 .ai-field-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.ai-field-row:has(>:nth-child(3)){grid-template-columns:repeat(3,minmax(0,1fr))}
 .ai-field-row .f{min-width:0}
 .ai-runtime+.ai-runtime{margin-top:32px}
 .ai-runtime h5{margin:0 0 12px;color:var(--text);font-size:var(--fs-md);font-weight:600}
@@ -509,7 +511,7 @@ ol.steps li+li{margin-top:8px}
 .pl-win .msg-group{position:relative}
 .pl-win .msg-group>:is(.msg-extra,.progress-history,.progress-run:not([data-active=true],[data-attention=true])){position:absolute;right:0;z-index:1;margin:0}
 .pl-win .msg-group>.msg-extra{bottom:0;background:var(--surface-2)}
-.pl-win .msg-group>:is(.progress-history,.progress-run){top:0}
+.pl-win .msg-group>:is(.progress-history,.progress-run){top:0;background:var(--surface-2)}
 .pl-host>.story-sync:not(:has(.is-off,button:not([hidden]))){display:none}
 /* On the table paragraphs space as on the player's page; the host window keeps the workbench's. */
 .pl-stage p{margin:0}

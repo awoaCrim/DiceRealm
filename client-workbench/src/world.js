@@ -1,39 +1,45 @@
-// What the campaign currently knows: where the party is, quests, people, factions, and the
-// places/people/clues the system recorded during play.
-// Organized into catalog/tabs + details to reuse existing on-demand reading.
-import {h,card,kv} from './dom.js';
+// What the campaign currently knows, one kind to a page: the tasks, the people, the places, clues and deeds. What the
+// adventure itself says (its quests, its people and factions) opens the page of its kind; what the host recorded along the
+// way follows.
+import {h} from './dom.js';
+import {briefRows} from './brief.js';
 import {goals,questStatusLabels,sceneLabel} from './tasking.js';
-import {worldMemoryCard,worldKindOrder} from './world-memory.js';
+import {worldMemoryCard} from './world-memory.js';
 import {createDialogHost} from './workspace-dialog.js';
 
-function questsCard(snapshot){
-  const quests=goals(snapshot);
-  return card('任务','',quests.length?h('ul.goal-list',{},...quests.map(q=>h('li',{},
-    h('h4',{},q.title,q.status?h('span.tag',{},questStatusLabels[q.status]||q.status):null),
-    q.summary?h('p.small',{},q.summary):null,
-    q.objectives.length?h('ul.obj-list',{},...q.objectives.map(o=>h('li',{class:o.complete?'done':''},(o.complete?'✓ ':'○ ')+o.text))):null)))
-    :h('p.small.muted',{},'还没有任务'));
-}
+const record=(face,name,label,...rest)=>h('article.world-record'+(face?'.has-face':''),{},face?h('span.world-record-face',{'aria-hidden':'true'},face):null,
+  h('header.world-record-head',{},h('h4.world-record-name',{},name),label?h('span.world-record-status',{},label):null),...rest);
 
-function peopleCard(snapshot){
-  const npcs=(snapshot.world?.npcs||[]).filter(Boolean),factions=(snapshot.world?.factions||[]).filter(Boolean);
-  const faction=id=>factions.find(f=>f.id===id)?.name||'';
-  return card('人物与阵营','',
-    npcs.length?h('ul.plain.people-list',{},...npcs.map(n=>h('li',{},h('strong',{},n.name),
-      h('span.small.muted',{},`${n.knownAs?' · 称呼 '+n.knownAs:''} · ${sceneLabel(snapshot,n.sceneId)}${faction(n.factionId)?' · '+faction(n.factionId):''} · ${n.met?'已见过':'尚未见过'}`),
-      n.summary?h('p.small',{},n.summary):null))):h('p.small.muted',{},'还没有人物'),
-    factions.length?h('div',{},h('h4',{},'阵营好感'),kv(factions.map(f=>[f.name,String(f.score??0)]))):null);
+// Tasks in hand stand open with what is left of them; one that is over is a line.
+function questRecords(snapshot,said){
+  const quests=goals(snapshot).filter(q=>said(q.title,q.summary,...q.objectives.map(o=>o.text))),over=quests.filter(q=>q.status&&q.status!=='active');
+  // What the party was told before it set out comes before the tasks.
+  const brief=(snapshot.opening?.brief||[]).filter(b=>said(b.label,b.text));
+  // What the adventure noted at the start about the same errand is in the brief already, until the story changes it.
+  const told=!!snapshot.opening?.brief?.length;
+  return {covers:entry=>told&&entry.source==='preparation'&&entry.revision===1,first:[...brief.length?[record(null,snapshot.opening.adventure||'委托','',briefRows(brief))]:[],...quests.filter(q=>!over.includes(q)).map(q=>record(null,q.title,'',
+      q.summary?h('p.world-record-summary',{},q.summary):null,
+      q.objectives.length?h('ul.obj-list',{},...q.objectives.map(o=>h('li',{class:o.complete?'done':''},o.text))):null))],
+    last:over.length?h('section.world-over',{},h('h4.sheet-group',{},'已了结'),h('ul.world-over-list',{},...over.map(q=>h('li',{},q.title,h('small',{},questStatusLabels[q.status]||q.status))))):null};
+}
+function peopleRecords(snapshot,said,face){
+  // Whoever the story has written about since has that record, with this same face; not two entries for one person.
+  const written=new Set((snapshot.worldMemory||[]).filter(m=>m.kind==='npc').map(m=>m.name));
+  const factions=(snapshot.world?.factions||[]).filter(Boolean),shown=factions.filter(f=>said(f.name));
+  return {first:(snapshot.world?.npcs||[]).filter(n=>n&&!written.has(n.name)&&said(n.name,n.knownAs,n.summary)).map(n=>record(face(n),n.name,n.met?'':'还没见过',
+      n.summary?h('p.world-record-summary',{},n.summary):null,
+      h('p.world-record-scene',{},[n.knownAs?'称呼 '+n.knownAs:'',sceneLabel(snapshot,n.sceneId),factions.find(f=>f.id===n.factionId)?.name||''].filter(Boolean).join(' · ')))),
+    last:shown.length?h('section.world-over',{},h('h4.sheet-group',{},'阵营好感'),h('ul.world-over-list',{},...shown.map(f=>h('li',{},f.name,h('small',{},String(f.score??0)))))):null};
 }
 
 // Shown inside a titled window (the player's journal, the host's world record), so it has no page head.
-// One page: the adventure's quests and people, then what the host recorded along the way (when there is any).
+// ctx.face(person): the picture of somebody the adventure knows, or null.
 export function renderWorld(mount,ctx){
   let disposed=false;
   mount.addEventListener('dispose',()=>{disposed=true;},{once:true});
-  const snapshot=ctx.snapshot,dialogs=createDialogHost(mount);
-  const recorded=(snapshot.worldMemoryPaging?.total??(snapshot.worldMemory||[]).length)>0||!!snapshot.party?.isHost;
-  mount.append(h('div.view',{},
-    h('div.world-grid',{},questsCard(snapshot),peopleCard(snapshot)),
-    recorded?h('section.world-recorded',{'aria-label':'记录'},h('h3',{},'记录'),worldMemoryCard(ctx,()=>disposed,{dialogs,
-      selectedKind:worldKindOrder.find(kind=>(snapshot.worldMemory||[]).some(m=>m.kind===kind))})):null));
+  const lead=(kind,query)=>{
+    const said=(...texts)=>!query||texts.some(text=>String(text||'').includes(query));
+    return kind==='quest'?questRecords(ctx.snapshot,said):kind==='npc'?peopleRecords(ctx.snapshot,said,ctx.face||(()=>null)):{};
+  };
+  mount.append(worldMemoryCard(ctx,()=>disposed,{dialogs:createDialogHost(mount),selectedKind:'quest',lead}));
 }

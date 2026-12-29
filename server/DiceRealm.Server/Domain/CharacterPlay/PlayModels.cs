@@ -21,20 +21,28 @@ public sealed record CharacterPlayRequest(string RequestId, int ExpectedVersion,
 public sealed record SheetCheckOption(string Id, string Label, string Ability, string Skill, int Modifier, bool SavingThrow, bool Available = true, string Reason = "");
 public sealed record SheetEquipmentOption(string Id, string Name, bool Equipped, int Seconds, bool Available, string Reason, string Details = "", bool IsActive = false, bool CanActivate = false, string ActivateReason = "");
 public sealed record SheetSpellOption(string Id, string SpellId, string Name, string Source, string Ability, int AttackBonus, int SaveDc,
-    string Resource, int Remaining, string Details, bool Available, string Reason)
+    string Resource, int Remaining, string Details, bool Available, string Reason,
+    // A scroll above the reader's levels: the spellcasting check that reading it takes.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? ReadDc = null)
 {
     // The ritual way of casting it, which takes ten minutes more.
     [System.Text.Json.Serialization.JsonIgnore] public bool Ritual => Id.StartsWith("ritual/", StringComparison.Ordinal) || Id.EndsWith("/ritual", StringComparison.Ordinal);
 }
 public sealed record SheetPreparation(bool Available, string Reason, int Count, int MaxChanges, BuildOption[] Options, string[] Selected, string ClassId = "");
 public sealed record SheetRestChoice(string Key, string Label, int Count, BuildOption[] Options, string[] Selected, bool Available, string Reason);
-public sealed record SheetEffectOption(string Key, string Label, string ItemId, string SpellSource, ActionDetails Details);
+public sealed record SheetEffectOption(string Key, string Label, string ItemId, string SpellSource, ActionDetails Details,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] SheetCast? Cast = null);
+// One way of casting a spell outside a fight: on whom, with which pick (Guidance's skill), and what pays for it ("" for nothing).
+public sealed record SheetCast(string SpellId, string Name, string Target, string Pick, string Pay, string Effect, int FocusMinutes);
 public sealed record SheetPackOption(string Key, string ItemId, SheetPackContent[] Contents, bool Available, string Reason = "");
 public sealed record SheetPackContent(string Id, string Name, string RulesId, int Quantity);
 public sealed record SheetFeatureDetail(int Index, string Name, string Text, string Notice = "", string Group = "");
 public sealed record CharacterRuleReferences(int Version, string ActorId, string CharacterId, SheetFeatureDetail[] FeatureDetails, string Notice);
 public sealed record SheetItemDetail(string Id, string Name, string Text, string Notice = "",
-    bool HasWeight = false, decimal WeightPounds = 0, bool HasPrice = false, decimal PriceCp = 0, string Rarity = "", string Category = "");
+    bool HasWeight = false, decimal WeightPounds = 0, bool HasPrice = false, decimal PriceCp = 0, string Rarity = "", string Category = "",
+    // A bundle of ammunition: the single piece it opens into, and how many of them.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Piece = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int Pieces = 0);
 public sealed record SheetWeightView(decimal TotalPounds, long UnknownCount, string Unit = "lb",
     bool HasCapacity = false, decimal CapacityPounds = 0, string CapacityNotice = "");
 public sealed record CharacterSheetView(int Version, bool Enabled, string Reason, Character Character, SheetCheckOption[] Checks,

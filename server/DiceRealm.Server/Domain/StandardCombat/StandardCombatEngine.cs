@@ -41,20 +41,25 @@ public sealed partial class StandardCombatEngine(IDice dice)
     // Attacking or casting ends a potion's invisibility (MagicItems.Reveal), on the sheet and on the board.
     private static void Reveal(Campaign c, CombatUnit u)
     {
-        if (Npc(u)) return;
+        if (Npc(u)) { Emerge(c, u, "出手"); return; }
         var ch = PartyEngine.CharacterFor(c, u.Id); var shown = MagicItems.Reveal(ch);
         if (ReferenceEquals(shown, ch)) return;
         PartyEngine.SetCharacter(c, u.Id, shown);
         Body(u).Conditions = Body(u).Conditions.Where(x => shown.Conditions.Contains(x) || !ch.Conditions.Contains(x)).ToArray();
         Add(c, "combat.reveal", u.Id, u.Name + "的隐形结束。", displayText: u.Name + "现出身形。");
     }
-    private static bool KnownTarget(Campaign c, CombatUnit observer, CombatUnit target) => target.Team != "enemy" || target.BoardEntityId is null ||
+    private static bool KnownTarget(Campaign c, CombatUnit observer, CombatUnit target) => !Enemy(observer) && Lurks(target) ? Senses(c, observer, target) : target.Team != "enemy" || target.BoardEntityId is null ||
         c.Board!.Entities.Single(e => e.Id == target.BoardEntityId).Appearance.Visibility == "player" || EncounterConcealment.KnownTo(c, target.BoardEntityId, observer.Id) || Senses(c, observer, target);
     // Candidate labels are player-facing. Keep mechanical sight/knowledge unchanged.
-    private static bool PresentedTarget(Campaign c, CombatUnit observer, CombatUnit target) => target.Team != "enemy" || target.BoardEntityId is null ||
+    private static bool PresentedTarget(Campaign c, CombatUnit observer, CombatUnit target) => !Enemy(observer) && Lurks(target) ? Senses(c, observer, target) : target.Team != "enemy" || target.BoardEntityId is null ||
         c.Board!.Entities.Single(e => e.Id == target.BoardEntityId).Appearance.Visibility == "player" || EncounterConcealment.PresentedTo(c, target.BoardEntityId, observer.Id) || Senses(c, observer, target);
-    public static bool CanStart(Campaign c) => PartyEngine.Characters(c).Where(p => !GameLifecycle.Dead(c, p.Id)).All(p => p.Character.HitPoints > 0 && p.Character.Exhaustion < 6 &&
-        !p.Character.Conditions.Any(s => s is not ("Deafened" or "Poisoned" or "Blinded" or "Invisible")));
+    // A fight can break out over somebody already down: they come into it with their death saves, as long as anyone is on their feet.
+    public static bool CanStart(Campaign c)
+    {
+        var living = PartyEngine.Characters(c).Where(p => !GameLifecycle.Dead(c, p.Id)).Select(p => p.Character).ToArray();
+        return living.Any(ch => ch.HitPoints > 0) && living.All(ch => ch.Exhaustion < 6 && (ch.HitPoints > 0
+            ? ch.Conditions.All(s => s is "Deafened" or "Poisoned" or "Blinded" or "Invisible") : ch.Dying is not null));
+    }
     public static ActionChoice[] Choices(Campaign c)
     {
         var own = SeatChoices(c);
@@ -98,25 +103,34 @@ public sealed partial class StandardCombatEngine(IDice dice)
                     _ => throw Unavailable()
                 };
                 if (!SeatChoices(c).Concat(kind == "combat.move" ? FarMoves(c) : []).Any(a => a.Kind == kind && a.Target == target)) break;
-                ResolveCore(c, kind, target, NpcNames.Version);
+                ResolveCore(c, kind, target);
                 if (kind == "combat.end_turn") break;
             }
         }
         finally { c.ActingActorId = seat; }
         return Result(c, "combat.cover", before);
     }
-    // An absent member fights plainly: the weapon in hand against the weakest foe it reaches, after a walk nobody can strike at when
+    // An absent member fights plainly: the weapon in hand (or drawn, when the hands are empty) against the weakest foe it reaches, after a walk nobody can strike at when
     // that brings one within reach. Nothing with a limited number of uses is spent for them; one hurt past half, or with nobody to reach, dodges.
     private static (string Kind, string Target) Stand(Campaign c, CombatUnit p)
     {
         var choices = SeatChoices(c); var b = Board(c);
         CombatUnit? Foe(string id) => b.Units.FirstOrDefault(z => z.Id == id && Opposed(z, p) && Standing(z));
+        // A friend bleeding out comes before any foe: whoever is beside them, or can get there without being struck at, sees to the wounds.
+        if (choices.FirstOrDefault(a => a.Kind == "combat.stabilize") is { } aid) return ("combat.stabilize", aid.Target);
+        if (p.ActionAvailable && b.Units.Where(z => z.Id != p.Id && !Npc(z) && Dying(z)).ToArray() is { Length: > 0 } dying &&
+            choices.Where(a => a.Kind == "combat.move").Concat(FarMoves(c)).Where(a => a.Risks is null && a.Target.Split(',') is [var x, var y] &&
+                dying.Any(z => Math.Max(Math.Abs(int.Parse(x) - z.X), Math.Abs(int.Parse(y) - z.Y)) == 1)).MinBy(a => a.Feet) is { } rush) return ("combat.move", rush.Target);
         if (!Bloodied(p))
         {
+            // With nothing in hand, the hardest hitting melee weapon carried is drawn: that is part of the attack.
+            if (p.ActionAvailable && Weapon(c, p) is null && choices.Where(a => a.Kind == "combat.switch" && a.Target.Split(':', 3) is ["assign", var slot, _] && slot.EndsWith("-main", StringComparison.Ordinal))
+                    .Select(a => (a.Target, Arm: Profile(PartyEngine.CharacterFor(c, p.Id), a.Target.Split(':', 3)[2], false))).Where(a => a.Arm is { Ranged: false })
+                    .MaxBy(a => a.Arm!.Dice * (a.Arm.Die + 1) / 2.0 + a.Arm.Flat) is { Arm: not null } drawn) return ("combat.switch", drawn.Target);
             if (choices.Where(a => a.Kind == "combat.attack" && Foe(a.Target) is not null).MinBy(a => Foe(a.Target)!.HitPoints) is { } blow) return ("combat.attack", blow.Target);
             if (p.ActionAvailable && Weapon(c, p) is { Ranged: false } &&
-                choices.Where(a => a.Kind == "combat.move").Concat(FarMoves(c)).Where(a => a.Details!.Note == "" && b.Units.Any(z => Opposed(z, p) && Standing(z) && PresentedTarget(c, p, z) && Strikes(c, p, z, a.Target)))
-                    .MinBy(a => int.Parse(a.Details!.Cost.Split(' ')[0])) is { } walk) return ("combat.move", walk.Target);
+                choices.Where(a => a.Kind == "combat.move").Concat(FarMoves(c)).Where(a => a.Risks is null && b.Units.Any(z => Opposed(z, p) && Standing(z) && PresentedTarget(c, p, z) && Strikes(c, p, z, a.Target)))
+                    .MinBy(a => a.Feet) is { } walk) return ("combat.move", walk.Target);
         }
         return choices.Any(a => a.Kind == "combat.dodge") ? ("combat.dodge", "") : ("combat.end_turn", "");
     }
@@ -146,7 +160,7 @@ public sealed partial class StandardCombatEngine(IDice dice)
             if (wait.Kind == "concentration") return new[] {
                 Choice("combat.concentration_save", "", "维持专注 / CON豁免", p.Name, "受伤后的专注豁免", wait.Description)
             }.Concat(end).ToArray();
-            if (wait.Kind == "death") return [Choice("combat.death_save", "", "进行死亡豁免", p.Name, "开始回合的死亡豁免", "本人确认后掷 d20；自然1两次失败，自然20恢复1HP；三次成功稳定、三次失败死亡。")];
+            if (wait.Kind == "death") return [Choice("combat.death_save", "", "进行死亡豁免", p.Name, "开始回合的死亡豁免", "掷 d20：10 以上成功，自然 1 记两次失败，自然 20 恢复 1 点生命；三次成功伤势稳定，三次失败死亡。")];
             if (wait.Kind == "strike") return RiderOptions(c, p, c.StandardCombatFlow!.Steps[0]).Select(o => o.Choice).Concat([
                 Choice("combat.react", "pass", "直接结算伤害", "", "", "")]).Concat(end).ToArray();
             if (wait.Kind == "opportunity") return new ActionChoice[]
@@ -167,7 +181,7 @@ public sealed partial class StandardCombatEngine(IDice dice)
                 result.Add(Choice("combat.quick_dash", "", quick.Label + " / 附赠疾走", p.Name, "1附赠动作", "法术持续期间，增加当前速度的移动额度。"));
             var threats = Threats(c, p);
             foreach (var (x, y) in CombatGeometry.Steps(b, p).Where(s => CombatGeometry.StepCost(b, p, s.X, s.Y) <= p.MovementRemaining))
-                result.Add(Choice("combat.move", $"{x},{y}", $"移动至 {x},{y}", $"格子 ({x},{y})", CombatGeometry.StepCost(b, p, x, y) + " 尺移动", Risks(c, p, [(x, y)], threats)));
+                result.Add(Step(c, p, x, y, CombatGeometry.StepCost(b, p, x, y), [(x, y)], threats));
             result.AddRange(AttackOptions(c, p).Where(o => o.Reason == "").Select(o => o.Choice));
             result.AddRange(SwitchChoices(c, p));
             result.AddRange(FeatureChoices(c, p));
@@ -175,17 +189,18 @@ public sealed partial class StandardCombatEngine(IDice dice)
             if (Modded(p, m => m.Mist).Any()) result.RemoveAll(a => a.Kind is "combat.attack" or "combat.unarmed" or "combat.shove" or "combat.offhand" or "combat.cleave" or "combat.martial_arts" or "combat.flurry");
             if (p.ActionAvailable)
             {
-                if (RuntimeEncounters.Current(c) is not null)
-                    result.Add(Choice("combat.search", "", "Search / 搜寻", p.Name, "1 个动作；Wisdom (Perception)", "本人确认后与预览所示的已保存隐匿阈值比较；发现仅供本人和主持。"));
+                result.Add(Choice("combat.search", "", "Search / 搜寻", p.Name, "1 个动作；Wisdom (Perception)", "找出藏着的敌人。"));
                 result.Add(Choice("combat.dodge", "", "Dodge / 闪避", p.Name, "1 个动作", "可见攻击具有劣势，DEX豁免优势；失能或速度0时失效。"));
                 result.Add(Choice("combat.dash", "", "Dash / 疾走", p.Name, "1 个动作", "本回合增加 " + Speed(c, p) + " 尺移动。"));
                 result.Add(Choice("combat.disengage", "", "Disengage / 撤离", p.Name, "1 个动作", "本回合移动不触发借机攻击。"));
                 foreach (var z in b.Units.Where(u => !Npc(u) && Dying(u) && CombatGeometry.Reach(b, p, u)))
-                    result.Add(Choice("combat.stabilize", z.Id, "急救稳定 / " + z.Name, z.Name, "1 个 Help 动作；DC10 Wisdom (Medicine)", "确认后检定；成功稳定，不恢复HP、不让目标自动起身。"));
+                    result.Add(HealersKit.Left(PartyEngine.CharacterFor(c, p.Id)) is > 0 and var uses
+                        ? Choice("combat.stabilize", z.Id, "急救稳定 / " + z.Name, z.Name, $"1 个 Utilize 动作；医疗包 ×1（剩 {uses} 次）", "不用检定，直接稳定；不恢复HP、不让目标自动起身。")
+                        : Choice("combat.stabilize", z.Id, "急救稳定 / " + z.Name, z.Name, "1 个 Help 动作；DC10 Wisdom (Medicine)", "确认后检定；成功稳定，不恢复HP、不让目标自动起身。"));
             }
             foreach (var item in Body(p).DroppedItems.Where(item => CanPickUp(c, p, item) && (FreePick(p, item) || PickAction(p))).DistinctBy(PickTarget))
                 result.Add(Choice("combat.pick_up", PickTarget(item), "拾起 / " + (PlayCatalog.Equipment(item.Id)?.Name ?? item.Id), p.Name,
-                    FreePick(p, item) ? FreeWeapon : "1 个 Utilize 动作", "掉在脚下的自己的东西，拾起就握在手里。"));
+                    FreePick(p, item) ? FreeWeapon : "1 个 Utilize 动作", "掉在脚下的自己的东西，拾起就握在手里。", FreePick(p, item) ? "free" : "action"));
             var ch = c.ActingCharacter;
             if (p.BonusActionAvailable && NaturalActions.ClassLevel(ch, "fighter") > 0 && CharacterEngine.Value(ch, "Second Wind") > 0 && p.HitPoints < p.MaxHitPoints)
                 result.Add(Choice("combat.second_wind", "", "Second Wind / 回气", p.Name, "1 附赠动作 + Second Wind ×1", "1d10 + Fighter 职业等级，保持临时HP。"));
@@ -236,8 +251,21 @@ public sealed partial class StandardCombatEngine(IDice dice)
     private static string Trigger(Campaign c) => c.StandardCombatFlow!.Steps[0].Kind switch { "damaged" => "damaged", "monster-action" => "cast", "missed" => "missed", _ => "hit" };
     private static ActionChoice[] Reactions(Campaign c, CombatUnit p, string trigger, string foeId) =>
         [.. CastOptions(c, p, trigger, foeId).Select(o => SpellChoice(c, o)), .. ManeuverReactions(c, p, trigger, foeId)];
-    private static ActionChoice Choice(string kind, string target, string label, string name, string cost, string note) => new(kind, target, label,
-        new(name, cost, "标准2024模式 · 每格5尺", note));
+    private static ActionChoice Choice(string kind, string target, string label, string name, string cost, string note, string? economy = null) => new(kind, target, label,
+        new(name, cost, "", note), Economy: economy ?? Economy(kind));
+    // What of the turn each kind of choice takes; one that differs from its kind says so where it is offered.
+    private static string Economy(string kind) => kind switch
+    {
+        "combat.move" or "combat.retreat" => "move",
+        "combat.react" => "reaction",
+        "combat.haste" or "combat.cleave" => "extra",
+        "combat.quick_dash" or "combat.second_wind" or "combat.rage" or "combat.offhand" or "combat.martial_arts" or "combat.flurry" or "combat.patient_defense" or
+            "combat.step_of_the_wind" or "combat.cunning" or "combat.steady_aim" or "combat.lay_on_hands" or "combat.potion" or "combat.innate_sorcery" or
+            "combat.adrenaline_rush" or "combat.inspire" or "combat.maneuver" => "bonus",
+        "combat.end_turn" or "combat.concentration_end" or "combat.concentration_save" or "combat.area_save" or "combat.death_save" or "combat.reckless" or
+            "combat.action_surge" or "combat.missile_allocate" => "free",
+        _ => "action"
+    };
     private static string CoverText(CombatState b, CombatUnit p, CombatUnit z) => CombatGeometry.Cover(b, p, z) switch
     { 2 => " 目标半掩护：AC/DEX豁免+2。", 5 => " 目标四分之三掩护：AC/DEX豁免+5。", 99 => " 全掩护，不能直接攻击。", _ => " 无掩护。" };
     // The rolls a player makes by hand in a fight: initiative, and a death save. Every other die falls with the action itself;
@@ -256,7 +284,7 @@ public sealed partial class StandardCombatEngine(IDice dice)
         "combat.cast" when CastOptions(c, Unit(c, c.ActingActorId)).FirstOrDefault(o => o.Key == action.Target) is { } cast && Settled(cast.Source.SpellId) is { } card &&
             (card.Attack != "" || card.Weapon is { Strike: true }) => ("attack", true),
         "combat.concentration_save" or "combat.area_save" or "combat.death_save" => ("save", true),
-        "combat.stabilize" => ("ability", true),
+        "combat.stabilize" when HealersKit.Left(c.ActingCharacter) == 0 => ("ability", true),
         "combat.search" => ("ability", false),
         _ => null
     };
@@ -269,19 +297,19 @@ public sealed partial class StandardCombatEngine(IDice dice)
         return new("", "Death Saving Throw", "save", -ch.D20Penalty + WearableEquipment.SaveBonus(ch), "normal", true, 10, false,
             Parts: [.. new RollPart[] { new("equipment", WearableEquipment.SaveBonus(ch)), new("exhaustion", -2 * ch.Exhaustion), new("ordeal", -ch.Ordeal) }.Where(x => x.Value != 0)]);
     }
-    public Resolution Resolve(Campaign c, string kind, string target, int namingVersion = NpcNames.Version)
+    public Resolution Resolve(Campaign c, string kind, string target)
     {
         bool writeBoard = kind == "combat.start" || CombatEngine.InCombat(c);
-        var result = ResolveCore(c, kind, target, namingVersion);
+        var result = ResolveCore(c, kind, target);
         if (writeBoard) BoardCombat.Commit(c);
         return result;
     }
-    private Resolution ResolveCore(Campaign c, string kind, string target, int namingVersion)
+    private Resolution ResolveCore(Campaign c, string kind, string target)
     {
         if (kind == "combat.start")
         {
             if (ContentRuntime.AvailableEncounter(c)?.Mode != Mode || !CanStart(c)) throw Unavailable();
-            Start(c, namingVersion);
+            Start(c);
             // The one who rolled sees their own initiative as the roll's result.
             var started = Result(c, kind, 0);
             return started with { Check = started.CombatLog?.FirstOrDefault(e => e.Kind == "initiative" && e.ActorId == c.ActingActorId)?.Check };
@@ -357,8 +385,10 @@ public sealed partial class StandardCombatEngine(IDice dice)
                 p.ActionAvailable = false;
                 var search = Aided(c, p, CheckDice(c, p, new RulesEngine(dice).SheetTest(c.ActingCharacter, new("", "", "wisdom", "Perception", 0, false), "normal", Lucky(c, p))
                     with { HasDc = false, Dc = 0, Success = false, DifficultyClasses = EncounterConcealment.Difficulties(c) }));
-                EncounterConcealment.Search(c, RuntimeEncounters.Current(c)!.Definition.Id, b.Id + ":" + b.Standard!.TurnSerial + ":" + b.LogSequence, search.Total);
-                Add(c, kind, p.Id, "消耗1个Search动作完成搜寻；发现记录仅供本人和主持。", check: search, displayText: p.Name + "搜寻周围。"); break;
+                if (RuntimeEncounters.Current(c) is { } prepared) EncounterConcealment.Search(c, prepared.Definition.Id, b.Id + ":" + b.Standard!.TurnSerial + ":" + b.LogSequence, search.Total);
+                Add(c, kind, p.Id, "消耗1个Search动作完成搜寻。", check: search, displayText: p.Name + "搜寻周围。");
+                foreach (var foe in b.Units.Where(z => Lurks(z) && Standing(z) && search.Total >= HiddenBy(z)!.Dc).ToArray()) Find(c, p, foe);
+                break;
             case "combat.pick_up":
                 var ch = c.ActingCharacter;
                 var dropped = Body(p).DroppedItems.First(item => PickTarget(item) == target && CanPickUp(c, p, item));
@@ -370,7 +400,7 @@ public sealed partial class StandardCombatEngine(IDice dice)
                 var remaining = Body(p).DroppedItems.ToList(); remaining.Remove(dropped); Body(p).DroppedItems = remaining.ToArray();
                 CharacterEngine.Sync(c);
                 Add(c, kind, p.Id, p.Name + "拾起 " + pickedUp + (freely ? "，作为 Attack 动作的一部分。" : "，消耗 Utilize 动作。"), displayText: p.Name + "拾起" + pickedUp + "。"); break;
-            case "combat.dodge": p.ActionAvailable = false; p.Dodging = true; Add(c, kind, p.Id, "采取 Dodge。", displayText: p.Name + "采取闪避，留意来袭的攻击。"); break;
+            case "combat.dodge": p.ActionAvailable = false; p.Dodging = true; Add(c, kind, p.Id, p.Name + "采取闪避。", displayText: p.Name + "采取闪避，留意来袭的攻击。"); break;
             case "combat.dash": p.ActionAvailable = false; Dash(c, p); Add(c, kind, p.Id, "Dash 增加移动额度。", displayText: p.Name + "疾走。"); break;
             case "combat.disengage": p.ActionAvailable = false; p.Disengaging = true; Add(c, kind, p.Id, "本回合移动不触发借机攻击。", displayText: p.Name + "谨慎撤离，避开借机攻击。"); break;
             case "combat.action_surge":
@@ -413,13 +443,13 @@ public sealed partial class StandardCombatEngine(IDice dice)
     }
     private static void Queue(Campaign c, StandardCombatStep step) => c.StandardCombatFlow!.Steps.Add(step);
     private static void Add(Campaign c, string kind, string actor, string text, AttackRoll? attack = null, DiceCheck? check = null,
-        string? target = null, string[]? targets = null, string displayText = "")
+        string? target = null, string[]? targets = null, string displayText = "", int? feet = null, CombatMark? cue = null)
     {
         var b = Board(c);
         var involved = CombatPresentation.Involved(actor, target, targets);
         var audience = CombatPresentation.Audience(c, involved);
         b.Log.Add(new(++b.LogSequence, b.Round, kind, actor, text, attack, Check: check, Audience: audience,
-            Presentation: CombatPresentation.Capture(c, displayText, involved, audience)));
+            Presentation: CombatPresentation.Capture(c, displayText, involved, audience, cue), Feet: feet));
         if (b.Log.Count > 200) b.Log.RemoveRange(0, b.Log.Count - 200);
     }
 }

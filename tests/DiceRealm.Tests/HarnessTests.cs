@@ -71,9 +71,13 @@ internal static class HarnessTests
     internal static JsonElement Told(string name, object value)
     {
         var args = value is JsonElement raw ? raw : HarnessJson.Element(value);
-        if (name is not ("check_request" or "combat_delegate") || args.ValueKind != JsonValueKind.Object) return args;
+        if (args.ValueKind != JsonValueKind.Object) return args;
         var node = System.Text.Json.Nodes.JsonNode.Parse(args.GetRawText())!.AsObject();
-        if (node["before"] is null) node["before"] = "动静突然变了。";
+        if (name is "check_request" or "combat_delegate" && node["before"] is null) node["before"] = "动静突然变了。";
+        // A test writes a passage as text; the tools take it in blocks, and the runtime holds a model to that.
+        foreach (string field in new[] { "narrative", "before", "public" })
+            if (node[field] is System.Text.Json.Nodes.JsonValue text && text.GetValueKind() == JsonValueKind.String)
+                node[field] = text.GetValue<string>() is { Length: > 0 } passage ? new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["text"] = passage }) : new System.Text.Json.Nodes.JsonArray();
         return JsonSerializer.SerializeToElement(node);
     }
     internal static HarnessModelReply Text(string text = "检定已经结算，公开叙事已保存。") => new(text, [], 10, 10);

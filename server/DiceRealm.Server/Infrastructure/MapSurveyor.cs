@@ -16,7 +16,7 @@ public sealed class MapSurveyor(MapCatalog catalog, IHarnessModel model, ILogger
                 if (!catalog.Unsurveyed.TryDequeue(out var map)) { await Task.Delay(500, stoppingToken); continue; }
                 bool read = false;
                 try { read = await Survey(map.CampaignId, map.Map, stoppingToken); }
-                catch (Exception ex) when (!stoppingToken.IsCancellationRequested) { logger.LogWarning("Battle map {MapId} not surveyed ({ErrorType})", map.Map.Id, ex.GetType().Name); }
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested) { logger.LogWarning("Battle map {MapId} not surveyed ({ErrorType})", map.Map.Id, (ex as HarnessModelNotSentException)?.Code ?? ex.GetType().Name); }
                 if (read) { missed.Remove(map.Map.ContentHash); continue; }
                 // The model may be away: asked again after a minute, then ever longer. One that cannot read it is not asked for good.
                 int times = missed[map.Map.ContentHash] = missed.GetValueOrDefault(map.Map.ContentHash) + 1;
@@ -46,7 +46,7 @@ public sealed class MapSurveyor(MapCatalog catalog, IHarnessModel model, ILogger
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop); timeout.CancelAfter(TimeSpan.FromMinutes(4));
             var reply = await asked.Complete(new("你替桌面角色扮演游戏看战斗地图，只按要求输出 JSON。",
                 [new("user", MapTerrain.Request(layout.Width, layout.Height)) { Images = [image] }], [], 16000) { Thinking = "low" }, campaignId, timeout.Token);
-            if (MapTerrain.Read(reply.Text, layout) is { } terrain) { catalog.SaveTerrain(map, terrain); return true; }
+            if (MapTerrain.Read(reply.Text, layout) is { } terrain) { catalog.SaveTerrain(map, terrain); CampaignChanges.Signal(campaignId); return true; }
         }
         logger.LogWarning("Battle map {MapId} not surveyed: no usable answer", map.Id);
         return false;

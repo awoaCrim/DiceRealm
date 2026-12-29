@@ -44,34 +44,34 @@ export function placeRows(map,travel){
 // `onSay`: a player's way to go somewhere — the words are put in the input; going stays the host's.
 export function createPlaces(slot,{onTravel=null,onSay=null}={}){
   let rows=[],shown=false,open=false,drawn='';
-  const toggle=h('button.pl-places-toggle',{type:'button',hidden:true,onclick:()=>{open=!open;draw();}});
-  const panel=h('section.pl-places',{hidden:true,'aria-label':'地点'});
+  const toggle=h('button.pl-entry.pl-places-toggle',{type:'button',hidden:true,'aria-expanded':'false'},glyph('sign'),h('span.pl-entry-label',{},'地点'));
+  // In the top layer: the toolbar folds up and cuts off whatever hangs out of it. The browser closes it on Esc or a click elsewhere.
+  const panel=h('section.pl-places',{popover:'auto','aria-label':'地点'});
+  toggle.popoverTargetElement=panel;
+  // The Esc that closes it is not for the page too.
+  const onKey=event=>{if(event.key==='Escape')event.stopImmediatePropagation();};
+  panel.addEventListener('beforetoggle',event=>{
+    open=event.newState==='open';toggle.setAttribute('aria-expanded',String(open));
+    document[open?'addEventListener':'removeEventListener']('keydown',onKey,true);if(!open)return;
+    draw();const box=toggle.getBoundingClientRect();
+    panel.style.left=Math.round(Math.max(12,Math.min(box.left,innerWidth-12-Math.min(360,innerWidth-24))))+'px';panel.style.top=Math.round(box.bottom+16)+'px';
+  });
+  const close=()=>{if(open)panel.hidePopover?.();};
   // The list scrolls and takes its own clicks; the map under it neither pans nor zooms.
   for(const node of [toggle,panel])for(const type of ['pointerdown','wheel'])node.addEventListener(type,e=>e.stopPropagation(),{passive:true});
   slot.append(toggle,panel);
-  // Open, it is a popover: Esc or a click anywhere else closes it (clicks inside stop above).
-  const close=()=>{open=false;draw();};
-  const onKey=event=>{if(event.key==='Escape'&&open){event.stopImmediatePropagation();close();}};
-  const onPointer=()=>{if(open)close();};
-  document.addEventListener?.('keydown',onKey,true);document.addEventListener?.('pointerdown',onPointer);
-  slot.addEventListener('dispose',()=>{document.removeEventListener?.('keydown',onKey,true);document.removeEventListener?.('pointerdown',onPointer);},{once:true});
 
   // show: whether the corner button is offered at all (not in a fight, not while the map loads).
   function update(map,travel,show){
     rows=placeRows(map,travel);
-    if(show!==shown){shown=show;open=false;}
+    shown=show;if(!shown||!rows.length)close();
     draw();
   }
   function draw(){
     const key=JSON.stringify([rows,shown,open]);
     if(key===drawn)return;
     drawn=key;
-    const reachable=rows.filter(r=>r.go?.available).length;
     toggle.hidden=!shown||!rows.length;
-    toggle.setAttribute('aria-expanded',String(open));
-    toggle.replaceChildren(glyph('sign'),'地点'+(onTravel&&reachable?' · 可前往 '+reachable:''));
-    panel.hidden=!rows.length||!shown||!open;
-    if(panel.hidden)return;
     panel.replaceChildren(
       h('ul.pl-places-list',{},...rows.map(r=>h('li.pl-loc',{'data-rank':r.rank},
         h('div',{},h('p.pl-loc-name',{},r.title),onTravel&&r.note&&!r.go?.available?h('p.pl-loc-note',{},r.note):null),
@@ -79,7 +79,7 @@ export function createPlaces(slot,{onTravel=null,onSay=null}={}){
   }
   function go(label,title,option){
     if(!onTravel&&!onSay)return null;
-    return h('button.btn.btn-sm.pl-loc-go',{type:'button',onclick:()=>{open=false;draw();if(onTravel)onTravel(option);else onSay('前往'+title);}},label);
+    return h('button.btn.btn-sm.pl-loc-go',{type:'button',onclick:()=>{close();if(onTravel)onTravel(option);else onSay('前往'+title);}},label);
   }
   return {update};
 }

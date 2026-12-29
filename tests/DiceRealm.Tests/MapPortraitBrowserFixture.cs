@@ -40,17 +40,10 @@ internal static class MapPortraitBrowserFixture
         var images = new Images(statePath, Path.Combine(Path.GetFullPath(libraryRoot), "fixture-portrait.png"));
         var model = new Model(async (_, request, ct) =>
         {
+            if (request.Tools.Any(t => t.Name == "opening_commit")) return Tool("opening_commit", new OpeningNarrativeArgs("道路边缘，四周的灌木被微风吹动。"));
             var frame = HarnessExecutionProtocolTests.Frame(request);
             var self = frame.GetProperty("self"); string actor = self.GetProperty("actorId").GetString()!, name = self.GetProperty("name").GetString()!;
             var board = frame.GetProperty("board").GetProperty("state"); string map = board.GetProperty("map").GetProperty("id").GetString()!;
-            bool opening = request.Tools.Any(t => t.Name == "opening_commit");
-            if (opening)
-            {
-                if (!board.GetProperty("tokens").EnumerateArray().Any(t => t.GetProperty("actorId").GetString() == actor))
-                    return Tool("token_spawn", new { mapId = map, spawns = new[] { new { id = actor, x = 1.5 / 12, y = 2.5 / 8 } } });
-                return Tool("opening_commit", new OpeningNarrativeArgs(frame.GetProperty("opening").GetProperty("writePublic").GetBoolean()
-                    ? name + "来到道路边缘，四周的灌木被微风吹动。" : "", PrivateMessages: [new([actor], "你停下脚步，观察周围的道路。")]));
-            }
             if (!request.Messages.Any(m => m.Name == "encounter_prepare"))
                 return Tool("encounter_prepare", new HarnessEncounterPrepare(map, "portrait-ambush", "隔离验收：灌木后有一名地精伏兵。",
                     "隔离DM使用六十四像素战术方格。",

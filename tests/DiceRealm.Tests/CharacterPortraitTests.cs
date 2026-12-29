@@ -120,7 +120,7 @@ internal static class CharacterPortraitTests
             Check.Equal(2, images.Requests.Count);
             foreach (var request in images.Requests)
             {
-                Check.True(request.Prompt.Contains("Baldur's Gate 3") && request.Prompt.Contains("No text"));
+                Check.True(request.Prompt.Contains("No text"));
                 Check.True(!request.Prompt.Contains("PRIVATE_"));
                 Check.Equal(1024, request.Width); Check.Equal(1024, request.Height);
             }
@@ -177,6 +177,40 @@ internal static class CharacterPortraitTests
             Check.True((await Post<CharacterPortraitResponse>(h, id, Route(actor), retry)).Replayed);
             Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/{Route(actor)}", retry with { RetryFailureId = "different" })).StatusCode);
             Check.Equal(ready.Id, unknown.Id); Check.Equal(2, images.Requests.Count);
+        }
+        finally { await h.DisposeAsync(); }
+    }
+
+    // A provider that is away is asked again by itself after a while, one that turned the picture down is not.
+    public static async Task AwayProviderIsAskedAgain()
+    {
+        bool away = true;
+        var images = new Images { Reply = (_, _) => throw new ImageGenerationException("image_provider_rejected", away, "HTTP 503") };
+        var h = await Host.Start(images: images);
+        try
+        {
+            var owner = await h.Create(); string id = owner.Snapshot.Id;
+            var (guest, _) = await InviteJoin(h, owner, Build("Away", "银色短发，深色斗篷。")); string actor = guest.Snapshot.Party!.SelfActorId;
+            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
+            var failed = await WaitPortrait(h, id, actor, "failed"); Check.Equal(1, images.Requests.Count);
+            async Task Later()
+            {
+                string root = h.Root; await h.DisposeAsync(); string path = Path.Combine(root, "portraits", failed.Id + ".json");
+                var record = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+                if (record["awayAt"] is not null) record["awayAt"] = DateTimeOffset.UtcNow.AddHours(-1);
+                File.WriteAllText(path, record.ToJsonString());
+                h = await Host.Start(root, images: images); h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
+            }
+            away = false; await Later();
+            for (int i = 0; i < 200 && images.Requests.Count < 2; i++) await Task.Delay(25);
+            await WaitPortrait(h, id, actor, "failed"); await Later(); await Task.Delay(1200);
+            Check.Equal(2, images.Requests.Count); Check.Equal("failed", (await WaitPortrait(h, id, actor, "failed")).Status);
+            away = true; var now = await WaitPortrait(h, id, actor, "failed");
+            await Post<CharacterPortraitResponse>(h, id, Route(actor), new RequestCharacterPortrait(Id(), now.Id, now.FailureId));
+            for (int i = 0; i < 200 && images.Requests.Count < 3; i++) await Task.Delay(25);
+            await WaitPortrait(h, id, actor, "failed"); images.Reply = null; images.CacheIdentity = "another-provider"; await Later();
+            for (int i = 0; i < 200 && images.Requests.Count < 4; i++) await Task.Delay(25);
+            await WaitPortrait(h, id, actor, "ready"); Check.Equal(4, images.Requests.Count);
         }
         finally { await h.DisposeAsync(); }
     }

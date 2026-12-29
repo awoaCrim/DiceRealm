@@ -37,7 +37,7 @@ public static class RuntimeEncounters
 
     public static RuntimeEncounter Prepare(Campaign c, MapAssetView map, MapGrid? grid, string title,
         string sourceId, string quote, string layoutReason, EncounterPlacement[] placements, BattleCell[]? terrain = null,
-        int namingVersion = NpcNames.Version, RuntimeEncounter? binding = null)
+        RuntimeEncounter? binding = null)
     {
         if (!ContentRuntime.Ready(c) || ContentRuntime.Scene(c)?.Encounter is not null ||
             Current(c) != binding || binding is not null && (binding.Layout is not null || binding.EngagementReason is not null) ||
@@ -81,7 +81,7 @@ public static class RuntimeEncounters
             if (binding?.Definition.Enemies[index] is { } saved) return saved with { X = enemy.X, Y = enemy.Y };
             return EncounterFit.Prepared(c, enemy);
         }).ToArray();
-        enemies = binding is null ? NpcNames.EncounterInstances(c, enemies, namingVersion) : enemies;
+        if (binding is null) enemies = NpcNames.EncounterInstances(c, new ContentEncounter { Id = "runtime/" + c.SceneId, Enemies = enemies });
         if (layout is not null)
         {
             var occupied = enemies.Select(e => (e.X, e.Y)).ToList();
@@ -151,7 +151,7 @@ public static class RuntimeEncounters
             if (SharedBoard.MovementRestricted(entity.Statistics?.Conditions) &&
                 (entity.Placement.MapId != map.Id || entity.Placement.X != p.Position.X || entity.Placement.Y != p.Position.Y))
                 throw Unavailable("绑定布局不能移动仍受限制的实例；保留原状态。");
-            if (p.RulesId != enemy.RulesId || p.Name != enemy.Name || p.Tactic != enemy.Tactic || p.HidingCover is not null || p.HidingReason is not null)
+            if (p.RulesId != enemy.RulesId || p.Name != enemy.Name && p.Name != enemy.Kind || p.Tactic != enemy.Tactic || p.HidingCover is not null || p.HidingReason is not null)
                 throw Unavailable("绑定布局须按原名单顺序保留姓名、来源和策略，不重新提交隐匿条件。");
             var hidden = original.Concealment?.SingleOrDefault(h => h.EntityId == entities[i].Id && h.Hidden);
             return p with { HidingCover = hidden?.Cover, HidingReason = hidden?.Reason };

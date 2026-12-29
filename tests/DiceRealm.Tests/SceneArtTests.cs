@@ -3,6 +3,7 @@ using System.Net;
 using DiceRealm.Server.Application;
 using DiceRealm.Server.Domain;
 using DiceRealm.Server.Infrastructure;
+using Microsoft.Extensions.Configuration;
 
 namespace DiceRealm.Tests;
 
@@ -22,6 +23,24 @@ internal static class SceneArtTests
             await Gate.Task.WaitAsync(ct);
             return SharedBoardTests.MapPng(1536, 1024);
         }
+    }
+
+    // A picture the provider refused is asked for again when somebody is near it, an hour later at the soonest, five times in all.
+    public static Task RefusedPicturesAreTriedAgain()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "dice-art-" + Guid.NewGuid().ToString("N"));
+        using var directory = new DataDirectory(new ConfigurationBuilder().AddInMemoryCollection([new("DataPath", root)]).Build());
+        var art = new ArtSpecification(JsonFiles.Hash("a lighthouse"), "a lighthouse"); string record = Path.Combine(directory.Root, "scene-art", art.Id + ".json");
+        SceneArtCatalog Open() { var catalog = new SceneArtCatalog(directory, new Images()); catalog.Ensure(Guid.Empty.ToString(), [art]); return catalog; }
+        for (int refused = 1; refused <= 5; refused++)
+        {
+            var catalog = Open(); catalog.Fail(catalog.Claim()!, "refused");
+            catalog.Ensure(Guid.Empty.ToString(), [art]); Check.True(catalog.Claim() is null, "not at once");
+            var saved = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(record))!; Check.Equal(refused, saved["refusals"]!.GetValue<int>());
+            saved["refusedAt"] = DateTimeOffset.UtcNow.AddDays(-30); File.WriteAllText(record, saved.ToJsonString());
+        }
+        Check.True(Open().Claim() is null, "and not for ever");
+        return Task.CompletedTask;
     }
 
     // Reaching a place queues it and its neighbours without waiting; the finished picture appears in the

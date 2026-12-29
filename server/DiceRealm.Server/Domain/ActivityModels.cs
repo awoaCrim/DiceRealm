@@ -43,7 +43,9 @@ public static class ActivityRecords
             foreach (var key in original.Inventory.Select(x => x.Id).Union(current.Inventory.Select(x => x.Id)))
             {
                 var a = original.Inventory.FirstOrDefault(x => x.Id == key); var b = current.Inventory.FirstOrDefault(x => x.Id == key);
-                Add("inventory", key, b?.Name ?? a!.Name, a?.Quantity ?? 0, b?.Quantity ?? 0);
+                int Held(Character ch, string id) => ch.Inventory.FirstOrDefault(x => x.Id == id)?.Quantity ?? 0;
+                bool opened = StandardCombatEngine.AmmunitionBundle(key) is { } bundle && Held(current, bundle) < Held(original, bundle);
+                Add(opened ? "ammunition-opened" : "inventory", key, b?.Name ?? a!.Name, a?.Quantity ?? 0, b?.Quantity ?? 0);
                 Add("equipped", key, (b?.Name ?? a!.Name) + " 装备", a?.Equipped == true ? "是" : "否", b?.Equipped == true ? "是" : "否");
             }
             foreach (string itemId in WearableEquipment.Attunements(original).Select(a => a.ItemId).Union(WearableEquipment.Attunements(current).Select(a => a.ItemId)))

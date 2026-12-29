@@ -76,6 +76,9 @@ public sealed record BoardTokenView(string Id, string Label, string Name, string
     public string? Size { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Surrendered { get; init; }
+    // The adventure's person this piece stands for.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NpcId { get; init; }
     public bool HasHitPoints => HitPoints.HasValue;
     public bool HasMaxHitPoints => MaxHitPoints.HasValue;
 }

@@ -59,9 +59,8 @@ internal static class HarnessCombatRecall
             // No peer journal is opened, even for a host acting as a player.
             if (!own) continue;
             var run = read(input);
-            if (run is null) continue; // accepted but not yet created is not completed dialogue
-            if (run.CombatSessionId != session.Id || run.ActorId != actor || run.IntentId != input.IntentId || run.Profile.Hash != session.Profile.Hash)
-                throw HarnessJson.Conflict("harness_corrupt_run");
+            // Accepted but never made into a run of this fight, it holds no dialogue.
+            if (run is null || run.CombatSessionId != session.Id || run.ActorId != actor || run.IntentId != input.IntentId || run.Profile.Hash != session.Profile.Hash) continue;
             for (int turn = 1; turn < run.Turns.Count; turn++)
             {
                 using var json = JsonDocument.Parse(run.Turns[turn]);

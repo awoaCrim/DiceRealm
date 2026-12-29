@@ -41,10 +41,10 @@ export const mapMutations = new Set(['maps-publish','maps-select']);
 // Control receipts survive a load/restart; retry them with the original timeline, never a new id.
 export const saveMutations = new Set(['adventure-save','adventure-save-load','adventure-save-delete','adventure-restart']);
 // 正常产品边界：中立业务端点，不出现执行内核或工作区概念。
-export const adventureMutations = new Set(['adventure-writing','adventure-act','adventure-opening','adventure-continue','adventure-stop']);
+export const adventureMutations = new Set(['adventure-writing','adventure-ready','adventure-act','adventure-opening','adventure-continue','adventure-stop']);
 // Writes an authorized seat may perform without host rights. Everything else stays host-only.
-export const seatMutations = new Set(['story-share','story-tell','party/hand','party/signal','actions/propose','character-command','character/advancement/apply','intents/respond','intents/answer','rolls/respond','adventure-writing','adventure-act','adventure-opening','adventure-continue','adventure-stop']);
-const readonlyPosts=new Set(['build-evaluate','room-check','character/advancement/preview','characters/adjust-preview','rulings/story-preview']);
+export const seatMutations = new Set(['story-share','story-tell','party/hand','party/signal','actions/propose','character-command','character/advancement/apply','intents/respond','intents/answer','rolls/respond','adventure-writing','adventure-ready','adventure-act','adventure-opening','adventure-continue','adventure-stop']);
+const readonlyPosts=new Set(['build-evaluate','build-persona','room-check','character/advancement/preview','characters/adjust-preview','rulings/story-preview']);
 const adventureReads = new Set(['adventure','adventure-progress','adventure-step','adventure-session']);
 const reads=new Set(['build-catalog','dm-overview','portrait-image','scene-art','npc-portrait','combat-overview','board-token','map-board','adventure-saves','content/library','room','model-requests','model-request','party-rest-options','character/sheet','character-references','world/memory','character/advancement','snapshot','content','maps','map','map-image','activity','activity-entry','rulings/story-options','changes',...adventureReads]);
 /** Facts the server accepts for a story settlement. Only authored/declared keys, never invented. */
@@ -102,12 +102,14 @@ export function prepare(endpoint,p={}) {
     case 'characters/advancement/award': return {...common,actorId:p.actorId,kind:p.kind,value:p.value,rationale:p.rationale};
     // A full level-one build is checked by the server; joining keeps the exact build and identity.
     case 'build-evaluate': return {build:p.build};
+    case 'build-persona': return {build:p.build,prototype:String(p.prototype??'')};
     // Draw (or redraw after a failure) the seat's own portrait (docs/character-portraits.md).
     case 'character-portrait': return {requestId:p.requestId,expectedPortraitId:String(p.expectedPortraitId??''),retryFailureId:String(p.retryFailureId??'')};
     case 'room-join': return {roomNumber:p.roomNumber,password:p.password,requestId:p.requestId,build:p.build,portrait:p.portrait!==false};
     case 'room-check': return {roomNumber:p.roomNumber,password:p.password};
     // 内容标识/版本是随草稿冻结并显式传输的业务元数据；保存/发布/启用是三独立命令。
     case 'adventure-writing': return {writing:p.writing===true};
+    case 'adventure-ready': return {ready:p.ready===true};
     case 'adventure-act': return {requestId:p.requestId,expectedVersion:p.expectedVersion,text:String(p.text??'')};
     case 'adventure-continue': return {requestId:p.requestId,expectedVersion:p.expectedVersion,text:String(p.text??'')};
     // 停止必须无 body，与旧 cancel 一致。
@@ -149,6 +151,7 @@ export function requestPath(endpoint,s,p={}) {
   if(!reads.has(endpoint)&&!mutations.has(endpoint)&&!readonlyPosts.has(endpoint)) throw new Error('不支持的工作台端点。');
   if(endpoint==='build-catalog')return root+'/character-build/catalog';
   if(endpoint==='build-evaluate')return root+'/character-build/evaluate';
+  if(endpoint==='build-persona')return root+'/character-build/persona';
   if(endpoint==='room-join')return root+'/rooms/join';
   if(endpoint==='room-check')return root+'/rooms/check';
   if(endpoint==='activity-entry'&&(!Number.isInteger(p.sequence)||p.sequence<1))throw new Error('行动记录序号无效。');
@@ -176,6 +179,7 @@ export function requestPath(endpoint,s,p={}) {
     case 'adventure-step': return base+'/adventure/progress/steps/'+encodeURIComponent(p.number)+'?'+new URLSearchParams({actorId:p.actorId,actionId:p.actionId});
     case 'adventure-session': return base+'/adventure/sessions/'+encodeURIComponent(p.sessionId);
     case 'adventure-writing': return base+'/adventure/writing';
+    case 'adventure-ready': return base+'/adventure/ready';
     case 'adventure-act': return base+'/adventure/actions';
     case 'adventure-continue': return base+'/adventure/sessions/'+encodeURIComponent(p.sessionId)+'/continue';
     case 'adventure-stop': return base+'/adventure/sessions/'+encodeURIComponent(p.sessionId)+'/stop';
@@ -403,6 +407,7 @@ function validResponse(endpoint,data) {
     &&typeof data.tool==='string'&&(data.request===null||typeof data.request==='object'&&!Array.isArray(data.request))&&(data.response===null||typeof data.response==='object'&&!Array.isArray(data.response));
   if(endpoint==='adventure-progress')return validAdventureProgress(data);
   if(endpoint==='adventure-writing')return typeof data?.writing==='boolean';
+  if(endpoint==='adventure-ready')return typeof data?.needed==='boolean';
   if(endpoint==='adventure')return Array.isArray(data?.sessions)&&data.sessions.length<=64&&data.sessions.every(validAdventureSession)
     &&[data.othersActing,data.writing].every(ids=>ids===undefined||Array.isArray(ids)&&ids.length<=16&&ids.every(id=>typeof id==='string'&&id.length>0&&id.length<=64))
     &&(data.othersAsked===undefined||Array.isArray(data.othersAsked)&&data.othersAsked.every(q=>typeof q?.actorId==='string'&&typeof q.question==='string'))
@@ -416,6 +421,7 @@ function validResponse(endpoint,data) {
   if (endpoint==='character-portrait') return typeof data?.portrait?.status==='string'&&typeof data.replayed==='boolean';
   if (endpoint==='room-check') return data?.campaignId===null||typeof data?.campaignId==='string';
   if (endpoint==='build-catalog') return data?.ruleset==='dnd2024'&&typeof data.revision==='string'&&['abilities','pointCosts','classes','species','backgrounds','spells','equipment','alignments','skills','feats','languages'].every(k=>Array.isArray(data[k]));
+  if (endpoint==='build-persona') return ['name','pronouns','appearance','personality','backstory','alignment'].every(k=>typeof data?.[k]==='string');
   if (endpoint==='build-evaluate') return typeof data?.fingerprint==='string'&&typeof data.canCreate==='boolean'&&['issues','steps','groups','notices'].every(k=>Array.isArray(data[k]));
   if (endpoint==='content') return !!data?.status?.status;
   if(endpoint==='changes')return Number.isSafeInteger(data?.seen);
@@ -448,9 +454,9 @@ export function createApi({fetchImpl=globalThis.fetch,timeoutMs=60000}={}) {
   return { async request(endpoint,session,payload={}, {timelineId=session?.timelineId??''}={}) {
     const mutation=mutations.has(endpoint),post=mutation||readonlyPosts.has(endpoint);
     const prepared=post?prepare(endpoint,payload):undefined;
-    const campaignPost=post&&!['room-join','room-check','build-evaluate'].includes(endpoint);
+    const campaignPost=post&&!['room-join','room-check','build-evaluate','build-persona'].includes(endpoint);
     const frozenTimeline=String(timelineId??'');
-    const controller=new AbortController(); const timer=setTimeout(()=>controller.abort(),timeoutMs);
+    const controller=new AbortController(); const timer=setTimeout(()=>controller.abort(),endpoint==='build-persona'?130000:timeoutMs);   // the server gives the writing two minutes
     try {
       const response=await fetchImpl(requestPath(endpoint,session,payload),{
         method:post?'POST':'GET',headers:{...(session?{Authorization:'Bearer '+session.accessToken}:{}),...(post?{'Content-Type':'application/json'}:{}),

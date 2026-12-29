@@ -2,24 +2,27 @@
 // pointer, and the corner buttons zoom or reset. In a fight the plate lays the tactical grid over the
 // battle's frozen map (docs/maps.md); when that exact
 // image is not readable the grid stands alone. Cells and targets come only from combat.js's view.
-import {h} from '../dom.js';
+import {h,svgNode,touching} from '../dom.js';
 import {skyLight} from './sky.js';
 import {icon} from '../icons.js';
-import {glyph} from '../glyphs.js';
+import {glyph,plainSign} from '../glyphs.js';
 import {createPlaces} from './places.js';
-import {createFaces,barShare} from './faces.js';
+import {createFaces,barShare,armBadge} from './faces.js';
 import {hasArt} from './art.js';
-import {createPop} from './pop.js';
+import {createPop,pressAway} from './pop.js';
 import {nameUnits} from './units.js';
-import {health,danger} from './model.js';
+import {health,danger,WOUND,stances,spells} from './model.js';
 import {playerText} from './wording.js';
 import {combatUnitConditions} from '../combat-reader.js';
-import {EDGES,edgeText,sharedEdge} from './combat.js';
+import {EDGES,edgeText,oddsText,sharedEdge,deedName} from './combat.js';
+import {ruleName} from '../rule-labels.js';
 
 const CELL=64; // pixels per cell when the grid stands alone
 const DRAG=4;  // pointer travel before a press becomes a pan instead of a click
 // How long each record of a fight holds the stage while it is played back, in milliseconds.
-const STEP={move:240,attack:1000,turn:650,other:320};
+const STEP={move:240,attack:1000,turn:650,other:320,cue:1000};
+// A drop to 0 HP is played as a fall, and death speaks for itself.
+const UNSAID=new Set(['Dead','Unconscious']),GOOD=new Set(['Invisible']);
 
 // Only the current scene's published player edition belongs here; other places' maps are elsewhere, and
 // the blank battle grid is no map: outside a fight its scene is text only.
@@ -35,6 +38,8 @@ export function battleMap(library,layout){
 // Pins (visual-v3 §3, §5): the map's public place, person and quest markers plus the records the
 // server anchors to a place. Markers on one spot share a pin, led by the place. The server already
 // drops what a player may not see; a host's seat also gets GM pins, which this page never shows.
+// One word each beside the feet: the square is red, and the question a click asks says it whole.
+const RISKS={opportunity:'借机',fire:'火'};
 const KINDS={scene:'地点',npc:'人物',quest:'任务',memory:'记录'};
 const STATES={current:'当前所在',visited:'去过',discovered:'已知',met:'见过',known:'听说过',active:'进行中',completed:'已完成',failed:'已失败'};
 export function mapPins(map){
@@ -63,28 +68,34 @@ export function gridFrame(layout,onImage){
 // Ground a fight can use, marked on every map: the sign and what it does (the server's StandardCombatGround).
 const USABLE={fire:['fire','火：踏进或被推进去，受 1d10 火焰伤害'],topple:['barrel','杂物堆：可以推倒砸人，1d10 钝击并倒地'],gap:['pit','边缘：被推下去受 2d6 钝击伤害并倒地']};
 // What the marks on a battle map mean, for the legend: only those that are on it now are listed.
-const LEGEND=[['move','走得到'],['risk','走过去会引来借机攻击'],['melee','近战够得着'],['normal','正常射程'],['long','远射程，攻击有劣势'],['worse','攻击它有劣势'],['better','攻击它有优势'],['difficult','困难地形，移动耗费加倍'],['blocked','不可通行'],
+const LEGEND=[['move','走得到'],['melee','近战够得着'],['normal','正常射程'],['long','远射程，攻击有劣势'],['worse','攻击它有劣势'],['better','攻击它有优势'],['difficult','困难地形，移动耗费加倍'],['blocked','不可通行'],
   ...Object.entries(USABLE).map(([kind,[,text]])=>[kind,text]),['retreat','走到这圈边缘可撤退']];
-const LEGEND_KEY='dicerealm.map.legend';
-export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,onSay=null,onMapless,inset=()=>0,members=()=>[],people=()=>[],onPlaying=()=>{},onFaces=()=>{},onPing=null,onArea=()=>{},onNatural=()=>{},hold=()=>false,placesSlot=slot,zoomSlot=slot,table:tableTop=null}){
+export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,onSay=null,onMapless,inset=()=>0,members=()=>[],people=()=>[],onPlaying=()=>{},onFaces=()=>{},onPing=null,onArea=()=>{},onHand=()=>{},names=()=>'',onNatural=()=>{},onCue=()=>{},hold=()=>false,placesSlot=slot,zoomSlot=slot,table:tableTop=null}){
   // A token is a piece standing on the map: its face, its side's ring, a shadow and a thin health bar.
   const faces=createFaces(read,()=>{redraw();onFaces();});
   // Called again once the art index arrives (the workbench reads it after building the pane).
   function redraw(){drawn='';partyKey='';table();drawGrid();drawParty();}
-  function tokenBody(unit,mark='',edge=''){
+  function tokenBody(unit,edge=''){
     const face=faces.face(unit,members()),share=barShare(unit),bar=share==null?null:h('s');
     if(bar){bar.style.width=Math.round(share*100)+'%';if(unit.team!=='enemy')bar.dataset.level=danger(share);}
-    return [h('i',{'data-face':face?.kind||null},face?face.node:(unit.name||'?').slice(0,1)),
-      face?.kind==='weapon'?h('em.pl-token-tag',{},(unit.name||'?').slice(0,1)):null,mark?h('b.pl-token-mark',{'aria-hidden':'true'},mark):null,edge?h('b.pl-token-edge',{'data-edge':edge,'aria-hidden':'true'}):null,bar?h('b.pl-token-hp',{},bar):null];
+    // What the rules hold against it stands on it in signs, the words on its card.
+    const signs=(unit.standard?.dead?['死亡']:[unit.standard?.yielded?'投降':'',...combatUnitConditions(unit),...stances(unit).map(m=>m.label)]).map(word=>word&&plainSign(word))
+      // Its spells stand as one sign for what helps it and one for what hinders it; the card names them.
+      .concat(unit.standard?.dead?[]:[true,false].map(boon=>spells(unit).some(m=>m.boon===boon)?glyph('spark','',boon?'is-boon':'is-bane'):null)).filter(Boolean).slice(0,3);
+    return [h('i',{'data-face':face?.kind||null},face?face.node:icon('user')),signs.length?h('b.pl-token-signs',{'aria-hidden':'true'},...signs):null,
+      // Its name stands over it while it acts, or while it is pointed at elsewhere: in the turn order, the events, the story.
+      h('b.pl-token-name',{'aria-hidden':'true'},String(unit.name??'').trim()),face?.kind==='weapon'?null:armBadge(unit),edge?h('b.pl-token-edge',{'data-edge':edge,'aria-hidden':'true'}):null,bar?h('b.pl-token-hp',{},bar):null];
   }
   const image=h('img.pl-map-img',{alt:'',draggable:'false',hidden:true});
+  // What the picture leaves free of the window is filled with the picture itself, out of focus: no black bars beside it.
+  const behind=h('img.pl-map-behind',{alt:'','aria-hidden':'true',draggable:'false',hidden:true});
   const table=()=>{if(tableTop&&hasArt('interface','table'))tableTop.style.backgroundImage='url("/art/interface/table.png")';};table();
   const wash=h('div.pl-map-wash');
   // The hour's light lies on the map under the tokens; rain and fog fall over the whole window.
   const skyLayer=h('div.pl-map-sky',{'aria-hidden':'true'}),weatherLayer=h('div.pl-weather',{'aria-hidden':'true'});
   const grid=h('div.pl-grid',{hidden:true});
-  const pinLayer=h('div.pl-pins'),partyLayer=h('div.pl-map-party'),signLayer=h('div.pl-signs',{'aria-live':'polite'});
-  const layer=h('div.pl-map-layer',{},image,wash,skyLayer,pinLayer,partyLayer,grid,signLayer);
+  const pinLayer=h('div.pl-pins'),partyLayer=h('div.pl-map-party'),signLayer=h('div.pl-signs',{'aria-live':'polite'}),handLayer=h('div.pl-hands',{'aria-hidden':'true'});
+  const layer=h('div.pl-map-layer',{},image,wash,skyLayer,pinLayer,partyLayer,grid,handLayer,signLayer);
   // Known places panned out of view get a chip on the edge; the pin under the pointer, its card.
   const edges=h('div.pl-edges');
   const empty=h('p.pl-map-empty'),note=h('p.pl-map-note',{hidden:true},'战斗底图暂不可读，只显示格位。');
@@ -92,10 +103,10 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   // An area spell's reach from the centre under the pointer (or keyboard focus) while picking.
   const footprint=h('div.pl-area',{hidden:true}),tokens=new Map();
   const banner=h('div.pl-banner',{hidden:true,'aria-live':'polite'});
-  // The legend stays folded behind its button until asked for; the choice stays on this browser.
-  let legendOpen=false;try{legendOpen=localStorage.getItem(LEGEND_KEY)==='open';}catch{/* Folded. */}
-  const legend=h('ul.pl-legend',{hidden:true,'aria-label':'图例'}),legendButton=h('button.pl-legend-btn',{type:'button',hidden:true,onclick:()=>{
-    legendOpen=!legendOpen;try{localStorage.setItem(LEGEND_KEY,legendOpen?'open':'folded');}catch{/* This visit only. */}drawLegend();}},'图例');
+  // The legend is asked for, read and gone: the next press anywhere puts it away, so that it never stays over the board.
+  let legendOpen=false,unwatchLegend=null;
+  const showLegend=on=>{legendOpen=on;unwatchLegend?.();unwatchLegend=on?pressAway(node=>zoomer.contains(node)||legend.contains(node),()=>showLegend(false)):null;drawLegend();};
+  const legend=h('ul.pl-legend',{hidden:true,'aria-label':'图例'}),legendButton=h('button.pl-legend-btn',{type:'button',hidden:true,'aria-label':'图例',title:'图例',onclick:()=>showLegend(!legendOpen)},'?');
   let marks=new Set();
   // Zoom in, out, and back to the framing the view opened with (the wheel and a pinch do the same).
   const zoomer=h('div.pl-zoom',{hidden:true},legendButton,
@@ -106,10 +117,9 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     const list=view?.combat?LEGEND.filter(([kind])=>marks.has(kind)):[];
     legendButton.hidden=!list.length;legendButton.setAttribute('aria-pressed',String(legendOpen));legend.hidden=!legendOpen||!list.length;
     legend.replaceChildren(...list.map(([kind,text])=>h('li',{},h('i',{'data-mark':kind,'aria-hidden':'true'},USABLE[kind]?glyph(USABLE[kind][0]):null),h('span',{},text))));
-    if(!legend.hidden)legend.style.top=room().top+'px';
   }
   for(const type of ['pointerdown','wheel'])for(const node of [zoomer,legend])node.addEventListener(type,e=>e.stopPropagation(),{passive:true});
-  slot.append(layer,weatherLayer,banner,edges,empty,note,hint,legend);zoomSlot.append(zoomer);
+  slot.append(behind,layer,weatherLayer,banner,edges,empty,note,hint,legend);zoomSlot.append(zoomer);
   const pop=createPop(slot);
   // Known places as a list: the pane's content without a map image, a corner button over one.
   const places=createPlaces(placesSlot,{onTravel,onSay});
@@ -130,22 +140,22 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   const onMapImage=()=>!image.hidden&&(!view||onImage());
   // The map window's plate, above `low`.
   function room(low=0){
-    // In a fight the turn order hangs over the top of the plate: the battle starts below it.
-    const b=slot.getBoundingClientRect(),gap=16,turns=slot.closest('.pl-stage')?.querySelector('.pl-turns:not([hidden])');
-    const t=Math.max(16,turns?Math.round(turns.getBoundingClientRect().bottom-b.top+12):0);
+    // Where the turn order hangs over the top of the plate, the battle starts below it.
+    const b=slot.getBoundingClientRect(),gap=8,turns=slot.closest('.pl-stage')?.querySelector('.pl-turns:not([hidden])');
+    const t=Math.max(gap,turns?Math.round(turns.getBoundingClientRect().bottom-b.top+12):0);
     return {left:gap,top:t,width:Math.max(120,b.width-2*gap),height:Math.max(120,b.height-gap-low-t)};
   }
-  // One size for every map: in a fight 5 feet is 48 screen pixels where there is room (each map by its own grid);
+  // In a fight the field fills the plate, a square between 28 and 120 screen pixels, each map by its own grid;
   // exploring, the whole map fits the window, never cropped. Zoom moves through a few fixed steps of that.
   const STEPS={fight:[.75,1,1.5,2],whole:[1,1.5,2,3]},START={fight:1,whole:0};
   const spread=()=>!!slot.closest('.pl-stage')?.classList.contains('is-map-open');
-  let mode='whole',step=0,framedLow=0;
+  let mode='whole',step=0;
   function base(){
     if(view?.combat){
-      // The whole field shows where it can: a square shrinks to 36 pixels at most, and grows past 48 only when the map is
-      // spread over the table.
-      const {cell}=gridFrame(view.layout,onImage()),free=room(inset());
-      return Math.max(36,Math.min(spread()?104:48,free.width/view.combat.width,free.height/view.combat.height))/cell;
+      // The field covers the window, no bars beside it; what hangs over its edges can be drawn out from under.
+      const {cell}=gridFrame(view.layout,onImage()),box=slot.getBoundingClientRect(),framed=onImage();
+      const cover=framed?Math.max(box.width/image.naturalWidth,box.height/image.naturalHeight)*cell:Math.max(box.width/view.combat.width,box.height/view.combat.height);
+      return Math.max(28,Math.min(120,cover))/cell;
     }
     const box=slot.getBoundingClientRect();
     return image.naturalWidth?Math.min(box.width/image.naturalWidth,box.height/image.naturalHeight):1;
@@ -154,10 +164,11 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   // What is drawn: the map image, or a bare battle grid.
   const content=()=>{const w=parseFloat(layer.style.width)||0,hgt=parseFloat(layer.style.height)||0;return {w:w*scale,h:hgt*scale};};
   // Smaller than the window it stays wholly inside; larger, it can be dragged but never shows an edge.
-  function clamp(){
-    const box=slot.getBoundingClientRect(),c=content();
-    const keep=(at,size,room)=>size<=room?Math.min(room-size,Math.max(0,at)):Math.min(0,Math.max(room-size,at));
-    x=keep(x,c.w,box.width);y=keep(y,c.h,box.height);
+  function clamp(edges=!!view?.combat){
+    const box=slot.getBoundingClientRect(),c=content(),free=edges?room(inset()):null;
+    const keep=(at,size,room,over=0,under=0)=>Math.min(Math.max(over,room-size),Math.max(Math.min(0,room-under-size),at));
+    // What the turn order and the action bar cover can be drawn out from under them.
+    x=keep(x,c.w,box.width);y=keep(y,c.h,box.height,free?.top||0,free?Math.max(0,box.height-free.top-free.height):0);
   }
   // Put a box of image pixels in the middle of the free part of the window at the starting step: the whole
   // map exploring, the battle grid in a fight. The view follows the window's size until the player pans or zooms.
@@ -167,7 +178,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     const r=how==='whole'?(({width,height})=>({left:0,top:0,width,height}))(slot.getBoundingClientRect()):room(how==='fight'?inset():0);
     scale=stepScale();
     x=Math.round(r.left+r.width/2-(left+w/2)*scale);y=Math.round(r.top+r.height/2-(top+hgt/2)*scale);
-    place();
+    clamp(false);place();
   }
   // Exploration lays the place's map over the whole window.
   function frameExplore(){
@@ -176,7 +187,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   }
   function clear(text){
     if(url)URL.revokeObjectURL(url);
-    url='';image.hidden=true;image.removeAttribute('src');empty.textContent=text;empty.hidden=!text;
+    url='';image.hidden=behind.hidden=true;image.removeAttribute('src');behind.removeAttribute('src');empty.textContent=text;empty.hidden=!text;
   }
   // A battle without a frozen layout has no place on any image: its grid stands alone.
   function wanted(){
@@ -195,7 +206,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       clear('');url=URL.createObjectURL(blob);image.src=url;
       await image.decode().catch(()=>{});
       if(shown!==key)return;
-      loading=false;image.hidden=false;fitted='';
+      loading=false;image.hidden=behind.hidden=false;behind.src=url;fitted='';
       if(!view)frameExplore();
       drawGrid();drawPins();
     }catch(error){if(shown===key){shown=null;loading=false;clear(view?'':'地图暂时无法读取：'+error.message);drawGrid();drawPins();}}
@@ -237,26 +248,109 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       pin.others.length?h('ul.pl-pin-more',{},...pin.others.map(m=>h('li',{},h('b',{},KINDS[m.kind]||''),m.label))):null,
       go?h('p.pl-pin-go',{},go.available?'可前往':'暂不能前往：'+go.reason):null];
   }
-  let trail=[];
-  function hidePath(){for(const n of trail)n.remove();trail=[];}
+  let trail=[],walking=null;
+  // The way there, from one square's middle to the next, rounded at its corners, with an arrow for its head.
+  function wayDrawn(path,from,className){
+    const at=[[from?.x??path[0][0],from?.y??path[0][1]],...path].map(([x,y])=>[(x+.5)*cell,(y+.5)*cell]),mid=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2],last=at.at(-1),before=at.at(-2),unit=1/scale;
+    // It leaves from the piece's edge, not across its face.
+    const out=Math.hypot(at[1][0]-at[0][0],at[1][1]-at[0][1])||1;at[0]=at[0].map((v,i)=>v+(at[1][i]-v)*cell*.5/out);
+    const line='M'+at[0]+at.slice(1,-1).map((p,i)=>' L'+mid(at[i],p)+' Q'+p+' '+mid(p,at[i+2])).join('')+' L'+last,turn=Math.atan2(last[1]-before[1],last[0]-before[0])*180/Math.PI;
+    const drawn=svgNode('svg',{class:className,'aria-hidden':'true',width:view.combat.width*cell,height:view.combat.height*cell});
+    drawn.append(svgNode('path',{class:'is-under',d:line,'stroke-width':6*unit}),svgNode('path',{d:line,'stroke-width':3*unit,'stroke-dasharray':8*unit+' '+7*unit}),
+      svgNode('polygon',{points:[[10,0],[-6,-8],[-6,8]].map(([a,b])=>a*unit+','+b*unit).join(' '),transform:'translate('+last+') rotate('+turn+')'}));
+    return drawn;
+  }
+  // What a square says stands over it, or under it where the turn order would cover that or somebody stands there.
+  function clearOfStrip(node,x,y){
+    const held=n=>(view?.combat.units||[]).some(u=>!u.withdrawn&&u.x===x&&u.y===y+n);
+    const strip=node.closest?.('.pl-stage')?.querySelector('.pl-turns')?.getBoundingClientRect?.(),at=node.getBoundingClientRect?.();
+    node.classList.toggle('is-low',held(-1)&&!held(1)||!!strip?.height&&!!at&&at.top-32<strip.bottom&&at.bottom>strip.top&&at.right+80>strip.left&&at.left-80<strip.right);
+  }
+  function hidePath(){for(const n of trail)n.remove();trail=[];if(walking){walking=null;tellHand();}}
   function showPath(option){
     hidePath();
-    if(!option.available||!option.path?.length||!cell)return;
-    const risk=/^会引发借机攻击/.test(option.details?.note||'');
-    trail=option.path.slice(0,-1).map(([x,y])=>{const n=h('div.pl-trail'+(risk?'.is-risk':''),{'aria-hidden':'true'});
-      n.style.left=x*cell+'px';n.style.top=y*cell+'px';n.style.width=n.style.height=cell+'px';return n;});
-    grid.append(...trail);
+    // A single step carries no path: the square itself is the way.
+    const path=option.path?.length?option.path:[option.target.split(',').map(Number)];
+    if(!option.available||!cell)return;
+    trail=[wayDrawn(path,view.unit,'pl-trail'+(option.risks?.length?' is-risk':''))];grid.append(...trail);
+    walking=path;tellHand();
   }
-  // "1d8+3 Force伤害" out of the choice's note.
-  const damageOf=o=>playerText(o.damage||/\d+d\d+(?:\s*[+-]\s*\d+)?[^，。；（）]*伤害/.exec(o.details?.note||'')?.[0]||'');
-  // A token's card: who it is and how it stands, and for a foe on the seat's own turn each attack and spell that can be
-  // aimed at it, with what it does and its chance to hit; what is out of reach says why.
-  function targetLines(unit,options,why,name=unit.name){
-    // One line per way, at its lowest price.
-    const ways=options.filter((o,i)=>options.findIndex(x=>x.label.split(' / ')[0]===o.label.split(' / ')[0])===i);
-    const standing=unit.standard?.dead?['死亡']:[health(unit.hitPoints,unit.maxHitPoints),...combatUnitConditions(unit)];
-    return [h('p.pl-pin-title',{},name),h('p.pl-pin-state',{},standing.join(' · ')),
-      ways.length?h('ul.pl-pin-more.pl-odds',{},...ways.map(o=>h('li',{},h('span',{},playerText(o.label.split(' / ')[0]),h('small',{},[o.hitWhy,damageOf(o)].filter(Boolean).join(' · ')),edgeText(o)?h('small.pl-odds-edge',{'data-edge':o.edge||null},edgeText(o)):null),o.hitChance==null?null:h('b',{},o.hitChance+'%')))):null,
+  // This seat's hand, for the others at the table: where the pointer is, and on its own turn what it is weighing up.
+  let pointer=null,over='';
+  const boxOf=a=>[Math.max(0,a.x-a.radius),Math.max(0,a.y-a.radius),Math.min(view.combat.width-1,a.x+a.radius),Math.min(view.combat.height-1,a.y+a.radius)];
+  function planned(){
+    if(!view?.mine||busy)return null;
+    const name=String(picking?.name||picking?.label||targeting?.name||'').slice(0,40);
+    if(hover)return {kind:'cast',name,targets:hover.targets,...(hover.cells?{cells:hover.cells}:{box:boxOf(hover)})};
+    if(walking)return {kind:'move',path:walking};
+    if(targeting?.own)return {kind:'act',name};
+    if(targeting)return {kind:targeting.strike?'strike':'cast',name,targets:targeting.targets.get(over)?.some(o=>o.available)?[over]:[]};
+    if(picking)return {kind:'cast',name};
+    return view.attacks.get(over)?.some(o=>o.available)?{kind:'strike',targets:[over]}:null;
+  }
+  function tellHand(){if(view?.combat&&plate())onHand({map:plate(),at:pointer,plan:planned()});}
+  function feel(event){
+    if(!view?.combat)return;
+    const box=layer.getBoundingClientRect(),inside=overMap(event);
+    // A finger has no pointer to show between its taps.
+    pointer=inside&&event.pointerType==='mouse'&&box.width&&box.height?[(event.clientX-box.left)/box.width,(event.clientY-box.top)/box.height].map(v=>Math.round(Math.min(1,Math.max(0,v))*1e4)/1e4):null;
+    over=inside?event.target?.closest?.('.pl-token[data-unit]')?.dataset.unit||'':'';tellHand();
+  }
+  slot.addEventListener('pointermove',feel);slot.addEventListener('pointerdown',feel);
+  slot.addEventListener('pointerleave',()=>{pointer=null;over='';tellHand();});
+  // The others' hands: a pointer that fades once it rests, and, for whoever's turn it is, what they are weighing up, drawn
+  // faint and in ivory so that nobody takes it for a way of their own or for something that has happened.
+  const REST=2000,mates=new Map();
+  function mate(id,hand){
+    const m=mates.get(id)||{};mates.set(id,m);
+    if(!hand||hand.map!==plate()){clearTimeout(m.rest);m.cursor?.remove();m.plan?.remove();mates.delete(id);return;}
+    const [x,y]=hand.at||[];
+    if(!hand.at){m.cursor?.remove();m.cursor=null;m.at='';}
+    else if(m.at!==x+','+y){
+      m.at=x+','+y;
+      // One that had faded starts where it is now instead of gliding there.
+      if(!m.cursor||m.cursor.classList.contains('is-still')){m.cursor?.remove();m.cursor=h('div.pl-mate-cursor',{},svgNode('svg',{viewBox:'0 0 24 24',width:24,height:24}),h('span',{},names(id)));
+        m.cursor.firstChild.append(svgNode('path',{d:'M4 3l6 17 2.600-7.400L20 10z'}));handLayer.append(m.cursor);}
+      // Whoever's turn it is has the name over their piece already.
+      m.cursor.classList.toggle('is-acting',view?.combat?.activeActorId===id);
+      m.cursor.style.left=x*100+'%';m.cursor.style.top=y*100+'%';
+      clearTimeout(m.rest);const node=m.cursor;m.rest=setTimeout(()=>node.classList.add('is-still'),REST);
+    }
+    const key=JSON.stringify(hand.plan);if(key!==m.key||!m.plan?.isConnected){m.key=key;m.weighing=hand.plan;drawPlan(id,m);}
+  }
+  function drawPlan(id,m){
+    m.plan?.remove();m.plan=null;tokens.get(id)?.removeAttribute('data-weighing');
+    const plan=m.weighing,combat=view?.combat,me=combat?.units?.find(u=>u.id===id);
+    if(!plan||!me||combat.activeActorId!==id||playing)return;
+    const f=gridFrame(view.layout,onImage()),aimed=(plan.targets||[]).map(t=>combat.units.find(u=>u.id===t)).filter(Boolean),unit=1/scale,mid=u=>[(u.x+.5)*cell,(u.y+.5)*cell];
+    m.plan=h('div.pl-mate-plan');Object.assign(m.plan.style,{left:f.left+'px',top:f.top+'px'});
+    const place=(node,x,y,wide,high)=>{Object.assign(node.style,{left:x*cell+'px',top:y*cell+'px',width:wide*cell+'px',height:high*cell+'px'});return node;};
+    if(plan.box)m.plan.append(place(h('i.pl-mate-area'),plan.box[0],plan.box[1],plan.box[2]-plan.box[0]+1,plan.box[3]-plan.box[1]+1));
+    for(const [x,y] of plan.cells||[])m.plan.append(place(h('i.pl-mate-area'),x,y,1,1));
+    if(plan.path?.length)m.plan.append(wayDrawn(plan.path,me,'pl-trail is-mate'));
+    if(aimed.length){
+      const marks=svgNode('svg',{class:'pl-trail is-mate',width:combat.width*cell,height:combat.height*cell});
+      for(const u of aimed){
+        const [x,y]=mid(u),[mx,my]=mid(me);
+        // One target is pointed out from where they stand; an area shows by itself where it lands.
+        if(!plan.box&&!plan.cells){const far=Math.hypot(x-mx,y-my)||1,cut=cell*.5/far;if(far>cell*1.5)marks.append(svgNode('path',{d:'M'+(mx+(x-mx)*cut)+' '+(my+(y-my)*cut)+' L'+(x-(x-mx)*cut)+' '+(y-(y-my)*cut),'stroke-width':2*unit,'stroke-dasharray':8*unit+' '+7*unit}));}
+        marks.append(svgNode('circle',{cx:x,cy:y,r:cell*.56,'stroke-width':3*unit,'stroke-dasharray':8*unit+' '+5*unit}));
+      }
+      m.plan.append(marks);
+    }
+    if(plan.kind!=='move'){
+      // It takes the place of the name plate and says the name too.
+      const token=tokens.get(id),under=token?.dataset.name==='under';token?.setAttribute('data-weighing','true');
+      const word=h('span.pl-mate-word'+(under?'.is-under':''),{},names(id),plan.kind==='act'?null:glyph(plan.kind==='strike'?'sword':'spark'),plan.name?h('span',{},plan.name):null);
+      Object.assign(word.style,{left:(me.x+.5)*cell+'px',top:(me.y+(under?1:0))*cell+'px'});m.plan.append(word);
+    }
+    handLayer.append(m.plan);
+  }
+  // A token's card: who it is and how it stands, and why a foe cannot be attacked now. A foe that can be has its chance to
+  // hit written beside it instead (user 2026-12-29).
+  function targetLines(unit,why,name=unit.name){
+    const standing=unit.standard?.dead?['死亡']:[health(unit.hitPoints,unit.maxHitPoints),...combatUnitConditions(unit),...(unit.marks||[]).map(m=>ruleName(m.label))].filter(word=>word!=='完好');
+    return [h('p.pl-pin-title',{},name),h('p.pl-pin-state',{},[unit.kind,...standing].filter(Boolean).join(' · ')),
       why?h('p.pl-pin-state',{},why):null];
   }
   function placeEdges(){
@@ -292,12 +386,11 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     if(!framed)size(w,hgt);else size(image.naturalWidth,image.naturalHeight);
     // A new battle (or its map arriving) pushes in once; afterwards the player's pan and zoom stay.
     const fitKey=combat.id+':'+framed;
-    const low=inset();
-    if(fitted!==fitKey||framing&&mode==='fight'&&low!==framedLow){
-      fitted=fitKey;framedLow=low;
+    if(fitted!==fitKey){
+      fitted=fitKey;
       // The whole battle grid lies in the free part of the table; where that has no room for it, those still in the fight do.
       fit(f.left,f.top,w,hgt,'fight');
-      const free=room(low),here=(combat.units||[]).filter(u=>!u.withdrawn&&!u.standard?.dead);
+      const free=room(inset()),here=(combat.units||[]).filter(u=>!u.withdrawn&&!u.standard?.dead);
       const span=(whole,least,at)=>{if(!here.length||whole*scale<=least)return [0,whole];const all=here.map(at),low=Math.min(...all);return [low*f.cell,(Math.max(...all)-low+1)*f.cell];};
       const [left,wide]=span(w,free.width,u=>u.x),[top,high]=span(hgt,free.height,u=>u.y);
       fit(f.left+left,f.top+top,wide,high,'fight');
@@ -308,7 +401,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     const key=JSON.stringify([f,combat.width,combat.height,combat.cells,combat.standard?.zones,combat.activeActorId,
       (combat.units||[]).map(u=>[u.id,u.x,u.y,u.team,u.name,u.withdrawn,u.standard?.dead,u.standard?.zeroHitPointUnconscious,u.hitPoints,u.maxHitPoints,u.weapon,u.strike]),
       [...view.moves.values()].map(m=>[m.target,m.available,m.details?.cost,m.details?.note]),
-      targeting&&[targeting.hint,[...targeting.targets].map(([id,list])=>[id,list.map(o=>o.available)])],
+      targeting&&[targeting.hint,[...targeting.targets].map(([id,list])=>[id,list.map(o=>[o.available,o.hitChance])])],
       (view.groups||[]).flatMap(g=>g.options).filter(o=>o.aim).map(o=>[o.target,o.edge,o.hitChance]),
       [...view.attacks].map(([id,list])=>[id,list.map(o=>[o.available,o.reason,o.edge,o.edgeWhy,o.hitChance])]),
       view.self,busy,going,picking?.options.map(o=>[o.target,o.available,o.area])]);
@@ -321,37 +414,48 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     const was=new Map([...tokens].map(([id,t])=>[id,[t.offsetLeft,t.offsetTop]]));
     const nodes=[],named=nameUnits(combat.units);cell=f.cell;tokens.clear();marks=new Set();
     for(const cell of combat.cells||[])
-      // A drawn map shows its walls and furniture itself; ground that slows is marked on it too.
-      if(cell.terrain&&cell.terrain!=='normal'&&cell.terrain!=='open'&&(cell.terrain==='difficult'||USABLE[cell.terrain]||!framed))marks.add(cell.terrain),nodes.push(at(h('div.pl-cell',{'data-terrain':cell.terrain,...USABLE[cell.terrain]?{title:USABLE[cell.terrain][1]}:{}},USABLE[cell.terrain]?glyph(USABLE[cell.terrain][0]):null),cell.x,cell.y));
+      // A drawn map shows its walls and furniture itself; ground that slows is marked on it only along with the squares in reach.
+      if(cell.terrain&&cell.terrain!=='normal'&&cell.terrain!=='open'&&(cell.terrain==='difficult'||USABLE[cell.terrain]||!framed))marks.add(cell.terrain),nodes.push(at(h('div.pl-cell'+(framed&&cell.terrain==='difficult'?'.is-drawn':''),{'data-terrain':cell.terrain,...USABLE[cell.terrain]?{'data-hint':USABLE[cell.terrain][1]}:{}},USABLE[cell.terrain]?glyph(USABLE[cell.terrain][0]):null),cell.x,cell.y));
     // Entangle's vines: difficult ground while the spell lasts.
     for(const zone of combat.standard?.zones||[])
       for(const [x,y] of zone.cells)if(x>=0&&y>=0&&x<combat.width&&y<combat.height)marks.add('difficult'),nodes.push(at(h('div.pl-cell',{'data-terrain':'difficult'}),x,y));
-    // The reach of this turn's movement is outlined: a cell draws the sides that face a cell it cannot walk to.
-    const reach=new Set([...view.moves.values()].filter(o=>o.available).map(o=>o.target));
-    const stand=(combat.units||[]).find(u=>u.id===view.self);if(stand)reach.add(stand.x+','+stand.y);
+    // Every square one can still walk to this turn lies under a thin tint (user 2026-12-29: a dot in each outshone the pieces).
+    // No outline, which reads as the border of the fight. What a way costs shows on the square pointed at.
     if(view.mine&&!targeting&&!picking)for(const option of view.moves.values()){
       const [cx,cy]=option.target.split(',').map(Number);
       if(!Number.isInteger(cx)||!Number.isInteger(cy))continue;
-      const cost=option.details?.cost||'',risk=/^会引发借机攻击[^。]*/.exec(option.details?.note||'')?.[0]||'';
-      if(option.available)marks.add(risk?'risk':'move');
+      const feet=option.feet?option.feet+' 尺':'移动',risk=option.risks?.length?playerText(option.details?.note):'';
+      if(option.available)marks.add('move');
       // aria-disabled, not disabled: a closed cell still shows the server's reason on hover.
       nodes.push(at(h('button.pl-cell.is-move',{type:'button','aria-disabled':busy||!option.available?'true':null,'data-risk':risk?'true':null,
-        title:option.available?[cost,risk].filter(Boolean).join(' · '):option.reason,'aria-label':option.label+(option.available?'':'，'+option.reason),
-        onclick:()=>{if(!busy&&option.available){if(!risk)going=[cx,cy];onMove(option);}},
+        'data-hint':option.available?null:option.reason,'aria-label':option.label+(option.available?'':'，'+option.reason),
+        onclick:event=>{
+          if(busy||!option.available)return;
+          // A finger cannot point first: its first tap shows the way, what it costs and what it risks, the next one on the same square takes it.
+          if(touching()){
+            const cell=event.currentTarget,told=cell.dataset.told==='true';
+            for(const other of grid.querySelectorAll('[data-told]'))delete other.dataset.told;
+            if(!told){cell.focus({preventScroll:true});cell.dataset.told='true';showPath(option);return;}
+            going=[cx,cy];onMove(option);return;
+          }
+          const walk=()=>{going=[cx,cy];onMove(option);};
+          // A step that would cost something says so beside the square itself, and is taken from there.
+          if(risk)pop.menuAt(event.currentTarget,[h('p.pop-menu-title',{},risk.replace(/。$/,'')),h('button.btn.btn-sm',{type:'button',onclick:walk},'移动')]);else walk();},
         // The way the engine will walk, drawn while pointing at the cell.
-        onpointerenter:()=>showPath(option),onpointerleave:hidePath,onfocus:()=>showPath(option),onblur:hidePath},
-        h('span',{},(cost.replace(/移动$/,'')||'移动')+(risk?' · 借机':''))),cx,cy));
-      if(option.available)nodes.at(-1).dataset.edge=[[0,-1,'t'],[1,0,'r'],[0,1,'b'],[-1,0,'l']].filter(([dx,dy])=>!reach.has((cx+dx)+','+(cy+dy))).map(e=>e[2]).join('');
+        onpointerenter:event=>{clearOfStrip(event.currentTarget,cx,cy);showPath(option);},onpointerleave:hidePath,onfocus:event=>{clearOfStrip(event.currentTarget,cx,cy);showPath(option);},onblur:event=>{delete event.currentTarget.dataset.told;hidePath();}},
+        h('span',{},[feet,...(option.risks||[]).map(r=>RISKS[r])].filter(Boolean).join(' · '))),cx,cy));
     }
-    // On the seat's own turn the board's edge stands out: from an edge cell the party can leave the fight.
-    if(view.mine&&!targeting&&!picking)marks.add('retreat'),nodes.push(h('div.pl-retreat-edge',{'aria-hidden':'true'},h('span',{},'走到边缘可撤退')));
+    // From an edge cell the party can leave the fight. The edge stands out once one of the party is badly off, when leaving is
+    // worth a thought; before that it would only look like the limit of the fight.
+    const hurt=(combat.units||[]).some(u=>u.team!=='enemy'&&u.hitPoints*2<=u.maxHitPoints);
+    if(hurt&&view.moves.size&&view.mine&&!targeting&&!picking)marks.add('retreat'),nodes.push(h('div.pl-retreat-edge',{'aria-hidden':'true'},h('span',{},'走到边缘可撤退')));
     // The click shows at once: a faint self stands where it is going until the server's move plays.
     if(!busy)going=null;
     const self=going&&(combat.units||[]).find(u=>u.id===view.self);
-    if(self)nodes.push(at(h('div.pl-token.pl-going',{'data-team':self.team,'data-self':'true','aria-hidden':'true'},...tokenBody(self,named.get(self.id).mark)),going[0],going[1]));
+    if(self)nodes.push(at(h('div.pl-token.pl-going',{'data-team':self.team,'data-self':'true','aria-hidden':'true'},...tokenBody(self)),going[0],going[1]));
     // On the seat's turn its weapon's reach stands around it: melee as far as it strikes, a ranged weapon
     // to its normal range and, fainter, its long range. Distances count every square as 5 feet.
-    const me=(combat.units||[]).find(u=>u.id===view.self),strike=view.mine&&!picking?me?.strike:null;
+    const me=(combat.units||[]).find(u=>u.id===view.self),strike=view.mine&&!picking&&!targeting?.own?me?.strike:null;
     if(strike&&me){
       const feet=combat.cellFeet||5;
       for(const [range,kind] of [[strike.long,'long'],[strike.normal,'normal'],[strike.reach,'melee']]){
@@ -368,7 +472,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     // card after the click asks which slot pays.
     const places=new Map();
     for(const option of picking?.options||[])if(option.area){const k=option.area.x+','+option.area.y;places.set(k,[...(places.get(k)||[]),option]);}
-    // A few places are dots; many (a long-range area) are one region outlined like the move reach.
+    // A few places are dots; many (a long-range area) are one outlined region.
     const many=places.size>12,openPlaces=new Set([...places].filter(([,list])=>list.some(o=>o.available)).map(([k])=>k));
     for(const list of places.values()){
       const first=list.find(o=>o.available)||list[0],a=first.area,open=!!first.available&&!busy;
@@ -381,7 +485,8 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     }
     nodes.push(footprint);
     // Targeting rings the units it offers; an attack also rings every other enemy with its reason.
-    for(const unit of combat.units||[]){
+    // The dead lie under whoever steps over them.
+    for(const unit of [...(combat.units||[])].sort((a,b)=>!!b.standard?.dead-!!a.standard?.dead)){
       if(unit.withdrawn)continue;
       const options=targeting?.targets.get(unit.id)||[],open=options.some(o=>o.available);
       const aim=!!targeting&&!unit.standard?.dead&&(options.length>0||targeting.foes&&unit.team==='enemy');
@@ -389,20 +494,32 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       // On the seat's own turn an enemy is attacked by clicking it; its hover says why when it cannot be.
       const strike=!targeting&&!picking&&view.mine&&unit.team==='enemy'&&!unit.standard?.dead?view.attacks.get(unit.id)||[]:[];
       const struck=strike.some(o=>o.available)&&!busy;
-      const {name,mark}=named.get(unit.id);
+      const {name}=named.get(unit.id);
+      // Whoever lies on a square one can walk to leaves the pointing to the square.
+      const underfoot=unit.standard?.dead&&view.mine&&!targeting&&!picking&&view.moves.get(unit.x+','+unit.y)?.available;
       const spells=view.mine&&unit.team==='enemy'&&!unit.standard?.dead?(view.groups||[]).flatMap(g=>g.options).filter(o=>o.aim===unit.id&&o.available&&o.hitChance!=null):[];
       // Attacking it now would be with Advantage or Disadvantage: an arrow on its token says so before the click.
-      const edge=unit.team==='enemy'?sharedEdge(aim?options:struck?strike:spells):'';
+      const edge=unit.team==='enemy'&&!targeting?.own?sharedEdge(aim?options:struck?strike:spells):'';
       if(edge)marks.add(edge==='advantage'?'better':'worse');
+      const own=!!targeting?.own&&aim&&open,odds=own?targeting.name:oddsText(aim?options:strike);
       const token=at(h('button.pl-token',{type:'button','data-unit':unit.id,'data-team':unit.team,
         'data-self':String(unit.id===view.self),'data-current':String(unit.id===combat.activeActorId),'data-dead':String(!!unit.standard?.dead),'data-yielded':String(!!unit.standard?.yielded),
+        'data-wound':WOUND[unit.standard?.dead?'死亡':unit.standard?.yielded?'投降':health(unit.hitPoints,unit.maxHitPoints,unit.team!=='enemy')]||null,
         'data-down':String(!!unit.standard?.zeroHitPointUnconscious&&!unit.standard?.dead),
-        'data-aim':aim?(open?'open':'closed'):null,'data-strike':struck?'open':null,'aria-disabled':aim&&open&&!busy||struck?null:'true',
-        'aria-label':name+(aim?(open?'，可'+targeting.verb:'，'+why):struck?'，可攻击':'')+(edge?'，'+EDGES[edge]:''),
-        onclick:()=>{if(aim&&open&&!busy)onTarget(unit.id,options);else if(struck)onTarget(unit.id,strike);}},...tokenBody(unit,mark,edge)),unit.x,unit.y);
+        'data-underfoot':underfoot?'true':null,'data-aim':aim?(open?'open':'closed'):null,'data-strike':struck?'open':null,'aria-disabled':aim&&open&&!busy||struck?null:'true',
+        'aria-label':name+(own?'，确认'+targeting.verb:aim?(open?'，可'+targeting.verb:'，'+why):struck?'，可攻击':'')+(odds&&!own?'，命中率 '+odds:'')+(edge?'，'+EDGES[edge]:''),
+        onclick:()=>{if(aim&&open&&!busy)onTarget(unit.id,options);else if(struck)onTarget(unit.id,strike);}},...tokenBody(unit,edge),
+        aim&&open||struck?h('b.pl-token-odds'+(odds?'':'.is-bare'),{'aria-hidden':'true'},own?null:h('span',{},name),odds):null),unit.x,unit.y);
+      // Its name goes under it where somebody stands right above.
+      const over=n=>(combat.units||[]).some(o=>o!==unit&&!o.withdrawn&&o.x===unit.x&&o.y===unit.y+n);
+      if(over(-1)&&!over(1))token.setAttribute('data-name','under');
       token.style.fontSize=Math.round(f.cell*.36)+'px';
-      const ways=[...(aim&&open?options:strike).filter(o=>o.available),...(aim?[]:spells)],shut=aim&&!open?why:!ways.length&&strike.length?strike[0].reason:'';
-      pop.hover(token,()=>targetLines(unit,ways,shut,name),{delay:80,side:'over'});
+      if(aim||struck){
+        // While aiming, the line at the top says why one is out of the question, or what gives the attack its edge.
+        const word=aim?(open?edgeText(options.find(o=>o.available)):why):'';
+        for(const on of ['pointerenter','focus'])token.addEventListener(on,()=>{if(targeting&&word)hint.textContent=word;});
+        for(const off of ['pointerleave','blur'])token.addEventListener(off,()=>{hint.textContent=hintText();});
+      }else pop.hover(token,()=>targetLines(unit,strike[0]?.reason||'',name),{delay:80,side:'over',tap:'first'});
       nodes.push(token);tokens.set(unit.id,token);
     }
     grid.replaceChildren(...nodes);drawLegend();
@@ -411,10 +528,10 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       const dx=from[0]-token.offsetLeft,dy=from[1]-token.offsetTop;
       if(dx||dy)token.animate?.([{transform:`translate(${dx}px,${dy}px)`},{transform:'translate(0,0)'}],{duration:STEP.move-20,easing:'cubic-bezier(.3,.6,.3,1)'});
     }
-    showArea();
+    showArea();for(const [id,m] of mates)drawPlan(id,m);tellHand();
   }
   function showArea(){
-    const a=hover,combat=view?.combat;
+    const a=hover,combat=view?.combat;tellHand();
     footprint.hidden=!a||!combat;
     for(const [id,token] of tokens)if(a?.targets.includes(id))token.setAttribute('data-hit','true');else token.removeAttribute('data-hit');
     if(footprint.hidden)return;
@@ -450,10 +567,12 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     if(key===partyKey)return;
     partyKey=key;
     partyLayer.replaceChildren(...list.map(t=>{
-      const person=t.actorId?null:people().find(n=>n.name===t.name&&n.portrait);
+      const person=t.actorId?null:people().find(n=>(t.npcId?n.id===t.npcId:n.name===t.name)&&n.portrait);
       const face=faces.face(t.actorId?{id:t.actorId,team:'party',name:t.name}:{team:'enemy',name:t.name,portrait:person?.portrait},members());
-      const node=h('div.pl-token',{'data-actor':t.actorId||null,'data-unit':t.actorId||null,'data-self':String(!!t.canControl),'data-dead':String((t.conditions||[]).includes('Dead')),title:t.name,'aria-label':t.name},
-        h('i',{'data-face':face?.kind||null},face?.node||(t.name||'?').slice(0,1)));
+      // A foe's own name says little by itself: what it is stands with it.
+      const called=t.actorId||t.npcId||!t.summary?t.name:t.name+'，'+t.summary;
+      const node=h('div.pl-token',{'data-actor':t.actorId||null,'data-unit':t.actorId||null,'data-self':String(!!t.canControl),'data-dead':String((t.conditions||[]).includes('Dead')),title:called,'aria-label':called},
+        h('i',{'data-face':face?.kind||null},face?.node||icon('user')));
       node.style.left=t.x*image.naturalWidth+'px';node.style.top=t.y*image.naturalHeight+'px';
       return node;
     }));
@@ -507,14 +626,16 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     onPlaying(true,active,steps[0].sequence-1,[...units.values()],round);
     while(hold())await pause(100);
     const told=new Map();
+    named=new Set();pop.hide();
     try{
       for(const entry of steps){
         if(document.hidden){end='';break;}
-        const before=new Map([...units].map(([id,u])=>[id,u.hitPoints]));
+        const before=new Map([...units].map(([id,u])=>[id,u.hitPoints])),stood=new Map([...units].map(([id,u])=>[id,standing(u)]));
         for(const m of entry.presentation.units){
           const u=units.get(m.id);if(!u)continue;
           Object.assign(u,{x:m.x,y:m.y,hitPoints:m.hitPoints,withdrawn:m.withdrawn});
-          u.standard={...u.standard,dead:m.dead,zeroHitPointUnconscious:m.hitPoints<=0&&!m.dead};
+          if(m.marks)u.marks=m.marks;
+          u.standard={...u.standard,temporaryHitPoints:m.temporaryHitPoints||0,conditions:m.conditions||[],dead:m.dead,zeroHitPointUnconscious:m.hitPoints<=0&&!m.dead};
         }
         const next=entry.presentation.activeActorId;
         if(next&&next!==active){if(order.indexOf(next)<=order.indexOf(active))round++;active=next;}
@@ -531,16 +652,23 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
         }else if(attack&&target&&attack.selected===1){float(entry.actorId,'大失败','fumble');stumble(entry.actorId);}
         else if(attack&&target){float(target,'未命中','miss');dodge(target,entry.actorId);}
         if(attack&&(attack.selected===20||attack.selected===1))onNatural(attack.selected,entry.actorId);
+        const cued=attack?false:cues(units,stood,entry);
         for(const [id,u] of units){
           const delta=u.hitPoints-(before.get(id)??u.hitPoints);
           if(delta<0){const owed=told.get(id)||0;if(owed>0){told.set(id,Math.max(0,owed+delta));continue;}float(id,String(delta),'hurt');shake(id);flash(id);}
-          else if(delta>0)float(id,'+'+delta,'heal');
+          else if(delta>0){float(id,'+'+delta,'heal',after(id));if(!cued)aura(id,true);}
         }
         // One who drops this step falls: standing, then tipped over and greyed as the record leaves them.
         for(const [id,u] of units)if(before.get(id)>0&&u.hitPoints<=0)fall(id);
         if(entry.kind==='turn'&&active===view.self)announce('你的回合');
         // Initiative records only set where everyone stands when the fight begins.
-        if(entry.kind!=='initiative')await pause(entry.kind==='combat.move'?STEP.move:attack?STEP.attack:entry.kind==='turn'?STEP.turn:STEP.other);
+        if(entry.kind!=='initiative')await pause(entry.kind==='combat.move'?STEP.move:attack?STEP.attack:entry.kind==='turn'?STEP.turn:cued?STEP.cue:STEP.other);
+      }
+      // What came to hold without a record of its own (an aura spreading, a spell's quiet part) is shown once the rest has played.
+      const now=latest[0]?.combat;
+      if(!end&&now&&!document.hidden&&!(now.log||[]).some(e=>e.sequence>played.through)){
+        const stood=new Map([...units].map(([id,u])=>[id,standing(u)]));
+        if(cues(new Map((now.units||[]).map(u=>[u.id,u])),stood))await pause(STEP.cue);
       }
       if(ENDS[end]){announce(ENDS[end]);await pause(1500);}
     }finally{
@@ -549,6 +677,36 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       const [next,state]=latest;setCombat(next,state);
       if(!playing)onPlaying(false);
     }
+  }
+  // ── what a turn does besides wounds: the deed named over whoever does it, and what each one comes to stand under ──
+  const standing=u=>({marks:new Set((u.marks||[]).map(m=>m.id)),conditions:new Set(u.standard?.conditions||[]),spare:u.standard?.temporaryHitPoints||0});
+  // Words over one token follow each other instead of lying on top of one another.
+  let waiting=new Map(),named=new Set();
+  function after(id){const n=waiting.get(id)||0;waiting.set(id,n+1);return n*420;}
+  function cues(units,stood,entry=null){
+    waiting=new Map();let any=false,good=true;
+    const spell=entry?.presentation?.cue,deed=spell?ruleName(spell.label):entry?deedName(entry.kind):'';
+    if(deed&&tokens.has(entry.actorId)){any=true;named.add(entry.actorId+' '+(spell?.id||''));aura(entry.actorId,true);float(entry.actorId,deed,'deed',after(entry.actorId),spell?.id);}
+    for(const [id,u] of units){
+      const was=stood.get(id),is=standing(u);if(!was||u.standard?.dead||!tokens.has(id))continue;
+      // The deed's own name already says what its doer gained by it.
+      const gained=[...(u.marks||[]).filter(m=>!was.marks.has(m.id)&&!(deed&&id===entry.actorId)&&!named.has(id+' '+m.id)).map(m=>({word:ruleName(m.label),boon:m.boon,spell:m.id})),
+        ...[...is.conditions].filter(x=>!was.conditions.has(x)&&!UNSAID.has(x)).map(x=>({word:ruleName(x),boon:GOOD.has(x)}))];
+      for(const g of gained)float(id,g.word,g.boon?'boon':'bane',after(id),g.spell);
+      if(is.spare>was.spare)float(id,'临时 +'+(is.spare-was.spare),'boon',after(id));
+      if(!gained.length&&is.spare<=was.spare)continue;
+      const boon=gained.every(g=>g.boon);any=true;good&&=boon;aura(id,boon);
+    }
+    if(any)onCue(good);
+    return any;
+  }
+  // A ring of light closing on a token as something comes over it, gold for good and red for ill, and the face lit by it.
+  function aura(id,boon){
+    const t=tokens.get(id);if(!t)return;
+    const ring=h('div.pl-aura',{'data-boon':String(boon),'aria-hidden':'true'});
+    Object.assign(ring.style,{left:(grid.offsetLeft+t.offsetLeft+cell/2)+'px',top:(grid.offsetTop+t.offsetTop+cell/2)+'px',width:cell+'px',height:cell+'px'});
+    layer.append(ring);setTimeout(()=>ring.remove(),1200);
+    if(boon)t.querySelector('i')?.animate?.([{filter:'none'},{filter:'brightness(1.45)'},{filter:'none'}],{duration:800,easing:'ease-out'});
   }
   function lunge(from,to){
     const a=tokens.get(from),b=tokens.get(to);if(!a||!b||!a.animate)return;
@@ -586,23 +744,25 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     tokens.get(id)?.animate?.([{transform:'translateX(0)'},{transform:'translateX(-6%)'},{transform:'translateX(5%)'},{transform:'translateX(-3%)'},{transform:'translateX(0)'}],{duration:320,delay:160});
   }
   // A number (or a word) rising from a token and fading, drawn on the map layer so a redraw keeps it.
-  function float(id,text,kind){
+  function float(id,text,kind,wait=0,spell=''){
+    if(wait){setTimeout(()=>float(id,text,kind,0,spell),wait);return;}
     const t=tokens.get(id);if(!t)return;
-    const node=h('div.pl-float',{'data-kind':kind,'aria-hidden':'true'},text);
-    Object.assign(node.style,{left:(grid.offsetLeft+t.offsetLeft+cell/2)+'px',top:(grid.offsetTop+t.offsetTop)+'px',fontSize:Math.round(cell*(kind==='crit'?.5:.38))+'px'});
-    layer.append(node);setTimeout(()=>node.remove(),1400);
+    const node=h('div.pl-float',{'data-kind':kind,'aria-hidden':'true'},spell&&hasArt('spell',spell)?h('img',{src:'/art/spell/'+spell+'.png',alt:'',draggable:'false'}):null,text);
+    Object.assign(node.style,{left:(grid.offsetLeft+t.offsetLeft+cell/2)+'px',top:(grid.offsetTop+t.offsetTop)+'px',fontSize:Math.round(kind==='deed'||kind==='boon'||kind==='bane'?Math.max(16/scale,cell*.3):cell*(kind==='crit'?.5:.38))+'px'});
+    layer.append(node);setTimeout(()=>node.remove(),1900);
   }
   function announce(text){
     if(still())return;
     banner.textContent=text;banner.hidden=false;banner.classList.remove('is-on');void banner.offsetWidth;banner.classList.add('is-on');
     clearTimeout(announce.timer);announce.timer=setTimeout(()=>{banner.hidden=true;banner.classList.remove('is-on');},1700);
   }
+  const hintText=()=>picking?'在地图上选择「'+picking.label.replace(/（[^（]*）$/,'')+'」的位置 · Esc 取消':targeting?.hint||'';
   function show(next,state={}){
     view=next;targeting=state.targeting||null;picking=state.picking||null;busy=!!state.busy;
     if(!picking&&hover){hover=null;onArea([]);}
-    slot.classList.toggle('is-fight',!!view);slot.classList.toggle('is-aiming',targeting||!!picking);slot.classList.toggle('is-picking',!!picking);
+    slot.classList.toggle('is-fight',!!view);slot.classList.toggle('is-aiming',targeting||!!picking);slot.classList.toggle('is-picking',!!picking);slot.classList.toggle('is-striking',!!targeting?.strike);slot.classList.toggle('is-confirming',!!targeting?.own);
     hint.hidden=!view||!targeting&&!picking;
-    hint.textContent=picking?'在地图上选择「'+picking.label.replace(/（[^（]*）$/,'')+'」的位置 · Esc 取消':targeting?.hint||'';
+    hint.textContent=hintText();
     // In a fight the turn order hangs over the window's top: the hint sits just under it.
     hint.style.top=!hint.hidden&&view?.combat?room().top-8+'px':'';
     if(!view&&fitted){fitted='';if(!image.hidden)frameExplore();}
@@ -674,7 +834,10 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     step=at;const next=stepScale();
     x=px-(px-x)*next/scale;y=py-(py-y)*next/scale;scale=next;framing=null;place();
   }
-  new ResizeObserver(()=>{if(framing){fit(...framing);if(view?.combat)bring(view.combat.activeActorId);}else place();}).observe(slot);
+  const laid=()=>{if(framing)fit(...framing);else{if(view?.combat&&mode==='fight'&&step===START.fight)scale=stepScale();place();}if(view?.combat)bring(view.combat.activeActorId);};
+  new ResizeObserver(laid).observe(slot);
+  // The page says so when the turn order or the bar took another place over the map.
+  slot.addEventListener('frame',laid);
   // Moves the view just far enough for one combatant to stand clear of the free part's edges.
   function bring(id){
     const u=view?.combat?.units?.find(u=>u.id===id);if(!u)return;
@@ -696,7 +859,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   // The picture a combatant shows on its token, for the turn order above the map.
   function face(id){const u=view?.combat?.units?.find(x=>x.id===id);return u?faces.face(u,members())?.node||null:null;}
   // A party member's drawn portrait (not the class emblem), in or out of a fight.
-  function portrait(id){const f=faces.face({id,team:'party'},members());return f?.kind==='portrait'?f.node:null;}
+  function portrait(id,large=false){const f=faces.face({id,team:'party'},members(),large);return f?.kind==='portrait'?f.node:null;}
   // The hour and the weather (SceneView: minute, weather).
   function sky(scene){
     const light=skyLight(scene?.minute,scene?.weather);
@@ -705,5 +868,5 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     (slot.closest?.('.pl-map')||slot).style.setProperty?.('--sky',light?.color||'transparent');
     weatherLayer.dataset.weather=scene?.weather==='rain'||scene?.weather==='fog'?scene.weather:'';
   }
-  return {update:setLibrary,sky,combat:setCombat,unseen,travel:setTravel,reframe,redraw,face,portrait,ping,said,centreOn,dispose:()=>{clear('');faces.dispose();}};
+  return {update:setLibrary,sky,combat:setCombat,unseen,travel:setTravel,reframe,redraw,face,portrait,person:faces.person,ping,said,mate,centreOn,dispose:()=>{clear('');faces.dispose();}};
 }

@@ -9,47 +9,23 @@ namespace DiceRealm.Tests;
 
 internal static class DmPositionTests
 {
-    public static async Task OpeningPlacesOnceBeforeNarrative()
+    // Where people stand is the server's to settle when there is a map of the place; the opening is one request with one tool.
+    public static async Task OpeningNeedsNoPlacement()
     {
-        string mapId = "";
-        var model = new Model((call, request) =>
+        var model = new Model((_, request) =>
         {
-            var frame = HarnessExecutionProtocolTests.Frame(request);
-            Check.Equal(HarnessRuleBook.Opening, frame.GetProperty("opening").GetProperty("instruction").GetString());
-            Check.True(!frame.GetProperty("context").GetProperty("intent").TryGetProperty("candidates", out _), "nothing is chosen in an opening");
-            Check.True(request.Tools.Any(t => t.Name == "token_spawn"));
-            Check.True(!request.Tools.Any(t => t.Name == "token_move"));
-            if (call is 1 or 4) return Tool("opening_commit", new OpeningNarrativeArgs("Arden站在门边，光线落在脚下。", "你想起了来时收到的口信。"));
-            if (call == 2) Check.True(request.Messages.Last(m => m.Role == "tool").Content.Contains("opening_placement_required"));
-            return Tool("token_spawn", new HarnessSpawnArgs(mapId, [new(.21, .34, "player")]));
+            Check.Equal("opening_commit", string.Join(',', request.Tools.Select(t => t.Name))); Check.True(!request.Messages[0].Content.Contains("token_spawn"));
+            return Tool("opening_commit", new OpeningNarrativeArgs("Arden站在门边，光线落在脚下。"));
         });
-        var dice = new SequenceDice();
-        var h = await Host.Start(dice: dice, configure: Configure(model));
-        try
-        {
-            var owner = await Create(h, TestContent.Document with { Opening = new("harbor", ["harbor"]) });
-            string id = owner.Snapshot.Id; mapId = SharedBoardTests.Install(h, id).Id;
-            var command = new StartOpeningRequest(Id(), owner.Snapshot.Version);
-            var opening = await Post<AdventureSessionView>(h, id, "adventure/opening", command);
-            var run = await Settled(h, id, opening.SessionId);
-            Check.True(run.Status == "completed", run.Status + "/" + run.Error); Check.Equal(4, model.Calls);
-            Check.True(model.Requests.Last().Messages.Any(m => m.Role == "tool" && m.Content.Contains("opening_placement_unavailable")));
-            var after = (await h.Get(id))!;
-            Check.Equal(owner.Snapshot.Version + 2, after.Version); Check.Equal(0, dice.Count);
-            Check.True(after.PendingIntent is null && after.PendingRoll is null && after.Opening?.Needed == false);
-            var board = (await h.Http.GetFromJsonAsync<BoardView>($"/api/v1/campaigns/{id}/maps/{mapId}/board"))!;
-            Check.Equal(1, board.Tokens.Length); Check.Equal(.21, board.Tokens[0].X);
-            var page = (await h.Http.GetFromJsonAsync<ActivityPage>($"/api/v1/campaigns/{id}/activity"))!;
-            Check.True(page.Entries.Length == 0, "Initial position must not invent a player action.");
-            string root = h.Root; await h.DisposeAsync();
-            h = await Host.Start(root, dice: dice, configure: Configure(model));
-            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-            Check.True((await Post<AdventureSessionView>(h, id, "adventure/opening", command)).Replayed);
-            Check.Equal(after.Version, (await h.Get(id))!.Version); Check.Equal(4, model.Calls);
-        }
-        finally { await h.DisposeAsync(); }
+        await using var h = await Host.Start(configure: Configure(model));
+        var owner = await Create(h, TestContent.Document with { Opening = new("harbor", ["harbor"]) });
+        string id = owner.Snapshot.Id; string mapId = SharedBoardTests.Install(h, id).Id;
+        var opening = await Post<AdventureSessionView>(h, id, "adventure/opening", new StartOpeningRequest(Id(), owner.Snapshot.Version));
+        var run = await Settled(h, id, opening.SessionId);
+        Check.True(run.Status == "completed", run.Status + "/" + run.Error); Check.Equal(1, model.Calls);
+        Check.Equal(mapId, (await h.Http.GetFromJsonAsync<BoardView>($"/api/v1/campaigns/{id}/maps/{mapId}/board"))!.Map.Id);
+        Check.Equal(0, (await h.Http.GetFromJsonAsync<ActivityPage>($"/api/v1/campaigns/{id}/activity"))!.Entries.Length);
     }
-
     public static async Task PartyPlacementAndMovementWithoutConsent()
     {
         string mapId = "", guestActor = "", guestEntity = "";

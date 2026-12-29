@@ -206,7 +206,7 @@ public sealed partial class MapCatalog
                 map = new SavedMap { Id = id, CampaignId = campaignId, Specification = specification, Status = "pending",
                     SceneIds = [sceneId], AutomaticSceneId = sceneId, AutomaticPurpose = specification.Purpose,
                     AutomaticTacticalExtentFeet = tacticalExtentFeet, AutoPublish = true, Ahead = ahead, ProviderIdentity = generator.CacheIdentity };
-                var cached = CachedHash(map); if (cached is not null) map = Ready(map, cached);
+                map = Reused(map) ?? map;
             }
             var response = AutomaticResponse(map, sceneId, version, specification.Purpose);
             return SaveAutomaticReceipt(map, actor, commandId, fingerprint, response);

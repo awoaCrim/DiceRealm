@@ -12,19 +12,13 @@ public sealed record HarnessCombatHistory(string[] SourceRunIds, HarnessChatMess
 internal static class HarnessCombatHistories
 {
 
-    internal static HarnessCombatHistory Capture(HarnessRunStore store, string campaign, CombatAgentSession session, CombatAgentInput current)
+    internal static HarnessCombatHistory Capture(CombatAgentSession session, CombatAgentInput current)
     {
-        var previous = session.Inputs.TakeWhile(i => i.RunId != current.RunId || i.ActorId != current.ActorId).ToArray();
-        var own = previous.Where(i => i.ActorId == current.ActorId).ToArray();
-        foreach (var reference in previous)
-        {
-            var run = store.Read(campaign, reference.ActorId, reference.RunId) ?? throw HarnessJson.Conflict("harness_corrupt_run");
-            if (run.CombatSessionId != session.Id || run.Profile.Hash != session.Profile.Hash || run.IntentId != reference.IntentId || run.ActorId != reference.ActorId)
-                throw HarnessJson.Conflict("harness_corrupt_run");
-        }
+        // Counted, not opened: an input whose run was never made (the server stopped in between) must not end the fight for everybody.
+        int own = session.Inputs.TakeWhile(i => i.RunId != current.RunId || i.ActorId != current.ActorId).Count(i => i.ActorId == current.ActorId);
         // Closed battle history arrives as source-addressed data; only the current input's native chain is carried,
         // and that chain alone is bound to its model, so the model may be changed in the middle of a fight.
-        return new([], [], [], [], own.Length);
+        return new([], [], [], [], own);
     }
 
     internal static void Validate(HarnessCombatHistory history)

@@ -8,7 +8,6 @@ import {masteries} from './dnd.js';
 const SHAPES={Sphere:'球形',Emanation:'散发',Cube:'立方',Cone:'锥形',Line:'线形',Cylinder:'圆柱'};
 const ACTIONS={Attack:'攻击',Utilize:'使用',Help:'协助',Magic:'魔法'};
 // The server marks every standard-combat choice with its ruleset; it says nothing about the choice.
-const STANDARD_RANGE='标准2024模式 · 每格5尺';
 
 // Weapon masteries by name (Nick：…, Graze …); Slow is also a spell, so only as a mastery's own heading.
 const MASTERY=/(?<![A-Za-z])(Nick|Vex|Graze|Cleave|Push|Sap|Topple|Slow(?=[：:]))(?![A-Za-z])/g;
@@ -32,28 +31,23 @@ export function costText(cost){
     .replace(/(\d+) ?秒/g,(m,n)=>n>=3600&&n%3600===0?n/3600+' 小时':n>=60&&n%60===0?n/60+' 分钟':m));
 }
 
-// The first sentence, and an area's reach ("目标：…" later in the note, allies marked 同伴).
+// The first sentence of a note: what the choice does.
 export function noteText(note){
-  const text=String(note??'').trim(),end=text.indexOf('。'),reach=/目标：([^。]+)。/.exec(text);
-  return playerText((end<0?text:text.slice(0,end+1))+(reach&&end>=0&&reach.index>end?' 波及：'+reach[1]+'。':''));
+  const text=String(note??'').trim(),end=text.indexOf('。');
+  return playerText(end<0?text:text.slice(0,end+1));
 }
 
-// A spell read as one spell: how it is cast, how long it holds and what it does, on one line
-// ("动作 · 专注 1 分钟 · 攻击和豁免减1d4"). Rules every spell shares (one slot a turn, a new concentration
-// ends the old) are the rulebook's, not each card's. `cast`: the action part of a combat price; empty outside a fight.
-// Left to the rulebook or said elsewhere on the card: shared slot and concentration rules, the duration
-// (the card says 专注 N 分钟) and who it reaches (the targets are listed under it).
-const SHARED_RULES=/每个回合最多消耗一个法术位。|[，,]?替换原专注|[，,]?至法术结束（最多[^）]*）/g;
-export function spellSummary(note,cast=''){
-  const text=String(note??'').replace(SHARED_RULES,''),hold=/专注(?:最多)?\s*(\d+)\s*分钟/.exec(text);
-  const effect=noteText(text.replace(/[；;]?\s*专注(?:最多)?\s*\d+\s*分钟[^。；;]*[。；;]?/,'')).replace(/\s*波及：.*$/,'').replace(/[。；;]+$/,'');
-  return [cast?costText(cast):'',hold?'专注 '+hold[1]+' 分钟':'',effect].filter(Boolean).join(' · ');
+// A spell read as one spell: how it is cast in a fight, how long it is concentrated on and what it does, on one line
+// ("动作 · 专注 1 分钟 · 攻击和豁免减1d4"). Rules every spell shares are the rulebook's, not each card's.
+const PARTS={action:'动作',bonus:'附赠动作',reaction:'反应',extra:'不耗动作'};
+export function spellSummary(cast){
+  const effect=noteText(cast?.effect).replace(/[。；;]+$/,'');
+  return [PARTS[cast?.economy]||'',cast?.focusMinutes?'专注 '+cast.focusMinutes+' 分钟':'',effect].filter(Boolean).join(' · ');
 }
-// What pays for a spell (a slot level, a free use, nothing for a cantrip), from the price's resource part.
+// What pays for a spell (a slot level, a free use, nothing for a cantrip).
 export function payText(resource){
   const name=String(resource??'').trim().replace(/\s*×\s*1$/,'');
-  if(!name||/此来源无资源消耗|不消耗法术位/.test(name))return '不耗法术位';
-  if(name==='戏法')return '戏法';
+  if(!name)return '不耗法术位';
   // A free use is just 免费: where it comes from (背景 · 专长 · 法表) is on the character sheet.
   return playerText(resourceName(name).replace(/^免费施放：.*$/,'免费'));
 }
@@ -61,20 +55,16 @@ export function payText(resource){
 // A choice's lines under its label: target, price, reach and what it does; a line the label already says is left out.
 // A choice the AI DM offered from the sheet (equipment, an item, a spell or feature to record) carries
 // the host's bookkeeping notes; the player reads only what it takes.
-const NO_PRICE=/请求阶段|不消耗已记录/;
 export function detailLines(label,details,category='action'){
-  if(category!=='action')return [costText(details?.cost)].filter(text=>text&&!NO_PRICE.test(text)&&!String(label).includes(text));
-  const range=[STANDARD_RANGE,'当前场景'].includes(details?.range)?'':playerText(details?.range);
-  return [playerText(details?.targetLabel),costText(details?.cost),range,noteText(details?.note)]
+  if(category!=='action')return [costText(details?.cost)].filter(text=>text&&!String(label).includes(text));
+  return [playerText(details?.targetLabel),costText(details?.cost),playerText(details?.range),noteText(details?.note)]
     .map(text=>String(text??'').trim()).filter(text=>text&&text!=='无'&&!String(label).includes(text));
 }
 
-// A roll card's description ends with the choice it carries out ("目标：X。消耗：Y。"); the sentence
-// before it is the server's consent wording for the host.
+// What a roll is for: the choice it carries out, by its target and cost; for any other roll, the server's own words.
 // A target the card's title already names is not repeated.
-export function rollWhy(description,title=''){
-  const text=String(description??''),m=/目标：(.+?)。消耗：(.+?)。\s*$/.exec(text);
-  if(!m)return playerText(text);
-  const target=playerText(m[1]),cost='消耗：'+(costText(m[2])||'无');
+export function rollWhy(roll,title=''){
+  if(!roll.target)return playerText(roll.description);
+  const target=playerText(roll.target),cost='消耗：'+(costText(roll.cost)||'无');
   return String(title).includes(target)?cost:'目标：'+target+' · '+cost;
 }

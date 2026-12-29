@@ -43,7 +43,7 @@ public sealed partial class StandardCombatEngine
                     string.Join("，", PreserveShares(c, p, ch, z.Id).Select(s => Unit(c, s.Id).Name + "恢复" + s.Amount + "点生命")) + "。");
         if (p.BonusActionAvailable && ChannelDivinity.CanSense(ch) && !ChannelDivinity.Sensing(c, ch))
             yield return Choice("combat.channel", ChannelDivinity.Sense, "神圣感知", p.Name, Cost("1附赠动作", ChannelDivinity.Paladin),
-                "10 分钟内知晓 60 尺内天界生物、邪魔与亡灵的位置与类型。");
+                "10 分钟内知晓 60 尺内天界生物、邪魔与亡灵的位置与类型。", "bonus");
     }
 
     private void ResolveChannel(Campaign c, CombatUnit p, string target)

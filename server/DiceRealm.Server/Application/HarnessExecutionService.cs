@@ -63,7 +63,7 @@ public sealed partial class GameService
                 board = (board.Context with { Maps = [] }, board.Png);
             // Only what the current state calls for; the standing rules are in the rule book.
             if (working is not null)
-                working = working with { Guidance = Situation(c, board.Context, string.Join("\n", (playerAnswers ?? []).Prepend(input)), intentId) };
+                working = working with { Guidance = Situation(c, board.Context, intentId) };
             var history = CaptureHistory(c, intentId, combatSessionId);
             var frame = HarnessExecutionProtocol.Capture(c.Version, context, combat, self, map, working, detailed,
                 presentation, hasImportedSkills ?? c.Harness?.Skills.Length > 0,
@@ -76,10 +76,13 @@ public sealed partial class GameService
                 KnownInformation = HarnessKnownInformations.Capture(c, input, store.ReadPrivateStoryEvents(c)),
                 DmChecklist = HarnessDmChecklist.Capture(c, intentId, input, combatAgent)
             };
-            if (opening) frame = HarnessOpenings.Restrict(frame, HarnessOpenings.Capture(c));
-            else frame = frame with { Party = HarnessPartyMember.Capture(c), Fallen = HarnessFallen.Capture(c) };
+            if (opening) frame = frame with { Opening = HarnessOpenings.Capture(c), AvailableTools = ["opening_commit"] };
+            else frame = frame with { Party = HarnessPartyMember.Capture(c), Fallen = HarnessFallen.Capture(c), Brief = combatAgent ? null : c.Adventure?.Opening?.Brief };
             frame = frame with { Book = HarnessAdventureBook.Capture(c, placeOnly: combatAgent),
                 PlaceName = c.PlaceNames is not null && Revealed.PublicPlace(c, c.SceneId) is var known && known != Adventure.PlaceName(c, c.SceneId) ? known : null,
+                Fight = ActionUnderstanding.Candidates(c, true, intentId).Any(x => x.Action?.Kind == "combat.start" && context.Intent.Candidates.Any(o => o.Id == x.Id))
+                    ? ContentRuntime.AvailableEncounter(c) is { Hidden: true } ? "ambush" : "open" : null,
+                Names = combatAgent ? null : HarnessNames.Capture(c, opening),
                 Deeds = combatAgent || opening ? null : WorldMemories.Deeds(c),
                 NamelessWays = combatAgent || opening || c.PlaceNames is null ? null : ActionUnderstanding.Candidates(c, true, intentId)
                     .Where(x => x.Action is { Kind: "travel" } way && Revealed.Nameless(c, way.Target) && context.Intent.Candidates.Any(o => o.Id == x.Id)).Select(x => x.Id).ToArray() is { Length: > 0 } nameless ? nameless : null,
@@ -97,7 +100,7 @@ public sealed partial class GameService
     }
 
     // The encounter's next steps for its actual state, then the rules this round needs.
-    private string Situation(Campaign c, HarnessBoardContext board, string words, string intentId)
+    private string Situation(Campaign c, HarnessBoardContext board, string intentId)
     {
         string encounter;
         if (HarnessCombatPrompts.Resolve(workspaces.Get(c).Active.Preset) is null)
@@ -117,7 +120,6 @@ public sealed partial class GameService
         else encounter = "当前没有遭遇。场景依据表明有敌人（尤其是藏起来的）时，用 encounter_prepare 建立。";
         return string.Join(" ", new[]
         {
-            ClaimedMeans.Told(c, words, string.Join("\n", (c.PendingIntents.FirstOrDefault(i => i.Id == intentId)?.HarnessSteps ?? []).Select(s => RuleNames.Text(s.Result.Summary)))),
             encounter,
             HarnessPartyMember.Capture(c).Length > 0 ? HarnessRuleBook.PartyRule : "",
             FittedHere(c) ? HarnessRuleBook.StrengthRule : "",
@@ -127,6 +129,7 @@ public sealed partial class GameService
             PartyEngine.Characters(c).Any(p => !GameLifecycle.Dead(c, p.Id) && PartyConditions.Bound(p.Character)) ? HarnessRuleBook.BoundRule : "",
             board.State is null ? HarnessRuleBook.NoMapRule : "",
             c.PlaceNames is not null && Revealed.PublicPlace(c, c.SceneId) == Revealed.Unfamiliar ? HarnessRuleBook.NamelessRule : "",
+            AdventureOpenings.Newcomers(c) is { Length: > 0 } newcomers ? HarnessRuleBook.Newcomers(string.Join("、", newcomers)) : "",
             LeftBehind(c, intentId),
             HarnessRuleBook.VoiceRule
         }.Where(part => part.Length > 0));
@@ -154,7 +157,7 @@ public sealed partial class GameService
     private static string Elsewhere(Campaign c) => string.Concat((c.EncounterMoves ?? []).Select(move =>
         ContentRuntime.Written(c, move.EncounterId) is not { } encounter || !ContentRuntime.Open(c, encounter) ? "" :
         ContentRuntime.Scene(c)?.Encounter?.Id == encounter.Id ? "正文写的" + encounter.Title + "一伙已经离开这里，去了" + Adventure.PlaceName(c, move.SceneId) + "。"
-        : move.SceneId == c.SceneId ? encounter.Title + "一伙（" + string.Join("、", encounter.Enemies.Select(e => NpcNames.EnemyName(c, e)).Distinct()) + "）跟到了这里，也在场；他们的遭遇 id 是 " + encounter.Id + "。" : ""));
+        : move.SceneId == c.SceneId ? encounter.Title + "一伙（" + string.Join("、", encounter.Enemies.Select(e => NpcNames.InstanceName(c, encounter, e))) + "）跟到了这里，也在场；他们的遭遇 id 是 " + encounter.Id + "。" : ""));
 
     private static HarnessScenePresentation ScenePresentation(Campaign c, AdventureContext context, bool includeArrival)
     {

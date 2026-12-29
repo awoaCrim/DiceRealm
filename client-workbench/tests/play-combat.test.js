@@ -5,19 +5,21 @@ import assert from 'node:assert/strict';
 import {installDom} from './dom-shim.mjs';
 
 installDom();
-const {combatView,respondModel,reviewEntries,createCombatBar,unusedTurn,spellCard,groupPick,aimedCard}=await import('../src/play/combat.js');
+const {combatView,respondModel,reviewEntries,createCombatBar,unusedTurn,spellCard,groupPick,selfPick,oddsText,aimedCard}=await import('../src/play/combat.js');
 const {battleMap,gridFrame}=await import('../src/play/map.js');
+const {HOVER_MS}=await import('../src/play/pop.js');
 const {partyModel}=await import('../src/play/model.js');
 const {prepare}=await import('../src/api.js');
 
-const option=(kind,target='',label=kind,details={})=>({kind,target,label,details});
+const ECONOMY={'combat.move':'move','combat.attack':'action','combat.dodge':'action','combat.dash':'action','combat.cast':'action'};
+const option=(kind,target='',label=kind,details={})=>({kind,target,label,details,economy:ECONOMY[kind]||'free'});
 function snapshot(extra={}){
   const units=[
     {id:'player',name:'Arden',team:'party',x:3,y:4,hitPoints:9,maxHitPoints:12,armorClass:16,initiative:23,speed:30,movementRemaining:20,
       actionAvailable:false,bonusActionAvailable:true,reactionAvailable:true,standard:{conditions:[]}},
     {id:'g1',name:'堤道守卫',team:'enemy',x:6,y:3,hitPoints:20,maxHitPoints:50,initiative:2,standard:{conditions:['Prone']}}];
   const offered=[option('combat.move','2,3','移动至 2,3',{cost:'5 尺移动'}),option('combat.attack','g1','Greatsword / 堤道守卫',{cost:'1 个 Attack 动作'}),
-    option('combat.dodge','','Dodge / 闪避',{cost:'1 个动作'}),option('combat.cast','spell/a','Shield'),option('combat.cast','spell/b','Sleep'),
+    option('combat.dodge','','Dodge / 闪避',{cost:'1 个动作'}),{...option('combat.cast','spell/a','Shield'),name:'Shield'},{...option('combat.cast','spell/b','Sleep'),name:'Sleep'},
     option('combat.end_turn','','结束回合'),option('combat.start','','挑战')];
   return {combat:{id:'c1',status:'active',width:12,height:8,activeActorId:'player',turnOrder:['player','g1'],units,cells:[],
       boardLayout:{mapId:'m1',contentHash:'h1',firstColumn:2,firstRow:1,grid:{cellPixels:64,offsetX:10,offsetY:-6}}},
@@ -51,20 +53,26 @@ test('a ranged attack without ammunition stays targetable and closed, and a weap
   assert.deepEqual([swap.name,swap.available,swap.direct],['换装',true,false]);
 });
 
+test('with the main attack made, clicking a foe strikes with the off-hand', ()=>{
+  const blow=option('combat.attack','g1','Shortsword / 堤道守卫'),off=option('combat.offhand','g1','副手Dagger / 堤道守卫'),end=option('combat.end_turn','','结束回合');
+  assert.deepEqual(combatView(snapshot({availableActions:[blow,off,end],actionOptions:[blow,off,end]})).attacks.get('g1').map(o=>o.kind),['combat.attack']);
+  assert.deepEqual(combatView(snapshot({availableActions:[off,end],actionOptions:[off,end]})).attacks.get('g1').map(o=>o.kind),['combat.offhand']);
+});
+
 test('the bar shows the turn budget and sends only open choices', async()=>{
   const picked=[],bar=createCombatBar({onGroup:g=>picked.push(g.kind)});
   bar.update(combatView(snapshot()));
   assert.equal(bar.element.hidden,false);
-  assert.equal(bar.element.querySelector('.pl-budget').textContent,'移动20/30动作已用附赠反应');
-  assert.deepEqual([...bar.element.querySelectorAll('.pl-slot')].map(n=>n.getAttribute('aria-label')),['攻击','推搡擒抱','协助','闪避','疾走','施法']);
+  assert.equal(bar.element.querySelector('.pl-budget').textContent,'9/12动作已用附赠移动20/30反应');
+  assert.deepEqual([...bar.element.querySelectorAll('.pl-slot')].map(n=>n.getAttribute('aria-label')),['攻击','闪避','施法','疾走','其他行动'],'what is seldom used waits behind one slot');
   // Slots run in the turn's economy: what costs the action, then the rest; attacking is always 「攻击」 (the weapon is its picture).
-  assert.deepEqual([...bar.element.querySelectorAll('.pl-hot')].map(n=>n.dataset.economy),['action','other']);
+  assert.deepEqual([...bar.element.querySelectorAll('.pl-hot')].map(n=>n.dataset.economy),['action']);
   const slots=[...bar.element.querySelectorAll('.pl-slot')];
-  assert.deepEqual(slots.map(b=>b.getAttribute('aria-label')),['攻击','推搡擒抱','协助','闪避','疾走','施法']);
-  slots[4].dispatchEvent('click');slots[3].dispatchEvent('click');slots[1].dispatchEvent('click');
+  assert.deepEqual(slots.map(b=>b.getAttribute('aria-label')),['攻击','闪避','施法','疾走','其他行动']);
+  slots[3].dispatchEvent('click');slots[1].dispatchEvent('click');
   assert.deepEqual(picked,['combat.dodge']);
   // Hovering a slot shows its price, effect and why it is closed in a card, not a native title.
-  slots[4].isConnected=true;globalThis.innerWidth=1280;globalThis.innerHeight=800;slots[4].dispatchEvent('pointermove');await new Promise(done=>setTimeout(done,160));
+  slots[3].isConnected=true;globalThis.innerWidth=1280;globalThis.innerHeight=800;slots[3].dispatchEvent('pointermove');await new Promise(done=>setTimeout(done,HOVER_MS+40));
   assert.match(bar.element.querySelector('.pop-card').textContent,/^疾走消耗动作.*本回合动作已用完/);
   picked.length=0;bar.update(combatView(snapshot()),{busy:true});
   [...bar.element.querySelectorAll('.pl-slot,.pl-act')].forEach(b=>b.dispatchEvent('click'));
@@ -78,10 +86,13 @@ test('ending the turn asks only while an action or bonus action could still be u
   assert.deepEqual(unusedTurn({...view,unit:{...view.unit,actionAvailable:false,bonusActionAvailable:false}}),[]);
   assert.deepEqual(unusedTurn({...view,mine:false}),[]);
   // A Nick off-hand attack is part of the Attack action: it is named, and is no unused bonus action.
-  const nick={kind:'combat.attack.offhand',options:[{kind:'combat.attack.offhand',label:'副手攻击',available:true,details:{cost:'迅击：属于本次攻击动作，不消耗附赠动作'}}],available:true};
+  const nick={kind:'combat.offhand',name:'副手攻击',options:[{kind:'combat.offhand',label:'副手匕首 / 陈七',available:true,economy:'extra'}],available:true};
   assert.deepEqual(unusedTurn({...view,groups:[nick],unit:{...view.unit,actionAvailable:false,bonusActionAvailable:true}}),['副手攻击']);
+  // What is left of an Attack action already begun is named too.
+  const blow={kind:'combat.attack',options:[{kind:'combat.attack',available:true,economy:'action'}]};
+  assert.deepEqual(unusedTurn({...view,groups:[blow],unit:{...view.unit,actionAvailable:false,bonusActionAvailable:false,standard:{attacksRemaining:1}}}),['一次攻击']);
   // A bonus action whose only use is casting again the spell already held is no reason to ask.
-  const faith={kind:'combat.cast',options:[{kind:'combat.cast',label:'Shield of Faith / 琳（牧师）',available:true,details:{cost:'1附赠动作 + 1环法术位'}}],available:true};
+  const faith={kind:'combat.cast',options:[{kind:'combat.cast',label:'Shield of Faith / 琳（牧师）',subject:'shield-of-faith',pay:'Spell Slots (1st) ×1',economy:'bonus',available:true}],available:true};
   const held={...view,groups:[...view.groups,faith],unit:{...view.unit,actionAvailable:false,bonusActionAvailable:true}};
   assert.deepEqual(unusedTurn(held),['附赠动作']);
   assert.deepEqual(unusedTurn({...held,focus:'shield-of-faith'}),[]);
@@ -89,7 +100,7 @@ test('ending the turn asks only while an action or bonus action could still be u
 
 test('a spell reads once: one line of what it does, each slot and each target once',()=>{
   const o=(target,slot,available=true)=>({kind:'combat.cast',target:target+slot,label:'Bane / '+target+(slot==='free'?'（feat）':''),subject:'bane',available,reason:available?'':'动作已用',
-    details:{cost:'1 Magic动作；'+(slot==='free'?'Free: bane [feat:fey-touched]':'Spell Slots (1st)')+' ×1',note:'目标攻击检定和豁免减1d4；专注最多10分钟，替换原专注。每个回合最多消耗一个法术位。'}});
+    economy:'action',pay:(slot==='free'?'Free: bane [feat:fey-touched]':'Spell Slots (1st)')+' ×1',effect:'目标攻击检定和豁免减1d4。',focusMinutes:10,details:{targetLabel:target}});
   const c=spellCard('Bane',[o('河匪甲','slot'),o('河匪乙','slot'),o('河匪甲','free'),o('河匪乙','free',false)]);
   assert.equal(c.summary,'动作 · 专注 10 分钟 · 目标攻击检定和豁免减1d4');
   assert.deepEqual(c.levels,['1 环法术位','免费']);
@@ -113,6 +124,8 @@ test('in a fight the rail lists initiative with own AC and how the others stand'
   assert.deepEqual(rail.map(m=>[m.name,m.self,m.current,m.foe,m.ac,m.health]),
     [['Arden',true,true,false,16,'轻伤'],['堤道守卫',false,false,true,null,'浴血']]);
   assert.deepEqual(rail[1].tags,['倒地']);
+  const s=snapshot(),own=s.combat.units.find(u=>u.id===rail[0].id);own.standard={...own.standard,temporaryHitPoints:7};
+  assert.equal(partyModel(s)[0].spare,7,'temporary hit points stand beside the others');
 });
 
 test('a structured action sends kind and target only', ()=>{
@@ -128,7 +141,7 @@ test('a wait held for this seat asks for a response even in the enemy turn', asy
   const notice=noticeModel({snapshot:s,session:null,mode:'business',ready:true,active:[]});
   assert.deepEqual([notice.label,notice.act,notice.text],['需要你回应','respond','攻击已命中；可用反应施法或明确放弃。']);
   s.combat.standard.wait.actorId='other';
-  assert.equal(noticeModel({snapshot:s,session:null,mode:'business',ready:true,active:[]}).label,'等待他人');
+  assert.equal(noticeModel({snapshot:s,session:null,mode:'business',ready:true,active:[]}),null);
   const view=combatView(s);
   assert.equal(view.mine,false);
   assert.deepEqual(view.groups.map(g=>[g.kind,g.direct,g.options.length]),[['combat.react',false,2]]);
@@ -139,7 +152,7 @@ test('a teammate away on their turn can be covered from the status bar, not the 
   const s=snapshot({availableActions:[option('combat.cover','ally','代岚音行动')],actionOptions:[]});
   s.combat.activeActorId='ally';s.combat.units=[...(s.combat.units||[]),{id:'ally',name:'岚音',team:'party'}];
   const notice=noticeModel({snapshot:s,session:null,mode:'business',ready:true,active:[]});
-  assert.deepEqual([notice.text,notice.action,notice.act],['岚音 不在桌前','代为行动','cover']);
+  assert.deepEqual([notice.label,notice.action,notice.act],['岚音不在桌前','代为行动','cover']);
   assert.deepEqual(combatView(s).groups,[]);
 });
 
@@ -166,12 +179,12 @@ test('a missile allocation is answered from one card; a downed caster shows its 
 
 test('a spell aimed at one of several creatures is listed once and the creature is picked on the map', ()=>{
   const bolt=(id,name,why='')=>({...option('combat.cast','spell/'+id,'Fire Bolt / '+name,
-    {targetLabel:name,cost:'1 Magic动作；戏法',range:'120 尺',note:'远程法术攻击',unavailableReason:why}),aim:id});
-  const offered=[bolt('g1','陈七'),bolt('g2','麻六'),{...option('combat.cast','spell/m','Mage Armor / Arden',{targetLabel:'Arden'}),aim:'player'}];
+    {targetLabel:name,cost:'1 Magic动作；戏法',range:'120 尺',note:'远程法术攻击',unavailableReason:why}),name:'Fire Bolt',aim:id});
+  const offered=[bolt('g1','陈七'),bolt('g2','麻六'),{...option('combat.cast','spell/m','Mage Armor / Arden',{targetLabel:'Arden'}),name:'Mage Armor',aim:'player'}];
   const s=snapshot({availableActions:offered,actionOptions:offered});
   const entries=reviewEntries(combatView(s).groups.find(g=>g.kind==='combat.cast').options);
-  // One creature only stays an ordinary entry; two become one pick that keeps the spell's effect line.
-  assert.deepEqual(entries.map(e=>[e.label,!!e.pick]),[['火焰箭',true],['法师护甲 / Arden',false]]);
+  // However few it can be aimed at, it is one pick that keeps the spell's effect line.
+  assert.deepEqual(entries.map(e=>[e.label,!!e.pick]),[['火焰箭',true],['法师护甲',true]]);
   assert.deepEqual(entries[0].options.map(o=>o.aim),['g1','g2']);
   assert.deepEqual([entries[0].details.targetLabel,entries[0].details.note],['在地图上选择目标（2 个可选）','远程法术攻击']);
 });
@@ -185,16 +198,25 @@ test('a shove at several foes is picked on the map; the card then holds that foe
   assert.equal(pick.whole,true);assert.deepEqual([...new Set(pick.options.map(o=>o.aim))],['g1','g2']);
   const one=aimedCard('推搡',pick.options.filter(o=>o.aim==='g1'));
   assert.equal(one.title,'推搡 · 陈七');assert.deepEqual(one.options.map(o=>o.label),['推倒','推开']);
-  // One foe only, or a spell: no map pick here.
-  assert.equal(groupPick({...group,options:group.options.filter(o=>o.aim==='g1')}),null);
+  // One foe only is still pressed on the map; a spell has a pick of its own.
+  assert.equal(groupPick({...group,options:group.options.filter(o=>o.aim==='g1')}).options.length,2);assert.equal(groupPick({...group,kind:'combat.cast'}),null);
+});
+
+test('what one does by oneself is taken up first and done by a press on one\'s own piece; ending the turn and a death save are not',()=>{
+  const offered=[option('combat.dodge','','Dodge / 闪避',{cost:'1 个动作'}),option('combat.end_turn','','结束回合',{}),option('combat.death_save','','死亡豁免',{})];
+  const {groups}=combatView(snapshot({availableActions:offered,actionOptions:offered})),pick=kind=>selfPick(groups.find(g=>g.kind===kind),'player');
+  assert.deepEqual([pick('combat.dodge').own,pick('combat.dodge').options.map(o=>[o.kind,o.aim])],[true,[['combat.dodge','player']]]);
+  assert.deepEqual([pick('combat.end_turn'),pick('combat.death_save'),selfPick(undefined,'player')],[null,null,null]);
+  // Beside a target stands its chance to hit, from the least to the most where the ways differ.
+  assert.deepEqual([oddsText([{available:true,hitChance:45}]),oddsText([{available:true,hitChance:60},{available:true,hitChance:45},{available:false,hitChance:5}]),oddsText([{available:true}])],['45%','45–60%','']);
 });
 
 test('an area spell with many centres is listed once and its centre is picked on the map', ()=>{
   const area=(x,y,targets)=>({x,y,radius:1,targets});
   const splash=(x,y,targets,why='')=>({...option('combat.cast','spell/'+x+y,`Acid Splash / 中心(${x},${y})（class:wizard）`,
-    {targetLabel:`中心(${x},${y})`,cost:'1 Magic动作',unavailableReason:why}),area:area(x,y,targets)});
+    {targetLabel:`中心(${x},${y})`,cost:'1 Magic动作',unavailableReason:why}),name:'Acid Splash',source:'class:wizard',area:area(x,y,targets)});
   const offered=[splash(5,3,['g1']),splash(3,4,['player','g1']),
-    {...option('combat.cast','spell/t','Thunderclap / Arden（class:wizard）',{targetLabel:'Arden'}),area:area(3,4,[])},
+    {...option('combat.cast','spell/t','Thunderclap / Arden（class:wizard）',{targetLabel:'Arden'}),name:'Thunderclap',source:'class:wizard',area:area(3,4,[])},
     option('combat.cast','spell/b','Blade Ward / Arden（class:wizard）',{targetLabel:'Arden'})];
   const s=snapshot({availableActions:offered,actionOptions:[...offered,splash(9,9,[],'超出60尺')]});
   const entries=reviewEntries(combatView(s).groups.find(g=>g.kind==='combat.cast').options);
@@ -205,7 +227,7 @@ test('an area spell with many centres is listed once and its centre is picked on
   assert.deepEqual(entries[0].options.map(o=>[o.area.x,o.area.targets.length,o.available]),[[5,1,true],[3,2,true],[9,0,false]]);
   assert.deepEqual([entries[0].available,entries[0].details.targetLabel],[true,'在地图上选择位置（2 处可选）']);
   // A lone cone is still picked on the map, so its cells are seen first.
-  const cone={kind:'combat.cast',target:'spell/cone',label:'Burning Hands / 堤道守卫（法师）',available:true,
+  const cone={kind:'combat.cast',target:'spell/cone',label:'Burning Hands / 堤道守卫（法师）',name:'Burning Hands',source:'法师',available:true,
     details:{targetLabel:'堤道守卫',cost:'1 Magic动作'},area:{x:5,y:3,radius:0,targets:['g1'],cells:[[4,3],[5,2],[5,3],[5,4]]}};
   assert.deepEqual(reviewEntries([cone]).map(e=>[e.label,!!e.pick,e.details.targetLabel]),[['Burning Hands（法师）',true,'在地图上选择位置（1 处可选）']]);
   // The same place paid by another slot is still one place.
@@ -241,10 +263,9 @@ test('pins: one per spot led by the place, never a GM pin or a hidden one', asyn
 
 test('a card names what every choice shares once, and nothing the label or the card already says', async ()=>{
   const {cardLines}=await import('../src/play/combat.js');
-  const missile=(label,target)=>({label,available:true,details:{targetLabel:target,cost:'只编辑分配',range:'标准2024模式 · 每格5尺',note:'已分配：；剩余3枚。'}});
+  const missile=(label,target)=>({label,available:true,details:{targetLabel:target,cost:'只编辑分配',note:'已分配：；剩余3枚。'}});
   const lines=cardLines([missile('Magic Missile / 分配一枚至 Arden','Arden'),missile('Magic Missile / 分配一枚至 堤道守卫','堤道守卫'),
-    {label:'取消本次飞弹分配',available:true,details:{targetLabel:'Arden',cost:'无消耗',range:'标准2024模式 · 每格5尺',note:'清除尚未施放的分配。'}}],'已分配：；剩余3枚。');
-  // The ruleset marker on every standard choice says nothing about any of them and is not shown.
+    {label:'取消本次飞弹分配',available:true,details:{targetLabel:'Arden',cost:'无消耗',note:'清除尚未施放的分配。'}}],'已分配：；剩余3枚。');
   assert.deepEqual(lines,{shared:[],each:[['只编辑分配'],['只编辑分配'],['Arden','无消耗','清除尚未施放的分配。']]});
   // The page's own map entry does not stop the server choices' common line from rising.
   const pick={label:'在地图上点选目标',pick:true,available:true,details:{targetLabel:'每次点击分配一枚'}};
@@ -261,10 +282,10 @@ test('a card names what every choice shares once, and nothing the label or the c
 
 test('a critical hit waiting for a smite is titled so; its choices stay on the card, not the turn bar', ()=>{
   const s=snapshot({availableActions:[option('combat.react','rider/x','神圣惩击 · 2d8 光耀（1环）'),option('combat.react','pass','直接结算伤害')],actionOptions:[]});
-  s.combat.standard={turnSerial:2,wait:{kind:'strike',actorId:'player',targetId:'g1',description:'攻击已命中守卫，重击；伤害骰尚未投掷，可以附加能力。'}};
+  s.combat.standard={turnSerial:2,wait:{kind:'strike',roll:'critical',actorId:'player',targetId:'g1',description:'攻击已命中守卫，重击；伤害骰尚未投掷，可以附加能力。'}};
   assert.equal(respondModel(s).title,'重击');
-  s.combat.standard.wait.description='攻击已命中守卫；伤害骰尚未投掷，可以附加能力。';
-  assert.equal(respondModel(s).title,'命中');
+  s.combat.standard.wait.roll='hit';assert.equal(respondModel(s).title,'命中');
+  s.combat.standard.wait.roll='miss';assert.equal(respondModel(s).title,'未命中');
   const bar=createCombatBar({onGroup(){}});bar.update(combatView(s));
   assert.equal(bar.element.querySelectorAll('.pl-act').length,0);
 });

@@ -18,7 +18,7 @@ internal static class ActionInformationTests
             Check.Equal(before,JsonSerializer.Serialize(c));Check.Equal(calls,dice.Calls);
             Check.Equal(result.Length,result.Select(a=>(a.Kind,a.Target)).Distinct().Count());
             foreach(var a in result)
-                Check.True(a.Details is not null&&!string.IsNullOrWhiteSpace(a.Details.TargetLabel)&&!string.IsNullOrWhiteSpace(a.Details.Cost)&&(a.Kind=="travel"||!string.IsNullOrWhiteSpace(a.Details.Range))&&a.Details.UnavailableReason=="");
+                Check.True(a.Details is not null&&!string.IsNullOrWhiteSpace(a.Details.TargetLabel)&&!string.IsNullOrWhiteSpace(a.Details.Cost)&&a.Details.UnavailableReason=="");
             return result;
         }
         Check.True(!Read().Any(a => PartyRest.IsInitiation(a.Kind)));

@@ -1,6 +1,6 @@
 /* DiceRealm 玩家页 · 设计体系
    夜色桌面：近黑的暖色底、暖白文字、单一的余烬金强调色。界面用 Geist 与系统黑体，叙事正文用宋体。
-   所有间距取 4px 的整数倍。外形是铸铜的切角（--cut-*，corner-shape:bevel），人说的话才用圆角气泡。
+   所有间距取 4px 的整数倍。外形是铸铜的切角（--cut-*，corner-shape:bevel）。
    颜色与字号只在 :root 定义，其他样式只引用变量。
    game.css（变量与基础控件）→ components.css（两页共用的组件）→ 页面自己的布局。 */
 @font-face{font-family:Geist;src:url('../fonts/Geist-Variable.woff2') format('woff2');font-weight:100 900;font-display:swap}
@@ -12,30 +12,43 @@
   --line:rgba(255,244,224,.08);
   --line-strong:rgba(255,244,224,.16);
   --line-hover:rgba(255,244,224,.28);
+  /* 文字四级，压在面板底色上的对比度：正文 15、叙述 12、次要 9、提示 5.6。都够 WCAG AA。 */
   --text:#EFEAE0;
-  --text-2:#A8A195;
-  --text-3:#857B6A;
+  --prose:#DCD5C6;
+  --text-2:#BFB6A6;
+  --text-3:#978D7C;
+  /* 图画和暗缝用的墨色，三档压暗。 */
+  --ink:#100C08;
+  --shade-1:rgba(8,7,6,.32);--shade-2:rgba(8,7,6,.56);--shade-3:rgba(8,7,6,.88);
   --accent:#E2A94B;
   --accent-hover:#EDB95F;
   --accent-soft:rgba(226,169,75,.14);
   --accent-select:rgba(226,169,75,.28);
-  --accent-glow:rgba(226,169,75,.5);
+  --accent-edge:rgba(226,169,75,.5);
   --accent-ink:#1B1406;
   --accent-deep:#8F6120;
   /* 铸铜：边框、画框、分隔的宝石。暗的是铜身，亮的是受光的棱。标题是压在铜牌上的淡金字。 */
   --bronze:#6A5130;
   --bronze-lit:#C8A05E;
   --title:#E9D6AE;
+  /* 符号的颜色：象牙。行动与法术的图也压成这一色（.art 的 #ivory 滤镜）。 */
+  --sign:#DCCBA6;
   --danger:#E0705C;
   --danger-soft:rgba(224,112,92,.14);
   --danger-edge:rgba(224,112,92,.5);
   --enemy:#3A1F1A;
+  --foe-line:#8A3B2F;
+  --warn:#E9A04C;
+  --rain:rgba(200,214,235,.2);--fog:rgba(230,230,225,.16);
+  /* 剧情里的名字：人物、地点、物品与线索。 */
+  --term-person:#E3BE7C;--term-place:#9CC3D6;--term-thing:#C4B2E0;
+  /* 说出口的话：灰绿，字重一级（components.css）。再淡就和正文分不开。 */
+  --said:#93C08C;
   --ok:#8FB49B;
   /* 生命条：友方青玉，比成功色更沉。 */
-  --hp:#5E9A84;
-  --hp-fill:linear-gradient(180deg,#8FCDB2,#4F8E77 45%,#336655);
-  --hurt-fill:linear-gradient(180deg,#F6C480,#D98A32 45%,#8A5118);
-  --foe-fill:linear-gradient(180deg,#F09A80,#C4503B 45%,#7E2E24);
+  --hp-fill:#5E9C85;
+  --hurt-fill:#D98A32;
+  --foe-fill:#B94E3B;
   --private:#B79BE0;
   --scrim:rgba(8,7,6,.72);
   /* 面板：窗口、弹窗、卡片同一种实底——顶上一抹暖光，一条细亮边，沉下去的投影。
@@ -46,6 +59,9 @@
   --panel-frame:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='108' height='108'%3E%3Cdefs%3E%3CradialGradient id='a' gradientUnits='userSpaceOnUse' cx='0' cy='0' r='38'%3E%3Cstop offset='.3' stop-color='%23E6C382'/%3E%3Cstop offset='1' stop-color='%238C6B3B' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='b' gradientUnits='userSpaceOnUse' cx='108' cy='0' r='38'%3E%3Cstop offset='.3' stop-color='%23E6C382'/%3E%3Cstop offset='1' stop-color='%238C6B3B' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='c' gradientUnits='userSpaceOnUse' cx='108' cy='108' r='38'%3E%3Cstop offset='.3' stop-color='%23E6C382'/%3E%3Cstop offset='1' stop-color='%238C6B3B' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='d' gradientUnits='userSpaceOnUse' cx='0' cy='108' r='38'%3E%3Cstop offset='.3' stop-color='%23E6C382'/%3E%3Cstop offset='1' stop-color='%238C6B3B' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Cpath d='M.5 16.5l16-16h75l16 16v75l-16 16h-75l-16-16z' fill='none' stroke='%236A5130'/%3E%3Cpath d='M5.5 18.6 18.6 5.5h70.8l13.1 13.1v70.8l-13.1 13.1h-70.8L5.5 89.4z' fill='none' stroke='%23C8A05E' stroke-opacity='.3'/%3E%3Cpath d='M.5 36V16.5l16-16H36' fill='none' stroke='url(%23a)'/%3E%3Cpath d='M72 .5h19.5l16 16V36' fill='none' stroke='url(%23b)'/%3E%3Cpath d='M107.5 72v19.5l-16 16H72' fill='none' stroke='url(%23c)'/%3E%3Cpath d='M36 107.5H16.5l-16-16V72' fill='none' stroke='url(%23d)'/%3E%3Cpath d='M10.3 6.800000000000001l3.5 3.5-3.5 3.5-3.5-3.5z' fill='%23E2B460' stroke='%23231809' stroke-width='1'/%3E%3Cpath d='M97.7 6.800000000000001l3.5 3.5-3.5 3.5-3.5-3.5z' fill='%23E2B460' stroke='%23231809' stroke-width='1'/%3E%3Cpath d='M97.7 94.2l3.5 3.5-3.5 3.5-3.5-3.5z' fill='%23E2B460' stroke='%23231809' stroke-width='1'/%3E%3Cpath d='M10.3 94.2l3.5 3.5-3.5 3.5-3.5-3.5z' fill='%23E2B460' stroke='%23231809' stroke-width='1'/%3E%3C/svg%3E") 36/36px;
   --panel-raised:linear-gradient(180deg,rgba(255,206,130,.09),rgba(255,206,130,0) 64px),var(--grain),#1F1913;
   --panel-edge:#6A5130;
+  /* 次一级的窗口（队伍、事件、叙述、工具条、详情）：更沉的底，一道看得见但不抢眼的暗线，没有包铜。 */
+  --panel-quiet:var(--grain),#12100D;
+  --edge-quiet:#3A3124;
   --panel-shadow:inset 0 1px 0 rgba(255,240,215,.07),0 0 0 1px rgba(0,0,0,.4),0 16px 40px rgba(0,0,0,.5);
   --panel-lift:inset 0 1px 0 rgba(255,240,215,.08),0 0 0 1px rgba(0,0,0,.45),0 32px 80px rgba(0,0,0,.65);
   /* 标题下的金线：两头淡出，正中嵌三颗宝石。画在 9px 高的条上。 */
@@ -59,7 +75,7 @@
   --well:rgba(0,0,0,.28);
   --well-shadow:inset 0 2px 6px rgba(0,0,0,.5),inset 0 0 0 1px rgba(200,160,94,.14);
   /* 画框里的底：头像、图画、行动格子。 */
-  --niche:radial-gradient(circle at 50% 30%,#3B3025,#14100C 78%);
+  --niche:#1C1711;
   /* 弹窗下的遮罩：压暗到桌面退后，问的事站到前面。 */
   --scrim-modal:rgba(6,5,4,.6);
   --shadow-pop:0 16px 48px rgba(0,0,0,.5);
@@ -74,16 +90,23 @@
   --story:HanSerif,'Songti SC','Noto Serif SC',serif;
   /* 切角的深度：小格、按钮与输入框、卡片、面板。 */
   --cut-1:4px;--cut-2:8px;--cut-3:12px;--cut-4:16px;
-  /* 字号：界面 14/16，标题 18，叙事与大标题逐级放大。用 rem，工作台的阅读设置会整体缩放。 */
-  --fs-sm:.875rem;--fs-md:1rem;--fs-lg:1.125rem;--fs-xl:1.5rem;--fs-2xl:1.75rem;--fs-3xl:2rem;--fs-4xl:2.5rem;--fs-display:4.5rem;
+  /* 间距：一格 4px，名字就是格数。 */
+  --s-1:4px;--s-2:8px;--s-3:12px;--s-4:16px;--s-5:20px;--s-6:24px;--s-7:28px;--s-8:32px;--s-10:40px;--s-12:48px;--s-14:56px;
+  /* 符号的大小：文字旁、按钮里、工具条上。画法都是 24 格里 1.5 粗的线。 */
+  --sign-sm:16px;--sign-md:18px;--sign-lg:24px;
+  /* 字号：角标 12，界面 14/16，窗口标题与名字 18，卡片标题 24，横幅 32/40。字重只有 400、500、600。用 rem，工作台的阅读设置会整体缩放。
+     宋体（--story）只写标题、人名地名和横幅，不小于 16；正文、数字、按钮、标签都用界面字体（--ui）。 */
+  --fs-xs:.75rem;--fs-sm:.875rem;--fs-md:1rem;--fs-lg:1.125rem;--fs-xl:1.5rem;--fs-2xl:2rem;--fs-3xl:2.5rem;--fs-display:4.5rem;--fs-hero:6rem;
+  --lh-tight:1.3;--lh-ui:1.6;--lh-prose:1.85;
+  --track-1:.04em;--track-2:.08em;--track-3:.2em;
   --ease:cubic-bezier(.2,.7,.2,1);
   font-size:16px;
   color-scheme:dark;
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
-body{background:var(--bg);color:var(--text);font-family:var(--ui);font-size:var(--fs-md);line-height:1.5;font-weight:400;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
-h1,h2,h3,h4{margin:0;font-size:var(--fs-lg);font-weight:600;line-height:1.4;color:var(--text)}
+body{background:var(--bg);color:var(--text);font-family:var(--ui);font-size:var(--fs-md);line-height:var(--lh-ui);font-weight:400;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+h1,h2,h3,h4{margin:0;font-size:var(--fs-lg);font-weight:600;line-height:var(--lh-tight);color:var(--text)}
 p{margin:0}
 b,strong{font-weight:600}
 [hidden]{display:none!important}
@@ -94,13 +117,14 @@ button:disabled{cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 ::selection{background:var(--accent-select)}
 *{scrollbar-width:thin;scrollbar-color:var(--surface-3) transparent}
-/* 符号：实心剪影（src/glyphs.js），大小由所在处定，颜色随文字。 */
-.glyph{display:inline-grid;place-items:center;flex:none;width:20px;height:20px}
+/* 符号（src/glyphs.js、src/icons.js）：同一套 1.5 粗的线，颜色随文字。 */
+.glyph{display:inline-grid;place-items:center;flex:none;width:var(--sign-md);height:var(--sign-md)}
 .glyph svg{display:block;width:100%;height:100%}
-.chip-level{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;border:1px solid var(--bronze-lit);border-radius:var(--cut-1);corner-shape:bevel;background:var(--niche);color:var(--title);font:600 12px/1 var(--ui)}
+.chip-level{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;border:1px solid var(--bronze-lit);border-radius:var(--cut-1);corner-shape:bevel;background:var(--niche);color:var(--title);font:600 var(--fs-xs)/1 var(--ui)}
 /* 符号的名字：悬停片刻出现的一枚小签（play/hint.js）。 */
-.hint-pop{position:fixed;inset:auto;margin:0;padding:4px 12px;border:1px solid var(--bronze);border-radius:var(--cut-1);corner-shape:bevel;background:#100C08;color:var(--title);font-size:var(--fs-sm);line-height:20px;white-space:nowrap;box-shadow:var(--shadow-chip);pointer-events:none}
-.hint-pop kbd{margin-left:8px;color:var(--text-3);font:inherit}
+.hint-pop{position:fixed;inset:auto;margin:0;padding:var(--s-1) var(--s-3);border:1px solid var(--bronze);border-radius:var(--cut-1);corner-shape:bevel;background:var(--ink);color:var(--title);font-size:var(--fs-sm);line-height:20px;width:max-content;max-width:min(560px,calc(100vw - 16px));box-shadow:var(--shadow-chip);pointer-events:none}
+.hint-pop kbd{margin-left:var(--s-2);color:var(--text-3);font:inherit}
+.hint-pop kbd:only-child{margin-left:0}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 .muted{color:var(--text-2)}
 .small{font-size:var(--fs-sm)}
@@ -110,7 +134,7 @@ button:disabled{cursor:default}
 .icon svg{display:block}
 
 /* ── 按钮 ── */
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:48px;padding:0 24px;border:1px solid var(--bronze);border-radius:var(--cut-2);corner-shape:bevel;background:transparent;color:var(--text);font-size:var(--fs-md);font-weight:500;white-space:nowrap;transition:background .16s var(--ease),border-color .16s var(--ease),color .16s var(--ease),transform .16s var(--ease)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--s-2);height:48px;padding:0 var(--s-6);border:1px solid var(--bronze);border-radius:var(--cut-2);corner-shape:bevel;background:transparent;color:var(--text);font-size:var(--fs-md);font-weight:500;white-space:nowrap;transition:background .16s var(--ease),border-color .16s var(--ease),color .16s var(--ease),transform .16s var(--ease)}
 .btn:hover:not(:disabled){background:var(--surface-2);border-color:var(--bronze-lit)}
 a.btn{text-decoration:none}
 .btn:active:not(:disabled){transform:scale(.98)}
@@ -119,15 +143,15 @@ a.btn{text-decoration:none}
 .btn-primary:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover)}
 .btn-ghost{border-color:transparent;color:var(--text-2)}
 .btn-ghost:hover:not(:disabled){color:var(--text);border-color:transparent}
-.btn-sm{height:36px;padding:0 16px;font-size:var(--fs-sm)}
+.btn-sm{height:36px;padding:0 var(--s-4);font-size:var(--fs-sm)}
 .btn-icon{width:40px;height:40px;padding:0;border-color:transparent;color:var(--text-2)}
 .btn-icon:hover:not(:disabled){color:var(--text)}
 .btn-block{width:100%}
 
 /* ── 表单 ── */
-.field{display:grid;gap:8px}
+.field{display:grid;gap:var(--s-2)}
 .field>span{font-size:var(--fs-sm);font-weight:500;color:var(--text-2)}
-.input{width:100%;height:48px;padding:0 16px;border:1px solid var(--bronze);border-radius:var(--cut-2);corner-shape:bevel;background:var(--well);box-shadow:var(--well-shadow);color:var(--text);font-size:var(--fs-md);transition:border-color .16s var(--ease),background .16s var(--ease)}
+.input{width:100%;height:48px;padding:0 var(--s-4);border:1px solid var(--bronze);border-radius:var(--cut-2);corner-shape:bevel;background:var(--well);box-shadow:var(--well-shadow);color:var(--text);font-size:var(--fs-md);transition:border-color .16s var(--ease),background .16s var(--ease)}
 .input::placeholder{color:var(--text-3)}
 .input:hover{border-color:var(--bronze-lit)}
 .input:focus{outline:none;border-color:var(--accent)}
@@ -145,16 +169,18 @@ a.btn{text-decoration:none}
 /* ── 图画：职业、种族、法术、装备。尺寸由使用处给 ── */
 .art{display:inline-flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;border-radius:var(--cut-1);corner-shape:bevel;overflow:hidden;background:var(--niche)}
 .art img{display:block;width:100%;height:100%;object-fit:cover}
+/* 行动、法术和种族头像的图在这里只取形状，压成一种象牙色（play/art.js 里的 #ivory）。 */
+.art:is([data-kind=action],[data-kind=spell],[data-kind=species]) img,img.is-emblem{filter:url(#ivory)}
 .art.is-empty{color:var(--text-2);font-family:var(--story);font-size:var(--fs-md);line-height:1}
 
 /* ── 规则书正文 ── */
-.rule-body{display:grid;gap:12px;font-size:var(--fs-md);line-height:1.8;color:var(--text);overflow-wrap:anywhere}
+.rule-body{display:grid;gap:var(--s-3);font-size:var(--fs-md);line-height:var(--lh-prose);color:var(--text);overflow-wrap:anywhere}
 .rule-body p{color:var(--text)}
-.rule-body h4{margin-top:12px;font-size:var(--fs-md);font-weight:600;color:var(--accent)}
-.rule-body h5{margin:4px 0 -4px;font-size:var(--fs-md);font-weight:600;color:var(--text)}
-.rule-body ul{display:grid;gap:4px;margin:0;padding-left:20px;color:var(--text)}
+.rule-body h4{margin-top:var(--s-3);font-size:var(--fs-md);font-weight:600;color:var(--accent)}
+.rule-body h5{margin:var(--s-1) 0 calc(-1*var(--s-1));font-size:var(--fs-md);font-weight:600;color:var(--text)}
+.rule-body ul{display:grid;gap:var(--s-1);margin:0;padding-left:var(--s-5);color:var(--text)}
 .rule-body li::marker{color:var(--text-3)}
 .rule-table{overflow-x:auto}
 .rule-body table{border-collapse:collapse;font-size:var(--fs-sm);font-variant-numeric:tabular-nums}
-.rule-body th,.rule-body td{padding:8px 16px 8px 0;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.rule-body th,.rule-body td{padding:var(--s-2) var(--s-4) var(--s-2) 0;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 .rule-body th{font-weight:500;color:var(--text-2)}

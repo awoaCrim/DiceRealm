@@ -33,7 +33,7 @@ internal static class StandardCombatPiTests
         try
         {
             var build = StandardSpellTests.Wizard(false).Build!;
-            var created = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("飞弹Pi隔离", build.Identity.Name, StandardCombatTests.Document(), Preset, Build: build));
+            var created = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("飞弹Pi隔离", build.Identity.Name, StandardCombatTests.Close(), Preset, Build: build));
             Check.True(created.IsSuccessStatusCode); var owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!;
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken); string id = owner.Snapshot.Id; var s = owner.Snapshot;
             s = (await h.Act(s, "combat.start")).Snapshot;
@@ -75,7 +75,7 @@ internal static class StandardCombatPiTests
         var h = await Host.Start(dice: dice, configure: configure);
         try
         {
-            var owner = await Create(h, StandardCombatTests.Document("withdraw")); var s = owner.Snapshot; string id = s.Id;
+            var owner = await Create(h, StandardCombatTests.Close(StandardCombatTests.Document("withdraw"))); var s = owner.Snapshot; string id = s.Id;
             s = (await h.Act(s, "combat.start")).Snapshot;
             s = (await Post<ActionResponse>(h, id, "rolls/respond", new RollResponseRequest(Id(), s.Version, s.PendingRoll!.Id, "roll"))).Snapshot;
             s = (await h.Act(s, "combat.end_turn")).Snapshot; Check.Equal(2, dice.Count);

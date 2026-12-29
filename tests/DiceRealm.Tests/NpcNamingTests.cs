@@ -21,7 +21,7 @@ internal static class NpcNamingTests
     {
         var document = standard ? StandardCombatTests.Document() : TestContent.Document;
         return document with { StartSceneId = "causeway", Scenes = document.Scenes.Select(s => s.Id != "causeway" ? s : s with
-        { Encounter = s.Encounter! with { When = new(), OnStart = [], Enemies = s.Encounter.Enemies.Select(e => e with { Name = "守卫1" }).ToArray() } }).ToArray() };
+        { Encounter = s.Encounter! with { When = new(), OnStart = [], Enemies = s.Encounter.Enemies.Select(e => e with { Name = "堤道守卫", Kind = null }).ToArray() } }).ToArray() };
     }
 
     public static Task RuntimeNamesAndHiddenIdentity()
@@ -31,15 +31,16 @@ internal static class NpcNamingTests
         SharedBoard.Execute(c, map, new(Id(), c.Version, map.Id, "spawn", Spawns:
             [new("", "creature", new("player", c.ActingActorId), new("ignored"), .125, .3125, c.ActingActorId)]));
         var placements = new[] {
-            TestMonsters.Place("monster:xmm:goblin-warrior", "地精伏兵1", "ranged", new(5.5 / 12, 2.5 / 8), "three-quarters-cover", "隔离夹具：处于密集掩护后的视线外"),
-            TestMonsters.Place("monster:xmm:goblin-warrior", "Goblin Warrior #2", "ranged", new(5.5 / 12, 4.5 / 8), "three-quarters-cover", "隔离夹具：处于密集掩护后的视线外") };
+            TestMonsters.Place("monster:xmm:goblin-warrior", "地精伏兵", "ranged", new(5.5 / 12, 2.5 / 8), "three-quarters-cover", "隔离夹具：处于密集掩护后的视线外"),
+            TestMonsters.Place("monster:xmm:goblin-warrior", "地精伏兵", "ranged", new(5.5 / 12, 4.5 / 8), "three-quarters-cover", "隔离夹具：处于密集掩护后的视线外") };
         var grid = MapScale.TacticalGrid(map);
         var terrain = new[] { new BattleCell(3, 2, "three-quarters-cover"), new BattleCell(3, 3, "three-quarters-cover") };
         var dice = new SequenceDice(15, 12, 20, 1); string before = Json(c);
         var setup = RuntimeEncounters.Prepare(c, map, grid, "交锋", c.SceneId, "夹具依据", "夹具标尺", placements, terrain);
         Check.Equal(before, Json(c)); Check.Equal(0, dice.Count);
         var names = setup.Definition.Enemies.Select(e => e.Name).ToArray();
-        Check.Equal(2, names.Distinct().Count()); Check.True(names.All(n => !NpcNames.IsGeneric(n)));
+        Check.True(names.Distinct().Count() == 2 && names[0][0] != names[1][0] && names.All(NpcNames.FromTables), string.Join("、", names));
+        Check.True(setup.Definition.Enemies.All(e => e.Kind == "地精伏兵"));
         setup = RuntimeEncounters.Establish(c, map, setup, placements, new RulesEngine(dice)); c.Version++;
         Check.Equal(2, dice.Count); Check.Equal(1, SharedBoard.Project(c, map, true).Tokens.Length);
         Check.True(c.Board!.Entities.Where(e => e.Source.Kind == "enemy").Select(e => e.Appearance.Name).SequenceEqual(names));
@@ -68,22 +69,26 @@ internal static class NpcNamingTests
         var seen = view.Public();
         Check.Equal("蒙面人", seen.Name); Check.Equal("戴着面具的人。", seen.Summary); Check.True(seen.KnownAs is null && seen.Introduction is null);
         var enemy = StandardCombatTests.Document().Scenes.First(s => s.Encounter is not null).Encounter!.Enemies[0] with { NpcId = npc.Id, Name = npc.Name };
-        Check.Equal("蒙面人", NpcNames.EncounterInstances(c, [enemy], NpcNames.Version)[0].Name);
+        Check.Equal("蒙面人", NpcNames.EncounterInstances(c, new() { Enemies = [enemy] })[0].Name);
         // The host knows the true name and is told what the party calls them, in every people list it reads.
         var hosting = TestContent.Campaign(npc.SceneId); hosting.Adventure = c.Adventure; hosting.Facts.AddRange(c.Facts);
         foreach (var f in npc.Visible.All ?? []) hosting.Facts.Add(f);
         var intent = IntentContexts.Build(hosting, "和" + npc.Name + "说话", [], []);
         Check.Equal("蒙面人", intent.Context.People.Single(p => p.Name == npc.Name).KnownAs);
         Check.Equal("蒙面人", HarnessSceneContexts.Build(hosting, AdventureDirecting.Build(hosting, intent)).People.Single(p => p.Name == npc.Name).KnownAs);
-        // Several of a kind are told apart; one alone, a person and a kind that gets nicknames keep their names.
+        // Whoever the adventure only says the kind of gets a name of their own; a person and somebody it names keep theirs.
         var camp = StandardCombatTests.Document().Scenes.First(s => s.Encounter is not null).Encounter!;
-        ContentEnemy Foe(string id, string name, string? who = null) => enemy with { Id = id, Name = name, NpcId = who };
-        camp = camp with { Enemies = [Foe("a", "持弓地精"), Foe("b", "路旁地精"), Foe("c", "持弓地精"), Foe("d", "地精"), Foe("e", "地精"), Foe("f", npc.Name, npc.Id)] };
-        Check.Equal("持弓地精甲、路旁地精、持弓地精乙、地精、地精、蒙面人", string.Join("、", camp.Enemies.Select(e => NpcNames.InstanceName(c, camp, e))));
+        ContentEnemy Foe(string id, string name, string? who = null) => enemy with { Id = id, Name = name, NpcId = who, Kind = null };
+        camp = camp with { Enemies = [Foe("a", "持弓地精"), Foe("b", "路旁地精"), Foe("c", "持弓地精"), Foe("d", "地精"), Foe("e", "格格") with { Kind = "地精" }, Foe("f", npc.Name, npc.Id)] };
+        var called = NpcNames.EncounterInstances(c, camp);
+        Check.Equal("格格、蒙面人", string.Join("、", called.Skip(4).Select(e => e.Name)));
+        Check.Equal("持弓地精、路旁地精、持弓地精、地精、地精", string.Join("、", called.Take(5).Select(e => e.Kind)));
+        Check.True(called.Take(4).All(e => NpcNames.FromTables(e.Name)) && called.Take(4).Select(e => e.Name[0]).Distinct().Count() == 4, string.Join("、", called.Select(e => e.Name)));
+        Check.True(called.Select(e => e.Name).SequenceEqual(NpcNames.EncounterInstances(c, camp).Select(e => e.Name)), "the same names come out until they are kept");
         c.Facts.Add("unmasked");
         Check.True(ContentRuntime.ProjectNpc(c, npc).KnownAs is null);
         Check.Equal(npc.Name, ContentRuntime.ProjectNpc(c, npc).Public().Name);
-        Check.Equal(npc.Name, NpcNames.EncounterInstances(c, [enemy], NpcNames.Version)[0].Name);
+        Check.Equal(npc.Name, NpcNames.EncounterInstances(c, new() { Enemies = [enemy] })[0].Name);
 
         Check.Throws<GameException>(() => ContentValidator.Validate(c.Adventure with { Npcs = [npc with { Named = null }, .. c.Adventure.Npcs.Skip(1)] }));
         var standard = StandardCombatTests.Document();
@@ -109,17 +114,15 @@ internal static class NpcNamingTests
         try
         {
             var owner = await h.Create(); string id = owner.Snapshot.Id; var map = SharedBoardTests.Install(h, id);
-            string firstFallback = NpcNames.ForCreation("地精", new HashSet<string>());
             var npc = TestContent.Document.Npcs.First();
             var request = new BoardCommandRequest(Id(), owner.Snapshot.Version, map.Id, "spawn", Spawns:
-                [Custom("伏兵1"), Custom(firstFallback), Custom("Twin"), Custom("Twin"), Custom("吕三2"), Custom("守卫1", "object"),
+                [Custom("伏兵1"), Custom("铁匠"), Custom("Twin"), Custom("Twin"), Custom("吕三2"), Custom("守卫1", "object"),
                  new("", "creature", new("npc", npc.Id), new("ignored display"), .4, .5),
                  new("", "creature", new("custom"), new("地精"), .5, .5, Build: FullCreationTests.Named("具名构筑")),
                  new("", "creature", new("player", "player"), new("ignored player"), .1, .1, "player")], ExpectedMapVersion: map.Version);
             var created = await SharedBoardTests.BoardPost<BoardCommandResponse>(h, id, "board/commands", request);
             string[] ids = created.Result.EntityIds; string[] names = ids.Select(key => created.Board.Tokens.Single(t => t.Id == key).Name).ToArray();
-            Check.True(!NpcNames.IsGeneric(names[0]) && names[0] != firstFallback);
-            Check.Equal(firstFallback, names[1]); Check.Equal("Twin", names[2]); Check.Equal("Twin", names[3]); Check.True(ids[2] != ids[3]);
+            Check.Equal("伏兵1", names[0]); Check.Equal("铁匠", names[1]); Check.Equal("Twin", names[2]); Check.Equal("Twin", names[3]); Check.True(ids[2] != ids[3]);
             Check.Equal("吕三2", names[4]); Check.Equal("守卫1", names[5]); Check.Equal(npc.Name, names[6]); Check.Equal("具名构筑", names[7]);
             Check.Equal(owner.Snapshot.Character!.Name, names[8]);
             var respawn = new BoardCommandRequest(Id(), created.Board.Version, map.Id, "spawn", Spawns:
@@ -141,13 +144,12 @@ internal static class NpcNamingTests
     public static Task CombatRenameAndLegacyStart()
     {
         foreach (bool standard in new[] { false, true })
-        foreach (int version in new[] { 40, 41 })
         {
             var c = TestContent.Campaign("causeway"); c.Adventure = Document(standard);
             var dice = new SequenceDice(20, 1, 1, 1); string source = Json(c.Adventure);
-            new CombatEngine(dice).Resolve(c, "combat.start", "", version);
+            new CombatEngine(dice).Resolve(c, "combat.start", "");
             var enemy = c.Combat!.Units.First(u => u.Team == "enemy");
-            Check.Equal(version < 41, NpcNames.IsGeneric(enemy.Name)); Check.Equal(source, Json(c.Adventure));
+            Check.True(NpcNames.FromTables(enemy.Name) && enemy.Kind == "堤道守卫", enemy.Name); Check.Equal(source, Json(c.Adventure));
             Check.Equal(1 + c.Adventure.Scenes.Single(s => s.Id == "causeway").Encounter!.Enemies.Length, dice.Count);
         }
         var map = Map(); var boardCampaign = TestContent.Campaign();
@@ -167,58 +169,55 @@ internal static class NpcNamingTests
         return Task.CompletedTask;
     }
 
-    public static async Task PendingInitiativeKeepsCreationPolicy()
+    // Names given in one room are kept, whatever is read or restarted, and an older fight's nameless foes get theirs in place.
+    public static Task NamesAreKept()
     {
-        foreach (bool legacy in new[] { false, true })
-        {
-            var dice = new SequenceDice(20, 1); var h = await Host.Start(dice: dice);
-            try
-            {
-                var response = await h.Seed(Fixture.Campaign, new CreateCampaignRequest("命名确认", "Arden", Adventure: Document(),
-                    Prompts: TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Arden")));
-                Check.Equal(HttpStatusCode.Created, response.StatusCode); var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!;
-                h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-                var staged = await h.Act(owner.Snapshot, "combat.start"); string id = owner.Snapshot.Id;
-                Check.Equal(0, dice.Count);
-                if (legacy)
-                {
-                    // Model an old persisted consent by deleting the new optional field, not by changing a public request.
-                    await h.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, true, c =>
-                    {
-                        var old = JsonNode.Parse(Json(c.PendingRolls))!.AsArray();
-                        foreach (var roll in old) roll!.AsObject().Remove("npcNamingVersion");
-                        var rolls = JsonSerializer.Deserialize<List<PendingRoll>>(old.ToJsonString(), JsonFiles.Options)!;
-                        Check.True(rolls.All(r => r.NpcNamingVersion == 0)); c.PendingRolls.Clear(); c.PendingRolls.AddRange(rolls);
-                        return Task.FromResult(true);
-                    }, default);
-                }
-                string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, dice: dice);
-                h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-                var s = (await h.Get(id))!; var request = new RollResponseRequest(Id(), s.Version, s.PendingRoll!.Id, "roll");
-                var done = await Post<ActionResponse>(h, id, "rolls/respond", request);
-                Check.Equal(legacy, NpcNames.IsGeneric(done.Snapshot.Combat!.Units.Single(u => u.Team == "enemy").Name));
-                Check.Equal(2, dice.Count); Check.True((await Post<ActionResponse>(h, id, "rolls/respond", request)).Replayed); Check.Equal(2, dice.Count);
-                Check.True(!Json(done.Snapshot).Contains("npcNamingVersion"));
-            }
-            finally { await h.DisposeAsync(); }
-        }
+        var c = TestContent.Campaign("causeway"); c.Adventure = Document();
+        var encounter = c.Adventure.Scenes.Single(s => s.Id == "causeway").Encounter!; string before = Json(c);
+        string first = NpcNames.InstanceName(c, encounter, encounter.Enemies[0]); Check.Equal(before, Json(c));
+        new CombatEngine(new SequenceDice(20, 1, 1, 1)).Resolve(c, "combat.start", "");
+        var unit = c.Combat!.Units.First(u => u.Team == "enemy"); Check.Equal(first, unit.Name);
+        (unit.Name, unit.Kind) = ("堤道守卫甲", null); c.GivenNames = null;
+        NpcNames.Settle(c);
+        Check.Equal(first, unit.Name); Check.Equal("堤道守卫", unit.Kind); Check.Equal(first, c.GivenNames!.First().Name);
+        var restored = JsonSerializer.Deserialize<Campaign>(Json(c), JsonFiles.Options)!; restored.Character = restored.Character.Required() with { Name = first };
+        Check.Equal(first, NpcNames.InstanceName(restored, encounter, encounter.Enemies[0]));
+        string settled = Json(c); NpcNames.Settle(c); Check.Equal(settled, Json(c));
+        // Whoever fell in an earlier fight is neither announced nor counted for the next.
+        c = TestContent.Campaign("causeway"); var three = Document().Scenes.Single(s => s.Id == "causeway").Encounter!;
+        three = three with { Enemies = [.. Enumerable.Range(0, 3).Select(i => three.Enemies[0] with { Id = "g" + i, X = 3 + i })] };
+        c.Adventure = Document() with { Scenes = [.. Document().Scenes.Select(s => s.Id == "causeway" ? s with { Encounter = three } : s)] };
+        var map = Map(); var laid = SharedBoard.Execute(c, map, new(Id(), c.Version, map.Id, "spawn", Spawns: [new("", "creature", new("enemy", "g1", three.Id), new("谁"), .3, .4)]));
+        var piece = c.Board!.Entities.Single(e => e.Id == laid.EntityIds[0]); Check.Equal(NpcNames.InstanceName(c, three, three.Enemies[1]), piece.Appearance.Name);
+        Check.Equal("堤道守卫×3", Revealed.Fight(c, three, ahead: true)); Check.Equal(3, NpcNames.Foes(c).Count());
+        Check.Equal("堤道守卫×2", Revealed.Fight(c, three, units: ["player", "g0", piece.Id])); Check.Equal("堤道守卫×3", Revealed.Fight(c, three));
+        c.Board.Entities[c.Board.Entities.IndexOf(piece)] = piece with { Statistics = piece.Statistics! with { HitPoints = 0 } };
+        Check.Equal("堤道守卫×2", Revealed.Fight(c, three, ahead: true)); Check.Equal(2, NpcNames.Foes(c).Count());
+        Check.True(NpcNames.Spare(c).Count == 6 && NpcNames.Spare(c).Values.All(names => names.Length == 4 && !names.Contains(piece.Appearance.Name)));
+        return Task.CompletedTask;
     }
 
-    public static async Task RealPiOldAndNewNames()
+    // Nobody comes on, speaks or goes on record without a name: the host is told who is here and which names are free.
+    public static async Task RealPiNamesWhoeverComesOn()
     {
-        string mapId = "", name = "", entityId = "";
+        string mapId = "", name = "", other = "", entityId = "";
         var model = new Model((call, request) =>
         {
             var frame = HarnessExecutionProtocolTests.Frame(request);
             if (call == 1) return Tool("token_spawn", new { mapId, spawns = new[] { new { name = "守卫1", x = .3, y = .4 } } });
-            var token = frame.GetProperty("board").GetProperty("state").GetProperty("tokens").EnumerateArray().Single();
-            name = token.GetProperty("name").GetString()!; entityId = token.GetProperty("id").GetString()!;
-            Check.True(!NpcNames.IsGeneric(name));
-            if (call == 2) return Tool("token_read", new { entityId });
-            if (call == 3) return Tool("world_record", new NarrativeHarnessArgs("守卫在路边。", [new("", "npc", "守卫1", "路边遇见的守卫。", "known", "harbor")]));
-            Check.Equal(4, call);
-            var failure = request.Messages.Last(m => m.Role == "tool"); Check.True(failure.IsError == true && failure.Content.Contains("invalid_world_memory"));
-            return Tool("world_record", new NarrativeHarnessArgs(name + "在路边。", [new("", "npc", name, "路边遇见的守卫。", "known", "harbor")]));
+            var tokens = frame.GetProperty("board").GetProperty("state").GetProperty("tokens").EnumerateArray().ToArray();
+            if (call == 2)
+            {
+                Check.Equal(0, tokens.Length);
+                var spare = frame.GetProperty("names").GetProperty("spare").GetProperty("粗犷").EnumerateArray().Select(n => n.GetString()!).ToArray(); (name, other) = (spare[0], spare[1]);
+                return Tool("token_spawn", new { mapId, spawns = new[] { new { name, x = .3, y = .4 } } });
+            }
+            Check.Equal(name, tokens.Single().GetProperty("name").GetString()); entityId = tokens.Single().GetProperty("id").GetString()!;
+            object[] Says(string who) => [new { text = "路边有人招手。" }, new { speaker = who, text = "站住。" }];
+            if (call == 3) return Tool("world_record", new { narrative = Says("守卫"), memory = Array.Empty<object>() });
+            if (call == 4) return Tool("world_record", new { narrative = Says(name), memory = new[] { new { name = "铁匠", kind = "npc", summary = "路边遇见的铁匠。", status = "known", sceneId = "harbor" } } });
+            Check.Equal(5, call);
+            return Tool("world_record", new { narrative = Says(other), memory = new[] { new { name, kind = "npc", summary = "路边遇见的守卫。", status = "known", sceneId = "harbor", named = true } } });
         });
         var configure = Configure(model, extra: b => { b.Configuration["Harness:AgentHostPath"] = HarnessPiTests.Entry(); b.Services.AddSingleton<IHarnessRuntime, PiHarnessRuntime>(); });
         var h = await Host.Start(configure: configure);
@@ -227,13 +226,9 @@ internal static class NpcNamingTests
             var owner = await Create(h); string id = owner.Snapshot.Id; mapId = SharedBoardTests.Install(h, id).Id;
             var input = new HarnessInputRequest(Id(), owner.Snapshot.Version, "隔离命名协议回归");
             var run = await StartSeeded(h, id, input); run = await Settled(h, id, run.Id, 2400);
-            Check.Equal("completed", run.Status); Check.Equal(4, model.Calls);
-            var state = (await h.Get(id))!; Check.True(state.WorldMemory!.Any(m => m.Kind == "npc" && m.Name == name));
-            Check.True(!state.Events.Any(e => e.Narrative == "守卫在路边。"));
-            string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, configure: configure);
-            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
-            Check.True((await Post<HarnessRunView>(h, id, "harness/runs", input)).Replayed);
-            Check.Equal(4, model.Calls);
+            Check.True(run.Status == "completed", run.Status + "/" + run.Error); Check.Equal(5, model.Calls);
+            var state = (await h.Get(id))!;
+            Check.True(state.WorldMemory!.Single(m => m.Name == name) is { Kind: "npc", Named: true } && state.WorldMemory!.Single(m => m.Name == other) is { Kind: "npc", Named: true } && state.WorldMemory!.All(m => m.Name != "铁匠"));
             var detail = (await h.Http.GetFromJsonAsync<BoardTokenDetail>($"/api/v1/campaigns/{id}/board/tokens/{entityId}"))!; Check.Equal(name, detail.Name);
         }
         finally { await h.DisposeAsync(); }

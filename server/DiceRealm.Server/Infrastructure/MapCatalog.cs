@@ -62,6 +62,7 @@ public sealed partial class MapCatalog
         foreach (var path in Directory.EnumerateFiles(records, "*.json", SearchOption.AllDirectories))
         {
             var map = LoadSaved(path);
+            KeepForPlace(map);
             if (map.Status == "generating") Save(map with { Status = "failed", Version = map.Version + 1, LeaseId = "", Error = "map_generation_interrupted", RetryAfter = null });
         }
     }
@@ -298,16 +299,12 @@ public sealed partial class MapCatalog
     {
         if (map is { Purpose: "tactical", Status: "ready", ContentHash.Length: > 0 } && Terrain(map) is null && Unsurveyed.All(w => w.Map.ContentHash != map.ContentHash)) Unsurveyed.Enqueue((campaignId, map));
     }
-    private string TerrainPath(string hash, BoardCombatLayout layout) => Path.Combine(dataRoot, "map-terrain", $"{hash}-{layout.Width}x{layout.Height}.json");
     public MapTerrain? Terrain(MapAssetView map)
     {
         if (!JsonFiles.IsHash(map.ContentHash)) return null;
-        BoardCombatLayout layout;
-        try { layout = BoardCombat.Layout(map); } catch (GameException) { return null; }
-        string path = TerrainPath(map.ContentHash, layout);
-        return File.Exists(path) && JsonFiles.Read<MapTerrain>(path) is { } terrain && terrain.Fits(layout) ? terrain : null;
+        try { return TerrainShelf.Read(dataRoot, map.ContentHash, BoardCombat.Layout(map)); } catch (GameException) { return null; }
     }
-    public void SaveTerrain(MapAssetView map, MapTerrain terrain) => JsonFiles.Write(TerrainPath(map.ContentHash, BoardCombat.Layout(map)), terrain);
+    public void SaveTerrain(MapAssetView map, MapTerrain terrain) => TerrainShelf.Save(dataRoot, map.ContentHash, BoardCombat.Layout(map), terrain);
     public byte[] Pixels(MapAssetView map) => File.ReadAllBytes(ImagePath(JsonFiles.IsHash(map.ContentHash) ? map.ContentHash : throw new InvalidDataException("Map has no image.")));
 
     private SavedMap Ready(SavedMap map, string hash)
@@ -337,8 +334,7 @@ public sealed partial class MapCatalog
                 if (map.Status != "pending" || map.RetryAfter > DateTimeOffset.UtcNow) continue;
                 if (map.ProviderIdentity != generator.CacheIdentity)
                 { Save(map with { Status = "failed", Version = map.Version + 1, Error = "image_provider_changed", RetryAfter = null }); continue; }
-                var cached = CachedHash(map);
-                if (cached is not null) { Save(Ready(map, cached) with { Version = map.Version + 1 }); continue; }
+                if (Reused(map) is { } reused) { Save(reused with { Version = map.Version + 1 }); continue; }
                 map = map with { Status = "generating", Version = map.Version + 1, Attempts = map.Attempts + 1, LeaseId = Guid.NewGuid().ToString("N") };
                 Save(map); return new(map.Id, map.CampaignId, map.LeaseId, map.ProviderIdentity, map.Specification, map.Attempts);
             }
@@ -354,7 +350,8 @@ public sealed partial class MapCatalog
             if (GameSaveCatalog.IsRestoring(dataRoot, job.CampaignId) || !File.Exists(PathFor(job.CampaignId, job.Id))) return;
             var map = Read(job.CampaignId, job.Id); if (!Owns(map, job)) return;
             var hash = JsonFiles.Hash(png); JsonFiles.WriteBytes(ImagePath(hash), png); JsonFiles.Write(CachePath(map), hash); CampaignChanges.Signal(map.CampaignId);
-            Save(Ready(map, hash) with { Version = map.Version + 1 });
+            var ready = Ready(map, hash) with { Version = map.Version + 1 };
+            Save(ready); KeepForPlace(ready);
         }
     }
     public void Fail(MapGenerationJob job, string error, bool retryable = false)

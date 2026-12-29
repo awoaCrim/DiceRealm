@@ -62,12 +62,21 @@ public sealed record HarnessExecutionFrame(string Kind, int Contract, int Versio
     // What the party is known for (world memory of kind deed).
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     string[]? Deeds = null,
+    // What everybody read before setting out (AdventureOpenings.Brief): who hired them, the pay, what the cart carries.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    ContentBrief[]? Brief = null,
     // The travel candidates that lead where the players have no name for yet (Revealed.Nameless).
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     string[]? NamelessWays = null,
+    // Whether a candidate starts a fight here: "open", or "ambush" where the foes lie in wait for the party (ContentEncounter.Hidden).
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Fight = null,
     // What this very round has to begin with: the last words the model reads.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    string? Next = null)
+    string? Next = null,
+    // What the foes here are called, and names free for whoever comes in.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    HarnessNames? Names = null)
 {
     // Same-gate sources/catalog for preparation only. The final selection above is persisted.
     [System.Text.Json.Serialization.JsonIgnore]
@@ -96,13 +105,20 @@ public sealed record HarnessPartyMember(string ActorId, string Name, int HitPoin
     // How long someone lying stable at 0 HP still sleeps, once that is settled.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] double? WakesInHours = null)
 {
+    // What they are, in a word (半身人游荡者), so that nobody is taken for somebody else.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string? Kind { get; init; }
+    // The potions, scrolls and other magic in their pack: what they could hand over or use.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string[]? Magic { get; init; }
     public static HarnessPartyMember[] Capture(Campaign c) => PartyEngine.Characters(c)
         .Where(p => p.Id != c.ActingActorId && !GameLifecycle.Dead(p.Character))
         .Select(p => new HarnessPartyMember(p.Id, p.Character.Name, p.Character.HitPoints, p.Character.MaxHitPoints, p.Character.Conditions, GearOf(p.Character),
             p.Character.Build?.Identity.Pronouns is { Length: > 0 } pronouns ? pronouns : null, SeesInDark(p.Character),
-            ExplorationDying.Stable(p.Character) && p.Character.Dying!.WakesAt is { } wakes ? Math.Round(Math.Max(0, wakes - c.ElapsedSeconds) / 3600.0, 1) : null)).ToArray();
+            ExplorationDying.Stable(p.Character) && p.Character.Dying!.WakesAt is { } wakes ? Math.Round(Math.Max(0, wakes - c.ElapsedSeconds) / 3600.0, 1) : null)
+            { Kind = RuleNames.Name(p.Character.Species) + RuleNames.Name(p.Character.ClassName), Magic = p.Character.Inventory.Where(i => i.Quantity > 0 && i.Magic is not null).Select(i => RuleNames.Name(i.Name) + (i.Quantity > 1 ? " ×" + i.Quantity : "")).ToArray() is { Length: > 0 } magic ? magic : null }).ToArray();
     public static bool SeesInDark(Character ch) => ch.Features.Contains("Darkvision");
     // Nothing in hand and nothing worn are said outright; left out, the host fills them in.
+    public static HarnessOpeningMember Introduce(Character ch) => new(ch.Name, RuleNames.Name(ch.Species) + RuleNames.Name(ch.ClassName),
+        ch.Build?.Identity.Pronouns is { Length: > 0 } pronouns ? pronouns : null);
     private static string[] GearOf(Character ch)
     {
         string[] Names(IEnumerable<Item> items, string none) => items.DistinctBy(i => i.Id).Select(i => RuleNames.Name(i.Name)).DefaultIfEmpty(none).ToArray();
@@ -160,8 +176,6 @@ public static class HarnessExecutionProtocol
         Validate(frame, frame.Version);
         var allowed = request.Tools.Where(t => frame.AvailableTools.Contains(t.Name, StringComparer.Ordinal)).Select(t => HarnessAgentContexts.Present(t, frame.Agent?.Role == "combat")).ToArray();
         bool showsMap = HarnessToolShelf.ShowsMap(frame, request.Messages);
-        // An entrance places one person and tells the scene: the whole map says all of it, the close-up is for moving about.
-        if (frame is { Opening: not null, Board: { } whole }) frame = frame with { Board = whole with { Images = whole.Images.Where(i => i.Kind == "overview").ToArray() } };
         // A place without a name yet is named with the passage that shows it; one that has a name keeps it.
         void Named(JsonObject schema)
         {
@@ -186,18 +200,36 @@ public static class HarnessExecutionProtocol
                 var record = JsonNode.Parse(t.InputSchema.GetRawText())!.AsObject(); var fields = record["properties"]!.AsObject();
                 var speakers = (frame.Table?.Words?.Select(w => w.Name) ?? []).Concat(frame.Agent is { Role: "combat", Command: null } || frame.Table?.Beside == true ? [frame.Self!.Name] : [])
                     .Where(name => frame.Agent?.Role == "combat" || frame.Table?.Beside == true || name != frame.Self!.Name).Distinct(StringComparer.Ordinal).ToArray();
-                foreach (var (field, names) in new[] { ("left", speakers), ("answered", frame.Table?.Asked?.Select(a => a.Name).Distinct(StringComparer.Ordinal).ToArray() ?? []) })
+                foreach (var (field, names) in new[] { ("left", speakers), ("answered", frame.Table?.Asked?.Where(a => a.Table).Select(a => a.Name).Distinct(StringComparer.Ordinal).ToArray() ?? []) })
                     if (names.Length == 0) fields.Remove(field);
                     else if (fields[field]?["items"] is JsonObject items) items["enum"] = new JsonArray(names.Select(n => JsonValue.Create(n)).ToArray<JsonNode?>());
                 Named(record);
                 if (frame.Table?.Proposal is null) fields.Remove("agree");
-                if (frame.Table?.Beside == true) foreach (string field in new[] { "items", "supplies", "companions", "settled", "complete" }) fields.Remove(field);
+                // Only an answer to somebody's words in their own turn says whether those words end it.
+                if (fields["endsTurn"] is not null)
+                    if (frame.Agent?.Command is null && frame.Combat is { } fight && fight.TryGetProperty("status", out var status) && status.GetString() == "active" &&
+                        fight.TryGetProperty("activeActorId", out var active) && active.GetString() == frame.Self?.ActorId)
+                    { var required = record["required"] as JsonArray ?? []; required.Add("endsTurn"); record["required"] = required; }
+                    else fields.Remove("endsTurn");
+                if (HarnessProviderContext.Telling(frame))
+                {
+                    foreach (string field in new[] { "talk", "complete" }) fields.Remove(field);
+                    var block = fields["narrative"]!["items"]!["properties"]!;
+                    block["speaker"]!["description"] = "这一段里开口的人，写他在 units 或资料里的名字。没人开口就不写这一项。";
+                    block["text"]!["description"] = "一段正文，动作和说出口的话顺着写在一起，话放在“”里。";
+                    return t with { Description = "写下这一回合的经过，结束这一次：tell.deeds 里每一件都按先后写到。narrative 公共，privateMessages 只给实际知情的人。", InputSchema = HarnessJson.Element(record) };
+                }
+                if (frame.Table?.Beside == true) foreach (string field in new[] { "items", "supplies", "companions", "settled", "complete", "seen", "heard" }) fields.Remove(field);
                 return t with { InputSchema = HarnessJson.Element(record) };
             }
-            if (t.Name == "opening_commit")
+            if (t.Name == "party_award")
             {
-                var opening = JsonNode.Parse(t.InputSchema.GetRawText())!.AsObject(); Named(opening);
-                return t with { InputSchema = HarnessJson.Element(opening) };
+                // A thing comes from the goods that are here, off a member, or is newly found; its picture is one there is.
+                var award = JsonNode.Parse(t.InputSchema.GetRawText())!.AsObject(); var item = award["properties"]!["items"]!["items"]!["properties"]!;
+                item["from"]!["enum"] = new JsonArray([JsonValue.Create(PartyAwards.Loot), .. (frame.Supplies?.Entries ?? []).Select(s => JsonValue.Create(s.Id)),
+                    .. (frame.Party ?? []).Select(p => p.ActorId).Append(frame.Self?.ActorId).OfType<string>().Distinct(StringComparer.Ordinal).Select(id => JsonValue.Create(id))]);
+                item["look"]!["enum"] = new JsonArray([.. ItemLooks.All.Select(look => JsonValue.Create(look))]);
+                return t with { InputSchema = HarnessJson.Element(award) };
             }
             if (t.Name is not ("actions_propose" or "party_rest")) return t;
             var schema = JsonNode.Parse(t.InputSchema.GetRawText())!.AsObject();
@@ -206,15 +238,29 @@ public static class HarnessExecutionProtocol
             else if (schema["properties"]!["agreed"]?["items"] is JsonObject agreed) agreed["enum"] = new JsonArray(along.Select(n => JsonValue.Create(n)).ToArray<JsonNode?>());
             if (t.Name == "party_rest") return t with { InputSchema = HarnessJson.Element(schema) };
             if (frame.NamelessWays is null) schema["properties"]!.AsObject().Remove("placeName");
+            // What only the start of a fight asks for is there when one can start; foes who lie in wait for the party are never taken unawares.
+            var offered = schema["properties"]!.AsObject(); bool starts = frame.Fight is not null;
+            string[] arms = starts ? [.. (frame.Self?.Inventory ?? []).Where(i => i.Quantity > 0 && PlayCatalog.Equipment(i.Id)?.WeaponCategory is { Length: > 0 }).Select(i => i.Id)] : [];
+            if (arms.Length == 0) offered.Remove("drawn"); else if (offered["drawn"] is JsonObject drawn) drawn["enum"] = new JsonArray(arms.Select(i => JsonValue.Create(i)).ToArray<JsonNode?>());
+            foreach (string field in starts ? frame.Fight == "ambush" ? new[] { "unseen", "asleep", "surprised" } : [] : ["unseen", "asleep", "surprised", "afflicted"]) offered.Remove(field);
+            // What an ambush is made of shows as its foes show themselves; the engine finds out who that is.
+            if (frame.Fight == "ambush" && offered["before"] is JsonObject before) before["description"] = "开战时必填：全桌先读到的一两段。只写动静：哪边的灌木在晃，哪里一声弓弦响；不写人影冲出来，不写有几个、是谁、叫什么、长什么样，也不写谁看见了他们。谁被发现、谁还藏着，由服务器比出来，先攻之后再写。";
             schema["properties"]!["candidateId"]!["enum"] = new JsonArray(frame.Context.Intent.Candidates.Select(c => JsonValue.Create(c.Id)).ToArray<JsonNode?>());
             return t with { InputSchema = HarnessJson.Element(schema) };
         }).ToArray();
+        // The opening is an errand of its own: its few rules, the public facts it is made of and the one tool that saves it. The
+        // host's book, the chapter and the state of play would only offer it moves it does not have and secrets it must not tell.
+        // What it was answered for an earlier try stays, so that it can put it right.
+        if (frame.Opening is { Generating: true, Task: { } task })
+            return request with { System = HarnessRuleBook.Opening, Rules = "", Writing = true, Messages = [new("user", HarnessProviderJson.Serialize(new { opening = task, names = frame.Names?.Spare })), .. request.Messages.Skip(1)],
+                Tools = tools.Where(t => t.Name == "opening_commit").Select(t => { var schema = JsonNode.Parse(t.InputSchema.GetRawText())!.AsObject(); Named(schema); return t with { InputSchema = HarnessJson.Element(schema) }; }).ToArray() };
         // This frame is appended only to this provider request, never to the SDK transcript.
         // It is a structured server projection, not a replacement system prompt.
         var messages = HarnessProviderContext.Messages(request.Messages, frame);
         // The standing rules follow the adventure's system prompt; they are fixed for the run's role.
-        var rules = HarnessRuleBook.For(frame.Agent?.Role == "combat") + (frame.Book is { } book ? (frame.Agent?.Role == "combat" ? "" : "\n\n" + HarnessRuleBook.Book) + "\n\n" + book.Text : "");
-        return request with { Rules = rules, Tools = tools, Combat = frame.Agent?.Role == "combat", Messages = [.. messages, new("user", HarnessProviderJson.Serialize(HarnessProviderContext.Frame(frame, showsMap)))
+        bool report = HarnessProviderContext.Telling(frame);
+        var rules = (report ? HarnessRuleBook.Report : HarnessRuleBook.For(frame.Agent?.Role == "combat")) + (frame.Book is { } book ? (frame.Agent?.Role == "combat" ? "" : "\n\n" + HarnessRuleBook.Book) + "\n\n" + book.Text : "");
+        return request with { Rules = rules, Tools = tools, Combat = frame.Agent?.Role == "combat", Report = report, Writing = report || frame.Agent?.Narration is { Pending: true }, Messages = [.. messages, new("user", HarnessProviderJson.Serialize(HarnessProviderContext.Frame(frame, showsMap)))
             // A fight is told from positions and terrain in the frame; the painted map would read as cover that is not there.
             { Images = showsMap ? frame.Board?.Images.Select(i => new HarnessImage(i.MediaType, i.Base64)).ToArray() ?? [] : [] }] };
     }
@@ -315,11 +361,7 @@ public static class HarnessExecutionProtocol
         bool combatAgent = frame.Agent?.Role == "combat";
         if (frame.Opening is { } opening)
         {
-            if (opening.Generating && combatAgent || string.IsNullOrEmpty(opening.Instruction) ||
-                opening.SceneId != (frame.WorkingContext?.SceneId ?? frame.Map?.SceneId) || opening.PublicText is null || opening.PublicText.Length > 4096 ||
-                opening.PrivateText is null || opening.PrivateText.Length > 1024 ||
-                opening.WritePublic && (!opening.Generating || opening.PublicText.Length != 0) ||
-                opening.WriteArrival != (opening.Generating && !opening.WritePublic ? (bool?)true : null))
+            if (opening.Generating && combatAgent || opening.SceneId != (frame.WorkingContext?.SceneId ?? frame.Map?.SceneId))
                 throw new InvalidDataException("Invalid opening context.");
         }
         if (frame.SharedStories is not { } shared || string.IsNullOrEmpty(frame.NarrativeContract) ||

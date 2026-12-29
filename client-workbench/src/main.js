@@ -19,8 +19,10 @@ import {confirmWorldMemoryDraft} from './world-memory.js';
 import {confirmAdventureCorrection} from './activity.js';
 import {setupReadability} from './readability.js';
 import {setupTopbarPanels} from './topbar.js';
+import {installHints} from './play/hint.js';
 setupReadability();
 setupTopbarPanels();
+installHints();
 document.querySelector('.seal')?.append(d20());
 
 const api=createApi(),storage=sessionStorage,origin=location.origin;

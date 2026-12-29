@@ -1,18 +1,8 @@
 // Who is who among a fight's units, and which of them the table is looking at (spec/frontend/visual-game.md). The turn
 // order, the party window, the map and the fight's records all name and light a unit through here.
 
-// What tells foes of a kind apart: the end of the name (红标帮恶霸甲, 地精2), or, when several bear the very same
-// name, a number in the order the fight lists them.
-const END=/[^\d](\d{1,2}|[甲乙丙丁戊己庚辛壬癸])$/;
-export function nameUnits(units){
-  const list=(units||[]).map(u=>({id:u.id,name:String(u.name??'').trim()})),taken=new Set(list.map(u=>u.name)),next=new Map(),named=new Map();
-  for(const {id,name} of list){
-    if(!name||list.filter(u=>u.name===name).length<2){named.set(id,{name,mark:END.exec(name)?.[1]||''});continue;}
-    let n=next.get(name)||1;while(taken.has(name+n)||taken.has(name+' '+n))n++;
-    next.set(name,n+1);named.set(id,{name:name+' '+n,mark:String(n)});
-  }
-  return named;
-}
+// A fight's units under their own names.
+export const nameUnits=units=>new Map((units||[]).map(u=>[u.id,{name:String(u.name??'').trim(),kind:u.kind||''}]));
 
 // Everything that stands for a unit carries data-unit. Pointing at one of them lights them all; an area aimed on the map
 // lights whoever it reaches; a unit picked from a list stays lit until a press elsewhere.

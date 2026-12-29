@@ -31,13 +31,16 @@ public static class HarnessContextReads
             var matches = package?.Entries.Where(e => e.Category is "equipment" or "magic_item" &&
                 (e.Id == identity || e.Id == e.Category + ":" + identity)).ToArray() ?? [];
             var rule = matches.Length == 1 ? matches[0] : null;
-            return (new HarnessCatalogItem(id, rule?.Name ?? canonical, canonical, rule?.Aliases ?? []), rule);
+            // By the name the players read on the sheet; the rules pack's own rendering of it stays an alias.
+            string name = RuleNames.Name(canonical); if (name == canonical) name = rule?.Name ?? canonical;
+            return (new HarnessCatalogItem(id, name, canonical, [.. (rule?.Aliases ?? []), .. rule is { } r && r.Name != name ? new[] { r.Name } : []]), rule);
         })).ToArray();
 
     // The host may hand out a thing by its name alone: an exact name of the catalogue is that very thing, any other is a prop without rules.
     public static string IdOf(string? itemId, string? name, LocalRulesPackage? package, ContentItem[]? adventure)
     {
         if (itemId is { Length: > 0 } || name?.Trim() is not { Length: > 0 } wanted) return itemId ?? "";
+        if (Purse.Coins.FirstOrDefault(coin => coin.Label == wanted || coin.Name.Equals(wanted, StringComparison.OrdinalIgnoreCase)) is { } money) return money.Id;
         return Catalog(package, adventure).Select(source => source.Item).FirstOrDefault(i => i.Name.Equals(wanted, StringComparison.OrdinalIgnoreCase) ||
             i.CanonicalName.Equals(wanted, StringComparison.OrdinalIgnoreCase) || i.Aliases.Contains(wanted, StringComparer.OrdinalIgnoreCase))?.ItemId ?? "";
     }

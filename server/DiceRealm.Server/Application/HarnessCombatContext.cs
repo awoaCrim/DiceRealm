@@ -21,7 +21,7 @@ public static class HarnessCombatContext
             wait = b.Standard!.Wait,
             units = b.Units.Select(u => new
             {
-                u.Id, u.Name, u.Team, u.X, u.Y, u.HitPoints, u.MaxHitPoints, u.ArmorClass,
+                u.Id, u.Name, u.Kind, u.Team, u.X, u.Y, u.HitPoints, u.MaxHitPoints, u.ArmorClass,
                 u.MovementRemaining, u.ActionAvailable, u.BonusActionAvailable, u.ReactionAvailable, u.Withdrawn,
                 u.Standard!.Conditions, u.Standard.TemporaryHitPoints, u.Standard.Dead, u.Standard.Stable,
                 u.Standard.DeathSuccesses, u.Standard.DeathFailures,

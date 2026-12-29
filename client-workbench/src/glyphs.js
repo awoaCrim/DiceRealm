@@ -1,84 +1,84 @@
-// The table's own signs: solid 24px silhouettes, only for what reads at a glance (a shield, a skull, a drop
-// of blood) or colours a word beside it (a damage type). What a player chooses by, or would have to guess at,
-// stays a word. A sign standing alone says its name on hover (data-hint, play/hint.js) and to a screen
-// reader. Operations (close, send, zoom) stay with the line icons of icons.js.
+// The table's own signs, for what reads at a glance (a shield, a skull, a drop of blood) or stands beside a word
+// (a damage type). What a player chooses by, or would have to guess at, stays a word. They are drawn as the
+// operations of icons.js are, one 1.5 line on a 24 grid with round ends, so every sign on the page is of one hand;
+// where that set has the thing, its drawing is used. A sign standing alone says its name on hover (data-hint,
+// play/hint.js) and to a screen reader.
+import {drawings} from './icons.js';
 const SVG='http://www.w3.org/2000/svg';
-const node=(tag,attributes)=>{const n=document.createElementNS(SVG,tag);for(const [k,v] of Object.entries(attributes))n.setAttribute(k,String(v));return n;};
-const DROP='M12 2C15.6 7 18.5 10.6 18.5 14.3a6.5 6.5 0 0 1-13 0C5.500 10.600 8.400 7 12 2z';
-const SKULL='M12 2a8.500 8.500 0 0 0-8.500 8.500c0 3 1.500 5 3.500 6.300V20a1.500 1.500 0 0 0 1.500 1.500h7A1.500 1.500 0 0 0 17 20v-3.200c2-1.300 3.500-3.300 3.500-6.300A8.500 8.500 0 0 0 12 2zM8.600 13a2.100 2.100 0 1 1 0-4.200 2.100 2.100 0 0 1 0 4.200zM15.400 13a2.100 2.100 0 1 1 0-4.200 2.100 2.100 0 0 1 0 4.200zM12 14l1.300 2.600h-2.600z';
-const BOLT='M13.500 2L4.500 13.500h6L9 22l10-12.500h-6.200z';
-const SPARK='M12 1c1 7 4 10 11 11-7 1-10 4-11 11-1-7-4-10-11-11 7-1 10-4 11-11z';
-const EYE='M1.500 12C4 7.500 7.500 5 12 5s8 2.500 10.500 7C20 16.500 16.500 19 12 19S4 16.500 1.500 12zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z';
-const FLASK='M9 2h6v2h-1v5l5.500 9.500a2.300 2.300 0 0 1-2 3.500h-11a2.300 2.300 0 0 1-2-3.500L10 9V4H9z';
-// [filled silhouette, stroked lines]
-const DRAWINGS={
-  shield:['M12 2l8 3v6c0 5.200-3.300 9-8 11-4.700-2-8-5.800-8-11V5z'],
-  bolt:[BOLT],
-  star:['M12 2l2.900 6.500 7.100.7-5.300 4.700 1.600 7L12 17.200 5.700 20.900l1.600-7L2 9.200l7.100-.7z'],
-  heart:['M12 21C5.500 16 2.500 12.700 2.500 8.700A5 5 0 0 1 12 6.500a5 5 0 0 1 9.500 2.200C21.500 12.700 18.500 16 12 21z'],
-  person:['M12 2.500a4.800 4.800 0 1 1 0 9.600 4.800 4.800 0 0 1 0-9.600zM3.500 21.500c0-4.700 3.800-7.700 8.500-7.700s8.500 3 8.500 7.700z'],
-  barrel:['M7 2h10l2 5v10l-2 5H7l-2-5V7zM5 8.500h14V10H5zM5 14h14v1.500H5z'],
-  pit:['M2 6h7v4h3v4h3v4h7v3H2z','M17 3h2v7h2.500L18 14l-3.500-4H17z'],
-  gift:['M3 8h8v4H3zM13 8h8v4h-8zM4.500 13.500H11V21.500H4.500zM13 13.500h6.500V21.500H13zM12 7C9 7 6.500 6 6.500 4.200 6.500 2 10.500 1.500 12 5c1.500-3.500 5.500-3 5.500-.8C17.500 6 15 7 12 7z'],
-  blood:[DROP],skull:[SKULL],
-  sleep:['M3.500 10h8.500v2l-5.300 6H12v2.200H3.500v-2l5.300-6H3.500zM13 3h7.500v1.900L16 10h4.500v2H13v-1.900L17.500 5H13z'],
-  die:['M12 1.500L22 12 12 22.500 2 12zM12 6.500L16.800 13H7.200z'],
-  sword:['M21.500 2.500l-1 5L10 18l-4-4L16.500 3.500zM3.800 11.700l8.500 8.500-1.600 1.600-8.500-8.500zM5.800 16.600l1.600 1.600-3.800 3.800L2 20.400z'],
-  slash:['M3 20c3-7 6-12 12-18-2 7-5 12-12 18zM10 22c3-6 6-10 11.500-14-2 6-5.500 10-11.500 14z'],
-  pierce:['M21.500 2.500l-3 10.500-2.900-2.900L5 20.700 3.300 19 13.900 8.400 11 5.500z'],
-  hammer:['M3.500 3.500H16v8H3.500zM17.500 5h3.500v5h-3.500zM8 13h3.600v9H8z'],
-  fire:['M12 2c1 4 6.500 6.500 6.500 13a6.500 6.500 0 0 1-13 0c0-3 1.500-4.500 2.500-6.500.7 1.500 1.500 2.200 2.500 2.500C10.500 8 10.500 5 12 2z'],
-  cold:['','M12 2v20M3.300 7l17.400 10M20.700 7L3.300 17M9.500 3.500L12 6l2.500-2.500M9.500 20.500L12 18l2.500 2.500'],
-  acid:['M8 3c2.500 3.500 4.500 6 4.500 8.500a4.500 4.500 0 0 1-9 0C3.500 9 5.500 6.500 8 3zM17 11c1.800 2.500 3.500 4.500 3.500 6.500a3.500 3.500 0 0 1-7 0c0-2 1.700-4 3.500-6.500z'],
-  flask:[FLASK],
-  sun:['M12 16.500a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9z','M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2'],
-  thunder:['M12 14.300a2.300 2.300 0 1 0 0-4.600 2.300 2.300 0 0 0 0 4.600z','M8 8a5.600 5.600 0 0 0 0 8M16 8a5.600 5.600 0 0 1 0 8M4.500 4.500a10.600 10.600 0 0 0 0 15M19.500 4.500a10.600 10.600 0 0 1 0 15'],
-  spark:[SPARK],eye:[EYE],
-  focus:['M12 15.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7z','M12 20.500a8.500 8.500 0 1 0 0-17 8.500 8.500 0 0 0 0 17z'],
-  flag:['M5 2h2v20H5zM8 3h12l-3 4.500 3 4.500H8z'],
-  book:['M12 6C9.500 4 6 3.500 2 4v14.500c4-.5 7.500 0 10 2 2.500-2 6-2.500 10-2V4c-4-.5-7.500 0-10 2zM11 8v9.700C9 16.600 6.500 16.200 4 16.400V5.900C7 5.800 9.300 6.500 11 8z'],
-  people:['M8.500 11.200a3.700 3.700 0 1 0 0-7.400 3.700 3.700 0 0 0 0 7.400zM2 20c0-4.500 2.700-7 6.500-7s6.500 2.500 6.500 7zM16.500 11.500a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM16.300 13c3.500 0 5.700 2.300 5.700 7h-5.300c0-2.800-.6-5-2-6.600.5-.3 1-.4 1.600-.4z'],
-  sign:['M11 2h2v2h6.500L22 6.700l-2.500 2.800H13V12h6v5.500h-6V22h-2v-4.500H4.500L2 14.700 4.500 12H11V9.500H5V4h6z'],
-  gem:['M6 3h12l4 6-10 12.500L2 9zM7.500 5.500l-2 3h4zM16.500 5.500l-2 3h4z'],
-  hand:['M7 11V6a1.500 1.500 0 0 1 3 0V4.500a1.500 1.500 0 0 1 3 0V6a1.500 1.500 0 0 1 3 0v1.500a1.500 1.500 0 0 1 3 0V15c0 4-2.500 7-7 7-3.500 0-5-1.500-7-5l-2-4c-.6-1.500 1.500-2.500 2.500-1.200z'],
-  blind:['','M3 12c2.500-4 5.500-6 9-6s6.500 2 9 6c-2.500 4-5.500 6-9 6s-6.500-2-9-6zM4 20L20 4'],
-  deaf:['','M8 19c0-3-3-4.500-3-9a7 7 0 0 1 14 0c0 4-3 4.500-4 7.500-.7 2-1.700 3-3.500 3M9 10a3 3 0 0 1 6 0M3 21L21 3'],
-  fear:['M12 2l2.200 4.600 5-1.200-1.300 4.900 4.100 3-4.700 1.900.6 5-4.600-2.200L12 22l-1.300-4-4.600 2.200.6-5L2 13.300l4.100-3-1.300-4.900 5 1.200zM11 7.500h2v5.500h-2zM11 14.500h2v2h-2z'],
-  daze:['','M12 12c0-1.500 2.500-1.500 2.500.5 0 2.500-5 2.500-5-.8 0-4 8-4.200 8 .8 0 5.500-11 5.500-11-.8C6.500 4.500 20.500 4 20.500 12'],
-  unseen:['','M12 3a4.500 4.500 0 0 1 4.500 4.500M12 12a4.500 4.500 0 0 1-4.500-4.500M4 21c0-2 .7-3.700 2-5M10 14.300c2.500-.5 5 0 7 1.700M19.500 18.500c.3.800.5 1.600.5 2.500'],
-  stone:['M7 4h9l5 7-3 9H6l-3-8zM9 7l-2.500 5L9 17l3-5z'],
-  prone:['M5.500 8a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM10 9h9a3 3 0 0 1 3 3v3H10zM2 17.500h20V20H2z'],
-  chain:['','M10 14a4 4 0 0 1 0-5.700l3-3a4 4 0 0 1 5.700 5.700l-1.500 1.500M14 10a4 4 0 0 1 0 5.700l-3 3a4 4 0 0 1-5.700-5.700l1.500-1.500'],
-  hourglass:['M6 2h12v3c0 3-2 5-4.500 7 2.500 2 4.500 4 4.500 7v3H6v-3c0-3 2-5 4.500-7C8 10 6 8 6 5z'],
-  offline:['','M3 3l18 18M8.500 16.500a5 5 0 0 1 7 0M5 13a10 10 0 0 1 4-2.500M15 10.500c1.500.5 2.900 1.400 4 2.500M12 20h.01'],
-  back:['M10 5v4h11v6H10v4L2 12z'],down:['M9 3h6v10h5l-8 9-8-9h5z'],
-  aim:['','M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM12 2v5M12 17v5M2 12h5M17 12h5'],
-  helm:['M12 2c5 0 8 3.500 8 9v8l-5 3v-7l2.500-3.500L13 12v10h-2V12l-4.500-.5L9 15v7l-5-3v-8c0-5.500 3-9 8-9z']
+const DROP='M12 3c3.500 4.700 6 8 6 11.500a6 6 0 0 1-12 0C6 11 8.500 7.700 12 3z';
+// From the shared set.
+const SHARED={shield:'shield',bolt:'bolt',heart:'heart',people:'users',fire:'fire',eye:'eye',focus:'target',aim:'target',
+  flag:'flag',book:'book-open',hand:'hand',chain:'link',quill:'feather',back:'arrow-left',map:'map',crown:'crown',more:'more'};
+// Its own, as lines.
+const LINES={
+  person:'M16 7.500a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4.500 20.500c0-4 3.400-6 7.500-6s7.500 2 7.500 6',
+  spark:'M12 3.500l2.100 6.400 6.400 2.100-6.400 2.100L12 20.500l-2.100-6.400L3.500 12l6.400-2.100z',
+  hourglass:'M6 3.500h12M6 20.500h12M7.500 3.500c0 5 4.500 5.500 4.500 8.500s-4.500 3.500-4.500 8.500M16.500 3.500c0 5-4.500 5.500-4.500 8.500s4.500 3.500 4.500 8.500',
+  bag:'M9 6.500V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.500M5 12.500a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6V19a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2zM8.500 21v-6h7v6M9.500 10.500h5',
+  star:'M12 3l2.700 5.800 6.300.7-4.700 4.300 1.300 6.200L12 16.900 6.400 20l1.300-6.200L3 9.500l6.300-.7z',
+  barrel:'M7.500 3h9l2.500 5v8l-2.500 5h-9L5 16V8zM5 9h14M5 15h14',
+  pit:'M2.500 8H8v4.500h4V17h4v4h5.500M18 3v9M14.500 8.500L18 12l3.500-3.500',
+  gift:'M3 8h18v4.500H3zM5 12.500V21h14v-8.500M12 8v13M12 8C9 8 6.500 7 6.500 5S10.500 2 12 8zM12 8c3 0 5.500-1 5.500-3S13.500 2 12 8z',
+  blood:DROP,
+  skull:'M12 3a8 8 0 0 0-8 8c0 2.700 1.200 4.700 3 6v2.500A1.500 1.500 0 0 0 8.500 21h7a1.500 1.500 0 0 0 1.500-1.500V17c1.800-1.300 3-3.300 3-6a8 8 0 0 0-8-8zM10.300 11.500a1.400 1.400 0 1 1-2.800 0 1.400 1.400 0 0 1 2.800 0zM16.500 11.500a1.400 1.400 0 1 1-2.800 0 1.400 1.400 0 0 1 2.800 0zM12 17.500V21',
+  sleep:'M4 11h7l-7 9h7M14.500 4H20l-5.500 7H20',
+  die:'M12 2.500l8.500 5v9L12 21.500l-8.500-5v-9zM12 7.500l5 8.500H7zM12 2.500v5M3.500 16.500L7 16M20.500 16.500L17 16',
+  sword:'M20.500 3.500l-1.300 4.800-9 9-3.500-3.500 9-9zM5 12l7 7M8.200 15.800L3.500 20.500',
+  slash:'M4 20.500C6.500 13 11 6.500 20 3.500 17.500 11.500 12 18 4 20.500zM4 20.500L13.500 11',
+  pierce:'M20.500 3.500L6 18M20.500 3.500v6M20.500 3.500h-6M3.500 16.500L6 18l1.500 2.500',
+  hammer:'M4 4h11v7H4zM15 5.500h5v4h-5M9.500 11v10',
+  cold:'M12 2.500v19M3.800 7.200l16.400 9.600M20.200 7.200L3.800 16.800M9.500 4L12 6.500 14.500 4M9.500 20l2.500-2.500 2.500 2.500',
+  acid:'M8 3.500c2.500 3.300 4 5.400 4 7.700a4 4 0 0 1-8 0c0-2.300 1.500-4.400 4-7.700zM17 12c1.700 2.300 3 4 3 5.500a3 3 0 0 1-6 0c0-1.500 1.300-3.200 3-5.500z',
+  flask:'M9 3h6M10 3v6.500L4.800 18.500A1.700 1.700 0 0 0 6.300 21h11.400a1.700 1.700 0 0 0 1.500-2.500L14 9.500V3M7.300 14.500h9.400',
+  sun:'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM12 2.500v2.500M12 19v2.500M2.500 12H5M19 12h2.500M5.300 5.300L7 7M17 17l1.700 1.700M18.700 5.300L17 7M7 17l-1.700 1.700',
+  thunder:'M13.500 12a1.500 1.500 0 1 1-3 0 1.500 1.500 0 0 1 3 0zM8 8a5.600 5.600 0 0 0 0 8M16 8a5.600 5.600 0 0 1 0 8M4.800 4.800a10.200 10.200 0 0 0 0 14.400M19.200 4.800a10.200 10.200 0 0 1 0 14.400',
+  sign:'M12 3v18M4.500 5H16l3 2.500-3 2.500H4.500zM19.500 13H8l-3 2.500L8 18h11.500z',
+  gem:'M6.500 4h11L21 9.500 12 20.500 3 9.500zM3 9.500h18M12 4L8.500 9.500 12 20.500l3.500-11z',
+  blind:'M3 12c2.500-4 5.500-6 9-6s6.500 2 9 6c-2.500 4-5.500 6-9 6s-6.500-2-9-6zM4 20L20 4',
+  deaf:'M8 19c0-3-3-4.500-3-9a7 7 0 0 1 14 0c0 4-3 4.500-4 7.500-.7 2-1.700 3-3.500 3M9 10a3 3 0 0 1 6 0M3 21L21 3',
+  fear:'M12 2.500l2.300 4.300 4.700-1.300-1.300 4.700 4.300 2.300-4.300 2.300 1.300 4.700-4.700-1.300L12 22l-2.300-3.800L5 19.500l1.300-4.700L2 12.500l4.300-2.300L5 5.500l4.700 1.300zM12 9v4M12 15.800v.200',
+  daze:'M12 12c0-1.500 2.500-1.500 2.500.5 0 2.500-5 2.500-5-.8 0-4 8-4.200 8 .8 0 5.500-11 5.500-11-.8C6.500 4.500 20.500 4 20.500 12',
+  unseen:'M12 3a4.500 4.500 0 0 1 4.500 4.500M12 12a4.500 4.500 0 0 1-4.500-4.500M4 21c0-2 .7-3.700 2-5M10 14.300c2.500-.5 5 0 7 1.700M19.500 18.500c.3.800.5 1.600.5 2.500',
+  stone:'M7 4h9l5 7-3 9H6l-3-8zM9.500 8L7 12l2 4.500M13 8.500l2.500 3',
+  prone:'M8 11.500a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM11 14.500v-4h7a3 3 0 0 1 3 3v1zM2.500 18.500h19',
+  alarm:'M12 4v10M12 19v.01',
+  slow:'M6 5l6 6 6-6M6 12l6 6 6-6',
+  pulse:'M3 12h4l2.500-6 5 12 2.500-6h4',
+  offline:'M3.500 3.500l17 17M8.500 16.500a5 5 0 0 1 7 0M5 13a10 10 0 0 1 4-2.500M15 10.500c1.500.5 2.900 1.400 4 2.500M12 20v.01',
+  down:'M12 4v16M5.500 13.500L12 20l6.500-6.500',
+  up:'M12 20V4M5.500 10.500L12 4l6.500 6.500'
 };
 export function glyph(name,hint='',className=''){
-  if(!Object.hasOwn(DRAWINGS,name))throw new Error('Unknown glyph: '+name);
-  const [solid,lines]=DRAWINGS[name],svg=node('svg',{viewBox:'0 0 24 24','aria-hidden':'true'});
-  if(solid)svg.append(node('path',{d:solid,fill:'currentColor','fill-rule':'evenodd'}));
-  if(lines)svg.append(node('path',{d:lines,fill:'none',stroke:'currentColor','stroke-width':'2.2','stroke-linecap':'round','stroke-linejoin':'round'}));
+  const shared=Object.hasOwn(SHARED,name)?drawings[SHARED[name]]:'';
+  if(!shared&&!Object.hasOwn(LINES,name))throw new Error('Unknown glyph: '+name);
+  const markup=shared||'<path d="'+LINES[name]+'" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>';
+  const svg=document.importNode(new DOMParser().parseFromString('<svg xmlns="'+SVG+'" viewBox="0 0 24 24" fill="none" aria-hidden="true">'+markup+'</svg>','image/svg+xml').documentElement,true);
   const box=document.createElement('span');box.className=('glyph '+className).trim();box.setAttribute('data-glyph',name);
   if(hint){box.setAttribute('role','img');box.setAttribute('aria-label',hint);box.setAttribute('data-hint',hint);}else box.setAttribute('aria-hidden','true');
   box.append(svg);
   return box;
 }
 
-// The sign of a rule's word: conditions, what a fighter is doing, damage types. It goes beside the word; only the skull and
-// the sleep sign are read without one.
+// The sign of a rule's word: conditions, what a fighter is doing, damage types. On a face or in the party list the sign stands
+// alone, with the word and the rule on hover, focus or a tap: no two that can stand on one creature share a shape.
 const WORDS={
-  死亡:'skull',昏迷:'sleep',目盲:'blind',魅惑:'heart',耳聋:'deaf',恐慌:'fear',擒抱:'hand',失能:'daze',隐形:'unseen',麻痹:'bolt',石化:'stone',中毒:'flask',倒地:'prone',束缚:'chain',震慑:'star',力竭:'hourglass',被突袭:'fear',
-  离线:'offline',已稳定:'heart',闪避中:'shield',撤离中:'back',狂暴:'fire',鲁莽攻击:'sword',攻势受挫:'down',减速:'hourglass',露出破绽:'aim',受牵制:'hand',
+  死亡:'skull',昏迷:'sleep',目盲:'blind',魅惑:'heart',耳聋:'deaf',恐慌:'fear',擒抱:'hand',失能:'daze',隐形:'unseen',麻痹:'bolt',石化:'stone',中毒:'flask',倒地:'prone',束缚:'chain',震慑:'star',力竭:'hourglass',被突袭:'alarm',投降:'flag',
+  离线:'offline',已稳定:'pulse',闪避中:'shield',撤离中:'back',狂暴:'fire',鲁莽攻击:'sword',稳定瞄准:'aim',准备攻击:'hourglass',攻势受挫:'down',减速:'slow',露出破绽:'aim',受牵制:'up',
   钝击:'hammer',穿刺:'pierce',挥砍:'slash',火焰:'fire',寒冷:'cold',闪电:'bolt',强酸:'acid',酸蚀:'acid',毒素:'flask',黯蚀:'skull',死灵:'skull',光耀:'sun',心灵:'eye',雷鸣:'thunder',力场:'spark'
 };
-export const wordGlyph=(word,className='')=>{
-  const name=Object.hasOwn(WORDS,word)?WORDS[word]:/^协助/.test(word)?'hand':/^力竭/.test(word)?'hourglass':'';
-  return name?glyph(name,word,className):null;
-};
+const signOf=(word,sign)=>sign||(Object.hasOwn(WORDS,word)?WORDS[word]:'');
+export const wordGlyph=(word,className='',sign='')=>{const name=signOf(word,sign);return name?glyph(name,word,className):null;};
+// The same where a card of its own already gives the word.
+export const plainSign=(word,sign='')=>{const name=signOf(word,sign);return name?glyph(name):null;};
 
 // Remaining uses as pips while they fit; a larger pool as a number.
+// Death saves so far: three hearts, three skulls.
+export function deathSaves([successes,failures]){
+  const box=document.createElement('span'),words='死亡豁免 成功'+successes+' · 失败'+failures;
+  box.className='pl-saves';box.setAttribute('role','img');box.setAttribute('aria-label',words);box.setAttribute('data-hint',words);
+  box.append(glyph('heart'),pips(successes,3),glyph('skull'),pips(failures,3));
+  return box;
+}
 export function pips(current,maximum){
   const box=document.createElement('span');
   if(!(maximum>0&&maximum<=10)){box.className='sheet-count';box.textContent=current+' / '+maximum;return box;}

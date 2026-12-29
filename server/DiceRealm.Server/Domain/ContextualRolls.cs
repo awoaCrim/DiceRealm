@@ -15,7 +15,12 @@ public sealed record PendingRollView(string Id, string Label, string Description
     // The seat rolls a d20 (a check, save, attack, or the party's initiative); otherwise the server rolls other dice or none.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool D20 = false,
     // It waits for the host and can be rolled as it is once the host is done.
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Held = false);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Held = false,
+    // A check the host or the adventure asks for, named by what is tested.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Asked = false,
+    // The choice it carries out: whom or what it is aimed at, and what it takes.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Target = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Cost = null);
 public sealed record RollPreview(string Ability, string Skill, string TestKind, int Modifier, string Mode, bool HasDc, int Dc, bool Opposed,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int[]? DifficultyClasses = null,
     // The modifier's terms, adding up to Modifier, when the rules name them (an attack's are not itemised).
@@ -46,6 +51,10 @@ public sealed class PendingRoll
     public required string ActorId { get; init; }
     public required string Label { get; init; }
     public required string Description { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Target { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Cost { get; init; }
     public int Version { get; set; }
     public string Status { get; set; } = "pending";
     public string GroupId { get; init; } = "";
@@ -118,7 +127,8 @@ public static class ContextualRolls
         string? battleSessionId = battle?.Inputs.Any(i => i.IntentId == intentId) == true ? battle.Id : null;
         var aids = current ? RollAids.ForRoll(c, roll) : [];
         return new(roll.Id, roll.Label, roll.Description, current ? c.Version : roll.Version, reason == "", reason, battleSessionId,
-            current ? Preview(c, roll) : null, Standing(roll), aids.Length > 0 ? aids : null, roll.GroupId != "" || RollAids.Test(c, roll) is not null);
+            current ? Preview(c, roll) : null, Standing(roll), aids.Length > 0 ? aids : null, roll.GroupId != "" || RollAids.Test(c, roll) is not null,
+            Asked: roll.SceneCheck is not null || roll.Intent is { } deed && ContentRuntime.IsContentKind(deed.Kind), Target: roll.Target, Cost: roll.Cost);
     }
 
     private static RollPreview? Preview(Campaign c, PendingRoll roll)
@@ -173,7 +183,6 @@ public static class ContextualRolls
             "combat.second_wind" => "Second Wind 需要投掷恢复骰；确认后服务端结算恢复与资源消耗。",
             "rest.hit_die" => "需要投掷生命骰；确认后服务端结算恢复与生命骰消耗。",
             "character.death_save" => "0HP昏迷：确认后掷 d20 死亡豁免，经过6秒；10以上成功，自然1记两次失败，自然20恢复1HP；三次成功稳定、三次失败死亡。队友可在两次之间治疗或稳定你。",
-            "character.recover_stable" => "确认后掷1d4，经过对应小时后恢复1HP；并非休息，不恢复其他资源。",
             "rest.short" when intent.Target.Contains("hit_die", StringComparison.Ordinal) => "此次短休包含生命骰。确认后开始短休并由服务端投掷、结算恢复与消耗。",
             "character.tactical_mind" => "Tactical Mind 需要为刚才的检定投掷追加骰；结果及消耗由服务端判定。",
             _ => null

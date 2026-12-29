@@ -107,25 +107,6 @@ internal static class ExplorationSpellTests
         Check.True(saved.BonusRolls is [2] && saved.BonusSource.Contains("祝福术"), System.Text.Json.JsonSerializer.Serialize(saved));
         return Task.CompletedTask;
     }
-    // Saying it does not make it so: what nobody has or can still cast is told to the host beside the words.
-    public static Task WhatNobodyHasIsTold()
-    {
-        var me = SpellCardTests.Caster("cleric", ["cure-wounds"], ["guidance"]);
-        var c = Party(me, SpellCardTests.Caster("fighter", [], []) with { Name = "Bram" });
-        string Told(string words) => DiceRealm.Server.Application.ClaimedMeans.Told(c, words);
-        Check.True(Told("我把治疗药水灌进他嘴里").Contains("治疗药水，队伍身上没有"), Told("我把治疗药水灌进他嘴里"));
-        Check.True(Told("我展开卷轴念出来").Contains("卷轴，队伍身上没有"));
-        Check.True(Told("我朝他们丢一个火球术").Contains("火球术，队伍里没人会"), Told("我朝他们丢一个火球术"));
-        Check.Equal("", Told("我按住伤口，对他施放疗伤术")); Check.Equal("", Told("我推门走进去"));
-        // A companion's potion is a potion; a spent caster cannot cast.
-        c.PartyMembers[0].Character = c.PartyMembers[0].Character! with { Inventory = [new Item("healing-draught", "治疗药水", 1, false, Magic: new("恢复 2d4+2 HP。", Potion: new(2, 4, 2)))] };
-        Check.Equal("", Told("我把治疗药水灌进他嘴里"));
-        var spent = PlayResources.Ensure(c.Character!);
-        c.Character = spent with { Resources = spent.Resources!.Select(r => r.Name.StartsWith("Spell Slots", StringComparison.Ordinal) ? r with { Current = 0 } : r).ToArray() };
-        Check.True(Told("对他施放疗伤术").Contains("疗伤术，现在没有法术位"), Told("对他施放疗伤术"));
-        Check.Equal("", DiceRealm.Server.Application.ClaimedMeans.Told(c, "对他施放疗伤术", "岚音施放疗伤术（牧师），消耗1 环法术位 ×1：阿瓜恢复9HP。"));
-        return Task.CompletedTask;
-    }
     public static Task MageArmorEndsWithArmor()
     {
         var me = SpellCardTests.Caster("sorcerer", ["mage-armor"], []);

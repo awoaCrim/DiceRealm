@@ -442,7 +442,7 @@ internal static class PreparationTests
         // LF-pinned values (JsonFiles.Options.NewLine). The earlier pins 66655d24…/9c633554… are the same
         // bytes with Windows CRLF; the same data must now hash identically on every OS.
         Check.True(!json.Contains('\r'), "fingerprint JSON never uses platform CRLF");
-        Check.Equal("01d55145f14e4e016685fa81ebf2ca843c22ee68e0e310c96899532209af0f00", JsonFiles.Hash(json));
+        Check.Equal("63a898bf606130ae01b8c65e2ac8ef03d176bc394509e8eb3034f3288b678ff4", JsonFiles.Hash(json));
         Check.Equal("0d8ac2e51323768c511b80988b3e66112fcee9940c24522605e05116a47c0813", JsonFiles.Hash(JsonSerializer.Serialize(TestContent.Prompts, JsonFiles.Options)));
 
         var knowledge = new[] { new InitialKnowledgeEntry("k1", "clue", "线索", "摘要", "harbor", "public") };

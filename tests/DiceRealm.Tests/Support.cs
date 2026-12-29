@@ -74,8 +74,9 @@ internal sealed class Host : IAsyncDisposable
             builder.Services.AddSingleton<IIntentInterpreter>(interpreter ?? (broken is null ? new OfflineText() : broken));
             builder.Services.AddSingleton<INarrator>(narrator ?? (broken is null ? new OfflineText() : broken));
             if (dice is not null) builder.Services.AddSingleton(dice);
-            // A scripted model answers for the host's calls only; reading a battle map has a test of its own.
+            // A scripted model answers for the host's calls only; reading a battle map and checking the packs have tests of their own.
             builder.Services.Remove(builder.Services.Single(d => d.ImplementationType == typeof(MapSurveyor)));
+            builder.Services.Remove(builder.Services.Single(d => d.ImplementationType == typeof(LedgerClerk)));
             configure?.Invoke(builder);
         });
         await app.StartAsync();

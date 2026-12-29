@@ -16,10 +16,12 @@ public sealed record HarnessTable(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] HarnessSpoken[]? Meanwhile = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Beside = false);
 public sealed record HarnessProposal(string Name, string What);
-public sealed record HarnessAsked(string Name, string Words, string Question);
+public sealed record HarnessAsked(string Name, string Words, string Question,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Table = false);
 // Who the table is and what it is about to do. Closing: the fight is over and its end is
 // still to be told, and the story goes on from there; Turn: whom the fight waits on, Active: whose turn it is; Held: seats that owe a roll or a choice.
-internal sealed record HarnessTableState(int Version, bool Fight, bool Closing, string Turn, string Active, string[] Held, Dictionary<string, string> Names, PartyAsk? Proposal)
+// Ambushed: the fight was sprung on the party by foes nobody had met.
+internal sealed record HarnessTableState(int Version, bool Fight, bool Closing, string Turn, string Active, string[] Held, Dictionary<string, string> Names, PartyAsk? Proposal, bool Ambushed)
 {
     // In a fight only the one whose turn it is speaks with the host, or the one it waits on; what others say is read by the
     // whole table and comes before the host in their own turn.
@@ -53,7 +55,8 @@ public sealed partial class HarnessRunService
         public bool Apart { get; set; }
         // Looked at beside the story and found to belong in it: it waits for the main round.
         public bool Main { get; set; }
-        public void Return() { if (RunId == RequestId) RequestId = Guid.NewGuid().ToString(); RunId = null; ActionId = Id; }
+        // Always a new one: words that began a fight went from the run they led to the fight's own (StartDelegatedChild).
+        public void Return() { if (RunId is not null) RequestId = Guid.NewGuid().ToString(); RunId = null; ActionId = Id; }
     }
     private readonly Dictionary<string, List<Line>> table = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, DateTimeOffset>> writing = new(StringComparer.Ordinal);
@@ -106,6 +109,8 @@ public sealed partial class HarnessRunService
                 var next = lines.FirstOrDefault(Fits);
                 if (next is null) return;
                 lead = next;
+                // What was just told is still being checked against the packs: the round begins with them as they then are.
+                if (told.Hold(campaign) is var hold && hold > TimeSpan.Zero) { Later(campaign, hold); return; }
                 if (lead.Answers is { } id)
                 {
                     await Continue(campaign, lead.Token, await game.AuthorizeHarness(campaign, lead.Token, CancellationToken.None), RequireRun(runs.Read(campaign, lead.ActorId, id)),
@@ -164,8 +169,25 @@ public sealed partial class HarnessRunService
         if (!state.Fight || state.Turn.Length == 0) return;
         foreach (string seat in state.Names.Keys.Where(state.OutOfTurn))
             foreach (var run in runs.ListActive(campaign, seat).Where(r => Asks(r) && r.CombatSessionId is not null))
-            { run.Status = "completed"; run.Wait = null; run.Error = ""; runs.Save(run); Settle(run); }
+                Drop(run);
     }
+    // The host moves on past a player who does not answer: whatever the engine waits on them for is settled the plain way
+    // (GameService.SkipPlayer), and the question put to them is dropped with the action it was about.
+    public async Task<ActionResponse> SkipPlayer(string campaign, string token, PartySkipRequest request, CancellationToken ct)
+    {
+        campaign = JsonFiles.CampaignId(campaign);
+        await scheduling.WaitAsync(ct);
+        try
+        {
+            var asked = runs.ListActive(campaign, request.ActorId).Where(Asks).ToArray();
+            var skipped = await game.SkipPlayer(campaign, token, request, asked.Length > 0, ct);
+            foreach (var run in asked) Drop(run);
+            if (asked.Length > 0) { CampaignChanges.Signal(campaign); await NextRound(campaign); }
+            return skipped;
+        }
+        finally { scheduling.Release(); }
+    }
+    private void Drop(HarnessRun run) { run.Status = "completed"; run.Wait = null; run.Error = ""; runs.Save(run); Settle(run); }
     private static HarnessTableWord Word(Line line, HarnessTableState state) => new(line.Id, line.ActorId, state.Names.GetValueOrDefault(line.ActorId, ""), line.Text);
 
     // Before each request: what has been said since goes into the same round of the story.
@@ -207,7 +229,7 @@ public sealed partial class HarnessRunService
         var proposal = state.Proposal is { } p ? new HarnessProposal(state.Names.GetValueOrDefault(p.ProposerId, ""), p.Label) : null;
         if (run.Words is not { Count: > 0 } && asked.Length == 0 && proposal is null && !run.Late && meanwhile.Length == 0 && !run.Aside) return null;
         return new(run.Words is { Count: > 0 } words ? words.Select(w => new HarnessSpoken(w.Name, w.Text)).ToArray() : null,
-            asked.Length > 0 ? asked.Select(a => new HarnessAsked(a.Name, a.Run.Input, a.Run.Wait!.Question)).ToArray() : null, proposal, run.Late, meanwhile.Length > 0 ? meanwhile : null, run.Aside);
+            asked.Length > 0 ? asked.Select(a => new HarnessAsked(a.Name, a.Run.Input, a.Run.Wait!.Question, a.Run.Wait.Table)).ToArray() : null, proposal, run.Late, meanwhile.Length > 0 ? meanwhile : null, run.Aside);
     }
     // What a round beside the story may use: it looks things up and speaks.
     private static bool Answers(string tool) => tool is "world_record" or "narrative_commit" or "context_read" or "adventure_read" or "world_search" or "memory_read" or
@@ -221,12 +243,6 @@ public sealed partial class HarnessRunService
     private static string[] Names(HarnessToolRequest request, string field) =>
         request.Arguments.ValueKind == System.Text.Json.JsonValueKind.Object && request.Arguments.TryGetProperty(field, out var names) && names.ValueKind == System.Text.Json.JsonValueKind.Array
             ? names.EnumerateArray().Where(n => n.ValueKind == System.Text.Json.JsonValueKind.String).Select(n => n.GetString()!).ToArray() : [];
-    // Whom the host means by a name it wrote: the full name, or the one person a shortened or longer one can stand for.
-    private static string? Meant(string written, string[] names)
-    {
-        string name = written.Trim().Trim('「', '」', '“', '”', '"');
-        return names.Contains(name) ? name : name.Length > 0 && names.Where(n => n.Contains(name, StringComparison.Ordinal) || name.Contains(n, StringComparison.Ordinal)).ToArray() is [var only] ? only : null;
-    }
     // Whose words the host sets apart, by their full names. A name that fits nobody is refused, for taking the passage without it
     // would count those words as answered and drop them; a teammate who said nothing this round has nothing to lose.
     private async Task<(HarnessToolRequest Request, string[] Left, string? Refusal)> SetApart(HarnessRun run, string token, CombatRunAuthority? authority, HarnessToolRequest request, string leadName, CancellationToken ct)
@@ -237,7 +253,7 @@ public sealed partial class HarnessRunService
         var left = new List<string>(); string[]? party = null;
         foreach (string name in written)
         {
-            if (Meant(name, speakers) is { } speaker) { left.Add(speaker); continue; }
+            if (speakers.Contains(name)) { left.Add(name); continue; }
             party ??= [.. (await game.ReadTable(run.CampaignId, token, ct, authority)).Names.Values];
             if (!party.Contains(name)) return (request, [], $"left 里的「{name}」对不上这一轮说过话的人，只能写：{string.Join("、", speakers)}。什么都没有保存；改好 left 再交一次，正文照旧。");
         }
@@ -320,6 +336,20 @@ public sealed partial class HarnessRunService
             finally { scheduling.Release(); }
         }
     });
+    // The packs have been checked: whoever waited is taken up, and the save made when the passage ended is made again with them right.
+    private void TakeUp(ToldPassage passage, bool booked) => _ = Task.Run(async () =>
+    {
+        await scheduling.WaitAsync();
+        try
+        {
+            if (stopping) return;
+            using var timeline = CampaignTimeline.Bind(passage.TimelineId, mutation: true);
+            if (booked && !CampaignExecuting(passage.CampaignId)) await game.AutoSave(passage.CampaignId, passage.Token, runs, CancellationToken.None);
+            await NextRound(passage.CampaignId);
+        }
+        catch (Exception error) { LogCombatContinuation(error); }
+        finally { scheduling.Release(); }
+    });
     private void Later(string campaign, TimeSpan wait) => _ = Task.Run(async () =>
     {
         await Task.Delay(wait + TimeSpan.FromMilliseconds(50));
@@ -342,7 +372,8 @@ public sealed partial class GameService
             Seat(c.Combat is { Status: "active" } battle ? battle.ActiveActorId : ""),
             seats.Select(s => s.Id).Where(actor => ContextualRolls.Current(c, actor) is not null || c.PendingIntents.Any(i => i.ActorId == actor && i.Status == "pending")).ToArray(),
             seats.ToDictionary(s => s.Id, s => s.Character.Name, StringComparer.Ordinal),
-            ActionUnderstanding.Asked(c) is { } ask && ask.Consent.Any(v => v.ActorId == c.ActingActorId && v.Answer == "") ? ask : null));
+            ActionUnderstanding.Asked(c) is { } ask && ask.Consent.Any(v => v.ActorId == c.ActingActorId && v.Answer == "") ? ask : null,
+            CombatAgentSessions.Current(c) is { Handoff.Met: not true } sprung && c.Adventure?.Scenes.Any(s => s.Encounter is { Hidden: true } hidden && hidden.Id == sprung.EncounterId) == true));
     }, ct, authority);
 
     // What each seat is waited on for, as the whole table may know it: never what a hidden matter is about, only what is rolled.

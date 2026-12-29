@@ -293,13 +293,10 @@ public static class HarnessSceneContexts
     {
         // Retrieval hints only. Public names are already supplied to this run; neither
         // these terms nor user-supplied destinations establish discovery or authority.
-        var names = context.KnownScenes.Select(s => s.Title).Concat(context.KnownMemory.Select(m => m.Name)).Concat(people)
+        return context.KnownScenes.Select(s => s.Title).Concat(context.KnownMemory.Select(m => m.Name)).Concat(people)
             .Where(name => name.Length is >= 2 and <= 80 && input.Contains(name, StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(name => name.Length)
             .ThenBy(name => input.IndexOf(name, StringComparison.OrdinalIgnoreCase));
-        var targets = Regex.Matches(input, @"(?:前往|走向|寻找|拜访|询问|查看)[\s：:]*(?<target>[\p{L}\p{N}]{2,40})", RegexOptions.CultureInvariant)
-            .Select(match => match.Groups["target"].Value);
-        return names.Concat(targets);
     }
     private static string[] InputTerms(string input)
     {

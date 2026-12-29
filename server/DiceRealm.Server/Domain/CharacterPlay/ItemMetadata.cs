@@ -15,20 +15,13 @@ public sealed record ItemMetadata(string Id, decimal? WeightPounds = null, decim
     public static ItemMetadata? Find(string itemId, string? rulesId)
     {
         // Explicit but unknown identities do not fall back to a misleading runtime ID or mutable name.
-        string id = rulesId ?? (itemId is "gold-piece" or "silver-piece" or "copper-piece"
+        string id = rulesId ?? (Purse.IsCoin(itemId)
             ? "equipment:xphb:" + itemId
             : PlayCatalog.Equipment(itemId) is { } equipment ? "equipment:xphb:" + equipment.Id : "");
         if (id.StartsWith("xphb:", StringComparison.Ordinal)) id = "equipment:" + id;
         else if (id.StartsWith("xdmg:", StringComparison.Ordinal)) id = "magic_item:" + id;
-        // XPHB p213: fifty coins weigh a pound; the three supported currencies have fixed denominations.
-        decimal? coin = id switch
-        {
-            "equipment:xphb:gold-piece" => 100m,
-            "equipment:xphb:silver-piece" => 10m,
-            "equipment:xphb:copper-piece" => 1m,
-            _ => null
-        };
-        if (coin is not null) return new(id, 0.02m, coin, "none");
+        // XPHB p213: fifty coins weigh a pound.
+        if (Purse.Coins.FirstOrDefault(coin => "equipment:xphb:" + coin.Id == id) is { } coin) return new(id, 0.02m, coin.Cp, "none");
         return catalog.Value.GetValueOrDefault(id);
     }
 }

@@ -246,47 +246,6 @@ internal static class KnowledgeVisibilityTests
         finally { await h.DisposeAsync(); }
     }
 
-    public static async Task EmptyOpeningAndNonActorSupplementRemainIndependent()
-    {
-        string actorB = "";
-        var model = new Model((call, _) => Tool("opening_commit", new
-        {
-            @public = "", privateMessages = call == 1 ? new[] { Message([actorB], "B_ESTABLISHED_OPENING_MESSAGE") } : Array.Empty<object>()
-        }));
-        var configure = Configure(model, extra: builder =>
-        { builder.Configuration["Harness:AgentHostPath"] = HarnessPiTests.Entry(); builder.Services.AddSingleton<IHarnessRuntime, PiHarnessRuntime>(); });
-        var h = await Host.Start(configure: configure);
-        try
-        {
-            var document = TestContent.Document with { Opening = new("harbor", ["harbor"]) };
-            var owner = await Create(h, document); var b = await HarnessBoundaryTests.Guest(h, owner);
-            var peer = await HarnessBoundaryTests.Guest(h, owner); actorB = b.Snapshot.Party!.SelfActorId; string id = owner.Snapshot.Id;
-            Auth(h, owner.AccessToken); var initial = (await h.Get(id))!;
-            var request = new StartOpeningRequest(Id(), initial.Version);
-            var opening = await Post<AdventureSessionView>(h, id, "adventure/opening", request);
-            var completed = await Settled(h, id, opening.SessionId, 3000);
-            Check.True(completed.Status == "completed", completed.Status + "/" + completed.Error);
-            var host = (await h.Get(id))!; Check.True(!host.Opening!.Needed && host.Opening.PublicSequence > 0 && host.Opening.PublicText == "");
-            Auth(h, b.AccessToken); var beforeB = (await h.Get(id))!;
-            Check.True(beforeB.Opening!.Needed, "Receiving another entry's supplement must not finish own entry");
-            Check.True(HarnessJson.Serialize(beforeB.Opening).Contains("B_ESTABLISHED_OPENING_MESSAGE"));
-            Auth(h, peer.AccessToken);
-            string peerJson = (await Get(h, id)).GetRawText();
-            Check.True(!peerJson.Contains("B_ESTABLISHED_OPENING_MESSAGE") && !peerJson.Contains("个人入场补充已保存"));
-            string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, configure: configure);
-            Auth(h, owner.AccessToken); Check.True((await Post<AdventureSessionView>(h, id, "adventure/opening", request)).Replayed);
-            Auth(h, b.AccessToken);
-            var bOpening = await Post<AdventureSessionView>(h, id, "adventure/opening", new StartOpeningRequest(Id(), (await h.Get(id))!.Version));
-            Check.Equal("completed", (await Settled(h, id, bOpening.SessionId, 3000)).Status);
-            var after = (await h.Get(id))!; Check.True(!after.Opening!.Needed && after.Opening.PublicText == "");
-            Check.Equal(host.Opening.PublicSequence, after.Opening.PublicSequence);
-            Check.Equal(1, after.Opening.PrivateParts.Length);
-            Check.True(!HarnessJson.Serialize(after.Events).Contains("个人入场补充已保存"));
-            Check.Equal(2, model.Calls);
-        }
-        finally { await h.DisposeAsync(); }
-    }
-
     public static async Task PrivateRootNeverBecomesPublicWhenTheSameRunContinues()
     {
         const string input = "ORIGINAL_PRIVATE_INPUT_MUST_NOT_ESCAPE", firstText = "BC_FIRST_PRIVATE_MESSAGE", lastText = "B_LAST_PRIVATE_MESSAGE", publicText = "PUBLIC_BELL_AFTER_PRIVATE";

@@ -53,7 +53,7 @@ public sealed class OpenAiHarnessModel(HttpClient http, IConfiguration configura
             ["tools"] = request.Tools.Select(t => new { type = "function", function = new { name = t.Name, description = t.Description, parameters = t.InputSchema } }).ToArray()
         };
         if (request.MaxTokens > 0) payload["max_tokens"] = request.MaxTokens;
-        if ((request.Thinking ?? settings.ThinkingLevel(request.Combat)) is not "off" and var effort) payload["reasoning_effort"] = effort;
+        if (settings.ThinkingLevel(request) is not "off" and var effort) payload["reasoning_effort"] = effort;
         string body = HarnessProviderJson.Serialize(payload);
         HarnessProviderJson.Bound(body, imageBase64Bytes, request.ContextPolicy);
         using (var preflight = new HttpRequestMessage(HttpMethod.Post, uri)) settings.Authenticate(preflight);

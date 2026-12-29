@@ -1,16 +1,18 @@
-// The player's character sheet: the numbers a D&D player looks for (abilities and saves, skills,
-// slots), spells and items with their pictures and rulebook text. It only reads the
-// server's character; `operations` and `itemActions` add the commands the seat may send.
+// The player's character sheet: a rail of pages on the left, one column of one page beside it. Each page holds what a
+// D&D player looks for (abilities, saves and skills; what can be done; features, spells and items), and the rulebook text
+// of a thing is on its hover card. It only reads the server's character; `operations` and `itemActions` add the
+// commands the seat may send.
 import {h,number,signed} from '../dom.js';
 import {ruleName,buildName,abilityName,featureText,sizeName,resourceName,trainingName} from '../rule-labels.js';
 import {glyph,wordGlyph,pips} from '../glyphs.js';
-import {art,hasArt,itemArt,resourceArt} from './art.js';
+import {icon} from '../icons.js';
+import {art,faceArt,itemArt,resourceArt} from './art.js';
 import {createPop} from './pop.js';
 import {basicCard} from './basics.js';
 import {ruleBody,ruleId} from './rulebook.js';
 import {DRAG,dropOn} from './hands.js';
 import {danger} from './model.js';
-import {schools,levelName,castingTime,spellRange,spellDuration,spellComponents,kinds,properties,masteries,damageType,coins,weaponAttack,equipmentName} from './dnd.js';
+import {schools,levelName,castingTime,spellRange,spellDuration,spellComponents,kinds,properties,masteries,damageType,coins,d20Tax,weaponAttack,equipmentName} from './dnd.js';
 
 const values=items=>(items||[]).filter(item=>item!=null);
 const names=(items,name=ruleName)=>values(items).map(name).filter(Boolean).join('、');
@@ -29,6 +31,12 @@ function splitLead(text){
   if(!pairs.some(Boolean))return {pairs:[],body:text};
   return {pairs:pairs.filter(Boolean).map(match=>[match[1],match[2]]),body:rest.join('\n\n')};
 }
+// The opening words of a rule, plain: what a list says under a name. The rest is on the card. Headings, tables and the
+// line render_character.py puts first («1级特性») are not its words.
+function opening(text){
+  const plain=part=>part.replace(/^[>\-\s]+/gm,'').replace(/\*+/g,'').replace(/\s+/g,' ').trim();
+  return String(text||'').replace(/\r/g,'').replace(/^\s*(?:[#|].*|\d+级特性)$/gm,'').split(/\n\s*\n/).map(plain).find(Boolean)||'';
+}
 // Rulebook text arrives a moment after what the page already knows; a missing entry leaves that in place.
 function ruleText(rulebook,id,{fallback=()=>[],lead=''}={}){
   const holder=h('div.sheet-rule');
@@ -44,7 +52,7 @@ function ruleText(rulebook,id,{fallback=()=>[],lead=''}={}){
 }
 
 // portrait: the character's drawn portrait (a node) to head the sheet instead of the class emblem.
-export function playerSheet(character,{elapsedSeconds=0,section='overview',selection='',rules=null,view=null,catalog=null,rulebook=null,operations=null,itemActions=null,loadoutActions=null,portrait=null,hands:pass=null}={}){
+export function playerSheet(character,{elapsedSeconds=0,section='overview',rules=null,view=null,catalog=null,rulebook=null,operations=null,itemActions=null,spellActions=null,loadoutActions=null,portrait=null,hands:pass=null,picked='',onPick=null}={}){
   const ch=character||{},m=ch.buildMechanics,identity=ch.build?.identity;
   const classId=ch.build?.classId||String(ch.className||'').toLowerCase(),speciesId=ch.build?.speciesId||String(ch.species||'').toLowerCase();
   const equipmentOf=id=>catalog?.equipment.find(e=>e.id===id||e.id===({'scholars-pack':'scholar-s-pack','dungeoneers-pack':'dungeoneer-s-pack'})[id]);
@@ -68,8 +76,8 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',selec
         return {name:ruleName(effect.name||effect.id),sub:restful?'至长休':remaining!=null?remaining?'剩 '+Math.ceil(remaining/60)+' 分钟':'已到期':'',
           card:effect.description?()=>h('p',{},effect.description):null};
       }),
-      ch.exhaustion>0?{name:'力竭 '+ch.exhaustion+' 级',card:()=>ruleText(rulebook,'condition:xphb:exhaustion')}:null,
-      ch.temporaryHitPoints>0?{name:'临时生命 '+ch.temporaryHitPoints}:null].filter(Boolean);
+      ch.exhaustion>0?{name:'力竭 '+ch.exhaustion+' 级',sign:'hourglass',card:()=>ruleText(rulebook,'condition:xphb:exhaustion')}:null,
+      ch.ordeal>0?{name:'复生磨难 −'+ch.ordeal,sign:'skull',card:()=>h('p',{},'死而复生的代价：每次 d20 检定 −'+ch.ordeal+'，每完成一次长休减轻 1 点。')}:null].filter(Boolean);
   }
   // A small tile that tells more on hover.
   function tip(tag,children,card){
@@ -78,7 +86,8 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',selec
     return el;
   }
 
-  // ── 属性：六列，每列一项属性——大字加值、属性值、豁免，下面是归它的技能；下方熟练与感官、设定 ──
+  // ── 属性：身上的状态，四个数，再是六行——左边属性，右边豁免和归它的技能；下方熟练与感官、设定 ──
+  const stat=(label,value)=>h('div.sheet-stat',{},h('strong',{},value),h('span',{},label));
   const proficiency=(state,text)=>state==='is-expert'?'专精':state==='is-on'?text:'';
   const skillRow=(name,mod,state,cls='',id='')=>{
     const el=h('div.sheet-skill'+cls+(state?'.'+state:''),id?{}:{title:proficiency(state,'熟练')},h('i'),h('span',{},name),h('b',{},signed(mod)));
@@ -89,10 +98,10 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',selec
   const ruled=(items,name,id)=>{const list=values(items);return list.length?list.flatMap((item,i)=>[i?'、':null,tip('span.sheet-ruled',[name(item)],()=>ruleText(rulebook,id(item)))]):'';};
   function overview(){
     const saves=new Map(values(m?.savingThrows).map(s=>[s.ability,s])),skills=values(m?.skills);
-    const columns=abilityKeys.map(key=>{
+    const rows=abilityKeys.map(key=>{
       const a=ability(key),save=saves.get(key);
       return h('section.sheet-ab',{},
-        tip('div.sheet-ab-head',[art('ability',key,abilityName(key)),h('span',{},abilityName(key)),h('b',{},signed(modifier(key))),h('small',{},a?String(a.score):'')],()=>basicCard(key)),
+        tip('div.sheet-ab-head',[h('span',{},abilityName(key)),h('b',{},signed(modifier(key))),h('small',{},a?String(a.score):'')],()=>basicCard(key)),
         h('div.sheet-ab-rows',{},
           save?skillRow('豁免',save.modifier,save.proficient?'is-on':'','.is-save'):null,
           ...skills.filter(s=>s.ability===key).map(s=>skillRow(ruleName(s.name||s.id),s.modifier,s.expertise?'is-expert':s.proficient?'is-on':'','',s.id||s.name))));
@@ -103,18 +112,21 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',selec
       ['专长',ruled(m?.feats,id=>buildName('feat',id),ruleId.feat)],['武器精通',ruled(m?.masteries,id=>buildName('equipment',id),ruleId.equipment)],['抗性',names(m?.resistances)]);
     const story=identity&&(identity.appearance||identity.personality||identity.backstory||identity.alignment)?facts(
       ['阵营',identity.alignment?buildName('alignment',identity.alignment):''],['称谓',identity.pronouns],['外貌',identity.appearance],['性格',identity.personality],['背景故事',identity.backstory]):null;
-    return h('div.sheet-over',{},h('div.sheet-abs',{},...columns),
-      h('div.sheet-over-foot',{},
-        h('section.sheet-block',{},h('h4',{},'熟练与感官'),traits),story?h('section.sheet-block',{},h('h4',{},'设定'),story):null));
+    const states=statusItems().map(x=>tip('span.sheet-chip.is-state',[wordGlyph(x.name,'',x.sign),h('b',{},x.name),x.sub?h('small',{},x.sub):null],x.card?()=>card(x.name,'',null,[x.card()]):null));
+    return h('div.sheet-over',{},states.length?h('div.sheet-chips',{},...states):null,
+      h('div.sheet-stats',{},stat('护甲等级',number(ch.armorClass)),Number.isFinite(m?.initiativeBonus)?stat('先攻',signed(m.initiativeBonus)):null,
+        m?.speed?stat('速度（尺）',m.speed):null,stat('熟练加值',signed(ch.proficiencyBonus))),
+      h('div.sheet-abs',{},...rows),
+      traits?h('section.sheet-block',{},h('h4',{},'熟练与感官'),traits):null,story?h('section.sheet-block',{},h('h4',{},'设定'),story):null);
   }
 
-  // ── 动作：状态与资源一行小牌，再按动作 / 附赠动作 / 反应 / 不占动作列出能做的事；说明都在悬停里 ──
+  // ── 动作：资源一行小牌，手里的武器，再按动作 / 附赠动作 / 反应 / 不占动作列出能做的事；说明都在悬停里 ──
+  const strike=attack=>[h('span.sheet-pill.is-hit',{title:'攻击加值'},signed(attack.hit)),h('span.sheet-pill',{title:'伤害'},attack.damage+(attack.type?' '+attack.type:''))];
   const economies=[['action','动作'],['bonus','附赠动作'],['reaction','反应'],['free','不占动作']];
   function actionsPage(){
     const inHand=values(ch.inventory).filter(i=>hands.has(i.id)).map(i=>({item:i,equipment:equipmentOf(i.id)})).filter(w=>w.equipment?.weaponCategory);
     const card=(name,kind,note,extra=[],pic=null)=>[pic?h('header.pop-head',{},pic,h('p.pop-title',{},name)):h('p.pop-title',{},name),kind?h('p.pop-kicker',{},kind):null,note?h('p',{},note):null,...extra];
-    const states=statusItems().map(x=>tip('span.sheet-chip.is-state',[wordGlyph(x.name),h('b',{},x.name),x.sub?h('small',{},x.sub):null],x.card?()=>card(x.name,'',null,[x.card()]):null));
-    const pools=resources.map(r=>{const name=resourceName(r.name),picture=resourceArt(r.name)||glyph('spark');return tip('span.sheet-chip',[picture,h('span',{},name),pips(r.current,r.maximum)],
+    const pools=resources.map(r=>{const name=resourceName(r.name),picture=resourceArt(r.name)||glyph(/^hit dice/i.test(r.name)?'die':'spark');return tip('span.sheet-chip',[picture,h('span',{},/^Free: /.test(r.name)?name.replace(/（.*$/,''):name),pips(r.current,r.maximum)],
       ()=>card(name,[r.current+' / '+r.maximum,recoveries[r.recovery]??r.recovery].filter(Boolean).join(' · '),r.description||''));});
     // Spells cast as a bonus action or reaction join those groups; the rest are the Magic action.
     const spellsBy=new Map();
@@ -134,19 +146,23 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',selec
       }),...(spellsBy.get(key)||[]).map(x=>tip('div.sheet-act.is-spell',[art('spell',x.id,x.name),h('span',{},x.name)],()=>card(x.name,x.kind,x.note,[x.chat?chatLine():null],art('spell',x.id,x.name))))];
       return tiles.length?h('section.sheet-block',{},h('h4',{'data-kind':key},key==='free'?null:h('i.pl-gem',{'aria-hidden':'true'}),label),h('div.sheet-acts',{},...tiles)):null;
     });
+    const bag=new Map(inHand.length?inventory().map(row=>[row.key,row]):[]);
     return h('div.sheet-actions',{},
-      states.length||pools.length?h('div.sheet-chips',{},...states,...pools):null,
+      pools.length?h('div.sheet-chips',{},...pools):null,
+      inHand.length?h('section.sheet-block',{},h('h4',{},'手中武器'),h('div.sheet-arms',{},...inHand.map(({item,equipment})=>{const name=equipmentName(item.id,item.name);
+        return tip('div.sheet-arm',[art('equipment',itemArt(item),name),h('span',{},name),...strike(weaponAttack(ch,equipment))],bag.get('item:'+item.id).card);}))):null,
       ...groups);
   }
 
-  // ── 列表 + 阅读（能力、法术、背包）──
+  // ── 列表（能力、法术、背包）：名字下面一句话，全文在悬停卡上 ──
   const references=new Map(values(rules?.featureDetails).map(detail=>[detail.index,detail]));
   const groupOrder=['物种能力','职业能力','专长','其他能力'];
   const features=()=>(ch.features||[]).map((raw,index)=>({raw,index,label:featureText(raw)})).filter(item=>item.raw!=null&&!/^(语言|体型|豁免熟练)：/.test(item.label))
     .map(item=>{
       const full=references.get(item.index);
       return {key:'feature:'+item.index,label:full?.name||item.label,group:full?.group||'其他能力',
-        render:()=>full?.text?ruleBody(full.text):h('p.sheet-none',{},'规则书里没有找到这项能力的正文')};
+        note:full?.text?opening(full.text):'规则书里没有找到这项能力的正文',
+        card:()=>full?.text?[h('p.pop-title',{},full.name||item.label),h('p.pop-kicker',{},full.group||''),ruleBody(full.text.replace(/^\s*\d+级特性\s*$/m,''))]:[]};
     }).sort((a,b)=>groupOrder.indexOf(a.group)-groupOrder.indexOf(b.group));
 
   function spells(){
@@ -156,9 +172,10 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',selec
       .sort((a,b)=>((a.spell.level??a.info?.level??99)-(b.spell.level??b.info?.level??99))).map(({spell,info})=>{
         const level=spell.level??info?.level,name=buildName('spell',spell.id,spell.name||spell.id);
         const grants=values(m?.spellGrants).filter(g=>g.id===spell.id);
-        return {key:'spell:'+spell.id,label:name,group:Number.isFinite(level)?levelName(level):'其他来源',art:art('spell',spell.id,name),
-          dim:spell.prepared===false,mark:[info?.concentration?'专注':'',info?.ritual?'仪式':''].filter(Boolean).join(' · '),
-          render:()=>h('div.sheet-entry-body',{},
+        return {key:'spell:'+spell.id,label:name,group:Number.isFinite(level)?levelName(level):'其他来源',art:art('spell',spell.id,name),...castable(spell.id,name),
+          dim:spell.prepared===false,
+          note:[castingTime(info?.casting),spellRange(info?.range),info?.concentration?'专注':'',info?.ritual?'仪式':'',spell.prepared===false?'未准备':''].filter(Boolean).join(' · ')||spell.summary||'',
+          card:()=>h('div.sheet-entry-body',{},h('header.pop-head',{},art('spell',spell.id,name),h('p.pop-title',{},name)),
             h('p.sheet-kicker',{},[Number.isFinite(level)?levelName(level):'',schools[info?.school]?schools[info.school]+'系':'',spell.prepared===false?'未准备':''].filter(Boolean).join(' · ')),
             tags([info?.ritual?'可仪式施放':'',...grants.map(g=>featureText(g.source)+(g.freeUses>0?' · 免费 '+g.freeUses+' 次':''))]),
             ruleText(rulebook,ruleId.spell(spell.id),{lead:'facts',fallback:()=>[
@@ -167,6 +184,11 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',selec
               info?.summary||spell.summary?h('p.sheet-summary',{},info?.summary||spell.summary):null]}),
             chatSpells.has(spell.id)?chatLine():null)};
       }).concat(itemSpells());
+  }
+  // A spell that can be cast from here says so, and opens on what to cast it at and with.
+  function castable(id,name){
+    const cast=spellActions?.(id);
+    return cast?{pills:[h('span.sheet-pill.is-hit',{},'施放')],menu:()=>[h('p.pop-menu-title',{},name),...cast()]}:{};
   }
   // Spells cast from a magic item's charges or read from a scroll, listed under that item.
   function itemSpells(){
@@ -183,12 +205,12 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',selec
       const level=info?.level??Math.min(...list.map(x=>Number(x.resource.split(':').at(-1))));
       const cost=scroll?'读后卷轴消失':costs.length>1?costs[0]+'–'+costs[costs.length-1]+' 发充能':costs[0]+' 发充能';
       // A scroll above the reader's levels: the check rolled as it is cast.
-      const check=scroll&&/先过 DC (\d+)/.exec(o.details||'')?.[1];
-      return {key:'item-spell:'+o.id,label:name,group:o.source,art:art('spell',o.spellId,name),dim:!list.some(x=>x.available),
-        mark:[info?.concentration?'专注':''].filter(Boolean).join(''),
-        render:()=>h('div.sheet-entry-body',{},
+      const check=scroll&&o.readDc;
+      return {key:'item-spell:'+o.id,label:name,group:o.source,art:art('spell',o.spellId,name),...castable(o.spellId,name),dim:!list.some(x=>x.available),
+        note:[castingTime(info?.casting),spellRange(info?.range),info?.concentration?'专注':'',cost].filter(Boolean).join(' · '),
+        card:()=>h('div.sheet-entry-body',{},h('header.pop-head',{},art('spell',o.spellId,name),h('p.pop-title',{},name)),
           h('p.sheet-kicker',{},[Number.isFinite(level)?levelName(level):'',schools[info?.school]?schools[info.school]+'系':''].filter(Boolean).join(' · ')),
-          tags([cost,check?'先过施法检定 DC '+check:'','豁免 DC '+o.saveDc,'法术攻击 '+signed(o.attackBonus),...list.filter(x=>!x.available).map(x=>x.reason).filter((r,i,a)=>r&&a.indexOf(r)===i)]),
+          tags([cost,check?'先过施法检定 DC '+check:'','豁免 DC '+o.saveDc,'法术攻击 '+signed(o.attackBonus-d20Tax(ch)),...list.filter(x=>!x.available).map(x=>x.reason).filter((r,i,a)=>r&&a.indexOf(r)===i)]),
           ruleText(rulebook,ruleId.spell(o.spellId),{lead:'facts',fallback:()=>[info?.summary?h('p.sheet-summary',{},info.summary):null]}))};
     });
   }
@@ -196,12 +218,12 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',selec
     const casting=ch.spellcasting;
     if(!casting)return null;
     return h('div.sheet-band',{},
-      casting.ability!=='multiple'?[fact('施法属性',abilityName(casting.ability)),fact('法术攻击',signed(casting.attackBonus)),fact('豁免 DC',number(casting.saveDc))]:null,
+      casting.ability!=='multiple'?[fact('施法属性',abilityName(casting.ability)),fact('法术攻击',signed(casting.attackBonus-d20Tax(ch))),fact('豁免 DC',number(casting.saveDc))]:null,
       ...slots.map(({r,level})=>h('div.sheet-fact',{},h('span',{},level+' 环法术位'),pips(r.current,r.maximum))));
   }
 
   const details=new Map(values(view?.itemDetails).map(d=>[d.id,d]));
-  // What sort of thing an item is, for its group in the bag.
+  // What sort of thing an item is: things of a kind lie side by side in the bag.
   const shelves=['武器','护甲','魔法物品','工具','冒险装备'];
   function shelf(equipment,detail){
     if(equipment?.weaponCategory||equipment?.kind==='A'||detail?.category==='weapon')return '武器';
@@ -210,20 +232,20 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',selec
     if(detail?.category==='tool'||['AT','T','INS','GS'].includes(equipment?.kind))return '工具';
     return '冒险装备';
   }
-  // The weapons in hand (the active melee and ranged sets' main hands).
-  const hands=new Set([ch.playState?.loadout?.meleeMainHandId,ch.playState?.loadout?.rangedMainHandId].filter(Boolean));
+  // The weapons in hand (the active melee set's two hands and the ranged one). What is held or worn is lit; the word is on its card.
+  const hands=new Set([ch.playState?.loadout?.meleeMainHandId,ch.playState?.loadout?.meleeOffHandId,ch.playState?.loadout?.rangedMainHandId].filter(Boolean));
   function inventory(){
     return values(ch.inventory).filter(item=>item.quantity>0&&!/-piece$/.test(item.id)).map(item=>{
       const name=equipmentName(item.id,item.name),equipment=equipmentOf(item.id),detail=details.get(item.id);
       const attack=equipment?.weaponCategory?weaponAttack(ch,equipment):null;
       const inHand=hands.has(item.id);
-      return {key:'item:'+item.id,label:name,art:art('equipment',itemArt(item),name),badge:item.quantity>1?'×'+item.quantity:'',on:inHand||item.equipped&&!attack,
-        group:shelf(equipment,detail),mark:inHand?'手持':item.equipped&&!attack?'已装备':item.shared?'共用':'',item,
-        sub:attack?[h('span.sheet-pill.is-hit',{title:'攻击加值'},signed(attack.hit)),h('span.sheet-pill',{title:'伤害'},attack.damage+(attack.type?' '+attack.type:''))]:null,
-        menu:()=>{const acts=[...(itemActions?values(itemActions(item.id)):[]),...(pass?.forItem(item)||[])].filter((node,i,all)=>!node.matches?.('p')||!all.some(x=>x.matches?.('button')));return acts.length?[h('p.pop-menu-title',{},name),...acts]:[];},
+      // A bundle of ammunition counts in pieces: 箭 20, not one 箭(20).
+      return {key:'item:'+item.id,label:detail?.pieces?equipmentName(detail.piece,name):name,art:art('equipment',itemArt(item),name),count:item.quantity*(detail?.pieces||1),on:inHand||item.equipped&&!attack,
+        shelf:shelf(equipment,detail),shared:item.shared?'共用':'',worn:inHand?'手持':item.equipped&&!attack?'已装备':'',item,
+        menu:()=>{const acts=[...(itemActions?values(itemActions(item.id)):[]),...(pass?.forItem(item)||[])].filter((node,i,all)=>!node.matches?.('p')||!all.some(x=>x.matches?.('button')));return acts;},
         card:()=>[h('header.pop-head',{},art('equipment',itemArt(item),name),h('p.pop-title',{},name)),
           h('p.pop-kicker',{},[kinds[equipment?.kind]||({weapon:'武器',armor:'护甲',tool:'工具',magic:'魔法物品',gear:'冒险装备'})[detail?.category]||'',
-            equipment?.weaponCategory?({simple:'简易',martial:'军用'})[equipment.weaponCategory]:'',inHand?'手持':item.equipped?'已装备':''].filter(Boolean).join(' · ')),
+            equipment?.weaponCategory?({simple:'简易',martial:'军用'})[equipment.weaponCategory]:'',slotsOf(item.id)||(inHand?'手持':item.equipped?'已装备':''),item.shared?'全队共用':''].filter(Boolean).join(' · ')),
           facts(attack?['攻击',signed(attack.hit)]:null,
             attack?['伤害',attack.damage+(attack.type?' '+attack.type:'')+(attack.versatile?'（双手 '+attack.versatile+'）':'')]:null,
             equipment?.properties.length?['属性',equipment.properties.map(p=>properties[p]||p).join('、')]:null,
@@ -233,115 +255,124 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',selec
             detail?.hasWeight||equipment?.weightPounds?['重量',(detail?.hasWeight?detail.weightPounds:equipment.weightPounds)+' 磅']:null,
             detail?.hasPrice||equipment?.price?['价格',coins(detail?.hasPrice?detail.priceCp:equipment.price)]:null),
           detail?.text?h('div.sheet-rule',{},ruleBody(splitLead(detail.text).body)):ruleText(rulebook,ruleId.equipment(item.id),{lead:'drop',fallback:()=>[item.description?h('p.sheet-summary',{},item.description):null]})]};
-    }).sort((a,b)=>shelves.indexOf(a.group)-shelves.indexOf(b.group)||b.on-a.on);
+    }).sort((a,b)=>b.on-a.on||shelves.indexOf(a.shelf)-shelves.indexOf(b.shelf));
   }
-  // What teammates keep for everybody stands under one's own things.
+  // What teammates keep for everybody comes after one's own things.
   const common=()=>(pass?.shared()||[]).map(({holder,holderName,item})=>{
     const name=equipmentName(item.id,item.name);
-    return {key:'shared:'+holder+':'+item.id,label:name,art:art('equipment',itemArt(item),name),badge:item.quantity>1?'×'+item.quantity:'',group:'队伍共用',mark:holderName,
-      menu:()=>[h('p.pop-menu-title',{},name),...pass.forShared(holder,item)],
+    return {key:'shared:'+holder+':'+item.id,label:name,art:art('equipment',itemArt(item),name),count:item.quantity,shared:'在'+holderName+'那里',
+      menu:()=>pass.forShared(holder,item),
       card:()=>[h('header.pop-head',{},art('equipment',itemArt(item),name),h('p.pop-title',{},name)),h('p.pop-kicker',{},'在'+holderName+'那里'),ruleText(rulebook,ruleId.equipment(item.id),{lead:'drop'})]};
   });
-  function doll(){
-    const all=[...values(view?.loadout?.slots),...values(view?.wearables?.slots)];
-    // Someone else's character (the host's reader) has no slot view: the server's equipment summary stands in.
-    const status=ch.equipmentStatus;
-    if(!all.length)return status?[h('div.sheet-band',{},fact('护甲',status.armor),fact('持握',status.current),fact('备用',status.reserve)),
-      values(status.armorClassSources).length?h('p.sheet-summary',{},'护甲等级：'+values(status.armorClassSources).join('；')):null,
-      ...values(status.issues).map(issue=>h('p.sheet-summary',{},'待处理：'+issue))]:null;
-    const owned=new Map(values(ch.inventory).map(i=>[i.id,i.name])),carried=new Map(values(ch.inventory).map(i=>[i.id,i]));
-    const slotRow=slot=>{
-      const id=slot.itemId||slot.occupiedBy,name=id?equipmentName(id,owned.get(id)):'',twoHanded=!!slot.occupiedBy&&!slot.itemId;
-      return h('button.sheet-slot'+(id?'.is-full':'')+(twoHanded?'.is-held':'')+(slot.active===false?'.is-idle':''),
-        {type:'button',disabled:!id||twoHanded,'data-slot-item':id&&!twoHanded?id:null},
-        id?art('equipment',itemArt(carried.get(id)??{id}),name):hasArt('slot',slot.id)?art('slot',slot.id,slot.label):h('span.art.is-empty',{'aria-hidden':'true'}),
-        h('span.sheet-slot-text',{},h('small',{},slot.label),h('span',{},twoHanded?'双手武器占用':name||'空')));
-    };
-    const held=values(view?.loadout?.slots),worn=values(view?.wearables?.slots);
-    // A filled slot reads and handles its item as the bag does.
-    const rows=new Map(inventory().map(row=>[row.key,row]));
-    const wire=button=>{const row=rows.get('item:'+button.dataset.slotItem);if(row){pop.hover(button,row.card);pop.menu(button,row.menu);}return button;};
-    return h('div.sheet-doll',{},
-      held.length?h('section.sheet-doll-group',{},h('h4',{},'武器与护甲'),...held.map(slot=>wire(slotRow(slot))),loadoutActions?.()||null):null,
-      worn.length?h('section.sheet-doll-group',{},h('h4',{},'穿戴'),...worn.map(slot=>wire(slotRow(slot)))):null);
+  // The hands and places a thing is held or worn in.
+  const worn=[...values(view?.loadout?.slots),...values(view?.wearables?.slots)];
+  const slotsOf=id=>worn.filter(slot=>slot.itemId===id||slot.occupiedBy===id).map(slot=>slot.label).join('、');
+  // Coins, what is carried, why nothing can be changed now, and the switch of hands: one line over the bag.
+  function bagTop(){
+    const weight=view?.weight,status=worn.length?null:ch.equipmentStatus,lock=operations?.lock?.()||'';
+    const pounds=Math.round(weight?.totalPounds||0),capacity=weight?.hasCapacity?weight.capacityPounds:0;
+    return h('div.bag-top',{},
+      Number.isFinite(m?.currencyCp)?fact('钱币',coins(m.currencyCp),m.currencyCp>0?pass?.split?.():null):null,
+      weight?h('div.bag-load'+(capacity&&weight.totalPounds>capacity?'.is-over':''),{},h('span',{},'负重'),capacity?h('progress',{max:String(capacity),value:String(Math.min(weight.totalPounds,capacity)),'aria-label':'负重'}):null,
+        h('b',{},capacity?pounds+' / '+capacity+' 磅':pounds+' 磅')):null,
+      loadoutActions?.()||null,
+      lock?h('p.bag-lock',{role:'status'},icon('lock'),h('span',{},lock)):null,
+      // Someone else's character (the host's reader) has no slot view: the server's equipment summary stands in.
+      ...(status?[fact('护甲',status.armor),fact('持握',status.current),fact('备用',status.reserve),
+        values(status.armorClassSources).length?h('p.sheet-summary',{},'护甲等级：'+values(status.armorClassSources).join('；')):null,
+        ...values(status.issues).map(issue=>h('p.sheet-summary',{},'待处理：'+issue))]:[]));
   }
-  function purse(){
-    const weight=view?.weight;
-    return h('div.sheet-band',{},Number.isFinite(m?.currencyCp)?fact('钱币',coins(m.currencyCp),pass?.split?.()):null,
-      weight?fact('负重',weight.totalPounds+' / '+(weight.hasCapacity?weight.capacityPounds:'—')+' 磅'):null);
+  // The bag: one square a thing, empty ones to the end of the page, and beside them the one picked: its numbers, its text and
+  // what can be done with it.
+  function bagPage(){
+    const rows=[...inventory(),...common()],cells=new Map();
+    const pane=h('section.bag-pane',{'aria-label':'所选物品'}),grid=h('div.bag-grid',{role:'group','aria-label':'背包'});
+    function pick(key){
+      const row=rows.find(r=>r.key===key)||rows[0];
+      if(!row){pane.replaceChildren(h('p.sheet-none',{},'背包是空的'));return;}
+      picked=row.key;
+      for(const [id,node] of cells)node.setAttribute('aria-pressed',String(id===row.key));
+      const acts=row.menu();
+      pane.replaceChildren(h('div.bag-read',{},...values(row.card())),...(acts.length?[h('div.bag-acts',{},...acts)]:[]));
+    }
+    for(const row of rows){
+      const node=h('button.bag-cell'+(row.on?'.is-on':''),{type:'button','data-sheet-entry':row.key,'data-hint':row.label,'aria-pressed':'false',
+        'aria-label':[row.label,row.count>1?'×'+row.count:'',row.worn,row.shared].filter(Boolean).join('，'),onclick:()=>{pick(row.key);onPick?.(row.key);}},
+        row.art,row.count>1?h('b',{'aria-hidden':'true'},String(row.count)):null,row.shared?glyph('people'):null);
+      if(row.item&&pass?.mates().length){
+        node.draggable=true;
+        node.addEventListener('dragstart',event=>{pop.hide();event.dataTransfer.setData(DRAG,row.item.id);event.dataTransfer.effectAllowed='move';root.classList.add('is-dragging');});
+        node.addEventListener('dragend',()=>root.classList.remove('is-dragging'));
+      }
+      cells.set(row.key,node);grid.append(node);
+    }
+    const empty=n=>{for(const node of [...grid.querySelectorAll('.bag-none')])node.remove();for(let i=0;i<n;i++)grid.append(h('i.bag-none',{'aria-hidden':'true'}));};
+    function fill(){
+      const style=getComputedStyle(grid),columns=style.gridTemplateColumns.split(' '),size=parseFloat(columns[0])+parseFloat(style.columnGap);
+      if(!(size>0))return;
+      const lines=Math.max(Math.ceil(rows.length/columns.length),Math.floor((grid.clientHeight+parseFloat(style.rowGap)+1)/size));
+      if(lines*columns.length!==grid.children.length)empty(lines*columns.length-rows.length);
+    }
+    empty(Math.max(0,24-rows.length));
+    if(typeof ResizeObserver==='function')new ResizeObserver(fill).observe(grid);
+    pick(picked);
+    return h('div.bag',{},grid,pane);
   }
 
-  const pages={overview:{label:'属性',page:overview},actions:{label:'动作',page:actionsPage},
-    features:{label:'能力',rows:features},spells:{label:'法术',rows:spells,head:spellHead},
-    inventory:{label:'背包',rows:()=>[...inventory(),...common()],pop:true,head:()=>[purse(),mates(),doll()].flat(),empty:'背包是空的'}};
-  // The teammates, to drop an item on; a press on one is for money.
+  const pages={overview:{label:'属性',sign:'person',page:overview},actions:{label:'动作',sign:'sword',page:actionsPage},
+    features:{label:'能力',sign:'star',rows:features},spells:{label:'法术',sign:'spark',rows:spells,head:spellHead},
+    inventory:{label:'背包',sign:'bag',page:bagPage,head:bagTop}};
+  const SIGNS={recovery:'hourglass',growth:'up'};
+  // The teammates, to drop an item on: they stand at the foot of the page while something is dragged.
   function mates(){
     const list=pass?.mates()||[];
     if(!list.length)return null;
     return h('div.sheet-mates',{},...list.map(mate=>{
-      const node=h('button.sheet-mate',{type:'button','data-hint':'拖物品过来，点一下给钱','aria-label':'交给'+mate.name},mate.face||art('class',mate.classId,mate.name),h('span',{},mate.name));
+      const node=h('button.sheet-mate',{type:'button','aria-label':'交给'+mate.name},mate.face||faceArt(mate.speciesId,mate.classId)||art('person'),h('span',{},mate.name));
       dropOn(node,id=>{const item=values(ch.inventory).find(i=>i.id===id);if(item)return item.quantity>1?pop.menuAt(node,pass.forDrop(item,mate)):pass.give(item,mate.id);});
-      pop.menu(node,()=>pass.forPurse(mate));
       return node;
     }));
   }
   // A character without spells has no spell page to open.
   const tabs=[...Object.entries(pages).filter(([id])=>id!=='spells'||spells().length).map(([id,p])=>[id,p.label]),...(operations?.tabs||[])];
-  const nav=h('div.tabs.sheet-tabs',{'aria-label':'角色资料分类'}),controls=new Map();
-  const head=h('div.sheet-section-head'),list=h('div.sheet-entry-list'),reader=h('section.sheet-reader',{'aria-live':'polite'});
-  const body=h('div.sheet-body',{},list,reader),custom=h('div.sheet-custom'),actions=h('div.sheet-operations',{hidden:true});
+  const nav=h('nav.rail.sheet-tabs',{'aria-label':'角色资料分类'}),controls=new Map();
+  const head=h('div.sheet-section-head'),body=h('div.sheet-body'),custom=h('div.sheet-custom'),actions=h('div.sheet-operations',{hidden:true});
   let active='overview';
   function showTab(id){
-    active=id;pop?.hide();
-    for(const [key,button] of controls){button.classList.toggle('active',key===id);button.setAttribute('aria-pressed',String(key===id));}
-    const page=pages[id],panel=operations?.render(id)||null;
+    const other=active!==id;active=id;pop?.hide();
+    for(const [key,button] of controls)button.setAttribute('aria-pressed',String(key===id));
+    const page=pages[id],panel=operations?.render(id)||null,rows=page?.rows?.()||[];
     actions.replaceChildren(...(panel?[panel]:[]));actions.hidden=!panel;
-    body.dataset.section=id;body.dataset.entry='';
+    body.dataset.section=id;sheetPage.classList.toggle('is-bag',id==='inventory');
     head.replaceChildren(...values([page?.head?.()].flat()));head.hidden=!head.childNodes.length;
-    custom.replaceChildren(...(page?.page?[page.page()]:[]));custom.hidden=!page?.page;
-    list.replaceChildren();reader.replaceChildren();body.hidden=!page?.rows;
-    if(!page?.rows)return;
-    const rows=page.rows();
-    if(!rows.length){body.hidden=true;custom.hidden=false;custom.replaceChildren(h('p.sheet-none',{},page.empty||'暂无记录'));return;}
-    let group='';body.dataset.pop=page.pop?'1':'';
-    const buttons=rows.map(row=>{
-      if(row.group&&row.group!==group){group=row.group;list.append(h('h4.sheet-group',{},group));}
-      const button=h('button.sheet-entry'+(row.dim?'.is-dim':'')+(row.on?'.is-on':''),{type:'button','data-sheet-entry':row.key,title:page.pop?null:row.label,onclick:page.pop?null:()=>select(row,button)},
-        row.art||null,row.sub?h('span.sheet-entry-text',{},h('span.sheet-entry-name',{},row.label),h('span.sheet-entry-sub',{},...row.sub))
-          :h('span.sheet-entry-name',{},row.label),row.mark?h('small',{},row.mark):null,row.badge?h('small',{},row.badge):null);
-      // A bag item tells more on hover and is handled from its menu (right-click, or a click).
-      if(page.pop){pop.hover(button,row.card);pop.menu(button,row.menu);}
-      if(row.item&&pass?.mates().length){
-        button.draggable=true;
-        button.addEventListener('dragstart',event=>{pop.hide();event.dataTransfer.setData(DRAG,row.item.id);event.dataTransfer.effectAllowed='move';root.classList.add('is-dragging');});
-        button.addEventListener('dragend',()=>root.classList.remove('is-dragging'));
-      }
-      list.append(button);return button;
-    });
-    if(page.pop){selection='';return;}
-    function select(row,button){
-      if(active!==id)return;
-      for(const b of buttons){b.classList.toggle('active',b===button);b.setAttribute('aria-pressed',String(b===button));}
-      body.dataset.entry=row.key;
-      reader.replaceChildren(h('header.sheet-reader-head',{},row.art?.cloneNode(true)||null,h('h3',{},row.label)),row.render());reader.scrollTop=0;
+    const own=page?.page?.()||(page?.rows&&!rows.length?h('p.sheet-none',{},page.empty||'暂无记录'):null);
+    custom.replaceChildren(...(own?[own]:[]));custom.hidden=!own;
+    body.hidden=!rows.length;
+    let group='';const nodes=[];
+    for(const row of rows){
+      if(row.group&&row.group!==group){group=row.group;nodes.push(h('h4.sheet-group',{},group));}
+      // What has a menu (a spell to cast) is a button; the rest is only read, and a click keeps its card.
+      const node=h((row.menu?'button':'div')+'.sheet-entry'+(row.dim?'.is-dim':''),{...(row.menu?{type:'button'}:{tabindex:'0'}),'data-sheet-entry':row.key},
+        row.art||null,h('span.sheet-entry-text',{},h('span.sheet-entry-name',{},row.label),
+          row.note?h('span.sheet-entry-note',{},row.note):null),...(row.pills||[]));
+      pop.hover(node,row.card);if(row.menu)pop.menu(node,row.menu);
+      nodes.push(node);
     }
-    const index=Math.max(0,rows.findIndex(row=>row.key===selection));
-    select(rows[index],buttons[index]);selection='';
+    body.replaceChildren(...nodes);
+    if(other)sheetPage.scrollTop=0;
   }
   // A marked tab (成长 with a level to take) carries a dot.
-  for(const [id,label,marked] of tabs){const button=h('button'+(marked?'.is-marked':''),{type:'button','data-sheet-tab':id,onclick:()=>showTab(id)},label);controls.set(id,button);nav.append(button);}
+  for(const [id,label,marked] of tabs){const button=h('button.rail-tab'+(marked?'.is-marked':''),{type:'button','data-sheet-tab':id,onclick:()=>showTab(id)},glyph(pages[id]?.sign||SIGNS[id]),h('span',{},label));controls.set(id,button);nav.append(button);}
 
   const hp=Number.isFinite(ch.hitPoints)&&ch.maxHitPoints>0?Math.max(0,Math.min(1,ch.hitPoints/ch.maxHitPoints)):0;
   const meter=h('progress.sheet-hp-bar',{max:'1',value:String(hp)});
-  const stat=(label,value)=>h('div.sheet-stat',{},h('strong',{},value),h('span',{},label));
-  const header=h('header.sheet-head',{},portrait?h('span.art.is-portrait',{'aria-hidden':'true'},portrait):art('class',classId,ruleName(ch.className)),
+  const header=h('header.sheet-head',{},portrait?h('span.art.is-portrait',{'aria-hidden':'true'},portrait):faceArt(speciesId,classId)||art('class',classId,ruleName(ch.className)),
     h('div.sheet-identity',{},h('h2',{},ch.name||'角色'),
-      h('p',{},[ruleName(ch.species),ruleName(ch.className)+(ch.level?' '+ch.level+' 级':''),ruleName(ch.background),m?.size?sizeName(m.size)+'体型':''].filter(Boolean).join(' · '))),
+      h('p',{},...[ruleName(ch.species),ruleName(ch.className)+(ch.level?' '+ch.level+' 级':''),ruleName(ch.background),m?.size?sizeName(m.size):''].filter(Boolean).map(word=>h('span',{},word)))),
     h('div.sheet-hp',{'data-level':danger(hp)},h('div',{},h('strong',{},number(ch.hitPoints)),h('span',{},'/ '+number(ch.maxHitPoints)),
-      ch.temporaryHitPoints>0?h('em',{},'+'+ch.temporaryHitPoints+' 临时'):null),meter,h('small',{},'生命值')),
-    h('div.sheet-stats',{},stat('护甲等级',number(ch.armorClass)),Number.isFinite(m?.initiativeBonus)?stat('先攻',signed(m.initiativeBonus)):null,
-      m?.speed?stat('速度（尺）',m.speed):null,stat('熟练加值',signed(ch.proficiencyBonus))));
-  const root=h('section.character-sheet',{'data-species':speciesId},header,nav,h('div.sheet-page',{},head,actions,custom,body));
+      ch.temporaryHitPoints>0?h('em',{},'+'+ch.temporaryHitPoints+' 临时'):null),meter));
+  const sheetPage=h('div.sheet-page',{},head,custom,actions,body);
+  const root=h('section.character-sheet',{'data-species':speciesId},header,nav,sheetPage,mates());
   const pop=createPop(root);
   showTab(tabs.some(tab=>tab[0]===section)?section:'overview');
   return root;

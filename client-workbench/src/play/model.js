@@ -33,7 +33,7 @@ export function bookModel(s){
 // Where the table is: the place, whether a fight is on, the hour and the weather (SceneView, WorldClock).
 export function chapterModel(s){
   const fight=s.combat?.status==='active',scene=s.scene||{};
-  return {place:scene.title||'',fight,round:fight?s.combat.round||0:0,sceneId:scene.id||'',minute:scene.minute??null,day:scene.day??null,daypart:scene.daypart||'',weather:scene.weather||'',ambience:scene.ambience||'',music:scene.music||'',mood:scene.mood||'',
+  return {place:scene.name||scene.title||'',fight,round:fight?s.combat.round||0:0,sceneId:scene.id||'',minute:scene.minute??null,day:scene.day??null,daypart:scene.daypart||'',weather:scene.weather||'',ambience:scene.ambience||'',music:scene.music||'',mood:scene.mood||'',
     rest:(s.events||[]).findLast(e=>/^party\.rest\.(short|long)$/.test(e?.kind||''))?.id||''};
 }
 const slug=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,'-');
@@ -63,18 +63,27 @@ export function statusChips(c){
       // Whose sign it wears: a spell cast for free, a slot's level, or the action it pays for.
       spell:/^Free: ([a-z0-9-]+) \[/.exec(r.name)?.[1]||'',level:/^(?:Spell|Pact) Slots \((\d)/.exec(r.name)?.[1]||'',resource:r.name,current:r.current,maximum:r.maximum}))];
 }
+// How badly someone is hurt is drawn on their face and told by their bar, never written beside it; unhurt is no mark at all.
+// 倒地, 死亡 and 投降 change what the rules allow, so they wear a sign as well.
+export const WOUND={浴血:'hurt',重伤:'grave',倒地:'down',死亡:'dead',投降:'yield'};
+const RULED=new Set(['倒地','死亡','投降']);
+const unhurt=word=>word==='完好'?'':word;
 // The conditions behind the words on show, for their rules.
 const ruled=list=>Object.fromEntries(list.map(c=>[ruleName(c),c]));
+const savesTag=(successes,failures)=>'死亡豁免 成功'+(successes||0)+' · 失败'+(failures||0);
+const savesMark=(successes,failures)=>({[savesTag(successes,failures)]:{saves:[successes||0,failures||0]}});
+// A portrait not drawn (declined when joining) or failed: one's own can be asked for from the party window, the host asks for anybody's.
+const undrawn=(id,c,may)=>may&&['missing','failed','unknown','unavailable'].includes(c?.portrait?.status)?{actorId:id,portraitId:c.portrait.id||'',failureId:c.portrait.status==='missing'?'':c.portrait.failureId||''}:null;
 function member(id,c,self,exact=false,revival=''){
   const conditions=c.conditions||[],dead=conditions.includes('Dead'),wound=dead?'死亡':health(c.hitPoints,c.maxHitPoints,true);
-  return {id,self,classId:slug(c.className),name:c.name||'',ac:self&&Number.isFinite(c.armorClass)?c.armorClass:null,
-    hp:c.hitPoints,maxHp:c.maxHitPoints,health:wound,exact,
+  return {wound:WOUND[wound]||'',signs:RULED.has(wound)?[wound]:[],id,self,classId:slug(c.className),speciesId:slug(c.species),name:c.name||'',ac:self&&Number.isFinite(c.armorClass)?c.armorClass:null,
+    hp:c.hitPoints,maxHp:c.maxHitPoints,spare:c.temporaryHitPoints||0,health:wound,exact,
     // Death ends every other condition; the wound word says it.
-    tags:dead?[]:[...(c.dying?[c.dying.stable?'已稳定':'死亡豁免 成功'+(c.dying.successes||0)+' · 失败'+(c.dying.failures||0)]:[]),
+    marks:!dead&&c.dying&&!c.dying.stable?savesMark(c.dying.successes,c.dying.failures):{},
+    tags:dead?[]:[...(c.dying?[c.dying.stable?'已稳定':savesTag(c.dying.successes,c.dying.failures)]:[]),
       ...conditions.map(ruleName).filter(t=>t!==wound)],status:dead?[]:statusChips(c),conditions:ruled(conditions),
-    // One's own portrait not drawn (declined when joining) or failed: it can be asked for from the party window.
-    draw:self&&['missing','failed'].includes(c.portrait?.status)?{portraitId:c.portrait.id||'',failureId:c.portrait.status==='failed'?c.portrait.failureId||'':''}:null,
-    card:characterCard(c,self,self||exact?c.hitPoints+' / '+c.maxHitPoints:wound,revival?[['复活',revival]]:[])};
+    draw:undrawn(id,c,self||exact),
+    card:characterCard(c,self,self||exact?c.hitPoints+' / '+c.maxHitPoints:unhurt(wound),revival?[['复活',revival]]:[])};
 }
 // In a fight the same rail lists the initiative order (visual-v3 §3): own hit points and AC, a wound
 // sign for everyone else. The order is the server's; nothing is sorted here.
@@ -82,20 +91,29 @@ function member(id,c,self,exact=false,revival=''){
 const EFFECTS={sap:'攻势受挫',slow:'减速',vex:'露出破绽',help:'受牵制'};
 // What the words the rulebook has no entry for do.
 export const MEANS={攻势受挫:'下一次攻击检定有劣势',减速:'速度减 10 尺',露出破绽:'打中过它的人下一次攻击它有优势',受牵制:'下一个攻击它的队友有优势',闪避中:'攻击它有劣势，它的敏捷豁免有优势',撤离中:'这回合移动不引发借机攻击',
-  狂暴:'钝击、穿刺、挥砍伤害减半，力量攻击伤害更高',鲁莽攻击:'力量近战攻击有优势，别人攻击它也有优势',已稳定:'不再做死亡豁免，仍然昏迷'};
-function combatant(u,combat,self,ch,named){
+  狂暴:'钝击、穿刺、挥砍伤害减半，力量攻击伤害更高',鲁莽攻击:'力量近战攻击有优势，别人攻击它也有优势',稳定瞄准:'这回合下一次攻击有优势，不能再移动',准备攻击:'下回合前，第一个进入攻击范围的敌人会挨它一击',已稳定:'不再做死亡豁免，仍然昏迷'};
+// The marks a unit stands under (server: CombatMark): a stance it took, worn as a sign of its own, or a spell on it.
+const STANCES=new Set(['dodge','disengage','rage','reckless','steady-aim','ready']);
+export const stances=u=>(u.marks||[]).filter(m=>STANCES.has(m.id));
+export const spells=u=>(u.marks||[]).filter(m=>!STANCES.has(m.id));
+// A spell that holds on the board stands beside what the sheet already lists.
+const held=(chips,u)=>[...spells(u).filter(m=>!chips.some(c=>c.kind==='buff'&&(c.spell===m.id||c.tag===ruleName(m.label))))
+  .map(m=>({kind:'buff',tag:ruleName(m.label),text:ruleName(m.label),facts:'正在生效',spell:m.id})),...chips];
+function combatant(u,combat,self,ch,named,exact){
   const st=u.standard||{},mine=u.id===self,wound=st.dead?'死亡':u.withdrawn?'已离场':st.yielded?'投降':health(u.hitPoints,u.maxHitPoints,u.team!=='enemy');
   const initiative=Number.isFinite(u.initiative)?['先攻',String(u.initiative)]:null;
   const saving=st.zeroHitPointUnconscious&&!st.dead&&!st.stable;
-  return {id:u.id,self:mine,classId:ch?slug(ch.className):'',current:u.id===combat.activeActorId,foe:u.team==='enemy',name:named.name,mark:named.mark,gone:['死亡','已离场'].includes(wound),
+  return {wound:WOUND[wound]||'',signs:RULED.has(wound)?[wound]:[],id:u.id,self:mine,classId:ch?slug(ch.className):'',speciesId:ch?slug(ch.species):'',current:u.id===combat.activeActorId,foe:u.team==='enemy',name:named.name,kind:named.kind,mark:named.mark,gone:['死亡','已离场'].includes(wound),weapon:u.team==='enemy'?u.weapon||'':'',portrait:!!u.portrait,
     ac:mine&&Number.isFinite(u.armorClass)?u.armorClass+(st.holds||[]).reduce((sum,h)=>sum+(h.mods?.ac||0),0):null,
-    hp:u.hitPoints,maxHp:u.maxHitPoints,health:wound,
-    tags:st.dead?[]:[...new Set([saving?'死亡豁免 成功'+(st.deathSuccesses||0)+' · 失败'+(st.deathFailures||0):'',...combatUnitConditions(u),
-      st.stable?'已稳定':'',u.dodging?'闪避中':'',u.disengaging?'撤离中':'',st.rageTurnEnds>0?'狂暴':'',st.turn?.reckless?'鲁莽攻击':'',...(st.masteryEffects||[]).map(e=>EFFECTS[e.kind]||'')])].filter(t=>t&&t!==wound),
-    status:st.dead?[]:statusChips(ch),conditions:ruled([...(st.conditions||[]),...(ch?.conditions||[])]),
+    hp:u.hitPoints,maxHp:u.maxHitPoints,spare:u.standard?.temporaryHitPoints||0,health:wound,
+    marks:saving&&!st.dead?savesMark(st.deathSuccesses,st.deathFailures):{},
+    tags:st.dead?[]:[...new Set([saving?savesTag(st.deathSuccesses,st.deathFailures):'',...combatUnitConditions(u),
+      st.stable?'已稳定':'',...stances(u).map(m=>m.label),...(st.masteryEffects||[]).map(e=>EFFECTS[e.kind]||'')])].filter(t=>t&&t!==wound),
+    status:st.dead?[]:held(statusChips(ch),u),conditions:ruled([...(st.conditions||[]),...(ch?.conditions||[])]),
+    draw:undrawn(u.id,ch,mine||exact),
     // In a fight the battle unit holds the hit points; an enemy has no character to describe.
-    card:ch?characterCard(ch,mine,mine?u.hitPoints+' / '+u.maxHitPoints:wound,[initiative].filter(Boolean))
-      :{sub:u.team==='enemy'?'敌人':'',rows:[['伤势',wound],initiative].filter(Boolean),hint:''}};
+    card:ch?characterCard(ch,mine,mine?u.hitPoints+' / '+u.maxHitPoints:unhurt(wound),[initiative].filter(Boolean))
+      :{sub:named.kind||(u.team==='enemy'?'敌人':''),rows:[unhurt(wound)?['伤势',wound]:null,initiative].filter(Boolean),hint:''}};
 }
 // `exact`: the host's table, where every character's hit points are known.
 export function partyModel(s,options={}){
@@ -103,7 +121,8 @@ export function partyModel(s,options={}){
   // Who stands by whom for the next ability check; `helped` (on a teammate, out of a fight) is this seat's own doing.
   const me=s.party?.selfActorId,helps=s.helps||[],named=new Map((s.party?.members||[]).map(m=>[m.id,m.character?.name||'']));
   const quiet=s.combat?.status!=='active'&&!s.archived&&!!s.character&&!(s.character.conditions||[]).includes('Dead');
-  return rows(s,options).map(m=>({...m,tags:[...m.tags,...helps.filter(x=>x.helper===m.id).map(x=>'协助'+(x.target===me?'你':named.get(x.target)||'')),...(away.has(m.id)?['离线']:[])],
+  const aid=m=>helps.filter(x=>x.helper===m.id).map(x=>'协助'+(x.target===me?'你':named.get(x.target)||''));
+  return rows(s,options).map(m=>({...m,marks:{...m.marks,...Object.fromEntries(aid(m).map(t=>[t,{sign:'people'}]))},tags:[...m.tags,...aid(m),...(away.has(m.id)?['离线']:[])],away:away.has(m.id),
     ...(quiet&&!options.exact&&!m.foe&&!m.self&&m.health!=='死亡'?{helped:helps.some(x=>x.helper===me&&x.target===m.id)}:{})}));
 }
 function rows(s,{exact=false}={}){
@@ -112,7 +131,7 @@ function rows(s,{exact=false}={}){
     // Concentration and identity live on the character, not the battle unit.
     const character=id=>id===self?s.character:(s.party?.members||[]).find(m=>m.id===id)?.character;
     const named=nameUnits(s.combat.units);
-    return orderedCombatUnits(s.combat).map(u=>({...combatant(u,s.combat,self,character(u.id),named.get(u.id)),exact:exact&&u.team!=='enemy'}));
+    return orderedCombatUnits(s.combat).map(u=>({...combatant(u,s.combat,self,character(u.id),named.get(u.id),exact),exact:exact&&u.team!=='enemy'}));
   }
   const members=(s.party?.members||[]).filter(m=>m&&!m.revoked&&m.character);
   if(!members.length)return s.character?[member('self',s.character,true)]:[];
@@ -121,7 +140,7 @@ function rows(s,{exact=false}={}){
 // What the party has in hand, each with its hover card: the matters the story took up, the latest first, then the
 // adventure's own quests under way. When there is none, the last quest finished stays in view with its outcome.
 export function goalsModel(s){
-  const card=q=>({title:q.title,summary:String(q.summary||'').trim(),objectives:(q.objectives||[]).filter(o=>o?.text).map(o=>({text:o.text,done:!!o.complete}))});
+  const card=q=>({title:q.title,summary:String(q.summary||'').trim(),objectives:(q.objectives||[]).filter(o=>o?.text).map(o=>({text:o.text,done:!!o.complete})),...(q.reward?{reward:q.reward}:{})});
   const taken=(s.worldMemory||[]).filter(m=>m?.kind==='quest'&&m.status==='active'&&m.name&&!m.hidden&&m.visibility!=='host').sort((a,b)=>(b.updatedSequence||0)-(a.updatedSequence||0))
     .map(m=>({...card({title:m.name,summary:m.summary}),sub:''}));
   const quests=(s.world?.quests||[]).filter(q=>q?.title);
@@ -147,27 +166,28 @@ export function whoModel(s,runs=[]){
 }
 // The same line for the players' table, from what the server says each seat is in the middle of (`seats`), with the
 // words the host is on. A roll the table makes together (initiative, a party's check) is one entry naming who has rolled and
-// who has not. `each`: seat by seat, for the hover card. Nothing pending: the host listens.
+// who has not. `each`: seat by seat, for the hover card. Nothing pending: nothing is said.
 const REACTS={reaction:'反应',opportunity:'借机攻击',death:'死亡豁免',concentration:'专注豁免','area-save':'豁免','missile-allocation':'分配飞弹',strike:'命中后的选择',readied:'准备好的攻击'};
 const ABILITY=/^(strength|dexterity|constitution|intelligence|wisdom|charisma)$/i;
 const checkName=what=>checkLabel(ABILITY.test(what)?{ability:what.toLowerCase()}:{skill:what});
-export function seatsModel(seats,{names,words=[],telling=false,fight=false}){
+// `self`: what this page's own seat owes is on its card or beside its input, never said here a second time.
+export function seatsModel(seats,{names,self='',words=[],telling=false}){
   const out=[],told=new Set();
   const matter=s=>s.state==='initiative'?'先攻':s.what==='death'?'死亡豁免':s.what?checkName(s.what)+(s.save?'豁免':''):'投掷';
   for(const s of seats){
     if(told.has(s)||!['initiative','roll'].includes(s.state))continue;
-    const group=seats.filter(x=>x.state===s.state&&matter(x)===matter(s)&&names(x.actorId));if(s.state==='roll'&&group.length<2)continue;
+    const group=seats.filter(x=>x.state===s.state&&matter(x)===matter(s)&&names(x.actorId));if(s.state==='roll'&&group.length<2||group.every(x=>x.actorId===self))continue;
     for(const x of group)told.add(x);
     const said=done=>group.filter(x=>!!x.done===done).map(x=>names(x.actorId)).join('、');
     out.push({state:s.state,name:matter(s),label:[said(true)&&'已掷 '+said(true),said(false)&&'未掷 '+said(false)].filter(Boolean).join(' · '),
       each:group.map(x=>({name:names(x.actorId),label:matter(s)+(x.done?'：已掷':'：还没掷')}))});
   }
   for(const s of seats){
-    const name=names(s.actorId);if(!name||told.has(s)||s.state==='proposed')continue;
+    const name=names(s.actorId);if(!name||told.has(s)||['proposed','turn'].includes(s.state)||s.actorId===self&&s.state!=='host')continue;
     // The bar quotes the words itself: a line that is all speech loses its own marks.
     const said=(words.filter(w=>w.actorId===s.actorId&&w.state==='heard').at(-1)?.text||'').replace(/^[“「"]([^“”「」"]*)[”」"]$/,'$1');
     out.push(s.state==='host'?{state:'acting',name,label:'主持在回应',text:said}
-      :{state:s.state,name,label:s.state==='asked'?'等回答':s.state==='consent'?'等点头':s.state==='choice'?'等选择':s.state==='turn'?'的回合'
+      :{state:s.state,name,label:s.state==='asked'?'等回答':s.state==='consent'?'等点头':s.state==='choice'?'等选择'
         :s.state==='react'?'等回应：'+(REACTS[s.what]||'反应')
         :'等投掷'+(s.what?'：'+matter(s):'')});
     const last=out.at(-1);last.each=[{name,label:last.label,text:last.text}];
@@ -178,10 +198,12 @@ export function seatsModel(seats,{names,words=[],telling=false,fight=false}){
     if(same>=0){out[same].name+='、'+out[i].name;out[same].each.push(...out[i].each);out.splice(i--,1);}
   }
   if(telling&&!out.some(x=>x.state==='acting'))out.push({state:'acting',name:'主持',label:'在写'});
-  return out.length||fight?out:[{state:'idle',name:'主持',label:'等你们行动'}];
+  return out;
 }
-// A new player's first words: looking around, a person met here, a place the party can go.
+// A new player's first words: looking around, a person met here, a place the party can go. Only while nothing
+// has happened since the opening: once somebody has acted, the scene may be anything, a blade at one's throat too.
 export function examplesModel(s){
+  if(!s.opening?.fresh)return [];
   const scene=s.scene?.id,npc=(s.world?.npcs||[]).find(n=>n?.met&&n.sceneId===scene&&n.name);
   const place=(s.availableActions||[]).find(a=>a.kind==='travel'&&!a.details?.unavailableReason&&a.details?.targetLabel);
   return ['环顾四周，看看有什么值得注意的',npc?'向'+npc.name+'打听这里的情况':'问问同伴接下来怎么办',place?'去'+place.details.targetLabel+'看看':''].filter(Boolean);
@@ -191,7 +213,7 @@ export function examplesModel(s){
 export function noticeModel(t,{pending=false,sending=false,recovery=false,ask=null}={}){
   const s=t.snapshot,session=t.session;
   // While it is on its way the story's progress line speaks; the bar only when its answer never came.
-  if(pending)return sending?null:{tone:'idle',label:'没收到回应',text:'重试不会重复执行',action:'重试',act:'retry'};
+  if(pending)return sending?null:{tone:'idle',label:'没收到回应',text:'',action:'重试',act:'retry'};
   if(!turn.lifecycleAllowsActions(s)&&(s.pendingRoll||s.pendingIntent))
     return {tone:'roll',label:s.pendingRoll?'未完成的投掷':'未完成的选择',text:'',action:'查看',act:s.pendingRoll?'roll':'intent'};
   // A roll the server holds back (own consent given, the party not yet; or the context moved on) shows
@@ -203,8 +225,8 @@ export function noticeModel(t,{pending=false,sending=false,recovery=false,ask=nu
     return {tone:'roll',label:'等待选择',text:s.pendingIntent.question||s.pendingIntent.text||'',action:'选择',act:'intent'};
   if(ask)return {tone:'roll',label:'队友提议',text:shownLabel(ask.label),action:'回应',act:'ask'};
   if(t.mode==='business'&&!session&&t.active.length>1)return {tone:'roll',label:'有几件事在进行',text:'',action:'查看',act:'sessions'};
-  // The question itself stands whole under the story (screen.js); the bar says where to answer.
-  if(session?.phase==='needsAnswer')return {tone:'turn',label:'主持在问你',text:'',action:'放弃这次行动',act:'stop',quiet:true};
+  // The question itself stands whole under the story (screen.js), with the way out beside it.
+  if(session?.phase==='needsAnswer')return null;
   if(recovery)return {tone:'roll',label:'上一步已记下',text:'',action:'继续',act:'continue'};
   if(session?.phase==='needsConfirmation'&&session.confirmation?.kind==='ruling')
     return {tone:'idle',label:'等待主持',text:session.confirmation.prompt||'主持正在裁定',action:'放弃这次行动',act:'stop',quiet:true};
@@ -218,13 +240,14 @@ export function noticeModel(t,{pending=false,sending=false,recovery=false,ask=nu
     // The turn is this seat's, but what happened before it is still being told: its choices come after.
     if(combat.activeActorId===self&&!(s.availableActions||[]).some(a=>a.kind?.startsWith('combat.')))
       return {tone:'idle',label:'马上轮到你',text:'主持正在讲述刚才发生的事',action:'',act:''};
-    if(combat.activeActorId===self)return {tone:'turn',label:'轮到你行动',text:'第 '+combat.round+' 轮',action:'',act:''};
+    // Whose turn it is stands on the board and in the turn order: not a third time here.
+    if(combat.activeActorId===self)return null;
     // The one the fight waits on has left the table: a teammate here may have the engine act for them.
     const cover=(s.availableActions||[]).find(a=>a.kind==='combat.cover'&&a.available!==false);
-    if(cover)return {tone:'roll',label:'等待他人',text:((combat.units||[]).find(u=>u.id===cover.target)?.name||'队友')+' 不在桌前',action:'代为行动',act:'cover'};
+    if(cover)return {tone:'roll',label:((combat.units||[]).find(u=>u.id===cover.target)?.name||'队友')+'不在桌前',text:'',action:'代为行动',act:'cover'};
     // The fight may wait on someone else than whose turn it is (a save or a reaction in a foe's turn).
     const unit=id=>nameUnits(combat.units).get(id)?.name,held=unit(combat.standard?.wait?.actorId);
-    return {tone:'idle',label:'等待他人',text:held?held+' 正在回应':(unit(combat.activeActorId)||'其他角色')+' 正在行动',action:'',act:''};
+    return held?{tone:'idle',label:'等待他人',text:held+' 正在回应',action:'',act:''}:null;
   }
   return null;
 }

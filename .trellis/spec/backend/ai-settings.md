@@ -7,7 +7,7 @@
 `GET/POST /api/v1/operator/ai-settings`；`POST /api/v1/operator/ai-settings/test`；`GET /api/v1/operator/ai-settings/tests/{requestId}`。前端`createOperatorApi({fetchImpl,accessToken}={})`冻结已登录管理员账户会话并携带Bearer；不使用战役token。保存字段和探测请求以`AiSettingsEdit`、`AiProbeRequest`为准；独立requestId、expectedVersion和原回执不变。
 
 ## 3. 合同
-- 主模型与生图模型是必需服务（用户2026-12-07）：没有「启用」开关，保存时主模型须有地址、模型与密钥，`AiSettingsEdit.Image` 必填且须有生成接口、模型与密钥，缺任一项拒绝 `invalid_ai_settings`；辅助模型可留空，填全才使用。不再提供“不能生图”时的替代路径（空白方格已删除）。
+- 主模型与生图模型是必需服务（用户2026-12-07）：没有「启用」开关，保存时主模型须有地址、模型与密钥，`AiSettingsEdit.Image` 必填且须有生成接口、模型与密钥，缺任一项拒绝 `invalid_ai_settings`；辅助模型可留空，填全才使用；故事之外的小段文字（建卡的「AI 代写」）经 `IHarnessModel.Helper()` 用它，没配就用主模型。不再提供“不能生图”时的替代路径（空白方格已删除）。
 - `AiImageEdit` 只配置 OpenAI-compatible Images 的完整生成/编辑 endpoint、model、key action、参考上传与 response_format；不套文字 provider 协议。保存不探测/不生图，实际地图与头像队列才外发；工作台不为测试配置多生成一张图片。GET仅返回 `hasApiKey`。未保存过配置时图片取 ImageAi bootstrap。`ConfiguredImages`在调用时捕获不可变快照，Claim之后供应商身份若改变，Generate在HTTP与预算前拒绝`image_provider_changed`，在途调用保持旧快照；缓存身份算法不变。
 - 主模型与辅助模型均可选择`openai-responses`、`openai-chat`或`gemini`，以明确Provider选择决定协议，不按模型名猜测，也不强制辅助走OpenAI。Gemini使用Base URL + `/models/{model}:generateContent`、`x-goog-api-key`及`contents`；OpenAI使用`/chat/completions`、Bearer及`messages`，已有完整OpenAI Endpoint仍兼容。`openai-responses`使用Base URL + `/responses`：调用方仍按聊天格式书写，`OpenAiResponsesHandler`在请求日志外层统一翻译请求并把事件流读回聊天格式，始终`stream:true`（有的供应商只收流式），流内的失败按对应HTTP状态重试；日志保存的是真实外发正文。选择Gemini或Responses时清除完整Endpoint模式，地址由用户明确填写，不偷偷改代理前缀。
 - `TextProviderProtocol`复用`HarnessProviderSettings`的地址/认证规则，统一辅助文本、内容准备与连通探测的请求格式和正文提取，不拥有重试或业务状态。Gemini结构化辅助请求用`systemInstruction`保留作者system各段原文、`responseMimeType=application/json`要求JSON；过滤thought分段，不将思考当正文，按Gemini usageMetadata记Token。实际准备仍按完整wire正文检查字节上限并严格解析proposal；切换Provider不改变已捕获的请求配置。

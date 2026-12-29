@@ -91,6 +91,7 @@ public static class DiceRealmHost
         builder.Services.AddSingleton<HarnessHistoryManager>();
         builder.Services.AddHostedService(services => services.GetRequiredService<HarnessHistoryManager>());
         builder.Services.AddSingleton<IHarnessModel, ConfiguredHarnessModel>();
+        builder.Services.AddSingleton<PersonaWriter>();
         builder.Services.AddSingleton<IHarnessRuntime, PiHarnessRuntime>();
         builder.Services.AddSingleton<HarnessRunStore>();
         builder.Services.AddSingleton<HarnessWorkspaceCatalog>();
@@ -100,6 +101,9 @@ public static class DiceRealmHost
         builder.Services.AddHostedService(services => services.GetRequiredService<HarnessRunService>());
         builder.Services.AddHostedService<MapWorker>();
         builder.Services.AddHostedService<MapSurveyor>();
+        builder.Services.AddSingleton<ToldPassages>();
+        builder.Services.AddSingleton<LedgerJournal>();
+        builder.Services.AddHostedService<LedgerClerk>();
         builder.Services.AddHostedService<PortraitWorker>();
         builder.Services.AddHostedService<ArtWorker>();
         configure?.Invoke(builder);
@@ -143,6 +147,8 @@ public static class DiceRealmHost
             }
         });
         app.UseRateLimiter();
+        // The tunnel in front drops a connection that is silent for long.
+        app.UseWebSockets(new() { KeepAliveInterval = TimeSpan.FromSeconds(20) });
         app.MapWorkbench();
         SeatPresence.Changed = CampaignChanges.Signal;
         app.MapGet("/health", (ConfiguredText text) => new { status = "ok", ruleset = "dnd2024", textMode = text.AnyEnabled ? "ai" : "offline", apiVersion = 1 });
@@ -167,12 +173,19 @@ public static class DiceRealmHost
         api.MapGet("/character-build/catalog", () => BuildCatalog.Get());
         api.MapGet("/character-play/catalog", () => new { ruleset="dnd2024", source="XPHB", conditions=PlayCatalog.Conditions,
             equipment=BuildCatalog.Get().Equipment.Select(e=>new BuildOption(BuildCatalog.ItemId(e.Id),e.Name))
-                .Concat(new[] {new BuildOption("gold-piece","Gold Piece"),new BuildOption("silver-piece","Silver Piece"),new BuildOption("copper-piece","Copper Piece")}).ToArray() });
+                .Concat(Purse.Coins.Select(coin=>new BuildOption(coin.Id,coin.Name))).ToArray() });
         api.MapPost("/character-build/evaluate", async (HttpContext context) =>
         {
             var request = await ContentEndpoints.Read<EvaluateBuildRequest>(context, 65536);
             if (request.Build is null) throw new GameException("invalid_character_build", "缺少建卡草稿。");
             return BuildEvaluator.Evaluate(request.Build);
+        });
+        // Calls the model, so only for somebody signed in.
+        api.MapPost("/character-build/persona", async (HttpContext context, PersonaWriter writer, AccountStore accounts) =>
+        {
+            accounts.Require(AccountEndpoints.Token(context));
+            var request = await ContentEndpoints.Read<WritePersonaRequest>(context, 128 * 1024);   // a whole pasted page about somebody
+            return await writer.Write(request.Build ?? throw new GameException("invalid_character_build", "缺少建卡草稿。"), request.Prototype ?? "", context.RequestAborted);
         });
         // Retired read-only entry points are explicit, not a hidden alternative builder.
         api.MapGet("/character-creation", () => Results.Json(new { code = "full_character_build_required", message = "简化建卡已停用，请使用完整建卡。" }, statusCode: 410));
@@ -183,6 +196,14 @@ public static class DiceRealmHost
         {
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, life.ApplicationStopping);
             return await game.WaitForChange(id, Token(context), seen ?? 0, stop.Token);
+        });
+        // A browser cannot put the token in a WebSocket's headers: it is the first message.
+        api.MapGet("/campaigns/{id}/table/live", async (string id, HttpContext context, GameService game, IHostApplicationLifetime life) =>
+        {
+            if (!context.WebSockets.IsWebSocketRequest) throw new GameException("websocket_required", "这里只接受 WebSocket 连接。", 400);
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, life.ApplicationStopping);
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            await TableLive.Sit(socket, token => game.SeatOf(id, token, stop.Token), stop.Token);
         });
         api.MapPost("/campaigns/{id}/actions/input", (string id, ActionRequest request, HttpContext context, GameService game) =>
             game.InputAction(id, Token(context), request, context.RequestAborted));

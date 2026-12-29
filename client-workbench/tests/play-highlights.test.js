@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {highlights,highlightCards,odds} from '../src/play/highlights.js';
 
 const members=new Map([['a','铁锋'],['b','岚音']]);
-const units=(foe,extra=[])=>[{id:'a',hitPoints:20},{id:'g',hitPoints:foe},...extra];
+const units=(foe,extra=[])=>[{id:'a',hitPoints:20},{id:'g',name:'地精',hitPoints:foe},...extra];
 const log=(sequence,kind,actorId,foe,more={})=>({sequence,round:1,kind,actorId,text:more.text||'',presentation:{combatId:'f1',units:units(foe)},...more});
 const entry=(sequence,...combatLog)=>({sequence,actorId:'a',initialResult:{status:'resolved',combatLog}});
 const attack=(selected,modifier,armorClass,hit,damage,mode='normal')=>({rolls:[selected],selected,modifier,total:selected+modifier,armorClass,mode,hit,critical:selected===20,damageRolls:[],damage});

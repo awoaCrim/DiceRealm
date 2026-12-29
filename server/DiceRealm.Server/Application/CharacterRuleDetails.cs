@@ -185,6 +185,7 @@ public static class CharacterRuleDetails
                 notice = "该物品完整属性超过本页容量；未截取片段冒充完整规则。";
             }
             remaining -= text.Length;
+            if (character.Inventory.FirstOrDefault(i => i.Id == item.Id) is { } kit && HealersKit.Is(kit)) text += $"\n\n剩余次数：{HealersKit.Left(kit)}/{HealersKit.Uses}";
             var equipment = metadata is null ? null : BuildCatalog.Get().Equipment.FirstOrDefault(e => "equipment:xphb:" + e.Id == metadata.Id);
             string category = (metadata?.Id ?? rule?.Id ?? "").StartsWith("magic_item:", StringComparison.Ordinal) ? "magic"
                 : equipment is null ? "" : equipment.WeaponCategory != "" ? "weapon"
@@ -192,7 +193,8 @@ public static class CharacterRuleDetails
                 : equipment.Kind is "T" or "AT" or "INS" or "GS" ? "tool" : "gear";
             items.Add(new(item.Id, rule?.Name ?? "", text, notice,
                 metadata?.WeightPounds is not null, metadata?.WeightPounds ?? 0,
-                metadata?.PriceCp is not null, metadata?.PriceCp ?? 0, metadata?.Rarity ?? "", category));
+                metadata?.PriceCp is not null, metadata?.PriceCp ?? 0, metadata?.Rarity ?? "", category,
+                StandardCombatEngine.AmmunitionIn(item.Id)?.One, StandardCombatEngine.AmmunitionIn(item.Id)?.Size ?? 0));
         }
         return items.ToArray();
     }

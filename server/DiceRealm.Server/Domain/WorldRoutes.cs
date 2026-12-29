@@ -2,7 +2,8 @@ namespace DiceRealm.Server.Domain;
 
 // Ways the AI host has settled during play, over the immutable authored adventure: a way its text describes but its data lacks,
 // one that opened, fell in or was barred, or the way to a place found in play. The host's word stands over the authored exit.
-public sealed record WorldPlace(string Id, string MemoryId);
+public sealed record WorldPlace(string Id, string MemoryId,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Setting = null);
 public sealed record WorldRoute(string Id, string From, string To, int Seconds, bool Bidirectional, bool Open,
     int Revision, int OriginSequence, int UpdatedSequence, string ActorId, string Reason);
 public sealed class WorldAtlas
@@ -11,7 +12,8 @@ public sealed class WorldAtlas
     public List<WorldPlace> Places { get; init; } = [];
     public List<WorldRoute> Routes { get; init; } = [];
 }
-public sealed record WorldWay(string SceneId, string MemoryId, int Seconds, bool Bidirectional, bool Open);
+// Setting: what kind of place a newly found one is (SceneMusic.Settings).
+public sealed record WorldWay(string SceneId, string MemoryId, int Seconds, bool Bidirectional, bool Open, string? Setting = null);
 public sealed record WorldRouteRequest(WorldWay[] Ways, string Reason);
 public sealed record WorldRouteView(string Id, string From, string FromTitle, string To, string ToTitle, int Seconds,
     bool Bidirectional, bool Open, int Revision, string Reason, int UpdatedSequence);
@@ -159,7 +161,8 @@ public static class WorldRoutes
         if (c.Adventure!.Scenes.FirstOrDefault(s => s.Title.Equals(memory.Name, StringComparison.OrdinalIgnoreCase)) is { } same)
             throw Invalid("这个地点剧本里已经有了，用 sceneId=" + same.Id + "。");
         if (places.Count >= MaximumPlaces) throw Invalid("新地点已到上限。");
-        var found = new WorldPlace("world-" + Guid.NewGuid().ToString("N"), memory.Id); places.Add(found);
+        if (way.Setting is not null && !SceneMusic.Settings.Contains(way.Setting)) throw Invalid("setting 只能是 dungeon、town 或 wild。");
+        var found = new WorldPlace("world-" + Guid.NewGuid().ToString("N"), memory.Id, way.Setting); places.Add(found);
         return (found.Id, memory.Name);
     }
     private static GameException Invalid(string message) => new("invalid_world_route", message + "路线没有改动。", 409);

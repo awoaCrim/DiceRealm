@@ -9,7 +9,7 @@ public sealed partial class GameService
         if (intent?.Kind != "combat.start") return;
         if (ContentRuntime.AvailableEncounter(c) is { } authored && ContentRuntime.WrittenHere(c).Any(e => e.Id == authored.Id))
         {
-            c.BoardMapContext = LayEncounter(c, authored);
+            c.BoardMapContext = LayEncounter(c, authored); c.OpenField = c.BoardMapContext is null && authored.Cells.Length == 0;
             if (c.BoardMapContext is not null) _ = BoardCombat.Prepare(c, authored, c.BoardMapContext);
             return;
         }
@@ -34,7 +34,7 @@ public sealed partial class GameService
     // The engine lays out an authored encounter; nobody picks a map or places a token by hand. On the
     // place's tactical map the party stays where it stands (anyone missing goes to the middle) and the
     // enemies take the encounter's own layout, turned to face the party from the map's open side.
-    // Without a tactical map, or with authored terrain, the fight runs on the encounter's own grid.
+    // Without a tactical map the fight runs on open ground of the same size; with authored terrain, on the encounter's own grid.
     private MapAssetView[] ScenePlayerMaps(Campaign c) => mapCatalog.List(c.Id, true, false, false, c.SceneId).Maps
         .Where(m => m.CurrentScene && m.Status == "ready" && m.Published && m.Edition == "player").ToArray();
 
@@ -83,18 +83,25 @@ public sealed partial class GameService
     // fight in, more than one move across.
     private const double EncounterMapFeet = 90;
 
-    // Whoever the story has shown stands on the map: the people and foes of this place that the passage names and that have
-    // no piece yet are set down before the party, with those who stand with them. A foe lying in ambush is not shown by a
-    // name let slip.
-    private void ShowNamed(Campaign c, string narrative)
+    // What a passage has shown and told of, as the host says beside it; whoever speaks in it is there to be seen. A passage only
+    // some may read is known to them alone.
+    private void Show(Campaign c, string narrative, string[]? seen, string[]? heard, PrivateStoryMessage[]? kept = null)
     {
-        if (narrative.Length == 0 || CombatEngine.InCombat(c) || !ContentRuntime.Ready(c)) return;
-        var encounters = ContentRuntime.WrittenHere(c).Where(e => !e.Hidden && ContentRuntime.Open(c, e)).ToArray();
-        var foes = encounters.Where(e => e.Enemies.Any(x => NpcNames.Mentioned(narrative, NpcNames.EnemyName(c, x), x.NpcId is not null)))
+        string[] shown = [.. StoryBlocks.Speech(narrative).Select(s => s.Speaker).Concat(seen ?? []).Select(x => Revealed.Meant(c, x)).OfType<string>().Distinct(StringComparer.Ordinal)];
+        Revealed.Learn(c, shown.Concat((heard ?? []).Select(x => Revealed.Meant(c, x)).OfType<string>()),
+            narrative.Length > 0 || kept is not { Length: > 0 } ? null : [.. kept.SelectMany(m => m.RecipientIds).Distinct(StringComparer.Ordinal)]);
+        if (narrative.Length > 0) ShowPeople(c, shown);
+    }
+    // Whoever the story has shown stands on the map: the people and foes of this place that have no piece yet are set down
+    // before the party, with those who stand with them. A foe lying in ambush is not shown by a name let slip.
+    private void ShowPeople(Campaign c, string[] shown)
+    {
+        if (shown.Length == 0 || CombatEngine.InCombat(c) || !ContentRuntime.Ready(c)) return;
+        var foes = ContentRuntime.WrittenHere(c).Where(e => !e.Hidden && ContentRuntime.Open(c, e) && (shown.Contains(e.Id) || e.Enemies.Any(x => x.NpcId is { } id && shown.Contains(id))))
             .SelectMany(e => e.Enemies.Select(x => (Source: new BoardSource("enemy", x.Id, e.Id), Name: NpcNames.InstanceName(c, e, x))));
         var fought = c.Adventure!.Scenes.SelectMany(s => s.Encounter?.Enemies ?? []).Select(e => e.NpcId).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        var people = ContentRuntime.World(c).Npcs.Where(n => n.SceneId == c.SceneId && !fought.Contains(n.Id)).Select(n => (new BoardSource("npc", n.Id), n.PublicName));
-        ShowPieces(c, foes.Concat(people.Where(p => NpcNames.Mentioned(narrative, p.PublicName, true))));
+        var people = ContentRuntime.World(c).Npcs.Where(n => n.SceneId == c.SceneId && !fought.Contains(n.Id) && shown.Contains(n.Id)).Select(n => (new BoardSource("npc", n.Id), n.PublicName));
+        ShowPieces(c, foes.Concat(people));
     }
 
     private void ShowPieces(Campaign c, IEnumerable<(BoardSource Source, string Name)> pieces)

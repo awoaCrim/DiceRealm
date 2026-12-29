@@ -114,7 +114,7 @@ public static class ContentRuntime
     {
         string known = PublicName(c, npc);
         string home = WrittenPlace(c, npc);
-        return new(npc.Id, npc.Name, Companions.Along(c, npc.Id, home) ?? home, npc.FactionId, Matches(c, npc.Met), npc.Summary) { KnownAs = known == npc.Name ? null : known, Introduction = npc.Introduction };
+        return new(npc.Id, npc.Name, Companions.Along(c, npc.Id, home) ?? home, npc.FactionId, Matches(c, npc.Met), npc.Summary) { KnownAs = known == npc.Name ? null : known, Introduction = npc.Introduction, ShortNames = known == npc.Name ? npc.ShortNames : null };
     }
     // Where the adventure has a person now. Someone who marched off with an encounter is where it is.
     public static string WrittenPlace(Campaign c, ContentNpc npc) =>

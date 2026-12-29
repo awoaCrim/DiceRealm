@@ -16,13 +16,12 @@ internal static class GameSaveBrowserFixture
         if (File.Exists(statePath) || File.Exists(statePath + ".stop")) throw new InvalidOperationException("Use a fresh fixture path.");
         var model = new Model((call, request) =>
         {
+            if (request.Tools.Any(t => t.Name == "opening_commit")) return Tool("opening_commit", new OpeningNarrativeArgs("你们在港口集合，准备沿着小路出发。"));
             var frame = HarnessExecutionProtocolTests.Frame(request); var self = frame.GetProperty("self");
             string actor = self.GetProperty("actorId").GetString()!, name = self.GetProperty("name").GetString()!;
             var board = frame.GetProperty("board").GetProperty("state"); string map = board.GetProperty("map").GetProperty("id").GetString()!;
             if (!board.GetProperty("tokens").EnumerateArray().Any(t => t.GetProperty("actorId").GetString() == actor))
                 return Tool("token_spawn", new { mapId = map, spawns = new[] { new { id = actor, x = .5, y = .5 } } });
-            if (request.Tools.Any(t => t.Name == "opening_commit"))
-                return Tool("opening_commit", new OpeningNarrativeArgs(frame.GetProperty("opening").GetProperty("writePublic").GetBoolean() ? "你们在港口集合，准备沿着小路出发。" : "", PrivateMessages: [new([actor], "行囊里夹着一张手写便笺：灯塔下见。")]));
             return Tool("world_record", KnowledgeVisibilityTests.Story(name + "在港口观察了片刻，记下潮水与远处灯塔的位置。第" + call + "次观察。",
                 KnowledgeVisibilityTests.Message([actor], "你独自读到便笺背面的短句：月落之前。")));
         });

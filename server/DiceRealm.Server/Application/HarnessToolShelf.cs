@@ -65,9 +65,9 @@ public static class HarnessToolShelf
     {
         "combat_history_read" or "party_condition" => frame.Agent?.AfterCombat is not null || Guided(tool, frame),
         "spell_record" => frame.Self?.SpellRoutes is { Length: > 0 },
-        "token_read" => frame.Opening?.Generating == true,
         _ => Guided(tool, frame)
     };
+    // Tool names are fixed identifiers, written into the guidance by the server itself.
     private static bool Guided(string tool, HarnessExecutionFrame frame) => frame.WorkingContext?.Guidance?.Contains(tool, StringComparison.Ordinal) == true;
 
     private static HarnessToolDescriptor Label(HarnessToolDescriptor open, (string Name, string Use)[] shelved)
@@ -85,5 +85,5 @@ public static class HarnessToolShelf
 
     // The painted map goes along only once this run works with it: the board in the frame already says where everyone stands.
     public static bool ShowsMap(HarnessExecutionFrame frame, HarnessChatMessage[] messages) => frame.Agent?.Role != "combat" &&
-        (frame.Opening?.Generating == true || messages.Skip(Array.FindLastIndex(messages, m => m.Role == "user" && m.Content.StartsWith("{\"combatReturn\"", StringComparison.Ordinal)) + 1).Any(m => m is { Role: "tool", IsError: not true, Name: Look or "map_select" or "map_request" or "token_spawn" or "encounter_prepare" }));
+        messages.Skip(Array.FindLastIndex(messages, m => m.Role == "user" && m.Content.StartsWith("{\"combatReturn\"", StringComparison.Ordinal)) + 1).Any(m => m is { Role: "tool", IsError: not true, Name: Look or "map_select" or "map_request" or "token_spawn" or "encounter_prepare" });
 }

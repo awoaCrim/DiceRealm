@@ -33,7 +33,7 @@ internal static class HarnessExecutionProtocolTests
     }
     public static Task CatalogIsShortAndFrozen()
     {
-        Check.Equal(77, HarnessTools.CurrentVersion);
+        Check.Equal(84, HarnessTools.CurrentVersion);
         // Short, in Chinese, with no version log; the workflow between tools lives in the rule book.
         var tools = HarnessTools.All;
         Check.True(tools.All(t => t.Description.Length <= 400 && !System.Text.RegularExpressions.Regex.IsMatch(t.Description, "v[0-9]{2}:|[A-Za-z]{3,} [A-Za-z]{3,} [A-Za-z]{3,}")), "short Chinese descriptions");
@@ -169,6 +169,110 @@ internal static class HarnessExecutionProtocolTests
         var state = (await h.Get(id))!;
         Check.Equal(ropes + 1, state.Character!.Inventory.Where(i => i.Id == "rope").Sum(i => i.Quantity));
         Check.Equal(1, state.Events.Count(e => e.Narrative == "你把绳子收进背包。"));
+    }
+    // A passage that has somebody come away with a thing is kept only once the thing is on their sheet.
+    // The cart holds what the adventure says it holds: taking a thing takes it from there, putting it back returns it, and what a
+    // telling left out is found by a second reader and booked in one quiet line.
+    public static async Task WhatIsTakenLeavesTheCart()
+    {
+        var model = new Model((_, _) => Text());
+        await using var h = await Host.Start(configure: Configure(model)); var owner = await Create(h); string id = owner.Snapshot.Id;
+        var game = h.App.Services.GetRequiredService<GameService>(); var store = h.App.Services.GetRequiredService<CampaignStore>();
+        Task<T> With<T>(Func<Campaign, T> act, bool write = true) => store.Access(id, owner.AccessToken, write, c => { var done = act(c); if (write) c.Events.Add(new(Id(), ++c.Version, "check", "", "", "system", DateTimeOffset.UtcNow, null)); return Task.FromResult(done); });
+        await With(c =>
+        {
+            c.Adventure = c.Adventure! with { Stocks = [new("cart", "货车", [c.SceneId], new(), [new("shovel", 2, "把"), new("", 1, "袋", "面粉", "sack")])] };
+            ContentValidator.Validate(c.Adventure); return true;
+        });
+        int Held(Campaign c, string item) => PartyEngine.CharacterFor(c, PartyEngine.HostId).Inventory.Where(i => i.Id == item || i.Name == item).Sum(i => i.Quantity);
+        int Left(Campaign c, string item) => StorySupplies.Current(c).Single(s => s.ItemId == item || s.Name == item).Remaining;
+        PendingIntent Step(int n) => new() { Id = "step" + n, ActorId = PartyEngine.HostId, Text = "" };
+        PartyAwardRequest Take(int n, string from = PartyAwards.Loot) => new("从车上抽的", 0, [new(PartyEngine.HostId, "shovel", "", n, from)]);
+        await With(c =>
+        {
+            // Named by the stock or not, the only shovels here are the cart's.
+            PartyAwards.Grant(c, Step(1), Take(1)); Check.Equal((1, 1), (Held(c, "shovel"), Left(c, "shovel")));
+            PartyAwards.Grant(c, Step(2), Take(1, "stock:cart:shovel")); Check.Equal((2, 0), (Held(c, "shovel"), Left(c, "shovel")));
+            Check.Throws<GameException>(() => PartyAwards.Grant(c, Step(3), Take(1)));
+            PartyAwards.Pay(c, Step(4), new(PartyEngine.HostId, "放回车上", Spent: [new("shovel", 1, StorySupplies.Here)])); Check.Equal((1, 1), (Held(c, "shovel"), Left(c, "shovel")));
+            PartyAwards.Grant(c, Step(5), new("扛一袋面粉", 0, [new(PartyEngine.HostId, "", "面粉", 1, StorySupplies.Current(c).Single(s => s.Name == "面粉").Id)]));
+            Check.Equal("sack", PartyEngine.CharacterFor(c, PartyEngine.HostId).Inventory.Single(i => i.Name == "面粉").Look);
+            // A thing of one's own set down stays in this place, to be taken up again.
+            PartyAwards.Grant(c, Step(6), new("路边捡的", 0, [new(PartyEngine.HostId, "", "缺角的木梳", 1)])); Check.Equal(ItemLooks.Default, PartyEngine.CharacterFor(c, PartyEngine.HostId).Inventory.Single(i => i.Name == "缺角的木梳").Look);
+            PartyAwards.Pay(c, Step(7), new(PartyEngine.HostId, "放在脚边", Spent: [new("缺角的木梳", 1, StorySupplies.Here)])); Check.Equal((0, 1), (Held(c, "缺角的木梳"), Left(c, "缺角的木梳")));
+            PartyAwards.Grant(c, Step(8), new("又拿起来", 0, [new(PartyEngine.HostId, "", "缺角的木梳", 1)])); Check.Equal((1, 0), (Held(c, "缺角的木梳"), Left(c, "缺角的木梳")));
+            return true;
+        });
+        // The clerk: a passage that says it and books nothing.
+        string told = "阿登从车上又抽出一把铁锹，把木梳搁在路边。"; string run = Id();
+        var journal = h.App.Services.GetRequiredService<LedgerJournal>();
+        int readings = 0;
+        var clerk = new LedgerClerk(new(), game, new Model((_, asked) =>
+        {
+            // Somebody moves a thing on the sheet while it is read: it is read once more, with the packs as they are now.
+            if (++readings == 1) With(c =>
+            {
+                var before = ActivityRecords.Capture(c); PartyAwards.Pay(c, Step(9), new(PartyEngine.HostId, "放下面粉", Spent: [new("面粉", 1, StorySupplies.Here)]));
+                c.Events.Add(new(Id(), c.Version + 1, PartyHand.Kind, "", "", "system", DateTimeOffset.UtcNow, null, Origin: new("", "", PartyHand.Kind, "", "", c.SceneId, "", ActivityRecords.Changes(before, c), 0, 0)));
+                c.Version++; return true;
+            }).GetAwaiter().GetResult();
+            Check.True(!asked.Writing && asked.Messages.Single().Content.Contains(told) && asked.Messages.Single().Content.Contains("stock:cart:shovel"), asked.Messages.Single().Content);
+            return new(HarnessJson.Serialize(new { moves = new object[]
+            {
+                new { who = PartyEngine.HostId, kind = "got", id = "stock:cart:shovel", name = "铁锹", quantity = 1, to = "", look = "shovel", quote = "从车上又抽出一把铁锹" },
+                new { who = PartyEngine.HostId, kind = "down", id = "", name = "缺角的木梳", quantity = 1, to = "", look = "", quote = "把木梳搁在路边" },
+                new { who = PartyEngine.HostId, kind = "got", id = "", name = "金杯", quantity = 1, to = "", look = "trinket", quote = "捡起一只金杯" },
+                new { who = "nobody", kind = "got", id = "", name = "绳子", quantity = 1, to = "", look = "rope", quote = "从车上又抽出一把铁锹" }
+            } }), [], 1, 1);
+        }), journal, Microsoft.Extensions.Logging.Abstractions.NullLogger<LedgerClerk>.Instance);
+        string line = await With(c => c.TimelineId ?? "", write: false);
+        int since = await With(c => c.Version, write: false);
+        Check.Equal(2, await clerk.Check(new(id, owner.AccessToken, line, [run], since, told), default));
+        // Every booking says which words it comes from, and the reading is in the clerk's journal.
+        Check.Equal(2, readings);
+        await With(c => { Check.Equal("从车上又抽出一把铁锹|把木梳搁在路边", string.Join("|", c.Events.TakeLast(2).Select(e => e.Resolution!.Receipt!.Quote))); return true; }, write: false);
+        var note = JsonDocument.Parse(File.ReadAllLines(journal.PathFor(id)).Single()).RootElement;
+        Check.True(note.GetProperty("result").GetString() == "booked" && note.GetProperty("moves").GetArrayLength() == 2 && note.GetProperty("runIds")[0].GetString() == run, note.GetRawText());
+        await With(c =>
+        {
+            Check.Equal((2, 0, 0, 1, 0), (Held(c, "shovel"), Left(c, "shovel"), Held(c, "缺角的木梳"), Left(c, "缺角的木梳"), Held(c, "金杯")));
+            Check.True(c.Events.TakeLast(2).All(e => e.Kind == PartyHand.Kind && e.Narrative == "" && e.Origin!.Changes.Length == 1 && e.Text.EndsWith('。') && !e.Text.Contains('；')), "one line for each thing"); return true;
+        }, write: false);
+        Check.True(!(await h.Get(id))!.Events.Any(e => e.Narrative.Contains("金杯")));
+    }
+    // What somebody says while the last passage is still being checked against the packs waits for that, but not for long, and a
+    // reading the round did not wait for books nothing: its passage is read again with the next.
+    public static async Task TheNextRoundWaitsForThePacks()
+    {
+        var model = new Model((_, _) => Text());
+        await using var h = await Host.Start(configure: Configure(model)); var owner = await Create(h); string id = owner.Snapshot.Id;
+        var desk = h.App.Services.GetRequiredService<ToldPassages>(); desk.Attended = true;
+        var first = await Start(h, owner.Snapshot, "我抽一把铁锹"); await Settled(h, id, first.Id);
+        for (int i = 0; i < 200 && desk.Take(id) is null; i++) await Task.Delay(10);
+        var open = desk.Take(id)!.Value; Check.Equal(first.Id, open.Passage.RunIds.Single()); int calls = model.Calls;
+        var second = await Start(h, (await h.Get(id))!, "我用铁锹挖土"); Check.Equal("queued", second.Status);
+        await Task.Delay(200); Check.Equal(calls, model.Calls);
+        Check.True(desk.Claim(open.Passage)); desk.Done(open.Passage, false);
+        Check.Equal("completed", (await Settled(h, id, second.Id)).Status); Check.True(model.Calls > calls);
+        // Given up.
+        var short_ = new ToldPassages { Attended = true, Patience = TimeSpan.Zero };
+        ToldPassage Told(string run, string text) => new("room", "", "line", [run], 1, text);
+        short_.Keep(Told("a", "一")); short_.Quiet("room"); var late = short_.Take("room")!.Value;
+        Check.Equal(TimeSpan.Zero, short_.Hold("room")); Check.True(late.Reading.IsCancellationRequested && !short_.Claim(late.Passage) && short_.Take("room") is null);
+        short_.Done(late.Passage, false); short_.Keep(Told("b", "二")); short_.Quiet("room");
+        Check.Equal(("a,b", "一\n\n二"), (string.Join(",", short_.Take("room")!.Value.Passage.RunIds), short_.Take("room")!.Value.Passage.Text));
+        // Already writing it down, it is waited for.
+        Check.True(short_.Claim(short_.Take("room")!.Value.Passage) && short_.Hold("room") > TimeSpan.Zero);
+    }
+    // Only a round that does nothing but write runs warm: whatever judges, picks or calls tools does not.
+    public static async Task OnlyWritingRunsWarm()
+    {
+        HarnessModelRequest? asked = null; var model = new Model((_, request) => { asked = request; return Text(); });
+        await using var h = await Host.Start(configure: Configure(model)); var owner = await Create(h);
+        var run = await Start(h, owner.Snapshot, "观察"); await Settled(h, owner.Snapshot.Id, run.Id);
+        Check.True(!asked!.Writing);
+        var award = asked.Tools.First(t => t.Name == "party_award").InputSchema.GetProperty("properties").GetProperty("items").GetProperty("items").GetProperty("properties");
+        Check.Equal(ItemLooks.All.Length, award.GetProperty("look").GetProperty("enum").GetArrayLength()); Check.True(award.GetProperty("from").GetProperty("enum").EnumerateArray().Any(e => e.GetString() == PartyAwards.Loot));
     }
     public static async Task FrameAuthorityIsReadOnlyAndCorruptionFailsClosed()
     {
@@ -347,7 +451,7 @@ internal static class HarnessExecutionProtocolTests
         var dice = new SequenceDice(18);
         var model = new Model((call, request) =>
         {
-            if (call == 1) return new("", [new("check", "actions_propose", HarnessJson.Element(new { candidateId = Choice(request, "调查"), before = "动静突然变了。" })),
+            if (call == 1) return new("", [new("check", "actions_propose", HarnessJson.Element(new { candidateId = Choice(request, "调查"), before = new[] { new { text = "动静突然变了。" } } })),
                 new("forbidden-followup", "world_record", HarnessJson.Element(new NarrativeHarnessArgs("不可提前保存。", [])))], 10, 10);
             Check.Equal(2, call); Frame(request);
             Check.True(request.Messages.Any(m => m.Role == "user" && m.Content.Contains("confirmedResult", StringComparison.Ordinal)));

@@ -279,8 +279,8 @@ internal static class AiSettingsTests
         });
         var store = host.App.Services.GetRequiredService<AiConfigurationStore>();
         var helper = new AiProviderEdit("gemini", "http://127.0.0.1:1/v1beta", "native-helper", "replace", "helper-secret");
-        store.Save(With(0, MainEdit(), helper) with { HelperThinkingLevel = "high" });
-        Check.Equal("gemini", store.Read().Helper.Provider); Check.Equal("high", store.Read().HelperThinkingLevel);
+        store.Save(With(0, MainEdit(), helper) with { HelperThinkingLevel = "high", ReportThinkingLevel = "medium" });
+        Check.Equal("gemini", store.Read().Helper.Provider); Check.Equal("high", store.Read().HelperThinkingLevel); Check.Equal("medium", store.Read().ReportThinkingLevel);
         wire.Replies.Enqueue("OK");
         var probe = await host.App.Services.GetRequiredService<AiConnectionTester>().Test(new(Guid.NewGuid().ToString(), 1, "helper", true));
         Check.Equal("success", probe.Status);

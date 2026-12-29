@@ -23,8 +23,8 @@ public static class CombatGeometry
         (x == nx || y == ny || !Obstacle(b, nx, y) && !Obstacle(b, x, ny));
     // Levitate: one held aloft and one on the ground can't reach each other.
     private static bool Aloft(CombatUnit u) => u.Standard?.Holds.Any(h => h.Mods?.Aloft == true) == true;
-    public static bool Reach(CombatState b, CombatUnit a, CombatUnit z) => Distance(a, z) == 5 && Aloft(a) == Aloft(z) &&
-        Adjacent(b, a.X, a.Y, z.X, z.Y) && Cover(b, a, z) != 99;
+    // A blade goes past what a foot can't step over: a low thing at the corner between two foes is cover, only a wall parts them.
+    public static bool Reach(CombatState b, CombatUnit a, CombatUnit z) => Distance(a, z) == 5 && Aloft(a) == Aloft(z) && Cover(b, a, z) != 99;
     // Reach beyond 5 feet (Reach weapons): any clear line within the distance.
     public static bool Reach(CombatState b, CombatUnit a, CombatUnit z, int feet) => feet <= 5 ? Reach(b, a, z) :
         Distance(a, z) == 5 ? Reach(b, a, z) : Distance(a, z) <= feet && Aloft(a) == Aloft(z) && Cover(b, a, z) != 99;
@@ -38,7 +38,8 @@ public static class CombatGeometry
         }
         foreach (var wall in Walls(b))
             if (wall.Cells.Any(xy => Crosses(a.X, a.Y, z.X, z.Y, xy[0], xy[1]))) degree = Math.Max(degree, wall.Cover);
-        if (degree < 2 && b.Units.Any(u => u.Id != a.Id && u.Id != z.Id && !u.Withdrawn && u.Standard?.Dead != true &&
+        // One who lies in wait keeps out of the line: cover from nowhere would tell of them.
+        if (degree < 2 && b.Units.Any(u => u.Id != a.Id && u.Id != z.Id && !u.Withdrawn && u.Standard?.Dead != true && !StandardCombatEngine.Lurks(u) &&
             Crosses(a.X, a.Y, z.X, z.Y, u.X, u.Y, corner: false))) degree = 2;
         return degree;
     }
@@ -65,9 +66,10 @@ public static class CombatGeometry
             if (Adjacent(b, u.X, u.Y, x, y) && !Occupants(b, u, x, y).Any() && !Shut(b, u, x, y))
                 yield return (x, y);
     }
-    // The living creatures whose space this is, other than the one asking.
+    // The living creatures whose space this is, other than the one asking. The party is told of nobody who lies in wait: that
+    // space looks free, costs what free ground costs, and whoever steps on it is stopped there (StandardCombatEngine.Blunder).
     public static IEnumerable<CombatUnit> Occupants(CombatState b, CombatUnit u, int x, int y) =>
-        b.Units.Where(z => z.Id != u.Id && !z.Withdrawn && z.Standard?.Dead != true && z.X == x && z.Y == y);
+        b.Units.Where(z => z.Id != u.Id && !z.Withdrawn && z.Standard?.Dead != true && z.X == x && z.Y == y && (u.Team == "enemy" || !StandardCombatEngine.Lurks(z)));
     // Antilife Shell: a step across its edge, for one it doesn't admit.
     private static bool Shut(CombatState b, CombatUnit u, int x, int y) => b.Standard?.Zones.Any(z => z.Admits is { } admits && !admits.Contains(u.Id) &&
         z.Cells.Any(xy => xy[0] == x && xy[1] == y) != z.Cells.Any(xy => xy[0] == u.X && xy[1] == u.Y)) == true;

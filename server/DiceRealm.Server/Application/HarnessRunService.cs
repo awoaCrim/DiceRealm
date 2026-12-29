@@ -6,7 +6,7 @@ using DiceRealm.Server.Infrastructure;
 namespace DiceRealm.Server.Application;
 
 public sealed partial class HarnessRunService(GameService game, HarnessRunStore runs, IHarnessRuntime runtime,
-    IHarnessModel model, IConfiguration configuration, ILogger<HarnessRunService> logger, HarnessHistoryManager historyManager) : IHostedService, IDisposable
+    IHarnessModel model, IConfiguration configuration, ILogger<HarnessRunService> logger, HarnessHistoryManager historyManager, ToldPassages told) : IHostedService, IDisposable
 {
     private readonly SemaphoreSlim scheduling = new(1, 1);
     private readonly Dictionary<string, ActiveRun> active = [];
@@ -90,7 +90,7 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
             var others = active.Where(a => a.Value.Campaign == campaign && !a.Value.Command).Select(a => a.Key.Split(':')[1])
                 .Where(actor => actor != auth.ActorId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             var asked = (auth.Party ?? []).Where(actor => actor != auth.ActorId).SelectMany(actor => runs.ListActive(campaign, actor)
-                .Where(Asks).Select(r => new AdventureQuestion(actor, r.Wait!.Question))).ToArray();
+                .Where(Asks).Select(r => new AdventureQuestion(actor, r.Wait!.Question, r.Wait.Table))).ToArray();
             // What the host has in hand comes first; else what the seat itself is waited on for.
             var heard = active.Where(a => a.Value.Campaign == campaign && !a.Value.Command).Select(a => a.Key.Split(':')[1]).ToHashSet(StringComparer.Ordinal);
             if (table.TryGetValue(campaign, out var spoken)) heard.UnionWith(spoken.Where(l => l.RunId is not null).Select(l => l.ActorId)
@@ -211,6 +211,8 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
             if (runs.ListActive(campaign, auth.ActorId).Any(r => r is { Status: "running", CancelRequested: false, CombatCommand: null } && !active.ContainsKey(Key(campaign, auth.ActorId, r.Id))))
                 throw HarnessJson.Conflict("harness_run_pending");
             if (!opening) return await Say(campaign, token, auth, request, fingerprint, ct);
+            // It is begun once: a second press, from another page too, is shown the one being written.
+            if (runs.ListActive(campaign, auth.ActorId).FirstOrDefault(r => r is { Opening: true, Status: "running", CancelRequested: false }) is { } begun) return View(begun, true);
             if (active.Count >= Capacity || CampaignExecuting(campaign)) throw HarnessJson.Conflict("harness_busy");
             if (runs.ListActive(campaign, auth.ActorId).Any(r => r is { Status: "running" or "waiting", CancelRequested: false })) throw HarnessJson.Conflict("harness_run_pending");
             if (await game.ReadCombatSession(campaign, token, ct) is not null) throw HarnessJson.Conflict("opening_context_changed");
@@ -321,7 +323,7 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
             var pendingTool = run.Steps.LastOrDefault(s => s.Kind is "tool" or "final" && s.Status != "done");
             var continuation = await game.HarnessContinue(campaign, token, auth.ActorId, run.IntentId, run.Version, run.Wait, request, ct,
                 pendingTool?.CommandId, pendingTool?.Fingerprint, ExecutionAuthority(run), run.CombatSessionId, run.Id,
-                more: run.Steps.LastOrDefault(s => s.Kind == "tool")?.ToolRequest is { } last && HarnessCombatCommands.More(last).More, words: string.Join("。", [run.Input, .. PlayerAnswers(run)]));
+                more: run.Steps.LastOrDefault(s => s.Kind == "tool")?.ToolRequest is { } last && HarnessCombatCommands.More(last).More);
             run.Version = continuation.Version;
             if (run.Wait is not null) { run.OfferedIds = []; run.ContextReadVersion = 0; run.OfferedMemoryIds = null; }
             run.Resumes.Add(new(request.RequestId, fingerprint));
@@ -380,7 +382,13 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
             finally
             {
                 await scheduling.WaitAsync();
-                try { active.Remove(key); entry.Cancellation.Dispose(); }
+                try
+                {
+                    active.Remove(key); entry.Cancellation.Dispose();
+                    // A fight's own ledger is the engine's; every other passage is read once more against the packs.
+                    if (run is { Status: "completed", Opening: false, CombatSessionId: null, Text.Length: > 0 }) told.Keep(new(run.CampaignId, token, run.TimelineId ?? "", [run.Id], run.Version, run.Text));
+                    if (!CampaignExecuting(run.CampaignId) && run is { Status: not "delegated", CombatSessionId: null }) told.Quiet(run.CampaignId);
+                }
                 finally { scheduling.Release(); }
             }
             await AfterExecution(run, token);
@@ -657,10 +665,11 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
             (HarnessRun Run, string Name)[] answered = [];
             if (replied.Length > 0 && run.CombatSessionId is null)
             {
-                var asked = Asked(run, await game.ReadTable(run.CampaignId, token, ct, authority)); string[] names = [.. asked.Select(a => a.Name).Distinct(StringComparer.Ordinal)];
-                replied = [.. replied.Select(n => Meant(n, names)).OfType<string>()]; answered = [.. asked.Where(a => replied.Contains(a.Name))];
+                var asked = Asked(run, await game.ReadTable(run.CampaignId, token, ct, authority)); 
+                // A question put to one player is theirs to answer, whatever a teammate says for them.
+                answered = [.. asked.Where(a => a.Run.Wait!.Table && replied.Contains(a.Name))];
             }
-            string[] said = [.. (run.Words ?? []).Select(w => w.Name).Distinct(StringComparer.Ordinal)], willing = [.. Names(toolRequest, "agreed").Select(n => Meant(n, said)).OfType<string>()];
+            string[] willing = Names(toolRequest, "agreed");
             string[] agreed = [.. (run.Words ?? []).Where(w => willing.Contains(w.Name)).Select(w => w.ActorId)];
             var voices = (run.Words ?? []).Where(w => !left.Contains(w.Name)).Select(w => new TableVoice(w.Id, w.ActorId, w.Text))
                 .Concat(answered.Select(a => new TableVoice(a.Run.IntentId, a.Run.ActorId, a.Run.Input))).ToArray();
@@ -668,7 +677,7 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
             {
                 outcome = misnamed is not null ? HarnessExecutionProtocol.ArgumentsRejected(run.Version, toolRequest.Name, "unknown_speaker", misnamed)
                     : run.CombatSessionId is null && toolRequest!.Name == "world_record" && toolRequest.Arguments.ValueKind == JsonValueKind.Object &&
-                    toolRequest.Arguments.TryGetProperty("narrative", out var passage) && passage.ValueKind == JsonValueKind.String && passage.GetString() is { Length: > 0 } written &&
+                    toolRequest.Arguments.TryGetProperty("narrative", out var passage) && StoryTextConverter.Of(passage) is { Length: > 0 } written &&
                     await game.ToldBeside(run, token, written, ct, authority) is { } beside
                     ? HarnessExecutionProtocol.ArgumentsRejected(beside.Version, toolRequest.Name, "told_meanwhile",
                         "你写这一段的时候，另一边刚写了同一个人物的话，已经在故事里：\n" + beside.Told + "\n接着它往下写，不重复、不矛盾，再交一次。")
@@ -833,7 +842,7 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
     private static HarnessModelReply? Called(HarnessRun run, HarnessExecutionFrame? frame) =>
         run.CombatSessionId is not null && run.CombatCommand is null && run.Steps.Count == 1 && frame?.Agent?.Handoff?.Reason is { } chosen &&
         frame.Context.Intent.Candidates.Where(c => c.Label == chosen).ToArray() is [var start]
-            ? new("", [new("call_" + Guid.NewGuid().ToString("N"), "actions_propose", HarnessJson.Element(new { candidateId = start.Id }))], 0, 0) : null;
+            ? new("", [new("call_" + Guid.NewGuid().ToString("N"), "actions_propose", HarnessJson.Element(new { candidateId = start.Id }))], 0, 0) { ByServer = true } : null;
     private static void ValidateModelReply(HarnessModelReply reply, HarnessLimits limits)
     {
         if (reply is null || reply.Text is null || reply.Text.Length > limits.MaxOutputCharacters || reply.ToolCalls is null || reply.ToolCalls.Length > 8 ||
@@ -845,6 +854,7 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
     }
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        told.Checked += TakeUp;
         runs.InitializeHistory(); // local derived lookup only; never restart or call a model
         if (!configuration.GetValue("Harness:Enabled", false)) return;
         // Load both roles before play. No session, encounter or provider request is created.

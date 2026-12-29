@@ -15,10 +15,13 @@ internal static class StandardCombatTests
             Encounter = s.Encounter! with
             {
                 Mode = StandardCombatEngine.Mode, Nonlethal = false, When = new(), Cells = [],
-                Enemies = [new("guardian", "标准遭遇夹具", 2, 2, 50, 12, 20, AttackBonus: 3, DamageBonus: damageBonus, Tactic: tactic)]
+                Enemies = [new("guardian", "标准遭遇夹具", 2, 2, 50, 12, 20, AttackBonus: 3, DamageBonus: damageBonus, Tactic: tactic, Kind: "夹具")]
             }
         }).ToArray()
     };
+    // Ground of its own keeps an encounter on the small grid it is written in, foes within an arm's reach.
+    internal static AdventureDocument Close(AdventureDocument? doc = null) => (doc ??= Document()) with
+    { Scenes = [.. doc.Scenes.Select(s => s.Encounter is { } e ? s with { Encounter = e with { Cells = [new(6, 0, "difficult")] } } : s)] };
     // With something to spend on a d20, a seat is asked before its own save falls; without, the save is settled at once.
     internal static Character Inspired(Character ch) => ch with
     { Resources = [.. ch.Resources.Where(r => r.Name != "Heroic Inspiration"), new("Heroic Inspiration", 1, 1)] };
@@ -73,18 +76,17 @@ internal static class StandardCombatTests
             Scenes = doc.Scenes.Select(s => s.Id != place ? s : s with { Encounter = s.Encounter! with { Enemies = s.Encounter.Enemies.Select((e, i) => i == 0 ? e with { NpcId = "lurker" } : e).ToArray() } }).ToArray() };
         if (!c.VisitedScenes.Contains(place)) c.VisitedScenes.Add(place);
         string[] Known() => Revealed.People(c, ContentRuntime.World(c).Npcs).Select(n => n.Id).Where(id => id is "lurker" or "ferryman").ToArray();
-        void Told(string text) => c.Events.Add(new(Guid.NewGuid().ToString(), ++c.Version, "adventure.narrate", "", text, "harness", DateTimeOffset.UtcNow, null));
         Check.Equal("ferryman", string.Join(",", Known())); Check.True(Has(c, "combat.start") && Revealed.Actions(c).All(a => a.Kind != "combat.start" && !ContentRuntime.IsContentKind(a.Kind)));
         // A written search is rolled as a check, under no name that says what there is to find; anything else keeps its own.
         var search = c.Adventure!.Scenes.SelectMany(s => s.Actions.Where(a => a.Check is not null).Select(a => (Scene: s.Id, Action: a))).First();
         string here = c.SceneId; c.SceneId = search.Scene;
         Check.Equal("行动检定", Revealed.RollLabel(c, new(search.Action.Kind, search.Action.Target, "搜索通往军械库的暗门")));
         Check.Equal("迎战守卫", Revealed.RollLabel(c, new("combat.start", "", "迎战守卫"))); c.SceneId = here;
-        Told("石柱后的阴影被岩石遮住，看不出有什么。"); Check.Equal(1, Known().Length);
-        Told("一只独眼从石柱后探出来——诺斯怪。"); Check.Equal(2, Known().Length);
-        // Long after, when that passage is no longer among the latest events, the action it answered still tells it.
-        c.Events.Clear(); Check.Equal(1, Known().Length);
-        c.PendingIntents.Add(new() { Id = Guid.NewGuid().ToString(), ActorId = c.ActingActorId, Text = "看看石柱", RootSequence = 1, Status = "completed", Published = true, Narrative = "诺斯怪缩回了石柱后。" }); Check.Equal(2, Known().Length);
+        // The host says who has been shown; what only one of them was told is theirs alone.
+        c.PartyMembers.Add(new() { Id = "guest", TokenHash = "fixture", Character = PlayResources.Ensure(CharacterEngine.Create("Lyra", CharacterEngine.Wizard)) });
+        c.ActingActorId = "guest"; Check.Equal(1, Known().Length);
+        Revealed.Learn(c, ["lurker"], ["player"]); Check.Equal(1, Known().Length); c.ActingActorId = "player"; Check.Equal(2, Known().Length);
+        c.ActingActorId = "guest"; Revealed.Learn(c, ["lurker"]); Check.Equal(2, Known().Length); Check.True(Revealed.AllKnow(c, ["lurker"]) && !Revealed.AllKnow(c, ["lurker", "nobody"]));
         return Task.CompletedTask;
     }
     // A room a few steps off is one nameless entry beside the place that leads to it until someone has told of it, and so is what
@@ -102,8 +104,6 @@ internal static class StandardCombatTests
         ActionChoice[] all = [new("travel", "lab", "前往窝点·法师的工作坊", new("窝点·法师的工作坊", "约 30 秒", "")), new("travel", "cells", "前往窝点·牢房"), new("travel", "town", "前往凡达林")];
         string Ways() => string.Join("|", Revealed.Ways(c, all).Select(a => a.Target + "=" + a.Label));
         string Rooms() => string.Join("|", Revealed.Map(c, Adventure.Map(c, all)).Nodes.Where(n => n.State == "discovered").Select(n => n.Title).Order(StringComparer.Ordinal));
-        void Told(string text, string scene) => c.Events.Add(new(Guid.NewGuid().ToString(), ++c.Version, "adventure.narrate", "", text, "harness", DateTimeOffset.UtcNow, null,
-            Origin: new("", "", "natural", "", "", scene, "", [])));
         Check.Equal($"beyond:{place}=前往大洞旁没去过的地方|town=前往凡达林", Ways());
         Check.Equal("大洞旁没去过的地方", Revealed.Ways(c, all)[0].Details!.TargetLabel); Check.True(Rooms().Contains("凡达林") && Rooms().Contains("大洞旁没去过的地方") && !Rooms().Contains("牢房"));
         // A door a teammate found and was told of alone is on their list only.
@@ -115,26 +115,25 @@ internal static class StandardCombatTests
         Check.Equal(1, Revealed.Ways(c, door).Length); c.Events.Add(Found("石缝后面有一道门。")); Check.Equal(0, Revealed.Ways(c, door).Length);
         Check.True(!Revealed.Map(c, Adventure.Map(c, door)).Nodes.Any(n => n.Id == "vault")); c.ActingActorId = "player"; Check.Equal(1, Revealed.Ways(c, door).Length);
         c.ActingActorId = "guest"; c.Events.Clear(); Check.Equal(1, Revealed.Ways(c, door).Length); c.Facts.Remove("vault-door-found");
-        // An award names nobody the players have not heard of, and leaves out the server's own marks.
-        string foe = c.Adventure.Scenes.First(s => s.Encounter is not null).Encounter!.Enemies[0].Name;
-        var earned = new Resolution("resolved", "encounter.settled", "化解了。", null, ["guardian-gone"], Awards: ["解决" + foe + "：每人获得 225 经验值。"]);
-        var seen = ActionUnderstanding.ForViewer(c, earned); Check.Equal("每人获得 225 经验值。", seen.Awards!.Single()); Check.Equal(0, seen.Changes.Length);
-        Told(foe + "退到一旁。", place); Check.Equal(earned.Awards!.Single(), ActionUnderstanding.ForViewer(c, earned).Awards!.Single());
-        var found = earned with { Awards = ["找到红标帮窝点：每人获得 75 经验值。"] }; var named = c.Adventure; c.Adventure = named with { Scenes = [.. named.Scenes, new() { Id = "den", Title = "红标帮窝点入口" }] };
-        Check.Equal("每人获得 75 经验值。", ActionUnderstanding.ForViewer(c, found).Awards!.Single());
-        Told("“那就是红标帮窝点。”", place); Check.Equal(found.Awards!.Single(), ActionUnderstanding.ForViewer(c, found).Awards!.Single()); c.Adventure = named;
+        // The server's own marks are not for the players.
+        Check.Equal(0, ActionUnderstanding.ForViewer(c, new Resolution("resolved", "encounter.settled", "化解了。", null, ["guardian-gone"])).Changes.Length);
         // A word of the model's own thinking is no Chinese; names, and what the table itself says, are.
         // What the player said stands above the passage already: it is not said a second time.
         const string healed = "我蹲到阿瓜身边，给他一记疗伤术：“别动，喘匀了再说。”";
-        Check.Equal("血止住了。\n岚音没松手，看着他的脸色。", EchoedWords.Drop("血止住了。\n“别动，喘匀了再说。”岚音没松手，看着他的脸色。", [healed]));
-        Check.Equal("岚音按住伤口。暖光渗进皮甲。", EchoedWords.Drop("岚音按住伤口，低声道：“别动，喘匀了再说。”暖光渗进皮甲。", [healed]));
-        Check.Equal("他喘了口气。", EchoedWords.Drop("“别动，喘匀了再说。”岚音说。他喘了口气。", [healed]));
-        Check.Equal("他眯起眼，箭簇咬住那个位置。", EchoedWords.Drop("他眯起眼，箭簇咬住那个位置，压低嗓子一个字迸出来：“上！”", ["照着克拉格的喉咙就是一箭：“上！”"]));
-        foreach (string own in new[] { "阿瓜咧嘴：“我没事，扶我起来。”", "那句“别动，喘匀了再说”还压在水声底下。", "“别动。”地精尖声说。" }) Check.Equal(own, EchoedWords.Drop(own, [healed]));
+        // The host's blocks are on record as text, each with whose it is: what they do and say together, marks inside the words single, breaks a line of their own.
+        string blocks = HarnessJson.Read<NarrativeHarnessArgs>(JsonSerializer.SerializeToElement(new { narrative = new object[] {
+            new { text = "血止住了。" }, new { speaker = "岚音", text = "“别动，喘匀了再说。”" }, new { speaker = " 巴森 ", text = "巴森头也没抬，「他说「等着」。」\n\n门响了一声。" }, new { speaker = "巴森", text = "我就等着。" }, new { speaker = "巴森", text = " " }, new { speaker = "主持", text = "“行，那过个察觉。”" } } })).PublicText();
+        const string rest = "〔巴森〕巴森头也没抬，“他说‘等着’。”\n\n门响了一声。\n\n〔巴森〕“我就等着。”\n\n〔主持〕行，那过个察觉。";
+        Check.Equal("血止住了。\n\n〔岚音〕“别动，喘匀了再说。”\n\n" + rest, blocks);
+        // The host's own voice is nobody in the story: it needs no name, and it is not where the story stopped.
+        Check.Equal("岚音,巴森,巴森", string.Join(",", StoryBlocks.Speech(blocks).Select(s => s.Speaker))); Check.Equal("他说‘等着’。", StoryBlocks.Speech(blocks).ElementAt(1).Words);
+        Check.Equal(blocks, StoryBlocks.Renamed(blocks, name => name)); Check.True(HarnessRuleBook.Rolled(blocks).Contains("停在：「“我就等着。”」"));
+        Check.Equal("血止住了。\n\n" + rest, EchoedWords.Drop(blocks, ["岚音"], [healed])); Check.Equal(blocks, EchoedWords.Drop(blocks, ["阿瓜"], [healed]));
+        Check.Equal("", HarnessJson.Read<NarrativeHarnessArgs>(JsonSerializer.SerializeToElement(new { narrative = Array.Empty<object>() })).PublicText());
+        Check.Throws<GameException>(() => HarnessJson.Read<NarrativeHarnessArgs>(JsonSerializer.SerializeToElement(new { narrative = new[] { new { speaker = "岚音" } } })));
+        foreach (string own in new[] { "那句“别动，喘匀了再说”还压在水声底下。", "〔岚音〕“我没事。”" }) Check.Equal(own, EchoedWords.Drop(own, ["岚音"], [healed]));
         Check.Equal("colder", StrayWords.Find(c, "洞室尽头的岩缝 colder，风从那里往外出。")); Check.True(StrayWords.Find(c, "Arden 掷出 d20，HP 剩 3。") is null && StrayWords.Find(c, "The gap grows colder.") is null);
-        // Another place's cells are not these.
-        Told("镇上的牢房空着。", "town"); Check.True(!Ways().Contains("cells="));
-        Told("“往西是牢房。”他说。", place); Check.True(Ways().Contains("cells=前往窝点·牢房") && !Ways().Contains("工作坊"));
+        Revealed.Learn(c, ["cells"]); Check.True(Ways().Contains("cells=前往窝点·牢房") && !Ways().Contains("工作坊"));
         c.VisitedScenes.Add("lab"); Check.True(!Ways().Contains("beyond:") && Rooms().Contains("牢房"));
         // A long way down the road nobody knows what waits, until it is told of, named by the host or had to be learned of first.
         ActionChoice[] road = [new("travel", "lair", "前往克拉摩窝点洞口")]; string Road() => Revealed.Ways(c, road).Single().Label;
@@ -176,11 +175,46 @@ internal static class StandardCombatTests
         Check.Equal(3, P(c).InitiativeRoll);
         var log = string.Join("\n", c.Combat!.Log.Select(l => l.Text));
         Check.True(log.Contains("隐匿 d20 [20]") && log.Contains($"被动察觉 {passive}：没有察觉埋伏") && log.Contains("惊讶：先攻劣势"), log);
+        // A player learns what their own character noticed, never how well the foe hid; the host reads both.
+        Check.Equal(1, CombatVisibility.Project(c)!.Log.Count(e => e.Kind == "stealth"));
+        c.PartyMembers.Add(new() { Id = "friend0", TokenHash = "test-only", Character = CharacterEngine.Create("Bram", CharacterEngine.Fighter) });
+        c.ActingActorId = "friend0"; var seen = CombatVisibility.Project(c)!.Log; c.ActingActorId = PartyEngine.HostId;
+        Check.True(seen.All(e => e.Kind != "stealth") && seen.Any(e => e.Kind == "perception"));
+        // Whom nobody noticed is on no player's board, order, target list or record until it strikes, and it strikes unseen: with Advantage.
+        c = Ambush(); var wait = new CombatEngine(new SequenceDice(10, 10, 20, 19, 19, 2, 3)); wait.Resolve(c, "combat.start", "");
+        Check.Equal("player", c.Combat!.ActiveActorId); Check.True(StandardCombatEngine.Lurks(E(c)) && Adventure.Choices(c).All(a => a.Target != "guardian"));
+        c.PartyMembers.Add(new() { Id = "friend0", TokenHash = "test-only", Character = CharacterEngine.Create("Bram", CharacterEngine.Fighter) }); c.ActingActorId = "friend0";
+        var hides = CombatVisibility.Project(c)!; string foeName = E(c).Name; c.ActingActorId = PartyEngine.HostId;
+        Check.True(hides.Units.All(u => u.Team == "party") && !hides.TurnOrder.Contains("guardian") && hides.Title == Revealed.Unseen, hides.Title);
+        Check.True(hides.Log.All(e => !e.Text.Contains(foeName) && e.ActorId != "guardian"), string.Join("\n", hides.Log.Select(e => e.Text)));
+        StandardCombatEngine.ValidateState(c); wait.Resolve(c, "combat.end_turn", "");
+        c.ActingActorId = "friend0"; hides = CombatVisibility.Project(c)!; c.ActingActorId = PartyEngine.HostId;
+        Check.True(!StandardCombatEngine.Lurks(E(c)) && hides.Units.Any(u => u.Id == "guardian") && hides.Log.Any(e => e.Attack?.Mode == "advantage"), string.Join("\n", hides.Log.Select(e => e.Text)));
+        // Its place in the order shows; the die it rolled does not.
+        Check.True(hides.Log.Where(e => e.Kind == "initiative" && e.ActorId == "guardian").All(e => e.Check is null && e.Text == ""));
+        // The space it lies in is offered like any other and costs what free ground costs; it is no cover either. A walk that comes
+        // beside it or onto it ends there: the foe is found, and the movement left stays the player's.
+        foreach (var (foeX, foeY, to, x, left) in new[] { (4, 2, "4,2", 3, 20), (2, 2, "2,2", 1, 30), (3, 3, "5,2", 2, 25) })
+        {
+            c = Ambush(); var walk = new CombatEngine(new SequenceDice(10, 10, 20, 19, 19)); walk.Resolve(c, "combat.start", "");
+            c.Combat!.Cells = []; (P(c).X, P(c).Y) = (1, 2); (E(c).X, E(c).Y) = (foeX, foeY);
+            var way = Adventure.Choices(c).Concat(StandardCombatEngine.FarMoves(c)).Single(a => a.Kind == "combat.move" && a.Target == to);
+            Check.Equal((Math.Abs(int.Parse(to[..1]) - 1) * 5, true), (way.Feet, way.Risks is null));
+            Check.Equal(0, CombatGeometry.Cover(c.Combat, P(c), new() { Id = "far", Team = "enemy", X = 6, Y = foeY }));
+            walk.Resolve(c, "combat.move", to);
+            Check.Equal((x, 2, left, false), (P(c).X, P(c).Y, P(c).MovementRemaining, StandardCombatEngine.Lurks(E(c))));
+            Check.True(!Adventure.Choices(c).Any(a => a.Kind == "combat.move" && a.Target == $"{foeX},{foeY}"), "seen, its space is taken");
+        }
         c = Ambush();
         new CombatEngine(new SequenceDice(10, 10, 1)).Resolve(c, "combat.start", "");
         Check.Equal(10, P(c).InitiativeRoll);
+        // Foes who lie in wait are never the ones taken unawares, whatever a player claims and the host passes on.
+        c = Ambush(); (c.CombatAgentSessions ??= []).Add(new() { Id = "s", SceneId = c.SceneId, EncounterId = foe.Id, ParentActorId = c.ActingActorId, ParentRunId = "", ParentIntentId = "",
+            ParentCredentialHash = "", Profile = null!, ToolContractVersion = 0, StartedVersion = c.Version, Members = [c.ActingActorId], Handoff = new("", "", [], Unseen: true, Surprised: [foe.Enemies[0].Id]) });
+        new CombatEngine(new SequenceDice(10, 10, 1)).Resolve(c, "combat.start", "");
+        Check.Equal(10, E(c).InitiativeRoll); Check.True(c.Combat!.Log.All(l => !l.Text.Contains("毫无防备")));
         log = string.Join("\n", c.Combat!.Log.Select(l => l.Text));
-        Check.True(log.Contains("察觉到了埋伏") && !log.Contains("惊讶"), log);
+        Check.True(log.Contains("发觉了藏着的" + c.Combat!.Units.First(u => u.Team == "enemy").Name) && !log.Contains("惊讶"), log);
         // A search the host judged a success here keeps its word when the ambush springs.
         c = Ambush();
         c.Events.Add(new(Guid.NewGuid().ToString(), 1, "check", "", "", "engine", DateTimeOffset.UtcNow,
@@ -198,6 +232,43 @@ internal static class StandardCombatTests
         c = Ambush(); c.Events.Add(Seen(1, "ally", true));
         new CombatEngine(new SequenceDice(10, 10, 20, 15, 3)).Resolve(c, "combat.start", "");
         Check.Equal(3, P(c).InitiativeRoll);
+        // Those the party has stood and talked with lie in no ambush: no Stealth is rolled, nobody is caught unawares.
+        c = Ambush();
+        c.CombatAgentSessions = [new() { Id = Guid.NewGuid().ToString(), SceneId = c.SceneId, EncounterId = foe.Id, ParentActorId = "player", ParentRunId = Guid.NewGuid().ToString(), ParentIntentId = Guid.NewGuid().ToString(),
+            ParentCredentialHash = new('0', 64), Profile = new(HarnessTests.Preset, "", []), ToolContractVersion = 1, StartedVersion = 1, Members = ["player"], Handoff = new("我拔刀", "开战", [], Met: true) }];
+        new CombatEngine(new SequenceDice(10, 10)).Resolve(c, "combat.start", "");
+        Check.Equal(10, P(c).InitiativeRoll); Check.True(!string.Join("\n", c.Combat!.Log.Select(l => l.Text)).Contains("隐匿"));
+        return Task.CompletedTask;
+    }
+    // A low thing at the corner between two foes is cover, not a wall: a blade goes past it. Rock is a wall.
+    public static Task BladesReachPastLowCover()
+    {
+        CombatState With(string terrain) => new() { Units = [new() { Id = "a", Team = "party", X = 0, Y = 0 }, new() { Id = "z", Team = "enemy", X = 1, Y = 1 }], Cells = [new(1, 0, terrain)] };
+        foreach (var (terrain, reached, cover) in new[] { ("half-cover", true, 2), ("blocked", false, 99) })
+        {
+            var b = With(terrain); Check.Equal(cover, CombatGeometry.Cover(b, b.Units[0], b.Units[1]));
+            Check.Equal(reached, CombatGeometry.Reach(b, b.Units[0], b.Units[1]));
+        }
+        return Task.CompletedTask;
+    }
+    // No battle map yet: the fight has open ground as large as the maps that are drawn, and the sides stand as far apart as there.
+    public static Task OpenGroundWithoutAMap()
+    {
+        var c = Campaign(); c.OpenField = true; var laid = ContentRuntime.AvailableEncounter(c)!.Enemies[0];
+        new CombatEngine(new SequenceDice(10, 10)).Resolve(c, "combat.start", "");
+        Check.Equal((18, 12), (c.Combat!.Width, c.Combat.Height)); Check.True(c.Combat.Units.All(u => CombatGeometry.Inside(c.Combat, u.X, u.Y)));
+        Check.Equal((BoardCombat.OpenX(laid.X), BoardCombat.OpenY(laid.Y)), (E(c).X, E(c).Y));
+        Check.True(BoardCombat.OpenX(6) < BoardCombat.OpenWidth && BoardCombat.OpenY(4) < BoardCombat.OpenHeight); StandardCombatEngine.ValidateState(c);
+        return Task.CompletedTask;
+    }
+    // Drawing a weapon puts it in the hand, not in the other set's slot; what was held stays ready beside it.
+    public static Task DrawnWeaponIsInHand()
+    {
+        var ch = Campaign().Character.Required();
+        ch = EquipmentLoadout.Commit(ch with { Inventory = [.. ch.Inventory.Where(i => i.Id is not ("shortbow" or "shortsword")), new("shortsword", "Shortsword", 1, true), new("shortbow", "Shortbow", 1, false)] }, new("shortsword", "", "", "", "melee", "one"));
+        var drawn = EquipmentLoadout.Draw(ch, "shortbow");
+        Check.True(EquipmentLoadout.Held(drawn) is [{ Slot: "ranged-main", Item.Id: "shortbow" }]); Check.Equal("shortsword", EquipmentLoadout.Read(drawn).MeleeMainHandId);
+        Check.Equal("shortbow", drawn.PlayState!.ActiveWeaponId); Check.True(EquipmentLoadout.Held(EquipmentLoadout.Draw(drawn, "shortsword")) is [{ Item.Id: "shortsword" }]);
         return Task.CompletedTask;
     }
     // The party springs it: having crept up unseen, its Stealth meets each enemy's passive Perception, and an
@@ -225,9 +296,9 @@ internal static class StandardCombatTests
         new CombatEngine(new SequenceDice(10, 10, 20, 18, 15, 3)).Resolve(c, "combat.start", "");
         log = string.Join("\n", c.Combat!.Log.Select(l => l.Text)); Check.True(log.Contains("隐匿 d20 [20,18]") && log.Contains("没有察觉来袭"), log); Check.Equal(3, E(c).InitiativeRoll);
         // A sleeper hears worse, sleeps on into the fight until hurt or its own turn comes; a foe faced before can be crept up on too.
-        string sleeper = E(c).Name; c = Campaign(); c.AttemptedEncounters.Add(ContentRuntime.AvailableEncounter(c)!.Id);
+        string sleeper = E(c).Name, foe = ContentRuntime.AvailableEncounter(Campaign())!.Enemies[0].Id; c = Campaign(); c.AttemptedEncounters.Add(ContentRuntime.AvailableEncounter(c)!.Id);
         (c.CombatAgentSessions ??= []).Add(new() { Id = "s", SceneId = c.SceneId, EncounterId = ContentRuntime.AvailableEncounter(c)!.Id, ParentActorId = c.ActingActorId, ParentRunId = "", ParentIntentId = "",
-            ParentCredentialHash = "", Profile = null!, ToolContractVersion = 0, StartedVersion = c.Version, Members = [c.ActingActorId], Handoff = new("", "", [], Unseen: true, Asleep: [sleeper]) });
+            ParentCredentialHash = "", Profile = null!, ToolContractVersion = 0, StartedVersion = c.Version, Members = [c.ActingActorId], Handoff = new("", "", [], Unseen: true, Asleep: [foe]) });
         new CombatEngine(new SequenceDice(10, 10, 20, 18, 15, 3)).Resolve(c, "combat.start", "");
         log = string.Join("\n", c.Combat!.Log.Select(l => l.Text)); Check.True(log.Contains("睡梦中") && log.Contains("没有醒，遭到突袭"), log);
         Check.True(E(c).Standard!.Conditions!.Contains("Unconscious") && E(c).Standard!.Conditions!.Contains("Prone"));
@@ -240,7 +311,7 @@ internal static class StandardCombatTests
         // Taken unawares outright, as the adventure says: Surprised without anybody's Stealth, and drunk for the whole fight.
         c = Campaign(); (c.CombatAgentSessions ??= []).Add(new() { Id = "s", SceneId = c.SceneId, EncounterId = ContentRuntime.AvailableEncounter(c)!.Id, ParentActorId = c.ActingActorId, ParentRunId = "", ParentIntentId = "",
             ParentCredentialHash = "", Profile = null!, ToolContractVersion = 0, StartedVersion = c.Version, Members = [c.ActingActorId],
-            Handoff = new("", "", [], Unseen: true, Surprised: [sleeper], Afflicted: [new(sleeper, "Poisoned", "喝得烂醉")]) });
+            Handoff = new("", "", [], Unseen: true, Surprised: [foe], Afflicted: [new(foe, "Poisoned", "喝得烂醉")]) });
         new CombatEngine(new SequenceDice(10, 10, 15, 3)).Resolve(c, "combat.start", "");
         log = string.Join("\n", c.Combat!.Log.Select(l => l.Text)); Check.True(log.Contains("毫无防备，遭到突袭") && log.Contains("喝得烂醉") && !log.Contains("隐匿"), log);
         Check.Equal(3, E(c).InitiativeRoll); Check.True(E(c).Standard!.Conditions!.SequenceEqual(["Poisoned"]));
@@ -281,6 +352,22 @@ internal static class StandardCombatTests
             Check.Equal("friend0", c.Combat.ActiveActorId); bram.HitPoints = bram.MaxHitPoints / 2; int struck = c.Combat.Log.Count(l => l.ActorId == "friend0" && l.Attack is not null);
             engine.Resolve(c, "combat.cover", "friend0");
             Check.True(bram.Dodging && c.Combat.Log.Count(l => l.ActorId == "friend0" && l.Attack is not null) == struck);
+            // Unhurt with empty hands: the best weapon carried is drawn and used.
+            while (c.Combat.ActiveActorId == "player") engine.Resolve(c, "combat.end_turn", "");
+            bram.HitPoints = bram.MaxHitPoints; var ch = PartyEngine.CharacterFor(c, "friend0"); string best = EquipmentLoadout.Read(ch).MeleeMainHandId;
+            PartyEngine.SetCharacter(c, "friend0", EquipmentLoadout.Commit(ch with { HitPoints = ch.MaxHitPoints }, new CharacterLoadout()));
+            engine.Resolve(c, "combat.cover", "friend0");
+            Check.Equal(best, EquipmentLoadout.Read(PartyEngine.CharacterFor(c, "friend0")).MeleeMainHandId);
+            Check.Equal(struck + 1, c.Combat.Log.Count(l => l.ActorId == "friend0" && l.Attack is not null));
+            // One of the party bleeding out is seen to before any foe.
+            c = Campaign();
+            c.PartyMembers.Add(new() { Id = "friend0", TokenHash = "test-only", Character = CharacterEngine.Create("Bram", CharacterEngine.Fighter) });
+            engine = new CombatEngine(new SequenceDice(1, 20, 2, 20, 1, 1, 1, 1, 1, 1, 1, 1));
+            engine.Resolve(c, "combat.start", ""); Check.Equal("friend0", c.Combat!.ActiveActorId);
+            c.Character = c.Character.Required() with { HitPoints = 0, Conditions = ["Unconscious", "Prone"] };
+            var fallen = c.Combat.Units.Single(u => u.Id == "player"); fallen.HitPoints = 0; fallen.Standard!.Conditions = ["Unconscious", "Prone"]; fallen.Standard.ZeroHitPointUnconscious = true;
+            engine.Resolve(c, "combat.cover", "friend0");
+            Check.True(c.Combat.Log.Any(l => l.ActorId == "friend0" && l.Kind == "stabilize" && l.Check!.Success) && !c.Combat.Log.Any(l => l.ActorId == "friend0" && l.Attack is not null));
         }
         finally { SeatPresence.Clock = TimeProvider.System; }
         return Task.CompletedTask;

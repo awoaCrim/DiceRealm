@@ -29,7 +29,7 @@ internal static class MapIndependentPerceptionTests
                 TestMonsters.Place("monster:xmm:goblin-warrior", "枯牙", "ranged", new(5.5 / 12, 2.5 / 8), "three-quarters-cover", "隔离来源：灌木后脱离视线。"),
                 TestMonsters.Place("monster:xmm:goblin-warrior", "石耳", "ranged", new(5.5 / 12, 4.5 / 8), "three-quarters-cover", "隔离来源：灌木后脱离视线。") };
             var dice = new SequenceDice(10, 11, 20, 1, 1);
-            var setup = RuntimeEncounters.Prepare(c, map, null, "隔离遭遇", c.SceneId, "隔离真实来源", "场景掩护及位置", positions, [], 46);
+            var setup = RuntimeEncounters.Prepare(c, map, null, "隔离遭遇", c.SceneId, "隔离真实来源", "场景掩护及位置", positions, []);
             Check.True(setup.Layout is null && c.Board is null && dice.Count == 0);
             setup = RuntimeEncounters.Establish(c, map, setup, positions, new RulesEngine(dice));
             Check.Equal(2, dice.Count); Check.True(c.Combat is null && setup.Layout is null);
@@ -37,7 +37,7 @@ internal static class MapIndependentPerceptionTests
             Check.True(CombatAgentSessions.DelegatableEncounter(c) is null);
             Check.Equal(map.Grid, RuntimeEncounters.TacticalMap(c, map).Grid);
             string before = JsonSerializer.Serialize(c, JsonFiles.Options);
-            Check.Throws<GameException>(() => RuntimeEncounters.Prepare(c, map, null, "重复", c.SceneId, "隔离真实来源", "不可重建", positions, [], 46));
+            Check.Throws<GameException>(() => RuntimeEncounters.Prepare(c, map, null, "重复", c.SceneId, "隔离真实来源", "不可重建", positions, []));
             Check.Throws<GameException>(() => BoardCombat.Prepare(c, setup.Definition, map));
             EncounterConcealment.RefreshSight(c, map);
             Check.Equal(before, JsonSerializer.Serialize(c, JsonFiles.Options)); Check.Equal(2, dice.Count);
@@ -112,7 +112,7 @@ internal static class MapIndependentPerceptionTests
         var positions = new[] { TestMonsters.Place("monster:xmm:goblin-warrior", "石耳", "ranged", new(5.5 / 12, 2.5 / 8),
             "three-quarters-cover", "隔离隐匿") };
         var dice = new SequenceDice(10);
-        var setup = RuntimeEncounters.Prepare(c, map, null, "隔离视线", c.SceneId, "隔离来源", "场景依据", positions, [], 46);
+        var setup = RuntimeEncounters.Prepare(c, map, null, "隔离视线", c.SceneId, "隔离来源", "场景依据", positions, []);
         RuntimeEncounters.Establish(c, map, setup, positions, new RulesEngine(dice));
         EncounterConcealment.Search(c, setup.Definition.Id, "own-search", 20, waitForNarrative: true);
         string own = c.ActingActorId;
@@ -126,7 +126,7 @@ internal static class MapIndependentPerceptionTests
         Check.True(bound.Concealment![0].KnownActors.Contains(peer.Id)); Check.Equal(1, dice.Count);
         Check.True(bound.Observations![0].UnpresentedIds is { Length: 1 }); // Original pending story is not silently delivered.
         c.ActingActorId = peer.Id;
-        Check.True(SharedBoard.Project(c, tactical, true).Tokens.Any(t => t.Name == "石耳"));
+        Check.True(SharedBoard.Project(c, tactical, true).Tokens.Any(t => t.Summary == "石耳"));
         c.ActingActorId = own; RuntimeEncounters.ValidateState(c); SharedBoard.ValidateState(c);
     }
 

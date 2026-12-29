@@ -154,7 +154,7 @@ public sealed partial class StandardCombatEngine
     private void Sustain(Campaign c, CombatUnit p, CombatUnit z, SpellCard card)
     {
         var parts = RollDamage(c, z, card.Sustain);
-        Add(c, "combat.cast", p.Id, $"{card.Label} / {z.Name}：电弧持续，" + string.Join("+", parts.Select(x => $"{x.Amount} {x.Type}")) + "伤害；不消耗法术位。", target: z.Id,
+        AddCast(c, p, card, $"{card.Label} / {z.Name}：电弧持续，" + string.Join("+", parts.Select(x => $"{x.Amount} {x.Type}")) + "伤害；不消耗法术位。", target: z.Id,
             displayText: $"{p.Name}的电弧再次击中{z.Name}。");
         Damage(c, z, p.Id, parts);
     }

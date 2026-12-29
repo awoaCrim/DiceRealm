@@ -99,7 +99,7 @@ LLM负责理解、叙事及结构化变更提议，服务器负责规则、权�
 
 - 每条规则只出现一次（信息与受众、叙事写法、隐藏单位、读状态共用）；探索的做法写成“局面 → 动作”的正向列表。
 - 工具描述只说明本工具做什么、参数怎么填，不写跨工具流程，不带 `vNN:` 补丁前缀或英文。
-- 按状态注入的只放在帧里：`workingContext.guidance` 换成服务端按当前遭遇/有无队友/有无地图生成的局面提示（`HarnessExecutionService.Situation`）；正在生成的开场 `opening.instruction` 换成 `HarnessRuleBook.Opening`。
+- 按状态注入的只放在帧里：`workingContext.guidance` 换成服务端按当前遭遇/有无队友/有无地图生成的局面提示（`HarnessExecutionService.Situation`）。开场只发自己的一条 system 和一个工具，见[开场](../../../docs/harness-runtime.md#开场契约82)。
 - 保存的帧不变（旧文字照常校验与回放），只在发给模型的投影里去掉已进规则书的字段（`HarnessProviderContext.Strip`）以及历史信封的 `memory.notice`。
 - system 第一段（冒险或战斗提示词）只写人设、基调和文风；机制、信息权限和工具用法只在规则书里。随程序提供的提示词按此编写。
 - 发给模型的历史只留模型用得上的内容：不发保护清单，不发只推进叙事的回执，结算结果只发一份；来源用 12 位 `ref`（正文 revision 前缀）指代，不发 id、版本和分组，`ctx_expand` 只收 `ref`。服务器自己的记账字段（revision 计数、作者、来源序号）不发给模型。
@@ -113,9 +113,9 @@ LLM负责理解、叙事及结构化变更提议，服务器负责规则、权�
 
 探索 checklist 追加 `HarnessDmChecklist.CheckReferenceRule`（DC 六档与常见能力/技能搭配，普通检定不再先查 `dm_reference(checks)`/`rules_search`）；工具目录与战斗 checklist 同契约58，旧 0..58 运行不变。原因：真实模型每次普通检定前多花两轮查资料。
 
-### 后加入的公开到场（契约58）
+### 剧本写定的可委派遭遇（契约58）
 
-公共开场保存后入场的玩家，开场帧带 `opening.writeArrival=true`，可写最多两句、200 字以内只关于本人加入的第三人称公开到场；不重述场景、他人或已保存开场，已写过此人则留空。`writePublic` 与 `opening.publicText` 含义不变。剧本写定的可委派遭遇另在探索帧遭遇说明追加 `GameService.AuthoredEncounterRule`（可直接委派，`executableProfileId` 只限 `encounter_prepare`，委派前用 `token_spawn` 补齐站位）。契约58只在 `opening_commit` 描述追加到场例外；checklist与契约57相同，旧0..57运行不变。
+剧本写定的可委派遭遇另在探索帧遭遇说明追加 `GameService.AuthoredEncounterRule`（可直接委派，`executableProfileId` 只限 `encounter_prepare`，委派前用 `token_spawn` 补齐站位）。
 
 ### 叙事不复述玩家原话（契约57）
 

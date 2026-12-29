@@ -51,10 +51,10 @@ internal static class RuntimeEncounterHttpTests
         peerAuth = await game.AuthorizeHarness(id, peer.AccessToken, default);
         var frame = await game.ReadHarnessExecution(id, guest.AccessToken, auth.ActorId, Id(), "观察当前处境", auth.Version, default);
         HarnessExecutionProtocol.Validate(frame, auth.Version);
-        Check.Equal("actor", frame.Board!.State!.Tokens.Single(t => t.Name == "PERSONAL_HIDDEN_UNIT").Visibility);
+        Check.Equal("actor", frame.Board!.State!.Tokens.Single(t => t.Summary == "PERSONAL_HIDDEN_UNIT").Visibility);
         var other = await game.ReadHarnessExecution(id, peer.AccessToken, peerAuth.ActorId, Id(), "观察当前处境", peerAuth.Version, default);
         HarnessExecutionProtocol.Validate(other, peerAuth.Version);
-        Check.True(!other.Board!.State!.Tokens.Any(t => t.Name == "PERSONAL_HIDDEN_UNIT"));
+        Check.True(!other.Board!.State!.Tokens.Any(t => t.Summary == "PERSONAL_HIDDEN_UNIT"));
         Check.Equal(1, dice.Count);
     }
 

@@ -81,6 +81,7 @@
           "reason": { "type": "string", "minLength": 1, "maxLength": 120 },
           "amount": { "type": "integer", "minimum": 1, "maximum": 100000 },
           "each": { "type": "boolean" },
+          "about": { "type": "array", "items": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" }, "description": "The people, places and encounters the reason speaks of; players read it once they know of all of them." },
           "when": { "$ref": "#/$defs/condition" }
         },
         "required": ["id", "reason", "amount", "when"]
@@ -414,6 +415,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "kind": { "type": "string", "minLength": 1, "maxLength": 120, "description": "What it is. With it, name is this one's own name; without it, name says what it is and the room gives it a name." },
+        "nameStyle": { "enum": ["common", "guttural", "lyrical", "monosyllabic", "sinister", "whimsical"], "description": "The manner of that name where its stat block's is not the one." },
+        "appearance": { "type": "string", "minLength": 1, "maxLength": 8000, "description": "How this one looks, for its portrait." },
+        "npcId": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" },
         "id": {
           "type": "string",
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
@@ -722,6 +727,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "setting": { "enum": ["dungeon", "town", "wild"], "description": "What kind of place it is; the music follows it. Absent: wild." },
+        "weather": { "enum": ["clear", "rain", "fog"] },
+        "ambience": { "enum": ["inn"] },
         "id": {
           "type": "string",
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
@@ -997,6 +1005,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "shortNames": { "type": "array", "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 40 }, "description": "What people call them for short once their name is known." },
+        "appearance": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "introduction": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "alias": { "type": "string", "minLength": 1, "maxLength": 120, "description": "What the party calls them until named holds." },
+        "named": { "$ref": "#/$defs/condition" },
         "id": {
           "type": "string",
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"

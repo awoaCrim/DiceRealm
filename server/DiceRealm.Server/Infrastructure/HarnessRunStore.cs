@@ -388,16 +388,9 @@ public sealed partial class HarnessRunStore(DataDirectory directory, ILogger<Har
                     accepted.Length > 4096 || accepted != accepted.Trim() ||
                     HarnessJson.Fingerprint(step.Result!.Value) != HarnessJson.Fingerprint(HarnessJson.Element(outcome.Reply)))
                     throw new InvalidDataException();
-                if (r.Opening)
-                {
-                    var args = HarnessJson.Read<OpeningNarrativeArgs>(step.ToolRequest.Arguments);
-                    if (WorldMemories.Breaks(accepted) != (args.Public is null ? null : WorldMemories.Breaks(args.Public).Trim()) || args.Private is { Length: > 1024 }) throw new InvalidDataException();
-                }
-                else if (!deed)
-                {
-                    var args = HarnessJson.Read<NarrativeHarnessArgs>(step.ToolRequest.Arguments);
-                    if (args.Complete == false || WorldMemories.Breaks(accepted) != args.PublicText()) throw new InvalidDataException();
-                }
+                // The text accepted is on record beside the arguments it came from. It is not worked out from them again here: how
+                // a passage is tidied may change, and a room must not be locked for having been told under an older way.
+                if (!r.Opening && !deed && HarnessJson.Read<NarrativeHarnessArgs>(step.ToolRequest.Arguments).Complete == false) throw new InvalidDataException();
                 if (r.Status == "completed" && r.Text != accepted) throw new InvalidDataException();
             }
             if (step.ToolRequest is { } request && (step.Kind == "model" || request.Arguments.ValueKind != JsonValueKind.Object ||

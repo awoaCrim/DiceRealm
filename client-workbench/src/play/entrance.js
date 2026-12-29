@@ -1,7 +1,7 @@
 // The page before a room is open: sign in with the account the admin made, then continue in one of
 // your rooms or join another with its number and password. An invitation link (room number in the
 // query, password in the fragment) skips the join form. Rooms are opened in the workbench, not here.
-import {h,initial} from '../dom.js';
+import {h} from '../dom.js';
 import {icon} from '../icons.js';
 import {openBuilder} from './builder.js';
 import * as join from './join.js';
@@ -76,6 +76,7 @@ export function showEntrance(root,{api,storage,origin,start},message=''){
     try{catalog=await api.request('build-catalog',null);}
     catch{home('暂时连不上服务器，建卡页没有打开。稍后再点一次「加入房间」。');return;}
     const evaluate=value=>api.request('build-evaluate',null,{build:value});
+    const write=(value,prototype)=>api.request('build-persona',{accessToken:accounts.account(storage)?.accessToken},{build:value,prototype});
     const rulebook=createRulebook({auth:()=>({roomNumber,password})});
     const onSave=value=>{try{join.saveDraft(storage,value);}catch{/* The draft stays open in this page. */}};
     const onAdopt=(value,{portrait=true}={})=>{
@@ -85,7 +86,7 @@ export function showEntrance(root,{api,storage,origin,start},message=''){
       void submit();
     };
     root.replaceChildren();
-    openBuilder(root,{catalog,saved:join.savedDraft(storage,catalog),evaluate,rulebook,onSave,onAdopt,onClose:leave});
+    openBuilder(root,{catalog,saved:join.savedDraft(storage,catalog),evaluate,write,rulebook,onSave,onAdopt,onClose:leave});
   }
 
   // ── join a room ──
@@ -124,7 +125,7 @@ export function showEntrance(root,{api,storage,origin,start},message=''){
       rooms.length?h('ul.en-seats',{},...rooms.map(room=>h('li.en-row',{},
         h('button.en-seat',{type:'button',onclick:()=>void start(join.roomSession(origin,account,room.id))},
           // Like a saved game: the character's class emblem, its name, then class and level and the room.
-          room.characterClass?art('class',room.characterClass,buildName('class',room.characterClass)):h('span.en-avatar',{},initial(room.character,'席')),
+          room.characterClass?art('class',room.characterClass,buildName('class',room.characterClass)):h('span.en-avatar',{},icon('user')),
           h('span.en-row-text',{},h('b',{},room.character),
             h('small',{},[room.characterClass?buildName('class',room.characterClass)+(room.characterLevel?' '+room.characterLevel+' 级':''):'',room.name,room.archived?'已结束':''].filter(Boolean).join(' · '))),
           icon('chevron-right'))))):null,

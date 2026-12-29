@@ -43,6 +43,12 @@ internal static class WorkbenchTests
         Check.Equal(HttpStatusCode.OK,play.StatusCode);
         Check.True(play.Headers.GetValues("Content-Security-Policy").Single().Contains("frame-ancestors 'none'"));
         var playHtml = await play.Content.ReadAsStringAsync();
+        // The page names every module it will import, under an address of this build that browsers may keep for good.
+        var modules = Regex.Matches(playHtml, "rel=\"modulepreload\" href=\"(\\./~[0-9a-f]{12}/[^\"]+)\"").Select(m => m.Groups[1].Value).ToArray();
+        Check.True(modules.Length > 50 && modules.Distinct().Count() == modules.Length && modules.Any(m => m.EndsWith("/src/story-dialogue.js")));
+        Check.True((await host.Http.GetAsync("/play/" + modules[0][2..])).Headers.CacheControl!.ToString().Contains("immutable"));
+        var stale = await host.Http.GetAsync("/play/~000000000000/src/play/main.js");
+        Check.Equal(HttpStatusCode.OK, stale.StatusCode); Check.Equal("no-cache", stale.Headers.CacheControl!.ToString());
         Check.True(playHtml.Contains("src/play/main.js"));
         foreach (Match match in Regex.Matches(playHtml,"(?:src|href)=\"(\\./[^\"]+\\.(?:js|css))\""))
             Check.Equal(HttpStatusCode.OK,(await host.Http.GetAsync("/play/" + match.Groups[1].Value[2..])).StatusCode);

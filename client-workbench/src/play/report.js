@@ -3,6 +3,7 @@
 // passed), and the moments worth retelling. Opens in a window and saves as one self-contained page to
 // share. Display only; every number comes from the server's records.
 import {h} from '../dom.js';
+import {faceArt} from './art.js';
 import {activityResultItems,recordedCheckParts} from '../combat-log.js';
 import {ruleName} from '../rule-labels.js';
 import {highlights,highlightElement} from './highlights.js';
@@ -24,22 +25,21 @@ export async function fightBest(read,snapshot,fight){
   return highlights(await readStory(read,fight.through??snapshot.version,Math.max(0,fight.from-1)),names(snapshot),{fight:fight.id}).mvp;
 }
 
-// The report, with 保存战报 to download it as a page. It opens on the card of one fight, or of the whole adventure.
+// The report, with 保存战报 to download it as a page. A fight just won opens its own card; the report is of the whole adventure.
 export function openReport(dialogs,read,snapshot,{fight='',face=()=>null}={}){
-  dialogs.open({title:'战报',render:async({body,isDisposed})=>{
+  dialogs.open({title:fight?'战斗高光':'战报',render:async({body,isDisposed})=>{
     body.replaceChildren(h('p.rp-wait',{},'正在整理…'));
     const entries=await readStory(read,snapshot.version),model=reportModel(snapshot,entries);if(isDisposed())return;
-    const members=names(snapshot),classOf=id=>String(snapshot.party?.members?.find(m=>m.id===id)?.character?.className||'').toLowerCase();
-    const fought=(snapshot.fights||[]).find(f=>f.id===fight),over=(snapshot.fights||[]).filter(f=>f.through);
-    const card=f=>highlightElement(highlights(entries,members,f?{fight:f.id}:{}),{title:f?f.title:model.title,sub:f?'':model.stats[0][1],face,classOf});
-    const top=h('div.hl-slot'),pick=over.length?h('select',{'aria-label':'高光范围',onchange:()=>top.replaceChildren(card(over.find(f=>f.id===pick.value))||'')},
-      h('option',{value:''},'整场冒险'),...[...over].reverse().map(f=>h('option',{value:f.id,selected:f.id===fight},f.title))):null;
-    top.replaceChildren(card(fought)||'');
+    const members=names(snapshot),slug=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,'-');
+    const pictured=id=>{const own=face(id),ch=snapshot.party?.members?.find(m=>m.id===id)?.character;return own?own.cloneNode(true):ch?faceArt(slug(ch.species),slug(ch.className)):null;};
+    const fought=(snapshot.fights||[]).find(f=>f.id===fight);
+    // One fight is its own four things; the whole adventure is those and the totals.
+    const page=h('div.rp',{},highlightElement(highlights(entries,members,fought?{fight}:{}),{face:pictured})||h('p.rp-wait',{},'这场没有值得一提的。'),...(fought?[]:reportSections(model)));
     const save=h('button.btn.btn-primary.rp-save',{type:'button',onclick:()=>{
       const url=URL.createObjectURL(new Blob([reportHtml(model)],{type:'text/html'}));
       const a=h('a',{href:url,download:model.title+' 战报.html'});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }},'保存战报');
-    body.replaceChildren(h('div.hl-pick',{},pick),top,reportElement(model),h('div.rp-foot',{},save));
+    body.replaceChildren(page,...(fought?[]:[h('div.rp-foot',{},save)]));
   }});
 }
 
@@ -84,14 +84,15 @@ export function reportModel(s,entries){
 const rows=p=>[['攻击',p.attacks?p.hits+' / '+p.attacks+' 命中':'—'],['重击',String(p.crits)],['天然 1',String(p.fumbles)],
   ['总伤害',String(p.damage)],['最重一击',p.best?String(p.best):'—'],['检定',p.checks?p.passed+' / '+p.checks+' 成功':'—']];
 
-export function reportElement(model){
-  return h('div.rp',{},
-    h('dl.rp-stats',{},...model.stats.map(([k,v])=>h('div',{},h('dt',{},k),h('dd',{},v)))),
-    model.moments.length?h('section.rp-sec',{},h('h4',{},'高光时刻'),h('ul.rp-moments',{},...model.moments.map(m=>h('li',{'data-kind':m.kind},
-      h('b',{},m.title),h('span',{},m.who+' · '+m.text))))):null,
-    h('section.rp-sec',{},h('h4',{},'队伍'),h('div.rp-people',{},...model.people.map(p=>h('div.rp-person',{},
-      h('p.rp-name',{},p.name,h('small',{},p.detail)),h('dl',{},...rows(p).flatMap(([k,v])=>[h('dt',{},k),h('dd',{},v)])))))),
-    model.quests.length?h('section.rp-sec',{},h('h4',{},'任务'),h('ul.rp-quests',{},...model.quests.map(q=>h('li',{'data-done':String(q.done)},h('span.sheet-pips',{},h(q.done?'i.is-on':'i')),h('span',{},q.title))))):null);
+// The totals, the moments, and the party side by side: a row a number, a column a character.
+function reportSections(model){
+  const lines=model.people.map(rows);
+  return [h('dl.rp-stats',{},...model.stats.map(([k,v])=>h('div',{},h('dt',{},k),h('dd',{},v)))),
+    model.people.length?h('section.sheet-block',{},h('h4',{},'队伍'),h('div.rp-scroll',{},h('table.rp-table',{},
+      h('thead',{},h('tr',{},h('td'),...model.people.map(p=>h('th',{scope:'col'},p.name)))),
+      h('tbody',{},...lines[0].map(([label],i)=>h('tr',{},h('th',{scope:'row'},label),...lines.map(l=>h('td',{},l[i][1])))))))):null,
+    model.moments.length?h('section.sheet-block',{},h('h4',{},'高光时刻'),h('ul.rp-moments',{},...model.moments.map(m=>h('li',{'data-kind':m.kind},
+      h('b',{},m.title),h('span',{},m.who),h('span',{},m.text))))):null].filter(Boolean);
 }
 
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));

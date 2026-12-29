@@ -106,40 +106,36 @@ export function battleRollLine(entry,{nameFor=id=>id,die=()=>null}={}){
   const attack=entry.attack,actor=nameFor(entry.actorId);
   const math=(rolls,selected,modifier,total,bonus=[])=>'d20 '+(rolls.length>1?rolls.join(' / ')+' 取 '+selected:rolls[0])+
     (modifier?(modifier>0?' + ':' − ')+Math.abs(modifier):'')+signedDice(bonus)+' = '+total;
-  const line=(outcome,label,...parts)=>h('div.msg.msg-roll.msg-battle',{'data-outcome':outcome,'data-combat-sequence':String(entry.sequence)},
-    h('p.roll-line.msg-c',{},die(),h('span.roll-name',{'data-unit':entry.actorId||null},actor),h('span.roll-label',{},...[label].flat()),...parts.filter(Boolean)));
-  const sep=()=>h('span.roll-sep',{'aria-hidden':'true'},'·');
+  // One record, one line: who, what, the total and how it went. The sum behind it is on the line's label.
+  const line=(outcome,sum,label,...parts)=>h('div.msg.msg-roll.msg-battle',{'data-outcome':outcome,'data-combat-sequence':String(entry.sequence)},
+    h('p.roll-line.msg-c',{'data-hint':sum},die(),h('span.roll-name',{'data-unit':entry.actorId||null},actor),h('span.roll-label',{},...[label].flat()),...parts.filter(Boolean)));
+  const total=value=>h('b.roll-total',{},String(value)),edge=roll=>modes[roll.mode]&&roll.mode!=='normal'?h('span.roll-edge',{'data-edge':roll.mode},modes[roll.mode]):null,
+    why=roll=>roll.why?[roll.mode==='normal'?'':modes[roll.mode],roll.why].filter(Boolean).join('：'):'';
   if(attack&&Array.isArray(attack.rolls)&&attack.rolls.length){
     const target=(entry.presentation?.units||[]).find(unit=>unit.id!==entry.actorId),verdict=attack.critical?'重击':attack.hit?'命中':attack.graze?'擦掠':'未命中';
-    const type=/= \d+ ([A-Za-z]+)[。，；]/.exec(entry.text||'')?.[1],used=attack.effectiveDice?.length?attack.effectiveDice:attack.damageRolls||[];
+    const type=attack.damageType,used=attack.effectiveDice?.length?attack.effectiveDice:attack.damageRolls||[];
     // "4 + 2 挥砍 + 神圣惩击 8 光耀 = 14": each part keeps its own type when they differ.
     const extras=attack.extras||[],mixed=extras.some(e=>e.damageType!==type);
-    const damage=Number.isFinite(attack.damage)&&attack.damage>0?h('p.roll-line.roll-damage.msg-c',{},wordGlyph(mixed||!type?'':ruleName(type))||glyph('blood','伤害'),
-      h('span.roll-math',{},(used.length?used.join(' + '):'')+(used.length&&attack.damageModifier?(attack.damageModifier>0?' + ':' − ')+Math.abs(attack.damageModifier):'')+
-        (mixed&&type?' '+ruleName(type):'')+extras.map(e=>' + '+e.name+' '+e.damage+(mixed?' '+ruleName(e.damageType):'')).join('')+(used.length?' = ':'')),
-      h('b.roll-total',{},String(attack.damage)),type&&!mixed?h('span',{},ruleName(type)):null):null;
-    const node=line(attack.hit||attack.critical?'success':attack.graze?'neutral':'failure',[glyph('sword','攻击'),target?h('span.roll-target',{'data-unit':target.id},nameFor(target.id)):null],
-      edgeMark(attack),sep(),
-      h('span.roll-math',{},math(attack.rolls,attack.selected,attack.modifier-(attack.bonusRolls||[]).reduce((a,b)=>a+b,0),attack.total,attack.bonusRolls||[])),h('span.roll-dc',{},glyph('shield','护甲等级'),number(attack.armorClass)),
-      h('span.roll-result',{},verdict));
+    const hurt=Number.isFinite(attack.damage)&&attack.damage>0,harm=hurt?'伤害 '+(used.length?used.join(' + '):'')+(used.length&&attack.damageModifier?(attack.damageModifier>0?' + ':' − ')+Math.abs(attack.damageModifier):'')+
+      (mixed&&type?' '+ruleName(type):'')+extras.map(e=>' + '+e.name+' '+e.damage+(mixed?' '+ruleName(e.damageType):'')).join('')+(used.length?' = ':'')+attack.damage+(type&&!mixed?' '+ruleName(type):''):'';
+    const thrown=math(attack.rolls,attack.selected,attack.modifier-(attack.bonusRolls||[]).reduce((a,b)=>a+b,0),attack.total,attack.bonusRolls||[])+' 对 AC '+number(attack.armorClass);
+    const node=line(attack.hit||attack.critical?'success':attack.graze?'neutral':'failure',[why(attack),thrown,harm].filter(Boolean).join(' · '),[glyph('sword','攻击'),target?h('span.roll-target',{'data-unit':target.id},nameFor(target.id)):null],
+      edge(attack),total(attack.total),h('span.roll-result',{},verdict),hurt?h('span.roll-harm',{},wordGlyph(mixed||!type?'':ruleName(type))||glyph('blood','伤害'),h('b',{},String(attack.damage))):null);
     node.dataset.attack=attack.critical?'critical':attack.hit?'hit':attack.graze?'graze':'miss';
-    if(damage)node.append(damage);
     return node;
   }
-  const initiative=entry.kind==='initiative'?/先攻 d20 \[(\d+)(?:, ?(\d+))?\] ?([+−-]\d+) = (-?\d+)/.exec(entry.text||''):null;
-  if(initiative){
-    const rolls=[initiative[1],initiative[2]].filter(Boolean).map(Number),modifier=Number(initiative[3].replace('−','-'));
-    return line('neutral','先攻',sep(),h('span.roll-math',{},math(rolls,Number(initiative[4])-modifier,modifier,initiative[4])));
+  if(entry.kind==='initiative'&&entry.check?.rolls?.length){
+    const {rolls,selected,modifier}=entry.check;
+    return line('neutral',math(rolls,selected,modifier,entry.check.total),'先攻',total(entry.check.total));
   }
   // A save or check rolled in the fight (death save, concentration, Medicine, Search) reads the same way.
   const check=entry.check;
   if(check&&Array.isArray(check.rolls)&&check.rolls.length&&check.mode!=='automatic-failure'){
     const parts=recordedCheckParts(check),bonus=check.bonusRolls||[];
-    const node=line(parts.verdict==='成功'?'success':parts.verdict==='失败'?'failure':'neutral',parts.label,
-      edgeMark(check),sep(),
-      // A check's modifier is its own; its bonus dice (Bless, Guidance) stand beside it. An attack's modifier includes them.
-      h('span.roll-math',{},math(check.rolls,check.selected,check.modifier,check.total,bonus)),
-      parts.dc!=='—'?h('span.roll-dc',{},'DC '+parts.dc):null,parts.verdict?h('span.roll-result',{},parts.verdict):null);
+    // A check's modifier is its own; its bonus dice (Bless, Guidance) stand beside it. An attack's modifier includes them.
+    const thrown=math(check.rolls,check.selected,check.modifier,check.total,bonus)+(parts.dc!=='—'?' 对 DC '+parts.dc:'');
+    const node=line(parts.verdict==='成功'?'success':parts.verdict==='失败'?'failure':'neutral',[why(check),thrown].filter(Boolean).join(' · '),parts.label,
+      edge(check),total(check.total),parts.verdict?h('span.roll-result',{},parts.verdict):null);
     for(const [key,value] of Object.entries(natural(check,actor)))node.setAttribute(key,value);
     return node;
   }

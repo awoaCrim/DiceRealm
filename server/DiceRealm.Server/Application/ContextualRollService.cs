@@ -104,11 +104,13 @@ public sealed partial class GameService
                             c.ActingActorId = leader.ActorId;
                             if (!Adventure.Choices(c).Any(a => a.Kind == leader.Intent!.Kind && a.Target == leader.Intent.Target))
                                 throw new GameException("roll_context_changed", "原遭遇已不可用，请放弃后重新选择。", 409);
+                            // Thrown is thrown: the turns that follow may ask the same players for their next roll.
+                            foreach (var member in group) member.Status = "resolved";
                             result = await ExecuteAction(c, leader.Action!, leader.Intent, true, leader.PromptCalls.ToList(), leader.Id, leader.IntentId,
                                 namingVersion: leader.NpcNamingVersion, useCurrentBoardMap: leader.UseCurrentBoardMap);
                         }
                         finally { c.ActingActorId = actor; }
-                        foreach (var member in group) { member.Status = "resolved"; member.Result = result; }
+                        foreach (var member in group) member.Result = result;
                     }
                 }
                 else if (roll.SceneCheck is not null)
@@ -139,6 +141,7 @@ public sealed partial class GameService
                     if (!Adventure.Choices(c).Any(a => a.Kind == intent.Kind && a.Target == intent.Target))
                         throw new GameException("roll_context_changed", "原行动已不可用，请放弃后重新选择。", 409);
                     bool systemAction = CombatEngine.Kinds.Contains(intent.Kind) || CharacterEngine.Kinds.Contains(intent.Kind) || GrowthEngine.Kinds.Contains(intent.Kind);
+                    roll.Status = "resolved";
                     result = await ExecuteAction(c, roll.Action!, intent, systemAction, roll.PromptCalls.ToList(), roll.Id, roll.IntentId,
                         namingVersion: roll.NpcNamingVersion, useCurrentBoardMap: roll.UseCurrentBoardMap);
                 }
@@ -153,9 +156,18 @@ public sealed partial class GameService
 
     // A teammate's share of a check is rolled for them when their seat is empty, as a DM rolls for a player who stepped away.
     private Task RollForTheAbsent(Campaign c) => SettleOthers(c, roll => roll.JoinsRollId is not null && SeatPresence.Known(c.Id, roll.ActorId) == false);
-    // A fight opens on where everybody stands: a share of a check and a death save not rolled yet are rolled now, and what a
-    // teammate was still about to do on their own is broken off.
-    private Task ClearForBattle(Campaign c) => CombatEngine.InCombat(c) ? Task.CompletedTask : SettleOthers(c, roll => roll.GroupId == "");
+    // A fight opens on where everybody stands: a share of a check not rolled yet is rolled now, and what a teammate was still
+    // about to do on their own is broken off. Whoever lies dying makes the next death save on their turn in it.
+    private Task ClearForBattle(Campaign c)
+    {
+        if (CombatEngine.InCombat(c)) return Task.CompletedTask;
+        foreach (var roll in c.PendingRolls.Where(r => r.Status == "pending" && r.Intent?.Kind == "character.death_save"))
+        {
+            roll.Status = "cancelled";
+            roll.Result = new("cancelled", "roll.cancel", "打起来了，这次死亡豁免到自己的回合再掷。", null, [], RollId: roll.Id, IntentId: roll.IntentId);
+        }
+        return SettleOthers(c, roll => roll.GroupId == "");
+    }
     private async Task SettleOthers(Campaign c, Func<PendingRoll, bool> which)
     {
         string acting = c.ActingActorId;
@@ -168,19 +180,18 @@ public sealed partial class GameService
         }
     }
 
-    private async Task<PendingRoll?> PrepareAutomaticDeathSave(Campaign c, string completedRollId = "", string intentId = "")
+    private async Task<PendingRoll?> PrepareAutomaticDeathSave(Campaign c)
     {
         if (c.Combat is not { Status: "active", Standard.Wait: { Kind: "death" } wait } ||
-            c.PendingRolls.Any(r => r.ActorId == wait.ActorId && r.Status == "pending" && r.Id != completedRollId)) return null;
+            c.PendingRolls.Any(r => r.ActorId == wait.ActorId && r.Status == "pending")) return null;
+        const string kind = "combat.death_save";
         string requestId = new Guid(Convert.FromHexString(JsonFiles.Hash("death-save:" + c.Combat.Id + ":" + c.Combat.Standard.TurnSerial + ":" + wait.ActorId))[..16]).ToString();
-        if (c.PendingRolls.Any(r => r.ActorId == wait.ActorId && r.Intent?.Kind == "combat.death_save" && r.Action?.RequestId == requestId)) return null;
+        if (c.PendingRolls.Any(r => r.ActorId == wait.ActorId && r.Intent?.Kind == kind && r.Action?.RequestId == requestId)) return null;
         string actor = c.ActingActorId;
         try
         {
             c.ActingActorId = wait.ActorId;
-            var request = new ActionRequest(requestId, c.Version, "combat.death_save");
-            var result = await PrepareAction(c, request, new("combat.death_save", ""), true, true, [],
-                intentId: wait.ActorId == actor ? intentId : "");
+            var result = await PrepareAction(c, new ActionRequest(requestId, c.Version, kind), new(kind, ""), true, true, []);
             return c.PendingRolls.Single(r => r.Id == result.RollId);
         }
         finally { c.ActingActorId = actor; }

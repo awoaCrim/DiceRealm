@@ -57,7 +57,7 @@ test('the correction endpoints accept only a complete action response and stay u
 test('world category tabs show one kind at a time and members never see hidden records or correction forms',async()=>{
   const host={snapshot:snapshot(true)},guest={snapshot:snapshot(false)};
   const hostCard=worldMemoryCard(host);
-  assert.deepEqual(hostCard.querySelectorAll('[role=tab]').map(tab=>tab.textContent),['人物','任务','地点','线索','事迹']);
+  assert.deepEqual(hostCard.querySelectorAll('[role=tab]').map(tab=>tab.textContent),['任务','人物','地点','线索','事迹']);
   assert.ok(hostCard.textContent.includes('守卫'));assert.ok(!hostCard.textContent.includes('密信'));
   assert.equal(hostCard.querySelectorAll('.world-correct').length,1);
   await click(byText(hostCard,'线索'));
@@ -202,7 +202,7 @@ test('world page shows recorded information, keeping host secrets and correction
   hostMount.dispatchEvent({type:'dispose'});assert.equal(document.body.querySelector('dialog'),null);
   const guest=drive(false,'live-b',undefined,4),guestMount=document.createElement('div');
   renderWorld(guestMount,guest.ctx);
-  assert.match(guestMount.textContent,/记录/);assert.doesNotMatch(guestMount.textContent,/密信/);
+  await click(byText(guestMount,'线索'));assert.match(guestMount.textContent,/还没有线索/);assert.doesNotMatch(guestMount.textContent,/密信/);
   assert.equal(guestMount.querySelectorAll('button').some(b=>b.textContent==='纠正这条信息'),false);guestMount.dispatchEvent({type:'dispose'});
 });
 

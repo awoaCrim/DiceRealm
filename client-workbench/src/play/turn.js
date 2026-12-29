@@ -127,17 +127,12 @@ export function canStartOpening({snapshot,mode,ready,session,active=[]}){
 // The one request the composer would send for this text, or an Error saying why not.
 // Returns {endpoint,payload} without requestId/version; the caller freezes those when it captures.
 export function composerRequest(turn,text){
-  if(openingNeeded(turn.snapshot))return canStartOpening(turn)?{endpoint:'adventure-opening',payload:{}}:new Error('开场还没准备好，稍等再试。');
+  if(openingNeeded(turn.snapshot))return canStartOpening(turn)?{endpoint:'adventure-opening',payload:{}}:new Error('现在还不能开始，稍等再试。');
   if(!canSend(turn))return new Error('先处理眼前的事，再说下一步。');
   const normalized=normalizeText(text);
   if(!normalized)return new Error('先写下你想做的事。');
   const {snapshot,session}=turn;
-  if(canConfirmRoll(session,snapshot)){
-    if(normalized!=='投掷'&&normalized!=='取消')return new Error('先投掷或取消这次投掷。');
-    const roll=snapshot.pendingRoll;
-    if(normalized==='投掷'&&(!roll.available||roll.version!==snapshot.version))return new Error(roll.reason||'情况变了，这次投掷只能取消。');
-    return {endpoint:'rolls/respond',payload:{rollId:roll.id,decision:normalized==='投掷'?'roll':'cancel'}};
-  }
+  if(canConfirmRoll(session,snapshot))return new Error('先投掷或取消这次投掷。');
   return session?.phase==='needsAnswer'
     ?{endpoint:'adventure-continue',payload:{sessionId:session.sessionId,text:normalized}}
     :{endpoint:'adventure-act',payload:{text:normalized}};

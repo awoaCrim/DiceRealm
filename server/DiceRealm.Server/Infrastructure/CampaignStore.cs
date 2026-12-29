@@ -410,6 +410,7 @@ public sealed partial class CampaignStore(DataDirectory directory, AccountStore?
             AdvancementEngine.ValidateState(campaign);
             StandardCombatEngine.ValidateState(campaign);
             AdvancementRestChoices.ValidateState(campaign);
+            TerrainShelf.Settle(directory.Root, campaign);
             campaign.Events.Clear();
             using (var tail = Open(id))
             using (var recent = tail.CreateCommand())
@@ -424,6 +425,7 @@ public sealed partial class CampaignStore(DataDirectory directory, AccountStore?
             CharacterEngine.Sync(campaign);
             int version = campaign.Version;
             campaign.ClockBefore = campaign.ElapsedSeconds;
+            if (write) NpcNames.Settle(campaign);
             var result = await operation(campaign);
             if (write) { using var db = Open(id); Save(db, campaign, version, importing: false); }
             return result;

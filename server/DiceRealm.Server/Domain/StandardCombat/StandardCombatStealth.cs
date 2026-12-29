@@ -8,6 +8,42 @@ public sealed partial class StandardCombatEngine
 {
     public const string HideAction = "hide", GrappleAction = "grapple";
     private static StandardHold? HiddenBy(CombatUnit u) => Body(u).Holds.FirstOrDefault(h => h.Action == HideAction);
+    // An enemy nobody of the party has found: not on their board, in their turn order, among their targets or in their records.
+    public static bool Lurks(CombatUnit u) => Npc(u) && Enemy(u) && u.Standard?.Holds.Any(h => h.Action == HideAction) == true;
+    // It shows itself by striking or casting (what it gains by striking unseen is reckoned first), by being hurt, by stepping into
+    // a clear view, or when one of the party comes beside it.
+    private static void Emerge(Campaign c, CombatUnit u, string how)
+    {
+        if (Lurks(u)) EndHold(c, u, HiddenBy(u)!, $"{u.Name}{how}，隐匿结束。", $"{u.Name}现出身形。");
+    }
+    // True when one of the party has found somebody by coming near.
+    private static bool StumbleOn(Campaign c, CombatUnit mover)
+    {
+        var b = Board(c);
+        if (Lurks(mover)) { if (b.Units.Any(p => !Enemy(p) && Able(p) && !Concealed(c, p, mover))) Emerge(c, mover, "离开了藏身处"); }
+        else if (!Enemy(mover) && Able(mover) && b.Units.Where(z => Lurks(z) && Standing(z) && CombatGeometry.Distance(mover, z) <= 5).ToArray() is { Length: > 0 } near)
+        {
+            foreach (var foe in near) Find(c, mover, foe);
+            return true;
+        }
+        return false;
+    }
+    // A step onto the very space of somebody lying in wait: they are found, and the step is not taken.
+    private static bool Blunder(Campaign c, CombatUnit mover, int x, int y)
+    {
+        if (Enemy(mover) || Board(c).Units.FirstOrDefault(z => Lurks(z) && Standing(z) && z.X == x && z.Y == y) is not { } foe) return false;
+        Find(c, mover, foe);
+        return true;
+    }
+    // The walk was chosen without knowing of them: it ends here, or on the first space of its own when this one is an ally's, and the
+    // movement left is the player's to spend anew.
+    private static void Halt(Campaign c, CombatUnit mover)
+    {
+        var steps = c.StandardCombatFlow!.Steps; bool free = !Shared(Board(c), mover, mover.X, mover.Y);
+        foreach (var step in steps.Where(s => s.ActorId == mover.Id && (s.Kind is "move" or "retreat")).ToArray())
+            if (free) steps.Remove(step);
+            else free = step.Kind == "move" && !Shared(Board(c), mover, step.X, step.Y);
+    }
     private static bool Concealed(Campaign c, CombatUnit foe, CombatUnit u)
     {
         var b = Board(c); int cover = CombatGeometry.Cover(b, foe, u);

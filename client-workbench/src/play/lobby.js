@@ -1,0 +1,34 @@
+// The table while it gathers: what the work is about, as the script wrote it, who is here and who is ready, and this seat's one
+// button. Nothing here is the host's writing; the captain begins, and only then is the host asked.
+import {h} from '../dom.js';
+import {icon} from '../icons.js';
+import {briefRows} from '../brief.js';
+
+// What the lobby shows for this seat; null once play has begun.
+export function lobbyModel(s){
+  const o=s?.opening;if(o?.needed!==true)return null;
+  const self=s.party?.selfActorId,seats=(s.party?.members||[]).filter(m=>m&&!m.revoked&&m.character),ready=new Set(o.ready||[]);
+  return {brief:o.brief||[],
+    seats:seats.map(m=>({id:m.id,name:m.character.name,state:m.online===false?'away':m.id===o.captain||ready.has(m.id)?'ready':'waiting'})),
+    // Alone, coming in is beginning; with others the captain says when, whoever is still missing.
+    act:!seats.some(m=>m.id===self)?'':o.captain===self?seats.length>1?'begin':'enter':ready.has(self)?'unready':'ready',
+    captain:seats.find(m=>m.id===o.captain&&m.id!==self)?.character.name||''};
+}
+const STATE={ready:'已准备',waiting:'还没准备',away:'离线'},ACT={begin:'开始跑团',enter:'进入冒险',ready:'准备',unready:'取消准备'};
+
+export function createLobby({onBegin,onReady}){
+  const element=h('section.pl-lobby',{hidden:true});let key='';
+  function update(model,{busy=false,writing=false}={}){
+    element.hidden=!model;if(!model)return void(key='');
+    const next=JSON.stringify([model,busy,writing]);if(next===key)return;key=next;
+    const act=writing?'':model.act;
+    element.replaceChildren(...[h('div.pl-lobby-read',{tabindex:'0'},model.brief.length?briefRows(model.brief):null),
+      h('div.pl-lobby-foot',{},
+      // Ready is a tick, away is faint; the words are on hover.
+      model.seats.length>1?h('ul.pl-lobby-seats',{'aria-label':'同桌的人'},...model.seats.map(s=>h('li',{'data-state':s.state,'data-hint':STATE[s.state],'aria-label':s.name+'，'+STATE[s.state]},
+        s.state==='ready'?icon('check'):null,s.name))):null,
+      model.captain&&act==='unready'?h('span',{},'等'+model.captain+'开始'):null,
+      act?h('button.pl-lobby-act'+(act==='unready'?'':'.is-main'),{type:'button',disabled:busy,onclick:()=>act==='begin'||act==='enter'?onBegin():onReady(act==='ready')},ACT[act]):null)]);
+  }
+  return {element,update};
+}

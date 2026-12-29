@@ -23,7 +23,7 @@ public static class HarnessItemEvidence
             {
                 var stock = supplies?.FirstOrDefault(s => s.Id == grant.Source.Id);
                 if (stock is null) throw Invalid();
-                RequireQuote(c, stock.Source);
+                if (stock.Source.Kind is not (StorySupplies.Stock or StorySupplies.Left)) RequireQuote(c, stock.Source);
             }
             else
             {

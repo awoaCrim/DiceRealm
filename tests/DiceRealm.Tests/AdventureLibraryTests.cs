@@ -58,7 +58,7 @@ internal static class AdventureLibraryTests
                 var game = h.App.Services.GetRequiredService<GameService>();
                 var auth = await game.AuthorizeHarness(player.Snapshot.Id, player.AccessToken, default);
                 await game.HarnessTool(player.Snapshot.Id, player.AccessToken, auth.ActorId, Id(), HarnessOpenings.Input,
-                    auth.Version, Id(), Id(), new("opening_commit", HarnessJson.Element(new OpeningNarrativeArgs("旅店老板正在接待来客。", "")), "fixture"),
+                    auth.Version, Id(), Id(), new("opening_commit", HarnessJson.Element(new OpeningNarrativeArgs("旅店老板正在接待来客。")), "fixture"),
                     [], default, auth.Profile, contextAlreadyRead: true, opening: true);
                 var current = (await h.Get(player.Snapshot.Id))!;
                 current = (await h.Act(current, "travel", "phandalin")).Snapshot;

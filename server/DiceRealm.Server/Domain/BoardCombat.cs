@@ -14,6 +14,11 @@ public static class BoardCombat
     public const int MaximumDimension = 32;
     public const int MaximumCells = 1024;
     public const int MaximumUnits = 20;
+    // The ground of a fight whose place has no battle map yet, as large as the maps that are drawn (18 by 12): the encounter's own
+    // seven by five says who stands before whom, and is spread out over it, so that an archer has a distance to keep.
+    public const int OpenWidth = 18, OpenHeight = 12;
+    public static int OpenX(int x) => x * 2 + 2;
+    public static int OpenY(int y) => y * 2 + 2;
     private static readonly string[] StandardConditions = ["Dead", "Unconscious", "Incapacitated", "Paralyzed", "Prone", "Poisoned", "Blinded", "Deafened", "Stunned"];
     private static GameException Refuse(string suffix, string message) => new("board_combat_" + suffix, message, 409);
 
@@ -98,6 +103,7 @@ public static class BoardCombat
         if (units.Count is < 2 or > MaximumUnits) throw Refuse("participants_unsupported", "一场战斗支持2至20个实际参与者；不会省略或合并多实例。");
         var geometry = new CombatState { Width = layout.Width, Height = layout.Height, Cells = encounter.Cells.Length > 0 ? encounter.Cells : map.Terrain };
         Spread(layout, geometry, units);
+        if (encounter.Cells.Length == 0) geometry.Cells = MapTerrain.Around(geometry.Cells, layout.Width, layout.Height, units);
         return new(layout, units.ToArray(), geometry.Cells);
     }
 

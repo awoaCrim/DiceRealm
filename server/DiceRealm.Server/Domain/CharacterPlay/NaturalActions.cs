@@ -7,7 +7,7 @@ public static class NaturalActions
     public const int ExplorationSeconds = 6;
     public sealed record Choice(string Key, string Label, string Cost, string Effect, string Resource = "", int Spend = 0,
         int Dice = 0, int Die = 0, int Bonus = 0, string ItemId = "", string Condition = "", bool Maximize = false, string SpellSource = "", string TargetId = "", string Target = "",
-        string Note = "");
+        string Note = "", SheetCast? Cast = null);
     public static int ClassLevel(Character c, string id) => c.Advancement is not null
         ? c.Advancement.Classes.SingleOrDefault(s => s.ClassId == id)?.Level ?? 0
         : c.Build is not null ? c.Build.ClassId == id ? c.Level : 0
@@ -46,7 +46,7 @@ public static class NaturalActions
             foreach (var plan in ExplorationSpells.Plans(c))
                 result.Add(new(plan.Key, ExplorationSpells.Label(c, plan), plan.Card.Level == 0 ? "戏法" : MagicItems.Spent(plan.Source), "spell",
                     plan.Source.Resource, plan.Source.Resource == "" ? 0 : 1, SpellSource: plan.Source.Id,
-                    TargetId: plan.Targets is [var one] && one != c.ActingActorId ? one : "", Target: ExplorationSpells.Targets(c, plan), Note: ExplorationSpells.Note(c, plan)));
+                    TargetId: plan.Targets is [var one] && one != c.ActingActorId ? one : "", Target: ExplorationSpells.Targets(c, plan), Note: ExplorationSpells.Note(c, plan), Cast: ExplorationSpells.Way(c, plan)));
         // The party travels together, so a living companion is within reach outside a fight.
         foreach (var (id, companion) in PartyEngine.Characters(c).Where(p => p.Id != c.ActingActorId && !GameLifecycle.Dead(c, p.Id)))
             Touch(c, sheet, companion, id, companion.Name, result);
@@ -58,7 +58,7 @@ public static class NaturalActions
         void Add(Choice choice) => result.Add(choice with { Key = choice.Key + at, TargetId = id, Target = id == "" ? "" : name });
         // A dying companion: a DC 10 Wisdom (Medicine) check stabilizes them.
         if (id != "" && ExplorationDying.Dying(target))
-            Add(new("stabilize", "急救 · 稳定" + name, "1 个动作；DC10 感知（医药）检定", "stabilize"));
+            Add(new("stabilize", "急救 · 稳定" + name, HealersKit.Left(ch) is > 0 and var uses ? $"1 个动作；医疗包 ×1（剩 {uses} 次），不用检定" : "1 个动作；DC10 感知（医药）检定", "stabilize"));
         // Bardic Inspiration: a companion holds one die for an hour, spent on a failed D20 Test (RollAids).
         if (id != "" && target.HitPoints > 0 && ClassLevel(ch, "bard") > 0 && Resource(ch, "Bardic Inspiration") > 0 && RollAids.HeldDie(c, target) is null)
             Add(new("bardic-inspiration", $"诗人激励 Bardic Inspiration · 给{name}一颗 d{RollAids.BardicDie(ch)}", "附赠动作；Bardic Inspiration ×1",
@@ -100,7 +100,8 @@ public static class NaturalActions
             string cost = spell.Resource == "" ? "该来源无需法术资源" : MagicItems.Spent(spell);
             foreach (string condition in new[] { "Blinded", "Deafened", "Paralyzed", "Poisoned" }.Where(target.Conditions.Contains))
                 Add(new("restore/" + spell.Id + "/" + condition, "次级复原术 Lesser Restoration · 解除" + name + " " + condition + "（" + spell.Source + " · " + cost + "）",
-                    cost + "；需能发声", "condition", spell.Resource, spell.Resource == "" ? 0 : 1, Condition: condition, SpellSource: spell.Id));
+                    cost + "；需能发声", "condition", spell.Resource, spell.Resource == "" ? 0 : 1, Condition: condition, SpellSource: spell.Id,
+                    Cast: new(spell.SpellId, spell.Name, target.Name, StandardCombatEngine.CureName(condition), spell.Resource == "" ? "" : cost, "解除" + StandardCombatEngine.CureName(condition) + "。", 0)));
         }
     }
     private static (string Id, int Amount)[] Preserved(Campaign c, string first) => ChannelDivinity.Preserved(ChannelDivinity.PreservePool(c.ActingCharacter),
@@ -116,6 +117,14 @@ public static class NaturalActions
         if (selected.Effect == "stabilize")
         {
             var medic = c.ActingCharacter;
+            if (HealersKit.Left(medic) > 0)
+            {
+                c.ActingCharacter = HealersKit.Use(medic);
+                PartyEngine.SetCharacter(c, selected.TargetId, ExplorationDying.Stabilize(PartyEngine.CharacterFor(c, selected.TargetId), c.ElapsedSeconds, rules));
+                CharacterEngine.Advance(c, ExplorationSeconds);
+                return new("resolved", "character.execute", $"{medic.Name}用医疗包给{selected.Target}包扎，{selected.Target}伤势稳定，仍昏迷。", null,
+                    ["character:" + medic.Id, "character:" + PartyEngine.CharacterFor(c, selected.TargetId).Id]);
+            }
             var aid = ExplorationSpells.Lend(c, c.ActingActorId, rules.SheetTest(medic, new("medicine", "Medicine", "wisdom", "Medicine", 0, false), "normal"), rules);
             aid = aid with { HasDc = true, Dc = 10, Success = aid.Mode != "automatic-failure" && aid.Total >= 10 };
             if (aid.Success) PartyEngine.SetCharacter(c, selected.TargetId, ExplorationDying.Stabilize(PartyEngine.CharacterFor(c, selected.TargetId), c.ElapsedSeconds, rules));

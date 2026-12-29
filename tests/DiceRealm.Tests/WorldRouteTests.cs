@@ -163,7 +163,8 @@ internal static class WorldRouteTests
     public static Task TheBookOpensWhereThePartyStands()
     {
         string far = "塔里的守灯人其实是走私头目。" + new string('暗', 200) + "密道在第三级台阶下。";
-        var document = TestContent.Document with { Chapters = [new("coast", "雾港", ["harbor", "causeway", "beacon"],
+        string Greets(string id) => id switch { "harbor" => "你们走进港口。", "causeway" => "堤道没入水里。", "beacon" => "灯塔亮着。", _ => "" };
+        var document = TestContent.Document with { Scenes = TestContent.Document.Scenes.Select(s => s with { Arrival = Greets(s.Id) }).ToArray(), Chapters = [new("coast", "雾港", ["harbor", "causeway", "beacon"],
             "雾港常年起雾。\n\n### 港口（harbor）\n入场：你们走进港口。\n雾港常年起雾。\n码头工头欠着一笔债，DC 12 说服能问出来。\n\n### 堤道（causeway）\n入场：堤道没入水里。\n暗桩只在退潮时露出来。\n\n### 灯塔（beacon）\n入场：灯塔亮着。\n" + far)] };
         ContentValidator.Validate(document);
         var c = TestContent.Campaign(); c.Adventure = document;

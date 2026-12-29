@@ -94,6 +94,8 @@ public static class ContentValidator
                 if (awards[i].Amount is < 1 or > 100000) Invalid(path + ".amount", "must be between 1 and 100000");
                 ValidateCondition(awards[i].When, path + ".when", sceneIds);
                 if (awards[i].When is { All.Length: 0, Any.Length: 0 }) Invalid(path + ".when", "must name what earns it");
+                if (awards[i].About?.FirstOrDefault(id => !sceneIds.Contains(id) && document.Npcs.All(n => n.Id != id) && scenes.All(s => s.Encounter?.Id != id)) is { } unknown)
+                    Invalid(path + ".about", "names nothing in this adventure: " + unknown);
             }
         }
 
@@ -119,6 +121,14 @@ public static class ContentValidator
         for (var i = 0; i < factions.Length; i++)
             ValidateFaction(factions[i], $"factions[{i}]", sceneIds);
 
+        foreach (var (stock, i) in (document.Stocks ?? []).Select((s, i) => (s, i)))
+        {
+            ValidateText(stock.Name, 60, $"stocks[{i}].name"); ValidateCondition(stock.Here, $"stocks[{i}].here", sceneIds);
+            if (stock.Id is not { Length: > 0 and <= 80 } || document.Stocks!.Count(s => s.Id == stock.Id) != 1 || stock.Items is not { Length: >= 1 and <= 40 }) Invalid($"stocks[{i}]", "needs a unique id and 1 to 40 items");
+            if (stock.SceneIds is not { Length: >= 1 } || stock.SceneIds.Any(s => !sceneIds.Contains(s))) Invalid($"stocks[{i}].sceneIds", "must reference scenes");
+            if (stock.Items.Any(x => x is null || x.Quantity is < 1 or > 9999 || x.Unit is not { Length: > 0 and <= 24 } || x.ItemId.Length == 0 == (x.Name.Length == 0) ||
+                x.ItemId.Length > 0 && !StoryInventory.CatalogIds(includeWearables: true).Contains(x.ItemId) || x.Look.Length > 0 && ItemLooks.Of(x.Look) is null)) Invalid($"stocks[{i}].items", "each names one catalogue item, or a thing without rules, with a quantity and a unit");
+        }
         if (document.Revival is { } revival)
         {
             if (!sceneIds.Contains(revival.SceneId ?? "")) Invalid("revival.sceneId", "must reference a scene");
@@ -213,6 +223,7 @@ public static class ContentValidator
         ValidateText(scene.ImagePrompt, MaxPrompt, path + ".imagePrompt");
         if (scene.Weather is not null && !WorldClock.Weathers.ContainsKey(scene.Weather)) Invalid(path + ".weather", "must be clear, rain or fog");
         if (scene.Ambience is not null && scene.Ambience != "inn") Invalid(path + ".ambience", "must be inn");
+        if (scene.Setting is not null && !SceneMusic.Settings.Contains(scene.Setting)) Invalid(path + ".setting", "must be dungeon, town or wild");
         if (!float.IsFinite(scene.X) || scene.X is < 0 or > 1) Invalid(path + ".x", "must be finite and between 0 and 1");
         if (!float.IsFinite(scene.Y) || scene.Y is < 0 or > 1) Invalid(path + ".y", "must be finite and between 0 and 1");
 
@@ -396,6 +407,7 @@ public static class ContentValidator
         ValidateText(npc.Summary, MaxLongText, path + ".summary");
         if (npc.Appearance is not null) ValidateText(npc.Appearance, MaxLongText, path + ".appearance");
         if (npc.Introduction is not null) ValidateText(npc.Introduction, MaxLongText, path + ".introduction");
+        if (npc.ShortNames is { } shorts && (shorts.Length > 4 || shorts.Any(s => string.IsNullOrWhiteSpace(s) || s.Length > 40))) Invalid(path + ".shortNames", "must hold at most 4 names of up to 40 characters");
         if ((npc.Alias is null) != (npc.Named is null)) Invalid(path + ".named", "alias and named go together");
         if (npc.Alias is not null) ValidateRequiredOneLine(npc.Alias, 120, path + ".alias");
         if (npc.Named is not null) ValidateCondition(npc.Named, path + ".named", sceneIds);
@@ -454,6 +466,9 @@ public static class ContentValidator
                 Invalid(enemyPath + ".id", "must be a non-player content id");
             if (!enemyIds.Add(enemy.Id)) Invalid(enemyPath + ".id", "must be globally unique");
             ValidateRequiredOneLine(enemy.Name, 120, enemyPath + ".name");
+            if (enemy.Kind is not null) ValidateRequiredOneLine(enemy.Kind, 120, enemyPath + ".kind");
+            if (enemy.NameStyle is not null && !NpcNames.StyleExists(enemy.NameStyle)) Invalid(enemyPath + ".nameStyle", "must be common, guttural, lyrical, monosyllabic, sinister or whimsical");
+            if (enemy.Appearance is not null) ValidateText(enemy.Appearance, MaxLongText, enemyPath + ".appearance");
             if (enemy.Yield is { } yield)
             {
                 if (yield.HitPoints is < 0 or > 10_000) Invalid(enemyPath + ".yield.hitPoints", "must be between 0 and 10000");

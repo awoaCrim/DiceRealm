@@ -31,15 +31,6 @@ internal static class TableTests
         }
     }
 
-    // "…然后结束回合" after a deed: the turn is still to end, unless they said not to or it has passed.
-    public static Task ToldToEndTheTurn()
-    {
-        var c = StandardCombatTests.Campaign(); c.Combat = new() { Status = "active", ActiveActorId = "player" };
-        foreach (var words in new[] { "我用圣焰烧他，然后结束回合。", "砍他！结束我的回合", "这就算回合结束了" }) Check.True(CombatWords.TurnToEnd(c, "player", words), words);
-        foreach (var words in new[] { "砍他，先别结束回合", "我还不想结束回合", "砍他！" }) Check.True(!CombatWords.TurnToEnd(c, "player", words), words);
-        c.Combat.ActiveActorId = "enemy"; Check.True(!CombatWords.TurnToEnd(c, "player", "结束回合"));
-        return Task.CompletedTask;
-    }
     public static async Task WordsAreSharedAndAnsweredTogether()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -100,7 +91,38 @@ internal static class TableTests
         Check.True(!late); Check.True((await at.Story(owner)).Any(e => e.Origin?.Input == "你信他吗？" && e.Narrative == ""));
     }
 
-    // Nobody's words get lost on the way: a name the host wrote wrongly is sent back to it, a shortened one is understood, and
+    // A question about what one player means to do is that player's: the table reads it, a teammate's words do not settle it, and the
+    // room's host can go on without them. A question put to the whole table is settled by whoever answers.
+    public static async Task AQuestionIsAnsweredByWhomItIsPutTo()
+    {
+        bool toAll = false; string ownerName = ""; bool? mayAnswer = null;
+        var model = new Model((_, request) =>
+        {
+            var frame = HarnessExecutionProtocolTests.Frame(request);
+            string input = frame.GetProperty("context").GetProperty("intent").GetProperty("text").GetString()!;
+            if (input.StartsWith("我要", StringComparison.Ordinal)) return Tool("ask_player", toAll ? new { question = "你们今晚在哪儿过夜？", table = true } : (object)new { question = "你要从哪扇门进？" });
+            mayAnswer = request.Tools.Single(t => t.Name == "world_record").InputSchema.GetRawText().Contains("\"answered\"");
+            return mayAnswer == true ? Tool("world_record", new { narrative = "众人在旅店住下。", answered = new[] { ownerName } }) : Text("守卫看了看两边。");
+        });
+        await using var h = await Host.Start(configure: Configure(model, new Loop()));
+        var owner = await AdventureBusinessTests.CreateFromContent(h, "直接回应。\n"); var guest = await HarnessBoundaryTests.Guest(h, owner);
+        var at = new Table(h, owner, guest); at.As(owner); ownerName = (await h.Get(at.Id))!.Character!.Name;
+        async Task Asked() => await at.Until(async () => (await at.Board(guest)).OthersAsked is { Length: 1 }, "the question");
+        await at.Say(owner, "我要进屋"); await Asked();
+        var question = (await at.Board(guest)).OthersAsked!.Single(); Check.True(!question.Table && question.Question == "你要从哪扇门进？");
+        await at.Say(guest, "走后门吧"); await at.Until(async () => (await at.Story(owner)).Any(e => e.Narrative == "守卫看了看两边。"), "an answer to the teammate");
+        Check.Equal(false, mayAnswer); Check.Equal(1, (await at.Board(guest)).OthersAsked!.Length);
+        // The room's host goes on without the answer; there is nothing left to skip then.
+        string admin = (await AccountTests.Login(h)).AccessToken;
+        Task<HttpResponseMessage> Skip() { h.Http.DefaultRequestHeaders.Authorization = new("Bearer", admin); return h.Http.PostAsJsonAsync($"/api/v1/campaigns/{at.Id}/party/skip", new PartySkipRequest(Guid.NewGuid().ToString(), at.OwnerId)); }
+        var skipped = await Skip(); Check.True(skipped.IsSuccessStatusCode, await skipped.Content.ReadAsStringAsync());
+        Check.True((await at.Board(guest)).OthersAsked is null or []); Check.Equal(HttpStatusCode.Conflict, (await Skip()).StatusCode);
+        toAll = true; await at.Say(owner, "我要歇脚"); await Asked(); Check.True((await at.Board(guest)).OthersAsked!.Single().Table);
+        await at.Say(guest, "就住旅店"); await at.Until(async () => (await at.Board(guest)).OthersAsked is null or [], "settled by a teammate");
+        Check.Equal(true, mayAnswer);
+    }
+
+    // Nobody's words get lost on the way: a name the host wrote wrongly is sent back to it, and
     // what went down with a round that failed comes up again.
     public static async Task WordsOutliveAWrongNameAndAFailedRound()
     {
@@ -115,7 +137,7 @@ internal static class TableTests
             {
                 if (++beside == 1) return Tool("world_record", new { narrative = "掌柜擦着杯子。", left = new[] { "没这个人" } });
                 refusal = JsonDocument.Parse(request.Messages.Last(m => m.Role == "tool").Content).RootElement.GetProperty("reason").GetString()!;
-                return Tool("world_record", new { narrative = "", left = new[] { guestName[..^1] } }, "tool-2");
+                return Tool("world_record", new { narrative = "", left = new[] { guestName } }, "tool-2");
             }
             if (++main == 1) { entered.TrySetResult(); await release.Task.WaitAsync(ct); return Tool("context_read", new { scope = "scene" }); }
             // The second request of the round has everyone's words in it, and the round fails.

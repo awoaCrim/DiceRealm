@@ -41,7 +41,7 @@ internal static class DmOverviewTests
             var placements = new[] { TestMonsters.Place("monster:xmm:goblin-warrior", "堆箱后的伏兵", "ranged", new(5.5 / 12, 2.5 / 8), "three-quarters-cover", "堆箱提供四分之三掩护，未进入队伍视线。") };
             var setup = RuntimeEncounters.Prepare(c, map, combat ? MapScale.TacticalGrid(map) : null,
                 "雾港伏兵", c.SceneId, "隔离场景中的埋伏准备", "沿码头堆箱布置", placements,
-                combat ? [new(3, 2, "three-quarters-cover")] : [], namingVersion: 56);
+                combat ? [new(3, 2, "three-quarters-cover")] : []);
             setup = RuntimeEncounters.Establish(c, map, setup, placements, new RulesEngine(dice));
             if (combat)
             {
@@ -99,7 +99,7 @@ internal static class DmOverviewTests
         var dm = await Get(h, battle.Snapshot.Id, "dm/overview");
         var fight = await Get(h, battle.Snapshot.Id, "combat/overview");
         Check.Equal("active", fight.GetProperty("combat").GetProperty("status").GetString());
-        Check.True(dm.GetProperty("board").GetProperty("tokens").EnumerateArray().Any(t => t.GetProperty("name").GetString() == "堆箱后的伏兵"));
+        Check.True(dm.GetProperty("board").GetProperty("tokens").EnumerateArray().Any(t => t.GetProperty("summary").GetString() == "堆箱后的伏兵"));
         Check.Equal(3, dice.Count); Check.Equal(0, model.Calls);
     }
 

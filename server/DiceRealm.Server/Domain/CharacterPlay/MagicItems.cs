@@ -112,7 +112,7 @@ public static class MagicItems
             int readDc = ReadDc(ch, ScrollPrefix + item.Id + ":" + spell.Level);
             result.Add(new("scroll/" + item.Id, spell.Id, spell.Name, item.Name, ability, scrollAttack, scrollDc, ScrollPrefix + item.Id + ":" + spell.Level,
                 item.Quantity, AdvancementSheet.Details(spell) + $"\n读取{item.Name}：卷轴用后消失；豁免 DC {scrollDc}，法术攻击 +{scrollAttack}" +
-                (readDc > 0 ? $"；环阶高于你能施放的，施放时先过 DC {readDc} 的施法属性检定，失败则卷轴白白用掉" : "") + "。", reason == "", reason));
+                (readDc > 0 ? $"；环阶高于你能施放的，施放时先过 DC {readDc} 的施法属性检定，失败则卷轴白白用掉" : "") + "。", reason == "", reason, readDc > 0 ? readDc : null));
         }
         foreach (var item in ch.Inventory.Where(i => i.Magic is { Spells.Length: > 0, Charges: not null }))
         {

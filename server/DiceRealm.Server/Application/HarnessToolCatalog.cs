@@ -67,9 +67,29 @@ internal static class HarnessToolCatalog
         "additionalProperties": false,
         "properties": {
           "before": {
-            "type": "string",
-            "maxLength": 1200,
-            "description": "接下来要掷骰或开战时必填：先发给全桌看的叙事，写清发生了什么、为什么突然要掷骰或动手（探头一看，草丛里窜出两只地精）；停在结果之前，不写成败，不写骰子和规则。它先出现在故事里，投掷框随后才弹出。别的行动不填。"
+            "type": "array",
+            "maxItems": 12,
+            "description": "接下来要掷骰或开战时必填：先发给全桌看的叙事，写清发生了什么、为什么突然要掷骰或动手（探头一看，屋里两个人抄起了家伙）；停在结果之前，不写成败，不写骰子和规则。它先出现在故事里，投掷框随后才弹出。别的行动不填。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "speaker": {
+                  "type": "string",
+                  "maxLength": 24,
+                  "description": "这一段里开口的人，写他的名字：在场的人和敌人用 names.here、资料和棋子上的名字，新来的人从 names.spare 挑一个。不写行当、种族、甲乙丙丁或编号。你自己跳出故事对玩家说话，写「主持」。没人开口就不写这一项。"
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 600,
+                  "description": "一段正文，动作、神态和说出口的话顺着写在一起，话放在“”里（巴克头也没抬，“不打？”）；接话接得快时可以只有一句“话”，页面会标出是谁说的。speaker 是「主持」时，直接写你要对玩家说的话。"
+                }
+              },
+              "required": [
+                "text"
+              ]
+            }
           },
           "placeName": {
             "type": "string",
@@ -80,14 +100,19 @@ internal static class HarnessToolCatalog
             "type": "string",
             "maxLength": 64
           },
+          "drawn": {
+            "type": "string",
+            "maxLength": 160,
+            "description": "选开战候选、而玩家说了拿什么兵器动手（“拔出短弓”“抄起匕首”）时填背包里那件的 id：先攻之前就握在手里，不用另选换装。没说换的不填，手里还是原来那件。"
+          },
           "unseen": {
             "type": "boolean",
-            "description": "选开战候选、而对面还没发觉队伍时填 true（从暗处放箭、趁他们背对着扑上去）：引擎替没掷过隐匿的人掷一次，和每个敌人的被动察觉比，没察觉的遭突袭。已经照面或说过话的不填。before 写到动身摸近为止，没掷出来之前不写已经到了跟前。"
+            "description": "选开战候选、而对面还没发觉队伍时填 true（从暗处放箭、趁他们背对着扑上去）：引擎替没掷过隐匿的人掷一次，和每个敌人的被动察觉比，没察觉的遭突袭。凭的是眼前的局面，不凭玩家说自己偷袭。已经照面或说过话的不填。before 写到动身摸近为止，没掷出来之前不写已经到了跟前。"
           },
           "asleep": {
             "type": "array",
             "maxItems": 8,
-            "description": "睡着的敌人，写遭遇里的名字（一群同名的写一次）：他们更难听见动静，没醒的开打时仍昏睡，挨了打或轮到自己才醒。",
+            "description": "睡着的敌人，写名字，一群全都是的写他们是什么（红标帮恶霸）：他们更难听见动静，没醒的开打时仍昏睡，挨了打或轮到自己才醒。",
             "items": {
               "type": "string",
               "maxLength": 80
@@ -96,7 +121,7 @@ internal static class HarnessToolCatalog
           "surprised": {
             "type": "array",
             "maxItems": 8,
-            "description": "剧本写明自动遭到突袭、或根本不可能有防备的敌人（门被撞开时正埋头赌钱的醉汉），写遭遇里的名字（一群同名的写一次）：不比隐匿，直接遭突袭。",
+            "description": "剧本写明自动遭到突袭、或根本不可能有防备的敌人（门被撞开时正埋头赌钱的醉汉），写名字，一群全都是的写他们是什么（红标帮恶霸）：不比隐匿，直接遭突袭。",
             "items": {
               "type": "string",
               "maxLength": 80
@@ -111,7 +136,7 @@ internal static class HarnessToolCatalog
               "additionalProperties": false,
               "required": ["name", "condition", "cause"],
               "properties": {
-                "name": { "type": "string", "maxLength": 80, "description": "遭遇里的名字，一群同名的写一次。" },
+                "name": { "type": "string", "maxLength": 80, "description": "名字；一群全都是的写他们是什么（红标帮恶霸）。" },
                 "condition": { "enum": ["Poisoned", "Blinded", "Deafened", "Restrained"] },
                 "cause": { "type": "string", "maxLength": 40, "description": "玩家看得见的原因，例如「喝得烂醉」。" }
               }
@@ -166,10 +191,29 @@ internal static class HarnessToolCatalog
         "additionalProperties": false,
         "properties": {
           "narrative": {
-            "type": "string",
-            "description": "给全桌看的正文。人物说话要像真人开口：每人总共两三句，只讲一件事，用平常聊天的口气一次说顺，不剁碎句、不装深沉、不念资料，没讲过的东西顺口说明是什么。",
-            "minLength": 0,
-            "maxLength": 4096
+            "type": "array",
+            "maxItems": 24,
+            "description": "给全桌看的正文，按先后一段一段排，读起来是连着的文字：有人开口的那一段写上 speaker，动作、神态和话写在一起。长短看事情，一句就够的只给一句（“门从里面闩死了。”）。人物说话像真人聊天，只说一个点，没讲过的东西顺口说明是什么。要对玩家本人说的（做不到、提醒、规则）用 speaker=「主持」另起一段。没有可写的就给空数组。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "speaker": {
+                  "type": "string",
+                  "maxLength": 24,
+                  "description": "这一段里开口的人，写他的名字：在场的人和敌人用 names.here、资料和棋子上的名字，新来的人从 names.spare 挑一个。不写行当、种族、甲乙丙丁或编号。你自己跳出故事对玩家说话，写「主持」。没人开口就不写这一项。"
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 600,
+                  "description": "一段正文，动作、神态和说出口的话顺着写在一起，话放在“”里（巴克头也没抬，“不打？”）；接话接得快时可以只有一句“话”，页面会标出是谁说的。speaker 是「主持」时，直接写你要对玩家说的话。"
+                }
+              },
+              "required": [
+                "text"
+              ]
+            }
           },
           "memory": {
             "type": "array",
@@ -218,12 +262,28 @@ internal static class HarnessToolCatalog
                 "sceneId": {
                   "type": "string"
                 },
+                "named": {
+                  "type": "boolean",
+                  "description": "kind=npc 时必填 true：name 是他自己的名字（修达、黑蜘蛛，或从 names.spare 挑的），他是铁匠还是守卫写在 summary。没有名字的先起名再记。"
+                },
                 "unseen": {
                   "type": "boolean",
                   "description": "队伍还没看见、也没听说的真相填 true，写明 sceneId：只有你读得到，队伍到了那个地点会再给你看（dmOnly）。他们看见了，就用同一个 id 更新，不再写 unseen。"
                 }
               }
             }
+          },
+          "seen": {
+            "type": "array",
+            "maxItems": 12,
+            "description": "公开正文里，此刻就在队伍眼前的剧本人物和敌人：人物写全名或 id，敌人写剧本遭遇的 id。服务器照它把人摆上地图。已经在图上的、自己造的路人不用写；没有就不填。",
+            "items": { "type": "string", "maxLength": 80 }
+          },
+          "heard": {
+            "type": "array",
+            "maxItems": 12,
+            "description": "公开正文里说出了名字的剧本人物和地点（谁讲起的都算）：人物写全名或 id，地点写 id。玩家的页面从此用这个名字称呼它；没说出名字的不要写，否则就是泄底。",
+            "items": { "type": "string", "maxLength": 80 }
           },
           "placeName": {
             "type": "string",
@@ -259,7 +319,7 @@ internal static class HarnessToolCatalog
           "answered": {
             "type": "array",
             "maxItems": 8,
-            "description": "table.asked 里谁的提问已经由这次的话答了，不用再等他。写角色名。",
+            "description": "table.asked 里 table=true 的提问已经由这次的话答了，不用再等。写当时被问的角色名。只问他本人的，等他自己答，不写。",
             "items": {
               "type": "string",
               "maxLength": 80
@@ -471,7 +531,7 @@ internal static class HarnessToolCatalog
     },
     {
       "name": "ask_player",
-      "description": "提问并暂停。问题全桌都看得到，由说话的玩家回答，队友也可以接话；回答后这条行动继续。只有他本人知道的事不要写进问题。可以问打算、选择、态度、角色本人的信息，也可以承接 NPC 的自然问话。提问本身不掷骰、不移动、不推进回合。",
+      "description": "提问并暂停。问题就是你本人隔着桌子说的话，一句口语（“你是想偷摸拿，还是当着她的面拿？”）。全桌都看得到。问的是他自己要怎么做，只有他能答，队友的话是出主意；问整队的事填 table=true，谁答都算。回答后这条行动继续。问题只用他已经看见、听见、知道的事：只有他本人知道的不写进来；还没发现的机关、埋伏和暗门，不用问句提醒（不问“你确定要踩那条砖缝吗”“要不要先查一下门”），他真这么做就照做的办。可以问打算、选择、态度、角色本人的信息，也可以承接 NPC 的自然问话。提问本身不掷骰、不移动、不推进回合。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -480,6 +540,10 @@ internal static class HarnessToolCatalog
             "type": "string",
             "minLength": 1,
             "maxLength": 240
+          },
+          "table": {
+            "type": "boolean",
+            "description": "问的是整队的事（走哪条路、要不要歇）时填 true：队里谁答了都算。问一个人自己的动作、选择、态度时不填。"
           }
         },
         "required": [
@@ -664,7 +728,8 @@ internal static class HarnessToolCatalog
                 "memoryId": { "type": "string", "maxLength": 80 },
                 "seconds": { "type": "integer", "minimum": 1, "maximum": 604800 },
                 "bidirectional": { "type": "boolean" },
-                "open": { "type": "boolean" }
+                "open": { "type": "boolean" },
+                "setting": { "enum": ["dungeon", "town", "wild"], "description": "填 memoryId 时写：那里是地下或废墟、人住的地方，还是野外。背景音乐照它选。" }
               },
               "required": ["sceneId", "memoryId", "seconds", "bidirectional", "open"]
             }
@@ -758,7 +823,7 @@ internal static class HarnessToolCatalog
     },
     {
       "name": "party_award",
-      "description": "发放报酬、宝藏和临场经验。items 把找到或拿到的报酬交给指定队员（actorId），钱币、宝石、魔法物品都可以；钱币的 itemId 是 gold-piece、silver-piece、copper-piece；其余 itemId 可以留空，写剧本或规则书里的确切名字，服务器按名字认出有机制的物品，认不出就是没有机制的物件，不用先查目录。按队伍商量的分法给，没说怎么分就平分或给拿到它的人。experience 平时填 0：打赢或化解遭遇、剧本写定的经验服务器已经自动发了，不要重复；只有主持备注写明「另发」的经验，或玩家做成剧本没写到的大事时才填总数，服务器在存活队员间平分。reason 写依据，例如「克拉格的宝箱」。同一份奖励只发一次。",
+      "description": "发放报酬、宝藏和临场经验。items 把找到或拿到的报酬交给指定队员（actorId），钱币、宝石、魔法物品都可以；钱币照剧本写的种类给，itemId 是 platinum-piece（铂金币）、gold-piece（金币）、electrum-piece（银金币，两枚合一金币）、silver-piece（银币）、copper-piece（铜币）；其余 itemId 可以留空，写剧本或规则书里的确切名字，服务器按名字认出有机制的物品，认不出就是没有机制的物件，不用先查目录。按队伍商量的分法给，没说怎么分就平分或给拿到它的人。experience 平时填 0：打赢或化解遭遇、剧本写定的经验服务器已经自动发了，不要重复；只有主持备注写明「另发」的经验，或玩家做成剧本没写到的大事时才填总数，服务器在存活队员间平分。reason 写依据，例如「克拉格的宝箱」。同一份奖励只发一次。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -783,7 +848,9 @@ internal static class HarnessToolCatalog
                 "actorId",
                 "itemId",
                 "name",
-                "quantity"
+                "quantity",
+                "from",
+                "look"
               ],
               "properties": {
                 "actorId": {
@@ -802,6 +869,16 @@ internal static class HarnessToolCatalog
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 9999
+                },
+                "from": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "description": "supplies 里现有的东西写它的 id，服务器从那里扣数；别处新得来的写 loot；从队员身上拿的（倒下、死去的也算）写他的 actorId。"
+                },
+                "look": {
+                  "type": "string",
+                  "maxLength": 40,
+                  "description": "画成什么图标：挑样子最接近的一样（信写 parchment，宝石写 crystal）。规则书里就有的东西会用它自己的图。"
                 }
               }
             }
@@ -849,7 +926,7 @@ internal static class HarnessToolCatalog
               "properties": {
                 "itemId": { "type": "string", "minLength": 1, "maxLength": 160 },
                 "quantity": { "type": "integer", "minimum": 1, "maximum": 9999 },
-                "to": { "type": "string", "maxLength": 80 }
+                "to": { "type": "string", "maxLength": 80, "description": "交给队友写他的 actorId；放在脚边、搁下或放回原处写 here，之后还能从 supplies 里拿回来；用掉、卖掉的留空。" }
               }
             }
           }
@@ -1038,7 +1115,7 @@ internal static class HarnessToolCatalog
     },
     {
       "name": "token_spawn",
-      "description": "把队员、board.sources 里的单位或新出现的单位摆到当前地图上；已经在图上的会移到新位置。位置由你按场景和图片决定，不问玩家。新出现的非玩家生物要起个人名或贴切的绰号，不要用“河匪1”这类编号；之后沿用返回的名字和 entityId。",
+      "description": "把队员、board.sources 里的单位或新出现的单位摆到当前地图上；已经在图上的会移到新位置。位置由你按场景和图片决定，不问玩家。新出现的生物都要有名字：从 names.spare 里挑，之后沿用返回的名字和 entityId。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1056,9 +1133,9 @@ internal static class HarnessToolCatalog
                 "id": { "type": "string", "maxLength": 160, "description": "摆谁：board.sources 或 board.state.tokens 里的 id，队员也可以用 actorId。剧本里没有的新单位不填。" },
                 "x": { "type": "number", "minimum": 0, "maximum": 1 },
                 "y": { "type": "number", "minimum": 0, "maximum": 1 },
-                "name": { "type": "string", "maxLength": 120, "description": "新单位的名字；其余沿用原名，不用填。" },
+                "name": { "type": "string", "maxLength": 120, "description": "新单位的名字，生物从 names.spare 里挑；其余沿用原名，不用填。" },
                 "summary": { "type": "string", "maxLength": 2400 },
-                "iconKey": { "type": "string", "maxLength": 100 },
+                "iconKey": { "enum": ["", "goblin", "wolf", "skeleton", "zombie", "spider", "bear", "boar", "npc", "chest"], "description": "棋子上的图样，没有合适的留空。" },
                 "kind": { "enum": ["creature", "object"], "description": "新单位是物件时填 object。" }
               }
             }
@@ -1173,8 +1250,7 @@ internal static class HarnessToolCatalog
                 "maxLength": 2400
               },
               "iconKey": {
-                "type": "string",
-                "maxLength": 100
+                "enum": ["", "goblin", "wolf", "skeleton", "zombie", "spider", "bear", "boar", "npc", "chest"]
               },
               "visibility": {
                 "const": "player"
@@ -1221,9 +1297,29 @@ internal static class HarnessToolCatalog
         "additionalProperties": false,
         "properties": {
           "before": {
-            "type": "string",
-            "maxLength": 1200,
-            "description": "主动检定和豁免必填：先发给全桌看的叙事，写清角色在做什么、出了什么状况、为什么悬着；停在结果之前，不写成败，不写骰子和规则。它先出现在故事里，投掷框随后才弹出。检定本身要瞒着队友时填空字符串。"
+            "type": "array",
+            "maxItems": 12,
+            "description": "主动检定和豁免必填：先发给全桌看的叙事，写清角色在做什么、出了什么状况、为什么悬着；停在结果之前，不写成败和规则。最后可以用 speaker=「主持」叫这次检定（“行，那过个察觉。”），不报 DC。它先出现在故事里，投掷框随后才弹出。检定本身要瞒着队友时填空数组。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "speaker": {
+                  "type": "string",
+                  "maxLength": 24,
+                  "description": "这一段里开口的人，写他的名字：在场的人和敌人用 names.here、资料和棋子上的名字，新来的人从 names.spare 挑一个。不写行当、种族、甲乙丙丁或编号。你自己跳出故事对玩家说话，写「主持」。没人开口就不写这一项。"
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 600,
+                  "description": "一段正文，动作、神态和说出口的话顺着写在一起，话放在“”里（巴克头也没抬，“不打？”）；接话接得快时可以只有一句“话”，页面会标出是谁说的。speaker 是「主持」时，直接写你要对玩家说的话。"
+                }
+              },
+              "required": [
+                "text"
+              ]
+            }
           },
           "ability": {
             "enum": [
@@ -1417,7 +1513,7 @@ internal static class HarnessToolCatalog
     },
     {
       "name": "encounter_prepare",
-      "description": "建立或绑定当前场景的一场遭遇。建立：不填 encounterId，terrain=[]；rulesId 用 encounter_plan 中 playable 的怪物；给每个敌人名字和当前地图上的位置；躲藏的敌人填 hidingCover 和 hidingReason，服务器为每个躲藏者掷一次隐匿。绑定（实际开战时）：填原 encounterId，按原名单顺序给每个敌人在战术图上的新坐标，并给 terrain（以 0 起的格坐标）；不填 hiding 字段，不会新增敌人或重掷。被拒绝时按回执修正。",
+      "description": "建立或绑定当前场景的一场遭遇。建立：不填 encounterId，terrain=[]；rulesId 用 encounter_plan 中 playable 的怪物；给每个敌人写 name（他是什么：地精哨兵，名字由服务器起）和当前地图上的位置；躲藏的敌人填 hidingCover 和 hidingReason，服务器为每个躲藏者掷一次隐匿。绑定（实际开战时）：填原 encounterId，按原名单顺序给每个敌人在战术图上的新坐标，并给 terrain（以 0 起的格坐标）；不填 hiding 字段，不会新增敌人或重掷。被拒绝时按回执修正。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1588,9 +1684,29 @@ internal static class HarnessToolCatalog
         "additionalProperties": false,
         "properties": {
           "before": {
-            "type": "string",
-            "maxLength": 1200,
-            "description": "先发给全桌看的叙事：敌人怎样出现、谁先动了手、为什么打起来；停在交手之前。它先出现在故事里，先攻随后才叫。"
+            "type": "array",
+            "maxItems": 12,
+            "description": "先发给全桌看的叙事：敌人怎样出现、谁先动了手、为什么打起来；停在交手之前。它先出现在故事里，先攻随后才叫。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "speaker": {
+                  "type": "string",
+                  "maxLength": 24,
+                  "description": "这一段里开口的人，写他的名字：在场的人和敌人用 names.here、资料和棋子上的名字，新来的人从 names.spare 挑一个。不写行当、种族、甲乙丙丁或编号。你自己跳出故事对玩家说话，写「主持」。没人开口就不写这一项。"
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 600,
+                  "description": "一段正文，动作、神态和说出口的话顺着写在一起，话放在“”里（巴克头也没抬，“不打？”）；接话接得快时可以只有一句“话”，页面会标出是谁说的。speaker 是「主持」时，直接写你要对玩家说的话。"
+                }
+              },
+              "required": [
+                "text"
+              ]
+            }
           },
           "unseen": {
             "type": "boolean",
@@ -1599,7 +1715,7 @@ internal static class HarnessToolCatalog
           "asleep": {
             "type": "array",
             "maxItems": 8,
-            "description": "睡着的敌人，写遭遇里的名字（一群同名的写一次）：他们更难听见动静，没醒的开打时仍昏睡，挨了打或轮到自己才醒。",
+            "description": "睡着的敌人，写名字，一群全都是的写他们是什么（红标帮恶霸）：他们更难听见动静，没醒的开打时仍昏睡，挨了打或轮到自己才醒。",
             "items": {
               "type": "string",
               "maxLength": 80
@@ -1608,7 +1724,7 @@ internal static class HarnessToolCatalog
           "surprised": {
             "type": "array",
             "maxItems": 8,
-            "description": "剧本写明自动遭到突袭、或根本不可能有防备的敌人（门被撞开时正埋头赌钱的醉汉），写遭遇里的名字（一群同名的写一次）：不比隐匿，直接遭突袭。",
+            "description": "剧本写明自动遭到突袭、或根本不可能有防备的敌人（门被撞开时正埋头赌钱的醉汉），写名字，一群全都是的写他们是什么（红标帮恶霸）：不比隐匿，直接遭突袭。",
             "items": {
               "type": "string",
               "maxLength": 80
@@ -1623,7 +1739,7 @@ internal static class HarnessToolCatalog
               "additionalProperties": false,
               "required": ["name", "condition", "cause"],
               "properties": {
-                "name": { "type": "string", "maxLength": 80, "description": "遭遇里的名字，一群同名的写一次。" },
+                "name": { "type": "string", "maxLength": 80, "description": "名字；一群全都是的写他们是什么（红标帮恶霸）。" },
                 "condition": { "enum": ["Poisoned", "Blinded", "Deafened", "Restrained"] },
                 "cause": { "type": "string", "maxLength": 40, "description": "玩家看得见的原因，例如「喝得烂醉」。" }
               }
@@ -1719,58 +1835,51 @@ internal static class HarnessToolCatalog
     },
     {
       "name": "opening_commit",
-      "description": "保存这次入场。public 用第三人称（opening.writePublic=false 时留空；writeArrival=true 时最多两句、200 字，只写本人来到当前场景）；privateMessages 交给实际知情的人。只写已经成立的背景和关系，不接任务、不发物品。board 上还没有本人时，先 token_spawn 一次。",
+      "description": "保存正式开场，全桌读到同一段。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "seen": {
+            "type": "array",
+            "maxItems": 12,
+            "description": "公开正文里，此刻就在队伍眼前的人物：写 people 里的 id。服务器照它把人摆上地图。已经在图上的、自己造的路人不用写；没有就不填。",
+            "items": { "type": "string", "maxLength": 80 }
+          },
+          "heard": {
+            "type": "array",
+            "maxItems": 12,
+            "description": "公开正文里说出了名字的剧本人物和地点（谁讲起的都算）：写全名或 id。玩家的页面从此用这个名字称呼它；没说出名字的不要写，否则就是泄底。",
+            "items": { "type": "string", "maxLength": 80 }
+          },
           "placeName": {
             "type": "string",
             "maxLength": 16,
             "description": "玩家还不知道这个地方叫什么，屏幕上写着「陌生的地方」。起一个站在这里一眼就叫得出的名字（「林间弯道」「积水的石室」），以后地图和记录都用它。剧本标题里的埋伏、陷阱、主人身份不写进去。"
           },
           "public": {
-            "type": "string",
-            "maxLength": 4096
-          },
-          "privateMessages": {
             "type": "array",
-            "maxItems": 12,
+            "maxItems": 24,
+            "description": "开场正文，一段一段排：每段一两句，有人开口的那一段写上 speaker，动作和话写在一起。",
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "recipientIds",
-                "text"
-              ],
               "properties": {
-                "recipientIds": {
-                  "type": "array",
-                  "minItems": 1,
-                  "maxItems": 4,
-                  "uniqueItems": true,
-                  "items": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 80
-                  }
+                "speaker": {
+                  "type": "string",
+                  "maxLength": 24,
+                  "description": "这一段里开口的人，写他在 people 里的名字；资料没起名的从 names 里挑一个。不写行当、种族、甲乙丙丁或编号。没人开口就不写这一项。"
                 },
                 "text": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 1024
-                },
-                "discoveryIds": {
-                  "type": "array",
-                  "maxItems": 32,
-                  "uniqueItems": true,
-                  "items": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 80
-                  }
+                  "maxLength": 600,
+                  "description": "一段正文，动作、神态和说出口的话顺着写在一起，话放在“”里（巴克头也没抬，“不打？”）；接话接得快时可以只有一句“话”，页面会标出是谁说的。"
                 }
-              }
+              },
+              "required": [
+                "text"
+              ]
             }
           }
         },
@@ -2097,7 +2206,7 @@ internal static class HarnessToolCatalog
           },
           "more": {
             "type": "boolean",
-            "description": "玩家这句话还有下一步没做（先走过去再砍、砍完再退开、动手之外还要人回话）时填 true；默认做完这一步就结束。"
+            "description": "玩家这句话还有下一步没做（先走过去再砍、砍完再退开、打完就结束回合、动手之外还要人回话）时填 true；默认做完这一步就结束。"
           }
         },
         "required": [
@@ -2113,14 +2222,37 @@ internal static class HarnessToolCatalog
         "additionalProperties": false,
         "properties": {
           "narrative": {
-            "type": "string",
-            "description": "给全桌看的正文。人物说话要像真人开口：每人总共两三句，只讲一件事，用平常聊天的口气一次说顺，不剁碎句、不装深沉、不念资料，没讲过的东西顺口说明是什么。",
-            "minLength": 0,
-            "maxLength": 4096
+            "type": "array",
+            "maxItems": 24,
+            "description": "给全桌看的正文，按先后一段一段排，读起来是连着的文字：有人开口的那一段写上 speaker，动作、神态和话写在一起。长短看事情，一句就够的只给一句（“门从里面闩死了。”）。人物说话像真人聊天，只说一个点，没讲过的东西顺口说明是什么。要对玩家本人说的（做不到、提醒、规则）用 speaker=「主持」另起一段。没有可写的就给空数组。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "speaker": {
+                  "type": "string",
+                  "maxLength": 24,
+                  "description": "这一段里开口的人，写他的名字：在场的人和敌人用 names.here、资料和棋子上的名字，新来的人从 names.spare 挑一个。不写行当、种族、甲乙丙丁或编号。你自己跳出故事对玩家说话，写「主持」。没人开口就不写这一项。"
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 600,
+                  "description": "一段正文，动作、神态和说出口的话顺着写在一起，话放在“”里（巴克头也没抬，“不打？”）；接话接得快时可以只有一句“话”，页面会标出是谁说的。speaker 是「主持」时，直接写你要对玩家说的话。"
+                }
+              },
+              "required": [
+                "text"
+              ]
+            }
           },
           "complete": {
             "type": "boolean",
             "description": "默认 true，到此结束；false 表示中间记录，继续处理。"
+          },
+          "endsTurn": {
+            "type": "boolean",
+            "description": "玩家这句话是不是说了要结束自己的回合。说了就填 true：回合还没真的结束时，先用 actions_propose 选结束回合。"
           },
           "talk": {
             "type": "boolean",

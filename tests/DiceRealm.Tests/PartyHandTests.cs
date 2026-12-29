@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.WebSockets;
+using System.Text.Json;
 using DiceRealm.Server.Application;
 using DiceRealm.Server.Domain;
 using DiceRealm.Server.Infrastructure;
@@ -95,6 +97,33 @@ internal static class PartyHandTests
         Check.Equal(HttpStatusCode.BadRequest, (await Send(new("word", Word: "随便说句话"))).StatusCode);
         var signals = TableSignals.Read(id); Check.Equal(2, signals.Length); Check.Equal("agree", signals[0].Word);
         Check.Equal(version, (await h.Get(id))!.Version);
+        await h.App.StopAsync();
+    }
+
+    // Where a teammate points and what they weigh up goes straight to the others at the table, and to nobody else.
+    public static async Task HandsOverTheMapAreSeen()
+    {
+        var h = await Host.Start(configure: HarnessTests.Configure(new HarnessTests.Model((_, _) => throw new Exception("no model"))));
+        var owner = await HarnessTests.Create(h); var a = await HarnessBoundaryTests.Guest(h, owner); var b = await HarnessBoundaryTests.Guest(h, owner);
+        var address = new Uri(h.Http.BaseAddress!.ToString().Replace("http://", "ws://") + $"api/v1/campaigns/{owner.Snapshot.Id}/table/live");
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        async Task Say(ClientWebSocket s, object message) => await s.SendAsync(JsonSerializer.SerializeToUtf8Bytes(message, JsonFiles.Options), WebSocketMessageType.Text, true, limit.Token);
+        async Task<ClientWebSocket> Sit(string token) { var s = new ClientWebSocket(); await s.ConnectAsync(address, limit.Token); await Say(s, new LiveHello(token)); return s; }
+        async Task<LiveSeat?> Hear(ClientWebSocket s)
+        {
+            var buffer = new byte[8192]; var got = await s.ReceiveAsync(buffer, limit.Token);
+            return got.MessageType == WebSocketMessageType.Close ? null : JsonSerializer.Deserialize<LiveSeat>(buffer.AsSpan(0, got.Count), JsonFiles.Options);
+        }
+        string one = a.Snapshot.Party!.SelfActorId;
+        using var watching = await Sit(b.AccessToken); using var hand = await Sit(a.AccessToken);
+        // Seated as soon as something said comes through.
+        var heard = Hear(watching); var plan = new LivePlan("cast", "火球术", Targets: ["g1"], Box: [1, 1, 4, 4]);
+        while (!heard.IsCompleted) { await Say(hand, new LiveHand("map-1", [.25, .5], plan)); await Task.WhenAny(heard, Task.Delay(100)); }
+        var seen = (await heard)!; Check.Equal(one, seen.ActorId); Check.Equal(.25, seen.Hand!.At![0]); Check.Equal("火球术", seen.Hand.Plan!.Name); Check.Equal(4, seen.Hand.Plan.Box![3]);
+        // What is no such hand ends the connection, and the others are told that it is gone.
+        await Say(hand, new LiveHand("map-1", [2, .5])); Check.True(await Hear(hand) is null); Check.Equal("invalid_input", hand.CloseStatusDescription);
+        LiveSeat? last; do last = await Hear(watching); while (last!.Hand is not null); Check.Equal(one, last.ActorId);
+        using var stranger = await Sit(new string('0', 64)); Check.True(await Hear(stranger) is null);
         await h.App.StopAsync();
     }
 

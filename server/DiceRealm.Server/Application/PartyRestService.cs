@@ -27,7 +27,7 @@ public sealed partial class GameService
 
     // The host moves the table on past a player who does not answer: whatever it waits on them for is settled the plain way
     // (the fight's safe course, the roll thrown, the party's proposal agreed to, their own open choice dropped).
-    public Task<ActionResponse> SkipPlayer(string id, string token, PartySkipRequest request, CancellationToken ct)
+    public Task<ActionResponse> SkipPlayer(string id, string token, PartySkipRequest request, bool asked, CancellationToken ct)
     {
         RequestId(request.RequestId);
         return store.Access(id, token, true, async c =>
@@ -52,6 +52,7 @@ public sealed partial class GameService
                 else if (c.PendingIntents.FirstOrDefault(i => i.Status == "pending" && i.ActorId != request.ActorId && i.Consent?.Any(v => v.ActorId == request.ActorId && v.Answer == "") == true) is { } ask)
                     result = await AnswerAsk(c, new(request.RequestId, ask.Id, true));
                 else if (ActionUnderstanding.Current(c) is { } own) result = await RespondToIntentCore(c, new(request.RequestId, c.Version, own.Id, "cancel"));
+                else if (asked) result = new("recorded", "party.skip", "不等" + PartyEngine.CharacterFor(c, request.ActorId).Name + "回答了。", null, []);
                 else throw new GameException("nothing_to_skip", "现在没有在等这名队员。", 409);
             }
             finally { c.ActingActorId = host; c.Skipping = false; }

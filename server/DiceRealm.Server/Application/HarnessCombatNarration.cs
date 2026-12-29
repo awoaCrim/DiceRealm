@@ -4,10 +4,6 @@ namespace DiceRealm.Server.Application;
 
 public sealed partial class GameService
 {
-    // A plain closing line that is no story: only the turn has moved on (pending holds what is settled and untold), or
-    // the whole line is a note in brackets with nothing untold beside it.
-    public static bool SignsOff(string text, string[] pending) => pending.All(kind => kind == "turn") &&
-        (pending.Length > 0 || text.Trim() is ['（' or '(', .., '）' or ')'] note && note[1..^1].IndexOfAny(['（', '(', '）', ')']) < 0);
     // What this telling covers: a turn's telling stops where the turn still being played begins; the words a fight began with
     // are told with everything settled so far.
     private static HarnessCombatNarration? CombatNarration(Campaign c, bool command)
@@ -17,7 +13,7 @@ public sealed partial class GameService
         return new(last > through,
             CombatVisibility.ProjectLog(c, c.Combat!.Log.Where(e => e.Sequence > through && e.Sequence <= last), publicOnly: true)
                 .Select(e => new HarnessCombatBeat(e.Sequence, e.ActorId, e.Kind, e.Text,
-                    c.Combat.Log.Single(original => original.Sequence == e.Sequence).Audience is null ? "public" : "actor")).ToArray(), last,
+                    c.Combat.Log.Single(original => original.Sequence == e.Sequence).Audience is null ? "public" : "actor", e.Feet)).ToArray(), last,
             command ? SpokenInFight(c, through, last) : null);
     }
     // What the players said to have these things done: the words had no telling of their own.

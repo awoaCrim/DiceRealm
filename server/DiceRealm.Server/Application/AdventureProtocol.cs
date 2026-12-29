@@ -45,7 +45,8 @@ public sealed record AdventureStepDetail(string RunId, string ActionId, string A
 // State: "heard" (the host is on it), "waiting" (for the host), "turn" (kept for the speaker's own turn in the fight).
 // Answer: said to the host's question about that action.
 public sealed record AdventureWord(string Id, string ActorId, string ActionId, string Text, string State, bool Answer = false);
-public sealed record AdventureQuestion(string ActorId, string Question);
+public sealed record AdventureQuestion(string ActorId, string Question,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Table = false);
 // What each seat is in the middle of, for the whole table to see. State: host (the host is on their words), asked (the host
 // waits for their answer), roll, initiative, consent (a yes or no to a teammate's proposal), choice, react, turn. What: for a
 // roll the skill or ability tested, for a reaction what it is; Done: initiative already confirmed.

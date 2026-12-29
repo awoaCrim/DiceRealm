@@ -1,0 +1,25 @@
+{
+ "//": "What creatures and passers-by are called, in the six manners of the 2024 Dungeon Master's Guide; the names are our own. types and monsters say which manner a stat block's kind goes by.",
+ "styles": {
+  "common": {"label": "常见",
+   "given": ["艾伦","贝丝","卡尔文","黛拉","埃德温","菲奥娜","格雷戈","汉娜","伊文","乔琳","基兰","洛娜","玛尔达","内森","欧文","佩妮","罗莎","塞缪尔","塔莎","维克多","温妮","约书亚","泽娜","阿尔登","布伦特","科拉","多琳","弗洛拉","戈登","霍莉","珍妮","莱斯利","米拉","诺兰","奥黛特","帕特里克","瑞秋","桑迪","托马斯","沃伦"],
+   "family": ["石桥","麦田","橡木","河湾","灰羊","磨坊","高地","木桶","秋收","白杨","旧井","山楂"]},
+  "guttural": {"label": "粗犷",
+   "given": ["格鲁克","布洛格","乌尔戈","德罗格","克鲁什","莫格","纳兹戈","罗格纳","斯考格","图尔克","沃格什","扎戈","古拉什","哈尔格","卡兹","鲁格","摩尔克","奥格拉","尤尔格","伏格","比格拉","达格什","加鲁","亨克","基拉什","拉兹","米尔格","霍尔什","萨戈","泰戈什","维尔克","祖格","阿兹格","厄鲁","邦格","洛克什","普鲁格","夏格","曼戈什","索尔格"],
+   "family": ["裂骨","断牙","黑爪","血斧","铁颚","碎盾","灰皮","独眼","狼嚎","石拳","烂耳","钩鼻"]},
+  "lyrical": {"label": "抒情",
+   "given": ["艾莉安","瑟兰妮","洛瑞恩","伊莲娜","法拉薇","米蕾尔","塞维琳","奥萝菈","凯兰迪","蕾妮丝","娜薇亚","提瑞安","维罗妮","阿玛瑞","贝莉安","黛芙妮","芙萝拉","加兰妮","海莉雅","尤瑟琳","卡莉斯","莉薇娅","梅丽珊","诺薇尔","欧菲莉","佩瑞拉","芮安娜","莎拉菲","泰莉雅","乌莉安","薇奥兰","夏兰朵","雅瑞安","泽菲尔","罗米莱","希尔玟","玛瑞拉","埃洛温","柯瑞莉","多瑞安"],
+   "family": ["月歌","晨露","银叶","星河","风语","晚霞","白桦","流光","青藤","夜莺","霜花","远溪"]},
+  "monosyllabic": {"label": "单音节",
+   "given": ["巴克","布恩","达斯","德克","芬恩","格兰","哈克","杰特","科尔","兰德","马克斯","奈特","皮特","雷夫","萨克","塔克","沃恩","韦德","约克","赞恩","阿什","伯德","查德","道格","埃克","弗林","高特","霍克","因兹","肯特","洛克","米特","诺克","欧克","帕克","里德","斯通","特雷","乌恩","昆特"],
+   "family": ["快手","短刀","瘸腿","铁钉","红鼻","烂牌","酒瓶","硬币","旧靴","门闩","石头","黑帽"]},
+  "sinister": {"label": "阴冷",
+   "given": ["莫尔德","薇丝佩","克罗恩","萨维尔","德拉文","摩格娜","瑞文斯","赛伦诺","涅维尔","伏尔登","该隐斯","奈梅里","扎拉克","希克丝","贝利亚","柯尔温","厄瑞恩","兹瓦特","维克斯","拉文娜","马尔菲","塔兰图","斯莱恩","霍洛威","格里姆","卡珊卓","洛克希","弥赛拉","诺克丝","奥比斯","佩斯蒂","暮恩","乌撒尔","泽拉斯","阿格拉","布莱特","黛墨拉","菲恩德","哈洛丝","伊格娜"],
+   "family": ["暗喉","苍骨","空棺","灰烬","夜棘","冷烛","墓苔","血墨","残影","寒鸦","无光","锈针"]},
+  "whimsical": {"label": "奇趣",
+   "given": ["皮普金","毕比波","丁克铃","菲兹维","格林铛","霍比诺","吉吉菲","珂洛洛","蕾咕丽","莫普西","诺比斯","欧迪多","帕夫莉","奎克尼","拉拉菲","斯努吉","提克塔","乌比诺","维吉波","瓦布尔","伊皮提","祖祖宾","阿普菲","布布林","查姆皮","多多比","埃吉波","弗罗丽","咕比诺","哈比塔","基基诺","卢卢比","米米佐","妮布莉","波波利","萨萨菲","塔塔莫","温布尔","呼噜德","贾布林"],
+   "family": ["圆肚皮","亮纽扣","胡椒粉","歪帽子","蜂蜜罐","跳蚤窝","南瓜灯","长鼻子","打喷嚏","袜子洞","小汤匙","松果壳"]}
+ },
+ "types": {"humanoid":"common","beast":"monosyllabic","monstrosity":"guttural","giant":"guttural","dragon":"guttural","elemental":"guttural","undead":"sinister","fiend":"sinister","aberration":"sinister","fey":"whimsical","plant":"whimsical","ooze":"whimsical","construct":"monosyllabic","celestial":"lyrical"},
+ "monsters": {"monster:xmm:goblin-minion":"guttural","monster:xmm:goblin-warrior":"guttural","monster:xmm:goblin-boss":"guttural","monster:xmm:goblin-hexer":"guttural","monster:xmm:hobgoblin-warrior":"guttural","monster:xmm:hobgoblin-captain":"guttural","monster:xmm:hobgoblin-warlord":"guttural","monster:xmm:bugbear-warrior":"guttural","monster:xmm:bugbear-stalker":"guttural","monster:xmm:tough":"monosyllabic","monster:xmm:tough-boss":"monosyllabic","monster:xmm:bandit":"monosyllabic","monster:xmm:bandit-captain":"monosyllabic","monster:xmm:bandit-crime-lord":"monosyllabic","monster:xmm:spy":"monosyllabic","monster:xmm:scout":"monosyllabic","monster:xmm:guard":"monosyllabic","monster:xmm:pirate":"monosyllabic","monster:xmm:berserker":"monosyllabic","monster:xmm:gladiator":"monosyllabic","monster:xmm:assassin":"monosyllabic","monster:xmm:cultist":"sinister","monster:xmm:cultist-fanatic":"sinister","monster:xmm:cultist-hierophant":"sinister","monster:xmm:doppelganger":"sinister","monster:xmm:spectator":"sinister"}
+}

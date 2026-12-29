@@ -94,7 +94,7 @@ public static class HarnessHistorySources
             result.Check,
             CombatLog = result.CombatLog?.Select(entry => new
             {
-                entry.Sequence, entry.Round, entry.Kind, entry.ActorId, entry.Text, entry.Attack, entry.Spell, entry.Check
+                entry.Sequence, entry.Round, entry.Kind, entry.ActorId, entry.Text, entry.Attack, entry.Spell, entry.Check, entry.Feet
             }).ToArray()
         });
     }

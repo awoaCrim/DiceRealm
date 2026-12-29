@@ -19,7 +19,7 @@ public sealed partial class StandardCombatEngine
 
     // Creatures that don't sleep (elves) or are immune to Exhaustion succeed automatically against Sleep.
     private static bool Sleepless(Campaign c, CombatUnit u) => Npc(u) && StandardMonsters.ConditionImmune(BoardCombat.EnemyProfile(c, u), "Exhaustion") ||
-        !Npc(u) && PartyEngine.CharacterFor(c, u.Id).Species is { } species && species.Contains("elf", StringComparison.OrdinalIgnoreCase);
+        !Npc(u) && PartyEngine.CharacterFor(c, u.Id).Build?.SpeciesId == "elf";
 
     // Restrained: Disadvantage on DEX saves. Advantage for a Large or larger creature (Ensnaring Strike), or against a
     // spell that gives it when the target is fighting the caster's side (Charm Person) — always, in combat.
@@ -64,7 +64,7 @@ public sealed partial class StandardCombatEngine
     private static IEnumerable<ActionChoice> EscapeChoices(Campaign c, CombatUnit p)
     {
         if (Grip(p) is { } held && Unhindered(p) && p.MovementRemaining >= 5)
-            yield return Choice("combat.escape", "grapple", "挣脱 / " + held.Label, p.Name, "5尺移动", "自由行动：自动挣脱擒抱。");
+            yield return Choice("combat.escape", "grapple", "挣脱 / " + held.Label, p.Name, "5尺移动", "自由行动：自动挣脱擒抱。", "move");
         if (!p.ActionAvailable) yield break;
         if (Grip(p) is { } grip && !Unhindered(p))
             yield return Choice("combat.escape", "grapple", "挣脱 / " + grip.Label, p.Name, "1动作",

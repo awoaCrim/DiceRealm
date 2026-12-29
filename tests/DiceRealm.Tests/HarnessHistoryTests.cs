@@ -51,9 +51,11 @@ internal static class HarnessHistoryTests
         Check.Equal("player_input,player_answer,settled_result,settled_result,narration", string.Join(",", told.Select(s => s.Kind)));
         Check.True(told.All(s => s.Audience == "public"));
         // Of a fight the reader gets the blows and where a walk led, not each square and turn mark.
-        HarnessHistoryFragment Fought(string text) => paid[0] with { Text = text };
-        Check.Equal("甲移动至(3,2)，走了10尺，紧挨着乙。\n甲攻击乙：未命中。", HarnessProviderContext.Lean([Fought("第1轮 · 甲的回合。\n甲移动至(2,2)，消耗5尺，离乙10尺。\n甲移动至(3,2)，消耗5尺，紧挨着乙。\n甲攻击乙：未命中。\n结束当前回合。")]).Single().Text);
-        Check.Equal(1, HarnessProviderContext.Lean([Fought("结束当前回合。\n第1轮 · 乙的回合。"), paid[1]]).Length);
+        HarnessHistoryFragment Fought(params (string Kind, string Text, int? Feet)[] log) => paid[0] with { Text = string.Join("\n", log.Select(l => l.Text)) + HarnessHistorySources.SettledMarker +
+            HarnessJson.Serialize(new { CombatLog = log.Select(l => new CombatEntry(1, 1, l.Kind, "a", l.Text, Feet: l.Feet)) }) };
+        Check.Equal("甲移动至(3,2)，走了10尺，紧挨着乙。\n甲攻击乙：未命中。", HarnessProviderContext.Lean([Fought(("turn", "第1轮 · 甲的回合。", null), ("combat.move", "甲移动至(2,2)，消耗5尺，离乙10尺。", 5),
+            ("combat.move", "甲移动至(3,2)，消耗5尺，紧挨着乙。", 5), ("attack", "甲攻击乙：未命中。", null), ("combat.end_turn", "结束当前回合。", null))]).Single().Text);
+        Check.Equal(1, HarnessProviderContext.Lean([Fought(("combat.end_turn", "结束当前回合。", null), ("turn", "第1轮 · 乙的回合。", null)), paid[1]]).Length);
         // The host reads of an answer until a passage tells what came of it.
         string[] Kinds(HarnessHistoryFragment[] from) => HarnessProviderContext.History(HarnessHistoryContexts.Build(c.Version, owner, new("", "exploration", from, []), "继续", []))["audiences"]!.AsArray()
             .SelectMany(a => a!["raw"]!.AsArray()).Select(f => f!["kind"]!.GetValue<string>()).ToArray();

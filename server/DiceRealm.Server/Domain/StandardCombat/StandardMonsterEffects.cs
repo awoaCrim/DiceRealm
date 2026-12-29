@@ -17,7 +17,7 @@ public sealed partial class StandardCombatEngine
         maxSize is null || Array.IndexOf(SizeOrder, Size(c, z)) <= Array.IndexOf(SizeOrder, maxSize);
     private static bool Exempt(Campaign c, CombatUnit z, string[] exempt) => exempt.Any(x => Npc(z)
         ? StandardMonsters.Is(BoardCombat.EnemyProfile(c, z), x.ToLowerInvariant())
-        : PartyEngine.CharacterFor(c, z.Id).Species.Contains(x, StringComparison.OrdinalIgnoreCase));
+        : string.Equals(PartyEngine.CharacterFor(c, z.Id).Build?.SpeciesId, x, StringComparison.OrdinalIgnoreCase));
     // Otiluke's Resilient Sphere: nothing more reaches one inside it.
     private static bool Affects(Campaign c, CombatUnit z, RuleEffect e) => Fits(c, z, e.MaxSize) && !Exempt(c, z, e.Exempt) && !Modded(z, m => m.Sealed).Any();
     // "Moved N+ feet straight toward it immediately before the hit": the run of same-direction steps that ends here.

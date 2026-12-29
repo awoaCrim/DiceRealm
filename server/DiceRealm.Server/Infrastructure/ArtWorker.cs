@@ -25,11 +25,16 @@ public sealed class ArtWorker(SceneArtCatalog scenes, NpcPortraitCatalog portrai
                 }
                 catch (OperationCanceledException)
                 {
-                    catalog.Fail(job, "art_unconfirmed", unknown: true);
+                    // Going down over it: the catalog finds it unfinished when it opens again.
                     if (stoppingToken.IsCancellationRequested) return;
+                    catalog.Fail(job, "art_unconfirmed", unknown: true);
                 }
                 catch (ProviderQuotaException) { catalog.Fail(job, "image_quota_exceeded"); }
-                catch (ImageGenerationException ex) { catalog.Fail(job, ex.Code); }
+                catch (ImageGenerationException ex)
+                {
+                    logger.LogWarning("Art refused ({Code}), art {ArtId}: {Detail}", ex.Code, job.Id, ex.Detail);
+                    catalog.Fail(job, ex.Code);
+                }
                 catch (NotSupportedException) { catalog.Fail(job, "art_provider_unsupported"); }
                 catch (Exception ex)
                 {

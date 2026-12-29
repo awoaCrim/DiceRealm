@@ -13,17 +13,19 @@ public sealed record AiProviderEdit(string Provider, string BaseUrl, string Mode
 public sealed record AiImageEdit(string Endpoint, string EditsEndpoint, string Model, string KeyAction,
     string ApiKey = "", bool AllowReferenceUpload = false, bool SendResponseFormat = true);
 // ThinkingLevel is the DM model's reasoning effort in exploration, CombatThinkingLevel inside a fight
-// (off, minimal, low, medium, high), HelperThinkingLevel the helper's; an absent one keeps the saved value.
+// (off, minimal, low, medium, high), ReportThinkingLevel when it only writes down a turn of the fight, HelperThinkingLevel
+// the helper's; an absent one keeps the saved value.
 public sealed record AiSettingsEdit(string RequestId, long ExpectedVersion, AiProviderEdit Main, AiProviderEdit Helper, AiImageEdit Image,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ThinkingLevel = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CombatThinkingLevel = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HelperThinkingLevel = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReportThinkingLevel = null,
     // RuntimeSettings by key; one left out keeps its value.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, int>? Runtime = null);
 public sealed record AiProviderView(string Provider, string BaseUrl, string Model, bool HasApiKey, bool EndpointIsComplete = false);
 public sealed record AiImageView(string Endpoint, string EditsEndpoint, string Model, bool HasApiKey,
     bool AllowReferenceUpload, bool SendResponseFormat);
-public sealed record AiSettingsView(long Version, AiProviderView Main, AiProviderView Helper, AiImageView Image, string ThinkingLevel = "low", string CombatThinkingLevel = "low", string HelperThinkingLevel = "low", RuntimeSettingView[]? Runtime = null);
+public sealed record AiSettingsView(long Version, AiProviderView Main, AiProviderView Helper, AiImageView Image, string ThinkingLevel = "low", string CombatThinkingLevel = "low", string HelperThinkingLevel = "low", RuntimeSettingView[]? Runtime = null, string ReportThinkingLevel = "low");
 
 // This private object must never be returned, logged, or used as a browser persistence DTO.
 internal sealed record AiProviderProfile(string Provider, string BaseUrl, string Model, string ApiKey, bool EndpointIsComplete = false)
@@ -44,7 +46,7 @@ internal sealed record AiImageProfile(string Endpoint, string EditsEndpoint, str
 }
 internal sealed record AiConfiguration(long Version, AiProviderProfile Main, AiProviderProfile Helper, AiImageProfile Image, string ThinkingLevel = "low", string CombatThinkingLevel = "low", string HelperThinkingLevel = "low",
     // Only what differs from the environment and the defaults.
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, int>? Runtime = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, int>? Runtime = null, string ReportThinkingLevel = "low");
 
 // Independent operator settings, not a campaign command. Models and keys are captured per operation, never overlaid on
 // IConfiguration; the plain numbers of RuntimeSettings are.
@@ -82,9 +84,9 @@ public sealed class AiConfigurationStore
         var saved = read.ExecuteScalar() as string;
         if (saved is null && string.IsNullOrWhiteSpace(bootstrap["TextAi:ApiKey"]) != string.IsNullOrWhiteSpace(bootstrap["TextAi:Model"]))
             throw new InvalidOperationException("TextAi requires both ApiKey and Model; remove both for offline mode.");
-        current = saved is null ? new(0, Initial("HarnessAi", true), Initial("TextAi", false), InitialImage(bootstrap), bootstrap["HarnessAi:ThinkingLevel"] ?? "low", bootstrap["HarnessAi:CombatThinkingLevel"] ?? "low", bootstrap["TextAi:ThinkingLevel"] ?? "low") :
+        current = saved is null ? new(0, Initial("HarnessAi", true), Initial("TextAi", false), InitialImage(bootstrap), bootstrap["HarnessAi:ThinkingLevel"] ?? "low", bootstrap["HarnessAi:CombatThinkingLevel"] ?? "low", bootstrap["TextAi:ThinkingLevel"] ?? "low", ReportThinkingLevel: bootstrap["HarnessAi:ReportThinkingLevel"] ?? "low") :
             JsonSerializer.Deserialize<AiConfiguration>(saved, JsonFiles.Options) ?? throw new InvalidDataException("Invalid AI settings.");
-        if (current.Version < 0 || saved is not null && current.Version == 0 || current.Main is null || current.Helper is null || current.Image is null || !ThinkingLevels.Contains(current.ThinkingLevel) || !ThinkingLevels.Contains(current.CombatThinkingLevel) || !ThinkingLevels.Contains(current.HelperThinkingLevel))
+        if (current.Version < 0 || saved is not null && current.Version == 0 || current.Main is null || current.Helper is null || current.Image is null || !ThinkingLevels.Contains(current.ThinkingLevel) || !ThinkingLevels.Contains(current.CombatThinkingLevel) || !ThinkingLevels.Contains(current.HelperThinkingLevel) || !ThinkingLevels.Contains(current.ReportThinkingLevel))
             throw new InvalidDataException("Invalid AI settings.");
         if (saved is not null)
         {
@@ -141,7 +143,7 @@ public sealed class AiConfigurationStore
     internal AiConfiguration Capture() { lock (gate) return current; }
     public AiSettingsView Read() { lock (gate) return View(current); }
     private AiSettingsView View(AiConfiguration value) => new(value.Version, value.Main.View(), value.Helper.View(), value.Image.View(), value.ThinkingLevel, value.CombatThinkingLevel, value.HelperThinkingLevel,
-        RuntimeSettings.All.Select(s => new RuntimeSettingView(s.Key, value.Runtime?.TryGetValue(s.Key, out int saved) == true ? saved : given[s.Key], s.Minimum, s.Maximum, s.Flag, s.Scale)).ToArray());
+        RuntimeSettings.All.Select(s => new RuntimeSettingView(s.Key, value.Runtime?.TryGetValue(s.Key, out int saved) == true ? saved : given[s.Key], s.Minimum, s.Maximum, s.Flag, s.Scale)).ToArray(), value.ReportThinkingLevel);
     internal static readonly string[] ThinkingLevels = ["off", "minimal", "low", "medium", "high"];
     internal AiImageProfile CaptureImage() { lock (gate) return current.Image; }
     internal static IConfiguration ImageConfiguration(AiImageProfile profile) => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -164,7 +166,7 @@ public sealed class AiConfigurationStore
         values[prefix + ":BaseUrl"] = profile.EndpointIsComplete ? "" : profile.BaseUrl;
         values[prefix + ":Model"] = profile.Model;
         values[prefix + ":ApiKey"] = profile.ApiKey;
-        values["HarnessAi:ThinkingLevel"] = snapshot.ThinkingLevel; values["HarnessAi:CombatThinkingLevel"] = snapshot.CombatThinkingLevel; values["TextAi:ThinkingLevel"] = snapshot.HelperThinkingLevel;
+        values["HarnessAi:ThinkingLevel"] = snapshot.ThinkingLevel; values["HarnessAi:CombatThinkingLevel"] = snapshot.CombatThinkingLevel; values["HarnessAi:ReportThinkingLevel"] = snapshot.ReportThinkingLevel; values["TextAi:ThinkingLevel"] = snapshot.HelperThinkingLevel;
         return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
     }
     public AiSettingsView Save(AiSettingsEdit request)
@@ -185,13 +187,13 @@ public sealed class AiConfigurationStore
                 }
             }
             if (request.ExpectedVersion != current.Version) throw new GameException("ai_settings_stale", "AI 配置已更新，请重新读取后再保存。", 409);
-            if (new[] { request.ThinkingLevel, request.CombatThinkingLevel, request.HelperThinkingLevel }.Any(level => level is not null && !ThinkingLevels.Contains(level))) throw new GameException("invalid_ai_settings", "思考等级只能是 off、minimal、low、medium 或 high。");
+            if (new[] { request.ThinkingLevel, request.CombatThinkingLevel, request.HelperThinkingLevel, request.ReportThinkingLevel }.Any(level => level is not null && !ThinkingLevels.Contains(level))) throw new GameException("invalid_ai_settings", "思考等级只能是 off、minimal、low、medium 或 high。");
             if (request.Runtime?.Any(r => !RuntimeSettings.Accepts(r.Key, r.Value)) == true) throw new GameException("invalid_ai_settings", "运行参数超出可用范围。");
             var runtime = new Dictionary<string, int>(current.Runtime ?? []);
             foreach (var (key, value) in request.Runtime ?? []) if (value == given[key]) runtime.Remove(key); else runtime[key] = value;
             var next = new AiConfiguration(checked(current.Version + 1), Validate(request.Main, current.Main, true), Validate(request.Helper, current.Helper, false),
                 Validate(request.Image, current.Image), request.ThinkingLevel ?? current.ThinkingLevel,
-                request.CombatThinkingLevel ?? current.CombatThinkingLevel, request.HelperThinkingLevel ?? current.HelperThinkingLevel, runtime.Count == 0 ? null : runtime);
+                request.CombatThinkingLevel ?? current.CombatThinkingLevel, request.HelperThinkingLevel ?? current.HelperThinkingLevel, runtime.Count == 0 ? null : runtime, request.ReportThinkingLevel ?? current.ReportThinkingLevel);
             var result = View(next);
             using var command = db.CreateCommand(); command.Transaction = transaction;
             command.CommandText = "INSERT INTO settings(id,json) VALUES(1,$state) ON CONFLICT(id) DO UPDATE SET json=$state; INSERT INTO receipts(id,fingerprint,json) VALUES($id,$hash,$result)";

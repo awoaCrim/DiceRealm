@@ -31,16 +31,19 @@ public sealed partial class GameService
         }, ct);
     }
 
+    // Whose seat this is, for what players show each other.
+    public Task<(string Campaign, string ActorId)> SeatOf(string id, string token, CancellationToken ct) => store.Access(id, token, false, c =>
+    {
+        RequireActive(c); if (!PartyEngine.HasCharacter(c)) throw new GameException("player_character_required", "入座后才能示意。", 403);
+        return Task.FromResult((c.Id, c.ActingActorId));
+    }, ct);
+
     // A finger on the map or a word across the table: everyone's page shows it for a moment, and nothing is kept.
     public async Task<TableSignal> SignalTable(string id, string token, TableSignalRequest request, CancellationToken ct)
     {
         bool ping = request.Kind == "ping" && double.IsFinite(request.X) && double.IsFinite(request.Y) && request.X is >= 0 and <= 1 && request.Y is >= 0 and <= 1 && request.MapId is { Length: > 0 and <= 64 } && request.Word is ("look" or "danger");
         if (!ping && (request.Kind != "word" || !TableSignals.Words.Contains(request.Word))) throw new GameException("invalid_input", "没有这种示意。", 400);
-        string actor = await store.Access(id, token, false, c =>
-        {
-            RequireActive(c); if (!PartyEngine.HasCharacter(c)) throw new GameException("player_character_required", "入座后才能示意。", 403);
-            id = c.Id; return Task.FromResult(c.ActingActorId);
-        }, ct);
+        (id, string actor) = await SeatOf(id, token, ct);
         return TableSignals.Add(id, new(Guid.NewGuid().ToString(), actor, request.Kind, ping ? request.MapId : null, request.X, request.Y, request.Word, DateTimeOffset.UtcNow));
     }
 }

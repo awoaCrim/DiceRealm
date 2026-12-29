@@ -19,8 +19,7 @@ public sealed partial class StandardCombatEngine
             var path = Route(c, p, x, y, threats);
             int cost = path.Sum(s => CombatGeometry.StepCost(b, p, s.X, s.Y));
             if (path.Count == 0 || cost > p.MovementRemaining) continue;
-            result.Add(Choice("combat.move", $"{x},{y}", $"移动至 {x},{y}", $"格子 ({x},{y})", cost + " 尺移动", Risks(c, p, path, threats)) with
-                { Path = [.. path.Select(s => new[] { s.X, s.Y })] });
+            result.Add(Step(c, p, x, y, cost, path, threats) with { Path = [.. path.Select(s => new[] { s.X, s.Y })] });
         }
         return Constrained(c, p, result.ToArray());
     }
@@ -34,8 +33,8 @@ public sealed partial class StandardCombatEngine
         foreach (var foe in b.Units.Where(z => Opposed(z, p) && Standing(z) && PresentedTarget(c, p, z) && !CanMelee(c, p, z)))
         {
             if (CombatGeometry.Steps(b, p).Any(s => CombatGeometry.StepCost(b, p, s.X, s.Y) <= p.MovementRemaining && Strikes(c, p, foe, $"{s.X},{s.Y}"))) continue;
-            if (far.Where(m => !result.Any(r => r.Target == m.Target) && Strikes(c, p, foe, m.Target)).OrderBy(m => m.Details!.Note != "")
-                    .ThenBy(m => int.Parse(m.Details!.Cost.Split(' ')[0])).FirstOrDefault() is { } walk)
+            if (far.Where(m => !result.Any(r => r.Target == m.Target) && Strikes(c, p, foe, m.Target)).OrderBy(m => m.Risks is not null)
+                    .ThenBy(m => m.Feet).FirstOrDefault() is { } walk)
                 result.Add(walk with { Label = "移动到" + foe.Name + "身旁" });
         }
         return result.ToArray();
@@ -58,7 +57,7 @@ public sealed partial class StandardCombatEngine
     }
     // A walk nobody can strike at on the way costs nothing but movement the player asked to spend.
     public static bool SafeMove(Campaign c, string target) => IsStandard(c) &&
-        Choices(c).Concat(FarMoves(c)).Any(a => a.Kind == "combat.move" && a.Target == target && a.Details?.Note == "");
+        Choices(c).Concat(FarMoves(c)).Any(a => a.Kind == "combat.move" && a.Target == target && a.Risks is null);
 
     // The cheapest way that draws no Opportunity Attack when this turn's movement allows one, else the cheapest.
     private static List<(int X, int Y)> Route(Campaign c, CombatUnit p, int x, int y, List<Threat> threats)
@@ -129,8 +128,12 @@ public sealed partial class StandardCombatEngine
         }
         return result;
     }
-    private static string Risks(Campaign c, CombatUnit p, IReadOnlyCollection<(int X, int Y)> path, List<Threat> threats) => Provoked(p, path, threats) +
-        (path.Any(s => Ground(Board(c), s.X, s.Y) == "fire") && !Airborne(c, p) ? $"会踏进火里：1d{HazardDie}火焰伤害。" : "");
+    private static ActionChoice Step(Campaign c, CombatUnit p, int x, int y, int feet, IReadOnlyCollection<(int X, int Y)> path, List<Threat> threats)
+    {
+        string struck = Provoked(p, path, threats), burnt = path.Any(s => Ground(Board(c), s.X, s.Y) == "fire") && !Airborne(c, p) ? $"会踏进火里：1d{HazardDie}火焰伤害。" : "";
+        string[] risks = [.. struck == "" ? Array.Empty<string>() : ["opportunity"], .. burnt == "" ? Array.Empty<string>() : ["fire"]];
+        return Choice("combat.move", $"{x},{y}", $"移动至 {x},{y}", $"格子 ({x},{y})", feet + " 尺移动", struck + burnt) with { Feet = feet, Risks = risks.Length == 0 ? null : risks };
+    }
     private static string Provoked(CombatUnit p, IEnumerable<(int X, int Y)> path, List<Threat> threats)
     {
         var names = new List<string>(); var at = (p.X, p.Y);

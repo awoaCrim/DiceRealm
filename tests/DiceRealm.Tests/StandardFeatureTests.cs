@@ -91,6 +91,9 @@ internal static class StandardFeatureTests
         StandardCombatEngine.AcknowledgeWalk(c, result); Check.True(Has(c, "attack")); StandardCombatEngine.ValidateState(c);
         // The first step out of reach draws the attack, and the walk stops after it.
         var away = StandardCombatEngine.FarMoves(c).Single(m => m.Target == "3,2"); Check.True(away.Details!.Note.StartsWith("会引发借机攻击", StringComparison.Ordinal));
+        // What the page needs to know of it is said in fields, not read out of the note.
+        Check.True(away.Risks!.SequenceEqual(["opportunity"]) && away.Feet == int.Parse(away.Details.Cost.Split(' ')[0]) && away.Economy == "move" && around.Risks is null or []);
+        Check.Equal("action", Adventure.Choices(c).First(a => a.Kind == "combat.attack").Economy!);
         Check.True(!InputContinuation.CanExecuteDirectly(c, approach with { Action = new("combat.move", "3,2") }));
         result = engine.Resolve(c, "combat.move", "3,2");
         Check.Equal(4, P(c).X); Check.True(result.CombatLog!.Any(e => e.Attack is not null)); Check.True(!E(c).ReactionAvailable);

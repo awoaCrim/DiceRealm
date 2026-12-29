@@ -1,10 +1,13 @@
 namespace DiceRealm.Server.Domain;
 
 // Frozen playback facts only: the name as well, since the next fight's board no longer knows who fought this one. They never drive combat rules or continuation steps.
-public sealed record CombatEntryPresentation(string CombatId, string Text, string ActiveActorId, CombatUnitMoment[] Units);
+// Cue: the spell a casting was, for the page to name over its caster.
+public sealed record CombatEntryPresentation(string CombatId, string Text, string ActiveActorId, CombatUnitMoment[] Units,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] CombatMark? Cue = null);
 public sealed record CombatUnitMoment(string Id, int X, int Y, int HitPoints, int TemporaryHitPoints,
     string[] Conditions, bool Dead, bool Stable, bool Withdrawn,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Name = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] CombatMark[]? Marks = null);
 
 internal static class CombatPresentation
 {
@@ -16,6 +19,7 @@ internal static class CombatPresentation
         string[]? audience = null;
         foreach (string id in involved)
         {
+            if (Lurks(c, id)) return [];
             var entity = Entity(c, id);
             if (entity?.Appearance.Visibility != "gm") continue;
             var known = EncounterConcealment.Find(c, entity.Id)?.KnownActors ?? [];
@@ -24,14 +28,14 @@ internal static class CombatPresentation
         return audience;
     }
 
-    internal static CombatEntryPresentation Capture(Campaign c, string text, string[] involved, string[]? audience)
+    internal static CombatEntryPresentation Capture(Campaign c, string text, string[] involved, string[]? audience, CombatMark? cue = null)
     {
         var b = c.Combat!;
         var active = b.Units.FirstOrDefault(u => u.Id == b.ActiveActorId);
         var entity = active is null ? null : Entity(c, active.Id);
         // An unrelated hidden turn must not leak through an otherwise public damage/save.
         // Decide once here, never from the viewer's later knowledge of that combatant.
-        bool showActive = active is not null && (entity is null || entity.Appearance.Visibility != "gm" || involved.Contains(active.Id) ||
+        bool showActive = active is not null && (!StandardCombatEngine.Lurks(active) || involved.Contains(active.Id)) && (entity is null || entity.Appearance.Visibility != "gm" || involved.Contains(active.Id) ||
             audience is not null && audience.All(id => (EncounterConcealment.Find(c, entity.Id)?.KnownActors ?? []).Contains(id)));
         var units = involved.Select(id => b.Units.FirstOrDefault(u => u.Id == id)).OfType<CombatUnit>().Select(u =>
         {
@@ -39,11 +43,13 @@ internal static class CombatPresentation
             var conditions = (u.Standard?.Conditions ?? character?.Conditions ?? []).ToArray();
             return new CombatUnitMoment(u.Id, u.X, u.Y, u.HitPoints,
                 u.Standard?.TemporaryHitPoints ?? character?.TemporaryHitPoints ?? 0,
-                conditions, u.Standard?.Dead ?? conditions.Contains("Dead"), u.Standard?.Stable ?? false, u.Withdrawn, u.Name);
+                conditions, u.Standard?.Dead ?? conditions.Contains("Dead"), u.Standard?.Stable ?? false, u.Withdrawn, u.Name,
+                StandardCombatEngine.Marks(c, u, id => !involved.Contains(id) && (Lurks(c, id) || Entity(c, id)?.Appearance.Visibility == "gm")));
         }).ToArray();
-        return new(b.Id, text, showActive ? active!.Id : "", units);
+        return new(b.Id, text, showActive ? active!.Id : "", units, cue);
     }
 
+    private static bool Lurks(Campaign c, string unitId) => c.Combat!.Units.FirstOrDefault(u => u.Id == unitId) is { } unit && StandardCombatEngine.Lurks(unit);
     private static BoardEntity? Entity(Campaign c, string unitId) =>
         c.Board?.Entities.FirstOrDefault(e => e.Id == c.Combat!.Units.FirstOrDefault(u => u.Id == unitId)?.BoardEntityId);
 }

@@ -26,7 +26,7 @@ internal static class CombatNarrationHttpTests
 
     public static async Task TerminalBeatBeforeReturn()
     {
-        var document = StandardCombatTests.Document(damageBonus: 20);
+        var document = StandardCombatTests.Close(StandardCombatTests.Document(damageBonus: 20));
         string start = document.Scenes.Single(s => s.Id == "causeway").Encounter!.StartLabel;
         int stories = 0;
         var model = new Model((_, request) =>
@@ -81,7 +81,7 @@ internal static class CombatNarrationHttpTests
         foreach (var (plainText, singleMove, answered) in new[] { (false, false, false), (true, false, false), (false, true, false), (false, false, true) })
         {
             bool struck = false;
-            var document = StandardCombatTests.Document();
+            var document = StandardCombatTests.Close();
             document = document with { Scenes = document.Scenes.Select(s => s.Id != "causeway" ? s : s with
             { Encounter = s.Encounter! with { Enemies = s.Encounter.Enemies.Select(e => e with { X = 5 }).ToArray() } }).ToArray() };
             string start = document.Scenes.Single(s => s.Id == "causeway").Encounter!.StartLabel;
@@ -102,7 +102,7 @@ internal static class CombatNarrationHttpTests
                 string label = start;
                 if (ending)
                 {
-                    if (!refused) { refused = true; return Tool("world_record", new NarrativeHarnessArgs("他站住了。")); }
+                    if (!refused) { refused = true; return Tool("world_record", new NarrativeHarnessArgs("他站住了。", EndsTurn: true)); }
                     Check.True(request.Messages.Any(m => m.Content.Contains("turn_not_ended")), "A turn the player ended is not left standing");
                     label = "结束回合";
                 }
@@ -176,7 +176,7 @@ internal static class CombatNarrationHttpTests
     // The foes are quicker and put the speaker down before the first turn: the opening is still told, beside the death save.
     public static async Task StruckDownBeforeTheFirstTurn()
     {
-        var document = StandardCombatTests.Document(damageBonus: 8);
+        var document = StandardCombatTests.Close(StandardCombatTests.Document(damageBonus: 8));
         document = document with { Scenes = document.Scenes.Select(s => s.Id != "causeway" ? s : s with
         { Encounter = s.Encounter! with { Enemies = Enumerable.Range(0, 3).Select(i =>
             new ContentEnemy("foe" + i, "敌人" + i, 2, 1 + i, 50, 12, 20, AttackBonus: 3, DamageBonus: 8, Tactic: "engage")).ToArray() } }).ToArray() };
@@ -214,7 +214,7 @@ internal static class CombatNarrationHttpTests
     {
         foreach (bool direct in new[] { false, true })
         {
-            var document = StandardCombatTests.Document(damageBonus: 8);
+            var document = StandardCombatTests.Close(StandardCombatTests.Document(damageBonus: 8));
             document = document with { Scenes = document.Scenes.Select(s => s.Id != "causeway" ? s : s with
             { Encounter = s.Encounter! with { Enemies = Enumerable.Range(0, 3).Select(i =>
                 new ContentEnemy("foe" + i, "敌人" + i, 2, 1 + i, 50, 12, 20, AttackBonus: 3, DamageBonus: 8, Tactic: "engage")).ToArray() } }).ToArray() };
@@ -320,7 +320,7 @@ internal static class CombatNarrationHttpTests
     // call, and the next edit is offered at once. The paid cast narrates the volley it fires.
     public static async Task MissilePlanEditsAreNotNarrated()
     {
-        var document = StandardCombatTests.Document();
+        var document = StandardCombatTests.Close();
         string start = document.Scenes.Single(s => s.Id == "causeway").Encounter!.StartLabel;
         var narrated = new List<string>();
         var model = new Model((_, request) =>
@@ -333,7 +333,7 @@ internal static class CombatNarrationHttpTests
             {
                 if (narration.GetProperty("pending").GetBoolean())
                 {
-                    narrated.AddRange(narration.GetProperty("records").EnumerateArray().Select(r => r.GetProperty("kind").GetString()!));
+                    if (frame.TryGetProperty("tell", out var tell)) narrated.AddRange(tell.GetProperty("deeds").EnumerateArray().Select(d => d.GetString()!));
                     return Tool("world_record", new NarrativeHarnessArgs("战斗剧情段" + narrated.Count));
                 }
             }
@@ -388,15 +388,15 @@ internal static class CombatNarrationHttpTests
         s = (await h.Get(id))!; Check.Equal("reaction", s.Combat!.Standard!.Wait!.Kind); Check.True((await Session()).Inputs.All(i => i.Command is null));
         await Button("combat.react", s.AvailableActions.First(a => a.Kind == "combat.react" && a.Label.Contains("Shield", StringComparison.Ordinal)).Target);
         Check.Equal("completed", (await CombatFlow.Telling(h, owner)).Status);
-        Check.True(narrated.Contains("combat.cast") && narrated.Contains("missile_damage"), string.Join(",", narrated));
-        Check.True(!narrated.Contains("missile_allocation"), "Plan edits never reach the story: " + string.Join(",", narrated));
+        Check.True(narrated.Count(d => d.Contains("力场")) > 0, string.Join(",", narrated));
+        Check.True(!narrated.Any(d => d.Contains("分配")), "Plan edits never reach the story: " + string.Join(",", narrated));
     }
 
     private static async Task Scenario(bool plainText, bool standalone = false, bool direct = false)
     {
         // All three enemy turns run in one batch and are told in one beat, once the player's turn has passed.
         const int total = 10, bonus = 1;
-        var document = StandardCombatTests.Document(damageBonus: bonus);
+        var document = StandardCombatTests.Close(StandardCombatTests.Document(damageBonus: bonus));
         document = document with { Scenes = document.Scenes.Select(s => s.Id != "causeway" ? s : s with
         {
             Encounter = s.Encounter! with { Enemies = Enumerable.Range(0, 3).Select(i =>
@@ -413,8 +413,9 @@ internal static class CombatNarrationHttpTests
             var agent = frame.GetProperty("agent");
             if (direct && endTurn)
             {
-                Check.True(agent.TryGetProperty("command", out var commandSource), "Direct command has a persisted source, not a new player input.");
-                Check.Equal(0, frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").GetArrayLength());
+                // Only what has passed is there to write: no words to answer, nothing to choose, and the page of a report.
+                Check.True(!frame.GetProperty("context").EnumerateObject().Any(p => p.Name == "intent") && !frame.EnumerateObject().Any(p => p.Name is "dmChecklist" or "board" or "map"));
+                Check.True(request.Report && request.Rules.StartsWith(HarnessRuleBook.Report, StringComparison.Ordinal));
                 Check.True(!request.Tools.Any(t => t.Name is "actions_propose" or "ask_player"));
             }
             if (agent.GetProperty("role").GetString() == "exploration")
@@ -424,8 +425,9 @@ internal static class CombatNarrationHttpTests
                 if (narration.GetProperty("pending").GetBoolean())
                 {
                     Check.True(!request.Tools.Any(t => t.Name is "actions_propose" or "ask_player"));
-                    var actors = narration.GetProperty("records").EnumerateArray().Where(r => r.GetProperty("kind").GetString() != "initiative")
-                        .Select(r => r.GetProperty("actorId").GetString()!).Where(a => a.StartsWith("foe")).Distinct().ToArray();
+                    var deeds = frame.TryGetProperty("tell", out var tell) ? tell.GetProperty("deeds").EnumerateArray().Select(d => d.GetString()!).ToArray() : [];
+                    var actors = frame.GetProperty("combat").GetProperty("units").EnumerateArray().Where(u => u.GetProperty("team").GetString() == "enemy")
+                        .Select(u => u.GetProperty("name").GetString()!).Where(name => deeds.Any(d => d.Contains(name))).ToArray();
                     if (endTurn && !duplicateSent)
                     {
                         duplicateSent = true;

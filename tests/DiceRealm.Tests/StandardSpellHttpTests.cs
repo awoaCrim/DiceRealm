@@ -26,7 +26,7 @@ internal static class StandardSpellHttpTests
         try
         {
             var build = StandardAreaTests.ThunderCaster().Build!;
-            var doc = StandardAreaTests.WithEnemies(new ContentEnemy("guardian", "区域豁免夹具", 2, 2, 50, 12, 20, SavingThrows: StandardAreaTests.Saves(-5))) with { StartSceneId = "harbor" };
+            var doc = StandardCombatTests.Close(StandardAreaTests.WithEnemies(new ContentEnemy("guardian", "区域豁免夹具", 2, 2, 50, 12, 20, SavingThrows: StandardAreaTests.Saves(-5)))) with { StartSceneId = "harbor" };
             var created = await h.Seed(Fixture.Campaign, new CreateCampaignRequest("区域效果隔离", build.Identity.Name,
                 Adventure: doc, Prompts: TestContent.Prompts, StartImmediately: true, Build: build));
             Check.Equal(HttpStatusCode.Created, created.StatusCode);
@@ -65,7 +65,7 @@ internal static class StandardSpellHttpTests
             {
                 var build = StandardSpellTests.Wizard().Build!;
                 var created = await h.Seed(Fixture.Campaign, new CreateCampaignRequest("隔离法术恢复", build.Identity.Name,
-                    Adventure: StandardCombatTests.Document() with { StartSceneId = "harbor" }, Prompts: TestContent.Prompts, StartImmediately: true, Build: build));
+                    Adventure: StandardCombatTests.Close() with { StartSceneId = "harbor" }, Prompts: TestContent.Prompts, StartImmediately: true, Build: build));
                 Check.Equal(HttpStatusCode.Created, created.StatusCode);
                 var owner = (await created.Content.ReadFromJsonAsync<CreatedCampaign>())!; string id = owner.Snapshot.Id;
                 var guest = await HarnessBoundaryTests.Guest(h, owner); Auth(h, owner.AccessToken);

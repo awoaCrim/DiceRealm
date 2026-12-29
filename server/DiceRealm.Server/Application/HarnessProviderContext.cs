@@ -22,15 +22,37 @@ public static class HarnessProviderContext
             initial["ruleset"]?.GetValue<string>() != "dnd2024" || initial["memory"] is not JsonObject)
             throw HarnessJson.Conflict("harness_model_contract");
         initial["memory"] = History(history);
-        if (frame.Agent?.Command is not null) initial["input"] = NoInput;
+        if (Telling(frame))
+        {
+            initial["input"] = NoInput;
+            // What this fight settled is either told already, in the passage beside it, or is what tell.deeds asks for now.
+            foreach (var audience in (initial["memory"]!["audiences"] as JsonArray ?? []).OfType<JsonObject>())
+                if (audience["raw"] is JsonArray raw)
+                    foreach (var settled in raw.OfType<JsonObject>().Where(f => f["kind"]?.GetValue<string>() == "settled_result" && f["round"] is not null).ToArray()) raw.Remove(settled);
+        }
         var later = messages.Skip(1).Select(m => ReadHere(Result(m, frame.Agent?.Role == "combat"), frame.WorkingContext?.SceneId));
         return [messages[0] with { Content = HarnessProviderJson.Serialize(initial) }, .. later];
     }
+
+    // A turn that has passed, to be written down: nothing is chosen or ruled on in it.
+    public static bool Telling(HarnessExecutionFrame frame) => frame.Agent is { Role: "combat", Command: not null };
 
     public static JsonObject Frame(HarnessExecutionFrame frame, bool showsMap)
     {
         var json = JsonNode.Parse(HarnessJson.Serialize(frame))!.AsObject();
         json.Remove("history");
+        // A place the players have another name for goes by it: the script's own title (三猪小径伏击点) stands in the chapter alone,
+        // where the host reads it as a heading and not as what to call the place.
+        if (frame.PlaceName is { } called)
+        {
+            // Maps drawn before they went without it carry the title in their own.
+            string? written = json["scenePresentation"]?["title"]?.GetValue<string>();
+            foreach (var map in (json["board"]?["maps"] as JsonArray ?? []).Append(json["board"]?["state"]?["map"]).OfType<JsonObject>())
+                if (written is { Length: > 0 } && map["title"]?.GetValue<string>() is { } titled) map["title"] = titled.Replace(written, called, StringComparison.Ordinal);
+            if (json["context"]?["intent"]?["context"] is JsonObject intent && intent["place"] is not null) intent["place"] = called;
+            if (json["scenePresentation"] is JsonObject scene && scene["title"] is not null) scene["title"] = called;
+            foreach (var known in (json["context"]?["knownScenes"] as JsonArray ?? []).OfType<JsonObject>().Where(s => s["id"]?.GetValue<string>() == frame.Map?.SceneId)) known["title"] = called;
+        }
         // The chapter itself is in the system prompt; the round needs only how far the story has come.
         json.Remove("book");
         if (frame.Book is { Facts.Length: > 0 } book) json["storyFacts"] = new JsonArray(book.Facts.Select(f => (JsonNode)JsonValue.Create(f)).ToArray());
@@ -52,6 +74,7 @@ public static class HarnessProviderContext
         if (json["scenePresentation"] is JsonObject presented && presented["arrival"]?.GetValue<string>() is { Length: > 0 } arrival && frame.Book?.Text.Contains(arrival, StringComparison.Ordinal) == true)
         { presented.Remove("arrival"); presented.Remove("arrivalStatus"); }
         Board(json["board"] as JsonObject, showsMap, frame.Agent?.Role == "combat");
+        Fight(json);
         if (frame.WorkingContext is { } working)
         {
             var supplied = working.PublicEvidence.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
@@ -82,25 +105,28 @@ public static class HarnessProviderContext
             }
         Strip(json);
         Self(json);
-        if (frame.Agent?.Command is not null) json["context"]!["intent"]!["text"] = NoInput;
         if (frame.CallsLeft is { } left)
         {
             json.Remove("callsLeft");
             json["wrapUp"] = $"这条输入只剩 {left} 次请求。不再做准备：要开战就直接选开战候选；否则马上用 world_record 写出已经发生的事和眼下处境并结束，没做完的留给玩家下一句话。";
         }
         // Last, where it is read last: what this very passage has to tell.
-        if (frame.Agent?.Narration is { Pending: true } narration && Deeds(narration.Records) is { Length: > 0 } deeds)
+        if (frame.Agent?.Narration is { Pending: true } narration && Deeds(narration.Records, Fighters(json)) is { Length: > 0 } deeds)
             json["tell"] = JsonNode.Parse(HarnessProviderJson.Serialize(new { instruction = Tell, words = narration.Words?.Select(w => w.Name + "：" + w.Text), deeds }));
-        // A passage that only tells what the fight has settled needs who is there and what was done, not a sheet to choose from.
-        if (frame.Agent is { Role: "combat", Command: not null, Narration.Pending: true })
+        // A passage that only tells what the fight has settled needs who is there and what was done: no sheet, field or offers to choose from.
+        if (Telling(frame))
         {
-            Drop(json, "knownInformation"); Drop(json["dmChecklist"]?["progress"], "recordedSteps");
-            // What the table saw is told once, in tell.deeds; the records keep only whose they are, and no steps or turn marks.
-            if (json["agent"]?["narration"]?["records"] is JsonArray records)
-                foreach (var record in records.OfType<JsonObject>().Where(r => r["audience"]?.GetValue<string>() == "public").ToArray())
-                    if (record["kind"]?.GetValue<string>() is "turn" or "combat.end_turn" or "combat.move") records.Remove(record);
-                    else Drop(record, "text", "audience");
+            foreach (var (key, _) in json.ToArray()) if (!Report.Contains(key)) json.Remove(key);
+            json["context"] = new JsonObject { ["place"] = json["context"]?["intent"]?["context"]?["place"]?.DeepClone(), ["knownMemory"] = json["context"]?["knownMemory"]?.DeepClone() };
+            json["agent"] = new JsonObject { ["role"] = "combat", ["people"] = json["agent"]?["people"]?.DeepClone(), ["narration"] = new JsonObject { ["pending"] = frame.Agent!.Narration?.Pending == true } };
+            json["combat"] = new JsonObject
+            {
+                ["round"] = json["combat"]?["round"]?.DeepClone(),
+                ["units"] = new JsonArray((json["combat"]?["units"] as JsonArray ?? []).OfType<JsonObject>().Select(u =>
+                    (JsonNode?)new JsonObject(u.Where(p => Reported.Contains(p.Key) && !(p.Value is JsonValue v && v.TryGetValue<bool>(out var flag) && !flag)).Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone())))).ToArray())
+            };
             foreach (var (key, _) in (json["self"] as JsonObject ?? []).ToArray()) if (!Teller.Contains(key)) Drop(json["self"], key);
+            Empty(json);
             return json;
         }
         if (frame.DetailedSelf != false || frame.Self is not { } self) { Magic(json["self"]); Resources(json["self"]); return json; }
@@ -131,6 +157,21 @@ public static class HarnessProviderContext
                 if (route["resource"]?.GetValue<string>() is { Length: > 0 } name) route["resource"] = RuleNames.Resource(name);
         foreach (var skill in (self?["skills"] as JsonArray ?? []).OfType<JsonObject>()) { Drop(skill, "id", "proficient"); skill["name"] = RuleNames.Name(skill["name"]!.GetValue<string>()); }
     }
+    // What a fight has on the map, once: those who fight are combat.units, and board.tokens is left with who else is there, the
+    // onlookers and those who fell before this fight began. What was settled reads as the table reads it.
+    private static void Fight(JsonObject json)
+    {
+        if (json["combat"]?["units"] is JsonArray { Count: > 0 } units && json["board"]?["state"]?["tokens"] is JsonArray tokens)
+        {
+            var fighting = units.OfType<JsonObject>().Select(u => u["id"]?.GetValue<string>()).ToHashSet();
+            foreach (var token in tokens.OfType<JsonObject>().Where(t => fighting.Contains(t["id"]?.GetValue<string>()) || t["actorId"] is { } actor && fighting.Contains(actor.GetValue<string>())).ToArray())
+                tokens.Remove(token);
+        }
+        foreach (var entry in (json["combat"]?["recent"] as JsonArray ?? []).OfType<JsonObject>())
+            if (entry["text"]?.GetValue<string>() is { } text) entry["text"] = RuleNames.Text(text);
+    }
+    private static readonly HashSet<string> Report = ["kind", "version", "context", "combat", "self", "agent", "party", "fallen", "tell", "wrapUp"];
+    private static readonly HashSet<string> Reported = ["id", "name", "kind", "team", "hitPoints", "maxHitPoints", "conditions", "dead", "stable", "withdrawn"];
     private static readonly HashSet<string> Teller = ["actorId", "id", "name", "species", "className", "identity", "hitPoints", "maxHitPoints", "conditions", "equipmentStatus"];
     // What a magic item does; what it does not do is left out.
     private static void Magic(JsonNode? self)
@@ -165,19 +206,20 @@ public static class HarnessProviderContext
 
     private const string NoInput = "（没有新的玩家输入：把已经结算的战况写成剧情）";
     private const string Tell = "这一段 world_record 要写的就是 deeds：按先后，每一件都写到，不漏、不并掉谁的战果，也不写 deeds 以外的事。句子重新写，不照搬之前的段落。";
-    // The settled records as the things to tell: a blow with what came of it, a walk once, and no bookkeeping.
-    private static string[] Deeds(HarnessCombatBeat[] records)
+    private static Dictionary<string, string> Fighters(JsonObject json) => (json["combat"]?["units"] as JsonArray ?? []).OfType<JsonObject>()
+        .Where(u => u["id"] is not null && u["name"] is not null).ToDictionary(u => u["id"]!.GetValue<string>(), u => u["name"]!.GetValue<string>());
+    // The settled records as the things to tell: a blow with what came of it, a walk once, and no bookkeeping. Each says who did it.
+    public static string[] Deeds(HarnessCombatBeat[] records, Dictionary<string, string> fighters)
     {
         var deeds = new List<(string Actor, string Kind, string Text)>();
-        foreach (var record in records.Where(r => r.Audience == "public"))
+        foreach (var record in Steps(records.Where(r => r.Audience == "public").Select(r => new Step(r.Kind, r.ActorId, r.Text, r.Feet))))
         {
-            if (record.Kind is "turn" or "combat.end_turn" or "initiative" or "stealth" || record.Kind.StartsWith("mastery", StringComparison.Ordinal)) continue;
-            if (record.Kind is "damage" or "death" && deeds.Count > 0) deeds[^1] = deeds[^1] with { Text = deeds[^1].Text + record.Text };
-            else if (record.Kind == "combat.move" && deeds.Count > 0 && deeds[^1].Kind == record.Kind && deeds[^1].Actor == record.ActorId)
-                deeds[^1] = (record.ActorId, record.Kind, deeds[^1].Text + "\n" + record.Text);
-            else deeds.Add((record.ActorId, record.Kind, record.Text));
+            if (record.Kind is "initiative" or "stealth" or "combat.cover") continue;
+            // What a blow came to goes with the blow: the wound, the death, and what the weapon's mastery did.
+            if ((record.Kind is "damage" or "death" || record.Kind.StartsWith("mastery", StringComparison.Ordinal)) && deeds.Count > 0) deeds[^1] = deeds[^1] with { Text = deeds[^1].Text + record.Text };
+            else deeds.Add((record.ActorId, record.Kind, fighters.GetValueOrDefault(record.ActorId) is { } who && !record.Text.Contains(who, StringComparison.Ordinal) ? who + "：" + record.Text : record.Text));
         }
-        return deeds.Select((d, i) => (i + 1) + ". " + RuleNames.Text(Walked(d.Text))).ToArray();
+        return deeds.Select((d, i) => (i + 1) + ". " + RuleNames.Text(d.Text)).ToArray();
     }
 
     // v63: the standing explanations these fields used to carry are in the rule book. The
@@ -243,7 +285,7 @@ public static class HarnessProviderContext
     private static bool NothingNew(HarnessHistoryFragment f) => NothingSettled(f.Kind, f.Text) ||
         HarnessHistorySources.Note(f) && f.Audience == "public" && f.Round is null;
     private static bool NothingSettled(string? kind, string text) => kind == "settled_result" &&
-        (Walked(SettledOnce(text)).Length == 0 || text.EndsWith(HarnessHistorySources.NarrationOnlyNote, StringComparison.Ordinal) || text is Domain.StoryAdvance.Unnamed or HarnessHistorySources.BoardNote);
+        (SettledOnce(text).Length == 0 || text.EndsWith(HarnessHistorySources.NarrationOnlyNote, StringComparison.Ordinal) || text is Domain.StoryAdvance.Unnamed or HarnessHistorySources.BoardNote);
 
     // What the history summarizer reads in v63: the same lean sources the host sees.
     public static HarnessHistoryFragment[] Lean(HarnessHistoryFragment[] sources)
@@ -253,24 +295,18 @@ public static class HarnessProviderContext
     }
 
     // What the engine settled, in the names the players read; what people said and wrote stays as it is.
-    private static string Plain(HarnessHistoryFragment f) => f.Kind == "settled_result" ? RuleNames.Text(Walked(SettledOnce(f.Text))) : SettledOnce(f.Text);
+    private static string Plain(HarnessHistoryFragment f) => f.Kind == "settled_result" ? RuleNames.Text(SettledOnce(f.Text)) : SettledOnce(f.Text);
 
     // A walk is where it led and how far that was, not each square of it, and whose turn it became is said by who acts.
-    private static string Walked(string text)
+    private sealed record Step(string Kind, string ActorId, string Text, int? Feet);
+    private static Step[] Steps(IEnumerable<Step> log)
     {
-        if (!text.Contains("移动至(", StringComparison.Ordinal) && !text.Contains("回合。", StringComparison.Ordinal)) return text;
-        var lines = new List<string>(); string walker = ""; int feet = 0;
-        foreach (string line in text.Split('\n'))
-        {
-            if (line == "结束当前回合。" || line.StartsWith('第') && line.EndsWith("的回合。", StringComparison.Ordinal)) continue;
-            int at = line.IndexOf("移动至(", StringComparison.Ordinal), cost = at < 0 ? -1 : line.IndexOf(")，消耗", at, StringComparison.Ordinal);
-            if (cost < 0) { walker = ""; lines.Add(line); continue; }
-            if (walker == line[..at]) lines.RemoveAt(lines.Count - 1); else feet = 0;
-            string rest = line[(cost + ")，消耗".Length)..]; int unit = rest.IndexOf('尺');
-            if (unit > 0 && int.TryParse(rest[..unit], out int step)) feet += step;
-            walker = line[..at]; lines.Add(line[..(cost + 1)] + $"，走了{feet}尺" + rest[(unit + 1)..]);
-        }
-        return string.Join("\n", lines);
+        var steps = new List<Step>();
+        foreach (var step in log.Where(s => s.Kind is not ("turn" or "combat.end_turn")))
+            if (step is { Kind: "combat.move", Feet: { } feet } && steps.LastOrDefault() is { Kind: "combat.move", Feet: { } gone } last && last.ActorId == step.ActorId)
+                steps[^1] = step with { Text = step.Text.Replace($"消耗{feet}尺", $"消耗{gone + feet}尺", StringComparison.Ordinal), Feet = gone + feet };
+            else steps.Add(step);
+        return [.. steps.Select(s => s.Feet is { } feet ? s with { Text = s.Text.Replace($"消耗{feet}尺", $"走了{feet}尺", StringComparison.Ordinal) } : s)];
     }
 
     // Combat lines already carry every number in the summary text; a check's numbers are
@@ -283,6 +319,9 @@ public static class HarnessProviderContext
         JsonNode? settled;
         try { settled = JsonNode.Parse(text[(at + HarnessHistorySources.SettledMarker.Length)..]); }
         catch (System.Text.Json.JsonException) { return text; }
+        if (settled?["combatLog"] is JsonArray { Count: > 0 } log && log.OfType<JsonObject>().Select(l => new Step(l["kind"]?.GetValue<string>() ?? "",
+                l["actorId"]?.GetValue<string>() ?? "", l["text"]?.GetValue<string>() ?? "", l["feet"]?.GetValue<int>())).ToArray() is var fought && string.Join("\n", fought.Select(l => l.Text)) == summary)
+            summary = string.Join("\n", Steps(fought).Select(s => s.Text));
         if (settled?["check"] is not JsonObject check) return summary;
         string skill = check["skill"]?.GetValue<string>() is { Length: > 0 } named ? "/" + named : "";
         int modifier = check["modifier"]?.GetValue<int>() ?? 0;
@@ -399,13 +438,6 @@ public static class HarnessProviderContext
                 Empty(step);
             }
             foreach (var receipt in (progress["toolReceipts"] as JsonArray ?? []).OfType<JsonObject>()) Empty(receipt);
-        }
-        // An opening being written gets its own short task; a delivered one is history and is told there.
-        // Nobody acts in it, so there is nothing to choose: a fight on offer would only tell of foes the party has not seen.
-        if (json["opening"] is JsonObject opening)
-        {
-            opening["instruction"] = HarnessRuleBook.Opening;
-            Drop(json["context"]?["intent"], "candidates");
         }
     }
 

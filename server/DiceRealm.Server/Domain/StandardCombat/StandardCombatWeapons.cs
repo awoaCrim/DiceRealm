@@ -71,6 +71,10 @@ public sealed partial class StandardCombatEngine
         bool aimed = w.Long > 0 && CombatGeometry.Distance(p, z) <= w.Long && Sees(c, p, z) && CombatGeometry.Cover(b, p, z) != 99;
         return !aimed ? "" : w.Ranged ? "ranged" : w.Thrown ? "thrown" : "";
     }
+    // What a bundle of ammunition holds, for the bag to count in pieces.
+    public static (string One, int Size)? AmmunitionIn(string bundle) => AmmunitionItems.Values.Where(x => x.Bundle == bundle).Select(x => ((string, int)?)(x.One, x.Size)).FirstOrDefault();
+    // The bundle a loose piece of ammunition comes out of: opening one is not a gain.
+    public static string? AmmunitionBundle(string one) => AmmunitionItems.Values.Where(x => x.One == one).Select(x => x.Bundle).FirstOrDefault();
     private static int Quantity(Character ch, string id) => ch.Inventory.Where(i => i.Id == id).Sum(i => i.Quantity);
     private static int Ammunition(Character ch, WeaponProfile w) => AmmunitionItems[MagicItems.BaseId(w.Id)] is var (one, bundle, size) ? Quantity(ch, one) + Quantity(ch, bundle) * size : 0;
     private static Character SpendAmmunition(Character ch, WeaponProfile w)
@@ -105,7 +109,7 @@ public sealed partial class StandardCombatEngine
     // The chance to hit the page shows on pointing at a target, from the same setup and AC the roll will use:
     // d20 + modifier against AC, a natural 20 always hits and a natural 1 always misses.
     public static ActionChoice[] WithOdds(Campaign c, ActionChoice[] choices) => !IsStandard(c) || c.Combat is not { Status: "active" } b || b.Units.All(u => u.Id != c.ActingActorId) ? choices
-        : choices.Select(a => HitChance(c, Unit(c, c.ActingActorId), a) is { } odds ? a with { HitChance = odds.Percent, HitWhy = odds.Why, Damage = odds.Damage, Edge = odds.Mode == "normal" ? null : odds.Mode, EdgeWhy = odds.EdgeWhy } : a).ToArray();
+        : choices.Select(a => HitChance(c, Unit(c, c.ActingActorId), a) is { } odds ? a with { HitChance = odds.Percent, HitWhy = odds.Why, Damage = odds.Damage ?? a.Damage, Edge = odds.Mode == "normal" ? null : odds.Mode, EdgeWhy = odds.EdgeWhy } : a).ToArray();
     private static (int Percent, string Why, string? Damage, string Mode, string? EdgeWhy)? HitChance(Campaign c, CombatUnit p, ActionChoice a)
     {
         if (a.Details?.UnavailableReason is { Length: > 0 }) return null;
@@ -176,7 +180,7 @@ public sealed partial class StandardCombatEngine
             result.Add((idle with { Details = idle.Details! with { UnavailableReason = none } }, none));
         }
         const string grounded = "倒在地上起不来，先挣脱或等下个回合";
-        return result.Select(r => Down(p) ? (r.Item1 with { Subject = w.Id, Details = r.Item1.Details! with { UnavailableReason = grounded } }, grounded) : (r.Item1 with { Subject = w.Id }, r.Item2)).ToArray();
+        return result.Select(r => Down(p) ? (r.Item1 with { Subject = w.Id, Name = w.Name, Details = r.Item1.Details! with { UnavailableReason = grounded } }, grounded) : (r.Item1 with { Subject = w.Id, Name = w.Name }, r.Item2)).ToArray();
     }
     // Swift Quiver: attacks of its casting left this turn, with one of its weapons in hand.
     private static bool Volleying(Campaign c, CombatUnit p, WeaponProfile w) => Turn(p).Volley > 0 &&
@@ -204,7 +208,7 @@ public sealed partial class StandardCombatEngine
             if (option.Seconds > 0 ? !utilize : !free) continue;
             result.Add(Choice("combat.switch", option.Key, "换装 / " + option.Label, p.Name,
                 option.Seconds > 0 ? "1 个 Utilize 动作（穿脱盾牌）" : FreeWeapon,
-                "只改变手持的武器组合，不攻击。"));
+                "只改变手持的武器组合，不攻击。", option.Seconds > 0 ? "action" : "free"));
         }
         return result.ToArray();
     }

@@ -56,6 +56,17 @@ export function beckon(){
   g.gain.setValueAtTime(.18,at);g.gain.exponentialRampToValueAtTime(.0001,at+.3);o.connect(g).connect(master);o.start(at);o.stop(at+.32);
 }
 
+// Something comes over a fighter: a soft shimmer rising for good, two notes sinking for ill.
+export function shimmer(good){
+  if(muted||audio?.state!=='running')return;
+  (good?[587.3,880,1174.7]:[311.1,233.1]).forEach((note,i)=>{
+    const at=audio.currentTime+i*.08,o=audio.createOscillator(),g=audio.createGain();
+    o.type='sine';o.frequency.value=note;
+    g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(.13,at+.03);g.gain.exponentialRampToValueAtTime(.0001,at+.9);
+    o.connect(g).connect(master);o.start(at);o.stop(at+.95);
+  });
+}
+
 // A natural 20 or 1, as the party feels it: a bright chord climbing, or a sour one sinking onto a drum.
 export function fate(best){
   if(muted||audio?.state!=='running')return;

@@ -38,7 +38,7 @@ internal static class AdventureInputTests
         Check.Equal(HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/actions/interpret", direct)).StatusCode);
         var staged = await Post(h, s.Id, "actions/input", Input(s, "调查现场")); s = staged.Snapshot;
         Check.True(s.PendingIntent is null); Check.True(s.PendingRoll is not null); Check.Equal(0, dice.Count);
-        Check.True(s.PendingRoll!.Description.Contains("消耗"));
+        Check.True(s.PendingRoll is { Target.Length: > 0, Cost.Length: > 0 });
         foreach (string word in new[] { "好", "我转身离开", "20" })
             Check.Equal(HttpStatusCode.BadRequest, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{s.Id}/actions/input", Input(s, word))).StatusCode);
         Check.Equal(s.Version, (await h.Get(s.Id))!.Version); Check.Equal(0, dice.Count);

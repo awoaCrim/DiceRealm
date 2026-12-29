@@ -43,6 +43,21 @@ test('changing a source clears what was chosen under it and leaves the rest',()=
   assert.deepEqual([bg.backgroundBonuses,bg.backgroundEquipment,bg.equipped,bg.selections.map(s=>s.key)],[[],'',[],['equipment:class/A/0']],'class pack choices stay');
 });
 
+test('the AI is given the player\'s own words and writes only the rest',async()=>{
+  const b=built();b.identity.name='林雾';b.identity.appearance='  ';
+  const own=new Set(draft.ownWords(b));
+  assert.deepEqual([...own],[],'the name is always the player\'s; an untouched alignment is nobody\'s choice yet');
+  b.identity.backstory='AI 写的上一稿';
+  const sent=draft.forWriting(b,own);
+  assert.deepEqual(sent.identity,{name:'林雾',pronouns:'',appearance:'',personality:'',backstory:'',alignment:''});
+  assert.equal(b.identity.backstory,'AI 写的上一稿','the draft on the page is not touched');
+  const said={name:'林雾',pronouns:'她',appearance:'甲',personality:'乙',backstory:'丙',alignment:'neutral-good'};let asked;
+  const api=createApi({fetchImpl:async(url,options)=>{asked={url:String(url),options};return new Response(JSON.stringify(said),{status:200});}});
+  assert.deepEqual(await api.request('build-persona',{accessToken:'t'},{build:sent,prototype:'《水浒传》鲁智深'}),said);
+  assert.equal(JSON.parse(asked.options.body).prototype,'《水浒传》鲁智深');
+  assert.match(asked.url,/\/character-build\/persona$/);assert.equal(asked.options.headers.Authorization,'Bearer t');
+});
+
 test('a single choice is replaced; a full multi-choice must be emptied first',()=>{
   const b=built(),prepared=groups[3];
   assert.deepEqual(draft.toggle(b,groups,prepared,'sleep').preparedSpells,['sleep']);

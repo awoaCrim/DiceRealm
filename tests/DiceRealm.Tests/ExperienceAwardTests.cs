@@ -20,7 +20,7 @@ internal static class ExperienceAwardTests
         var c = Party(TestContent.Campaign("harbor")); string self = c.ActingActorId;
         c.Adventure = c.Adventure! with { Experience = [
             new("found", "找到窝点", 75, Has("foes-beaten", "visited:causeway"), Each: true),
-            new("foes", "击败看守", 301, Has("foes-beaten"))] };
+            new("foes", "击败看守", 301, Has("foes-beaten")) { About = [] }] };
         ContentValidator.Validate(c.Adventure);
         Check.Equal(0, ExperienceAwards.Settle(c).Length);
 

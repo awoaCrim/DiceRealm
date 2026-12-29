@@ -83,10 +83,10 @@ internal static class DmContextTests
         var context = Context(c, "我沿已发现的西北方小径前往克拉摩巢穴。路上小心脚下。");
         var current = HarnessSceneContexts.Build(c, context);
         var terms = current.Coverage.PublicReads.Where(r => r.Scope == "unlocated_input").SelectMany(r => r.Words).ToArray();
-        Check.Equal("克拉摩巢穴", terms[0]); Check.Equal(1, terms.Length);
+        Check.Equal(0, terms.Length); // A place the record does not have is no name to look up.
         var known = context with { KnownScenes = [new("harbor", "西北方小径")], KnownMemory = [] };
         terms = HarnessSceneContexts.Build(c, known).Coverage.PublicReads.Where(r => r.Scope == "unlocated_input").SelectMany(r => r.Words).ToArray();
-        Check.Equal("西北方小径", terms[0]); Check.Equal("克拉摩巢穴", terms[1]);
+        Check.Equal("西北方小径", terms.Single());
         Check.Equal(0, c.Facts.Count); Check.Equal(0L, c.ElapsedSeconds);
         return Task.CompletedTask;
     }

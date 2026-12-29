@@ -10,8 +10,8 @@ const RUNTIME=[
   ['主持',[['Harness:TimeoutSeconds','一次主持最长','秒'],['HarnessAi:AttemptTimeoutSeconds','单次请求最长','秒'],
     ['HarnessAi:FirstAnswerSeconds','等待开始回答最长','秒'],['HarnessAi:SilenceSeconds','回答中途停顿最长','秒'],['HarnessAi:RetryCount','失败后重试','次'],
     ['HarnessAi:RetryInitialDelayMilliseconds','首次重试前等待','毫秒'],['Harness:MaxModelCalls','一次主持最多调用模型','次'],
-    ['Harness:MaxToolCalls','一次主持最多使用工具','次'],['HarnessAi:StoryTemperature','写剧情的温度（仅 Gemini）'],
-    ['HarnessAi:Temperature','其余请求的温度（仅 Gemini）'],['HarnessAi:IncludeThoughts','返回思考内容（仅 Gemini）']]],
+    ['Harness:MaxToolCalls','一次主持最多使用工具','次'],['HarnessAi:StoryTemperature','只写正文的温度（仅 Gemini）'],
+    ['HarnessAi:Temperature','判定和用工具的温度（仅 Gemini）'],['HarnessAi:IncludeThoughts','返回思考内容（仅 Gemini）']]],
   ['辅助与图片',[['TextAi:TimeoutSeconds','理解与叙事最长','秒'],['TextAi:RetellingTimeoutSeconds','私信转述最长','秒'],
     ['PreparationAi:TimeoutSeconds','剧本整理最长','秒'],['ImageAi:TimeoutSeconds','单张图片最长','秒']]],
   ['调用上限',[['ProviderLimits:TextDaily','文字 · 每天','次'],['ProviderLimits:ImageDaily','图片 · 每天','次'],
@@ -36,7 +36,7 @@ export function createOperatorApi({fetchImpl=fetch,accessToken=''}={}){
       if(value?.requestId!==expectedId||!Number.isSafeInteger(value?.version)||!['main','helper'].includes(value?.role)||!['success','failed','unknown'].includes(value.status)||typeof value.message!=='string')throw Object.assign(Error('测试回执不完整。'),{unconfirmed:true});
     }else{
       const image=value?.image;
-      if(!Number.isSafeInteger(value?.version)||![value.thinkingLevel,value.combatThinkingLevel,value.helperThinkingLevel].every(v=>THINKING.some(([level])=>level===v))||!value.main||!value.helper||[value.main,value.helper].some(p=>typeof p.hasApiKey!=='boolean'||typeof p.model!=='string'||typeof p.baseUrl!=='string'||Object.hasOwn(p,'apiKey'))
+      if(!Number.isSafeInteger(value?.version)||![value.thinkingLevel,value.combatThinkingLevel,value.reportThinkingLevel,value.helperThinkingLevel].every(v=>THINKING.some(([level])=>level===v))||!value.main||!value.helper||[value.main,value.helper].some(p=>typeof p.hasApiKey!=='boolean'||typeof p.model!=='string'||typeof p.baseUrl!=='string'||Object.hasOwn(p,'apiKey'))
         ||!Array.isArray(value.runtime)||value.runtime.some(r=>typeof r?.key!=='string'||![r.value,r.minimum,r.maximum,r.scale].every(Number.isSafeInteger)||r.scale<1||typeof r.flag!=='boolean')
         ||!image||(typeof image.endpoint!=='string'||typeof image.editsEndpoint!=='string'||typeof image.model!=='string'
           ||typeof image.hasApiKey!=='boolean'||typeof image.allowReferenceUpload!=='boolean'||typeof image.sendResponseFormat!=='boolean'||Object.hasOwn(image,'apiKey')))
@@ -79,8 +79,9 @@ export function renderAiSettings(mount,ctx){
     const levels=()=>THINKING.map(([level,name])=>h('option',{value:level},name));
     const thinking=h('select',{'aria-label':'探索思考等级',onchange:()=>update()},...levels());
     const combatThinking=h('select',{'aria-label':'战斗思考等级',onchange:()=>update()},...levels());
+    const reportThinking=h('select',{'aria-label':'战报思考等级',onchange:()=>update()},...levels());
     const helperThinking=h('select',{'aria-label':'辅助思考等级',onchange:()=>update()},...levels());
-    thinking.value=state.thinkingLevel;combatThinking.value=state.combatThinkingLevel;helperThinking.value=state.helperThinkingLevel;
+    thinking.value=state.thinkingLevel;combatThinking.value=state.combatThinkingLevel;reportThinking.value=state.reportThinkingLevel;helperThinking.value=state.helperThinkingLevel;
     for(const [role,title] of [['main','DM 叙事主模型'],['helper','轻量辅助模型']]){
       const value=state[role];
       const provider=h('select',{'aria-label':title+' Provider'},h('option',{value:'openai-responses'},'OpenAI Responses'),h('option',{value:'openai-chat'},'OpenAI-compatible Chat'),h('option',{value:'gemini'},'Gemini 原生'));provider.value=value.provider;
@@ -97,7 +98,7 @@ export function renderAiSettings(mount,ctx){
       form.append(h('section.ai-provider',{'data-ai-role':role},h('h4',{},title),
         h('div.ai-field-row',{},label('接口协议',provider),label('模型名称',model)),
         h('div.ai-field-row',{},label('地址模式',endpointMode),label('接口地址',baseUrl)),label('密钥',keyAction),apiKey,
-        role==='main'?h('div.ai-field-row',{},label('探索思考等级',thinking),label('战斗思考等级',combatThinking)):h('div.ai-field-row',{},label('思考等级',helperThinking)),
+        role==='main'?h('div.ai-field-row',{},label('探索思考等级',thinking),label('战斗思考等级',combatThinking),label('战报思考等级',reportThinking)):h('div.ai-field-row',{},label('思考等级',helperThinking)),
         h('div.ai-test',{},testHint,test,testResult)));
       fields[role]={provider,baseUrl,model,keyAction,apiKey,endpointMode};
       for(const input of Object.values(fields[role]))for(const event of ['input','change'])input.addEventListener(event,update);
@@ -150,7 +151,7 @@ export function renderAiSettings(mount,ctx){
         const edited=value(role),saved=state[role];
         return edited.provider!==saved.provider||edited.baseUrl!==saved.baseUrl
           ||edited.model!==saved.model||edited.endpointIsComplete!==!!saved.endpointIsComplete||edited.keyAction!=='keep';
-      })||imageChanged()||thinking.value!==state.thinkingLevel||combatThinking.value!==state.combatThinkingLevel||helperThinking.value!==state.helperThinkingLevel
+      })||imageChanged()||thinking.value!==state.thinkingLevel||combatThinking.value!==state.combatThinkingLevel||reportThinking.value!==state.reportThinkingLevel||helperThinking.value!==state.helperThinkingLevel
         ||[...runtime.values()].some(r=>runtimeValue(r)!==r.value);
       form.disabled=busy||!!pending||!verified;save.disabled=busy||!!pending||!verified;
       retry.hidden=!pending;retry.disabled=busy;reload.disabled=busy||!!pending;readProbe.hidden=!probeId;readProbe.disabled=busy;
@@ -201,7 +202,7 @@ export function renderAiSettings(mount,ctx){
       if(busy||pending||disposed||!verified)return;
       const wrong=[...runtime.values()].find(r=>runtimeValue(r)===null);
       if(wrong){selectProvider('runtime');wrong.input.focus();message.textContent=`「${wrong.input.getAttribute('aria-label')}」只能填 ${Math.max(0,wrong.minimum)/wrong.scale}–${wrong.maximum/wrong.scale} 的${wrong.scale===1?'整数':'数，最多两位小数'}。`;return;}
-      const payload={requestId:newUuid(),expectedVersion:state.version,main:value('main'),helper:value('helper'),image:value('image'),thinkingLevel:thinking.value,combatThinkingLevel:combatThinking.value,helperThinkingLevel:helperThinking.value,
+      const payload={requestId:newUuid(),expectedVersion:state.version,main:value('main'),helper:value('helper'),image:value('image'),thinkingLevel:thinking.value,combatThinkingLevel:combatThinking.value,reportThinkingLevel:reportThinking.value,helperThinkingLevel:helperThinking.value,
         runtime:Object.fromEntries([...runtime].map(([key,r])=>[key,runtimeValue(r)]))};
       pending={kind:'save',body:JSON.stringify(payload)};await sendOriginal();
     }

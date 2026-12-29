@@ -47,7 +47,7 @@ internal static class CaptivityTests
     public static Task CompanionsGoWhereThePartyGoes()
     {
         var c = Bound(out _); string cell = c.SceneId; var scenes = c.Adventure!.Scenes.Where(s => s.Id != cell).Select(s => s.Id).ToArray(); string road = scenes[0], town = scenes[1];
-        c.Adventure = c.Adventure with { Npcs = [.. c.Adventure.Npcs, new("gundren", "刚铎·寻岩者", cell, "", "被关着的矮人。", new(), new(), [new(new() { All = ["gundren-rescued"] }, town)])] };
+        c.Adventure = c.Adventure with { Npcs = [.. c.Adventure.Npcs, new("gundren", "刚铎·寻岩者", cell, "", "被关着的矮人。", new(), new(), [new(new() { All = ["gundren-rescued"] }, town)]) { ShortNames = ["刚铎"] }] };
         string At() => ContentRuntime.World(c).Npcs.Single(n => n.Id == "gundren").SceneId;
         HarnessScenePerson? Seen() => HarnessSceneContexts.Build(c, DmContextTests.Context(c)).People.SingleOrDefault(p => p.Id == "npc:gundren");
         Check.Equal(cell, At()); Check.True(Seen() is { WithParty: null, NowAt: null });
@@ -58,25 +58,24 @@ internal static class CaptivityTests
         c.SceneId = town; Companions.Arrived(c); Check.True(c.Companions is null); Check.Equal(town, At());
         c.SceneId = road; Check.Equal(town, At());
         // Someone the table knows only from its own records goes along the same way, until left behind.
-        WorldMemories.Apply(c, [new("m1", "npc", "疤脸", "带路的地精俘虏。", "known", road, 1, 1, 1, c.ActingActorId, "harness")]);
+        WorldMemories.Apply(c, [new("m1", "npc", "疤脸", "带路的地精俘虏。", "known", road, 1, 1, 1, c.ActingActorId, "harness", Named: true)]);
         Companions.Set(c, ["m1"]); c.SceneId = cell; Companions.Arrived(c); Check.Equal(cell, WorldMemories.Find(c, "m1")!.SceneId);
         Companions.Set(c, []); c.SceneId = road; Companions.Arrived(c); Check.Equal(cell, WorldMemories.Find(c, "m1")!.SceneId);
         // One nobody wrote down yet gets a record of his own, once; one written down in the same step is that record; ids nobody has
         // and people of the adventure still unmet are refused.
-        var led = Companions.Set(c, ["暗哨地精"], [], 7); Check.Equal(1, led.Length); Check.Equal(("npc", "暗哨地精", road, 7), (led[0].Kind, led[0].Name, led[0].SceneId, led[0].OriginSequence)); Check.Equal(led[0].Id, c.Companions!.Single().Id);
-        WorldMemories.Apply(c, led); Check.Equal(0, Companions.Set(c, ["暗哨地精"]).Length); Check.Equal(led[0].Id, c.Companions!.Single().Id);
-        var noted = Companions.Set(c, ["咕噜"], [new("m2", "npc", "咕噜", "投降的哨兵。", "known", cell, 1, 1, 1, c.ActingActorId, "harness")]); Check.Equal(("m2", road), (noted.Single().Id, noted.Single().SceneId)); Check.Equal("m2", c.Companions!.Single().Id);
+        var led = Companions.Set(c, ["邦格"], [], 7); Check.Equal(1, led.Length); Check.Equal(("npc", "邦格", road, 7), (led[0].Kind, led[0].Name, led[0].SceneId, led[0].OriginSequence)); Check.Equal(led[0].Id, c.Companions!.Single().Id);
+        WorldMemories.Apply(c, led); Check.Equal(0, Companions.Set(c, ["邦格"]).Length); Check.Equal(led[0].Id, c.Companions!.Single().Id);
+        var noted = Companions.Set(c, ["咕噜"], [new("m2", "npc", "咕噜", "投降的哨兵。", "known", cell, 1, 1, 1, c.ActingActorId, "harness", Named: true)]); Check.Equal(("m2", road), (noted.Single().Id, noted.Single().SceneId)); Check.Equal("m2", c.Companions!.Single().Id);
         Companions.Set(c, []);
-        Check.Throws<GameException>(() => Companions.Set(c, ["npc-7"]));
+        Check.Throws<GameException>(() => Companions.Set(c, ["npc-7"])); Check.Throws<GameException>(() => Companions.Set(c, ["暗哨地精"]));
         c.Adventure = c.Adventure with { Npcs = [.. c.Adventure.Npcs, new("iarno", "伊阿诺·阿尔布雷克", "nowhere", "", "法师。", new(), new(), [])] };
-        Check.Throws<GameException>(() => Companions.Set(c, ["伊阿诺"]));
+        Check.Throws<GameException>(() => Companions.Set(c, ["伊阿诺·阿尔布雷克"]));
         // Mother and son share a surname: the whole name is one person, the surname alone is neither.
         c.Adventure = c.Adventure with { Npcs = [.. c.Adventure.Npcs, new("qelline", "奎琳·阿德里夫", cell, "", "农妇。", new(), new(), []), new("carp", "卡普·阿德里夫", cell, "", "她儿子。", new(), new(), [])] };
-        Companions.Set(c, ["卡普·阿德里夫"]); Check.Equal("carp", c.Companions!.Single().Id); Companions.Set(c, ["奎琳"]); Check.Equal("qelline", c.Companions!.Single().Id);
+        Companions.Set(c, ["卡普·阿德里夫"]); Check.Equal("carp", c.Companions!.Single().Id); Companions.Set(c, ["奎琳·阿德里夫"]); Check.Equal("qelline", c.Companions!.Single().Id);
         // Sent home from down the road, she is off the map there; one whose home is here just stays.
         c.SceneId = road; c.Board = new() { Entities = [new("piece", "creature", new("npc", "qelline"), new("奎琳·阿德里夫"), Placement: new("map", .5, .5, true, []))] };
-        Companions.Set(c, []); Check.True(!c.Board.Entities.Single().Placement!.OnMap); Companions.Set(c, ["奎琳"]);
-        Check.Throws<GameException>(() => Companions.Set(c, ["阿德里夫"])); Check.Equal("qelline", c.Companions!.Single().Id);
+        Companions.Set(c, []); Check.True(!c.Board.Entities.Single().Placement!.OnMap); Companions.Set(c, ["qelline"]); Check.Equal("qelline", c.Companions!.Single().Id);
         return Task.CompletedTask;
     }
 
@@ -136,25 +135,29 @@ internal static class CaptivityTests
         return Task.CompletedTask;
     }
 
-    // The scene told three times over, as a live game wrote it, is one record; another matter of the same place is another.
+    // Written again under its own name a matter is one record; under another name it is another, unless the host says which by its id.
     public static Task TheSameMatterIsOneRecord()
     {
         var c = TestContent.Campaign("harbor"); var scenes = new HashSet<string> { "harbor" };
-        WorldMemoryEntry Tell(string name, string summary) { var plan = WorldMemories.Plan(c, [new("", "npc", name, summary, "active", "harbor")], new HashSet<string>(), scenes, 1, "harness"); WorldMemories.Apply(c, plan); c.Version++; return plan.Single(); }
-        var first = Tell("克拉格不接受谈判", "铁锋丢掉巨剑、举手投降后，克拉格大笑，称克拉格要拿弱者的骨头打造王座，说要把两人活着送去给格罗国王，并命地精上前缴械、拿绳子来。");
-        var second = Tell("克拉格要活捉两人送走", "克拉格大笑，说要把铁锋和岚音活着送给格罗国王，命地精上前收走巨剑、拿绳子绑人。岚音自己放下钉头锤和盾牌，伸出双手让人捆，只求别伤铁锋。");
-        var third = Tell("克拉格的洞穴：两人被捆", "铁锋丢下巨剑投降，岚音放下钉头锤和盾牌，两人都伸出双手让地精用麻绳反绑。克拉格大笑，说要把他们活着送到格罗国王跟前。铁锋被捆时绷着手腕，绳圈留了一点余地。");
+        WorldMemoryEntry Tell(string id, string name, string summary) { var plan = WorldMemories.Plan(c, [new(id, "npc", name, summary, "active", "harbor")], new HashSet<string> { id }, scenes, 1, "harness"); WorldMemories.Apply(c, plan); c.Version++; return plan.Single(); }
+        var first = Tell("", "克拉格", "克拉格大笑，说要把铁锋活着送给格罗国王，命地精上前收走巨剑。");
+        var second = Tell("", "克拉格", "克拉格收了巨剑，命地精拿绳子绑人。");
+        var third = Tell(first.Id, "洞里的头领克拉格", "两人都被反绑了。");
         Check.True(first.Id == second.Id && second.Id == third.Id); Check.Equal(3, third.Revision); Check.Equal(1, c.WorldMemory.Count);
-        Tell("桥上哨兵溜走去报信", "铁锋攀绳桥时手滑落石，惊动了桥影里的地精哨兵。它没放箭，猫腰沿桥面往东挪进洞壁的窄道。岚音与铁锋追上去，追到双子池洞窟，三名守坝地精已经搭好箭等着。");
-        Check.Equal(2, c.WorldMemory.Count);
+        Tell("", "克拉格的狼", "克拉格大笑，说要把铁锋活着送给格罗国王，命地精上前收走巨剑。"); Check.Equal(2, c.WorldMemory.Count);
+        // Somebody nameless elsewhere is somebody else and wants a name that tells them apart; a person with a name of their own has moved.
+        scenes.Add("causeway"); WorldMemoryEntry[] There(string name, bool named) => WorldMemories.Plan(c, [new("", "npc", name, "站在堤道上。", "known", "causeway", Named: named)], new HashSet<string>(), scenes, 1, "harness");
+        Check.Throws<GameException>(() => There("洞里的头领克拉格", false)); Check.Equal(first.Id, There("洞里的头领克拉格", true).Single().Id);
         return Task.CompletedTask;
     }
-
-    // A person is spoken of by part of the name or without the title; a kind of foe only by its whole name.
-    public static Task PeopleAreCalledByShortNames()
+    // Whom the host means is an id or a whole name; a part of a name is nobody.
+    public static Task PeopleAreMeantByIdOrWholeName()
     {
-        Check.True(NpcNames.Mentioned("格罗斜眼望过来。", "格罗国王", true) && NpcNames.Mentioned("巴森点点头。", "艾尔玛·巴森", true) && NpcNames.Mentioned("克拉格大笑。", "克拉格", true));
-        Check.True(!NpcNames.Mentioned("他们是克拉摩部落的。", "克拉格", true) && !NpcNames.Mentioned("路旁有棵树。", "路旁地精", false) && !NpcNames.Mentioned("门开了。", "格罗国王", true));
+        var c = StandardCombatTests.Campaign(); var fight = c.Adventure!.Scenes.First(s => s.Encounter is not null).Encounter!;
+        c.Adventure = c.Adventure with { Npcs = [.. c.Adventure.Npcs, new("barthen", "艾尔玛·巴森", c.SceneId, "", "店主。", new(), new(), [])] };
+        Check.Equal("barthen", Revealed.Meant(c, "艾尔玛·巴森")!); Check.Equal("barthen", Revealed.Meant(c, "npc:barthen")!); Check.Equal(fight.Id, Revealed.Meant(c, fight.Id)!);
+        Check.Equal(fight.Id, Revealed.Meant(c, fight.Enemies[0].Name)!); Check.Equal(c.SceneId, Revealed.Meant(c, c.SceneId)!);
+        Check.True(Revealed.Meant(c, "巴森") is null && Revealed.Meant(c, "门口的守卫") is null && Revealed.Meant(c, " ") is null);
         return Task.CompletedTask;
     }
 

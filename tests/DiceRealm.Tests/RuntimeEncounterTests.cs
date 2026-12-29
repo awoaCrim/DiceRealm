@@ -180,19 +180,19 @@ internal static class RuntimeEncounterTests
         EncounterConcealment.Search(c, setup.Definition.Id, "pending-discovery", 25, waitForNarrative: true);
         c.RuntimeEncounters![0] = RuntimeEncounters.Current(c)! with { EngagementReason = "隔离候选", SurprisedActors = [] };
         c.BoardMapContext = map; engine = new CombatEngine(dice); engine.Resolve(c, "combat.start", ""); c.Version++;
-        string enemy = c.Combat!.Units.Single(u => u.Team == "enemy").Id;
+        string enemy = c.Combat!.Units.Single(u => u.Team == "enemy").Id, called = c.Combat.Units.Single(u => u.Team == "enemy").Name;
         Check.True(EncounterConcealment.KnownTo(c, enemy, c.ActingActorId));
         Check.True(!EncounterConcealment.PresentedTo(c, enemy, c.ActingActorId));
         // An area spell is offered only where it would catch a creature the caster perceives.
         var choices = Adventure.Choices(c); Check.True(!choices.Any(a => a.Label.StartsWith("Acid Splash /")));
         string wire = JsonSerializer.Serialize(choices, JsonFiles.Options);
-        Check.True(!wire.Contains(enemy) && !choices.Any(a => a.Label.Contains("秘密甲") || (a.Details?.Note.Contains("秘密甲") ?? false)));
+        Check.True(!wire.Contains(enemy) && !choices.Any(a => a.Label.Contains(called) || (a.Details?.Note.Contains(called) ?? false)));
         var missile = StandardSpellTests.Spell(c, "Magic Missile"); engine.Resolve(c, missile.Kind, missile.Target);
         choices = Adventure.Choices(c); wire = JsonSerializer.Serialize(choices, JsonFiles.Options);
-        Check.True(!wire.Contains(enemy) && !choices.Any(a => a.Label.Contains("秘密甲")));
+        Check.True(!wire.Contains(enemy) && !choices.Any(a => a.Label.Contains(called)));
         engine.Resolve(c, "combat.missile_allocate", "cancel");
         EncounterConcealment.PresentDiscoveries(c);
-        Check.True(Adventure.Choices(c).Any(a => a.Label.StartsWith("Acid Splash /") && (a.Details?.Note.Contains("秘密甲") ?? false)));
+        Check.True(Adventure.Choices(c).Any(a => a.Label.StartsWith("Acid Splash /") && (a.Details?.Note.Contains(called) ?? false)));
         missile = StandardSpellTests.Spell(c, "Magic Missile"); engine.Resolve(c, missile.Kind, missile.Target);
         Check.True(Adventure.Choices(c).Any(a => a.Kind == "combat.missile_allocate" && a.Target.Contains(enemy)));
         Check.Equal(3, dice.Count);

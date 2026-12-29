@@ -10,13 +10,17 @@ public sealed record AttackRoll(int[] Rolls, int Selected, int Modifier, int Tot
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int[]? BonusRolls = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? BonusSource = null,
     // What gave the roll its Advantage or Disadvantage, or both to cancel out, as players read it.
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Why = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Why = null,
+    // The type of the weapon's own damage; what a feature or spell adds has its own (Extras).
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? DamageType = null);
 // Damage added to a hit by a feature or spell; AttackRoll.Damage already includes it.
 public sealed record AttackExtra(string Name, int[] Rolls, int Damage, string DamageType);
 public sealed record CombatEntry(int Sequence, int Round, string Kind, string ActorId, string Text, AttackRoll? Attack = null, SpellRoll? Spell = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] DiceCheck? Check = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? Audience = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] CombatEntryPresentation? Presentation = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] CombatEntryPresentation? Presentation = null,
+    // The movement a step took.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? Feet = null);
 public sealed class CombatUnit
 {
     public string Id { get; set; } = "";
@@ -51,12 +55,18 @@ public sealed class CombatUnit
     // Read projections only: how far a party member's ready weapon strikes, for the map's reach overlay.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public WeaponReach? Strike { get; set; }
+    // Read projections only: the stances and spells it stands under.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CombatMark[]? Marks { get; set; }
     // Read projections only: the weapon an enemy's stat block leads with, as an equipment id, for its token.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Weapon { get; set; }
     // Read projections only: an enemy's painted portrait once it is ready.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ArtView? Portrait { get; set; }
+    // What a foe with a name of its own is (红标帮恶霸), beside that name.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Kind { get; set; }
 }
 public sealed record WeaponReach(int Reach, int Normal, int Long);
 public sealed class CombatState

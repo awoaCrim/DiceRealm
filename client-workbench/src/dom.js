@@ -6,6 +6,17 @@ import {proseText} from './rule-labels.js';
 
 // Attributes a player reads.
 const READ = new Set(['title', 'aria-label', 'placeholder', 'alt']);
+/** What an element shows in full; '' when any of it is cut off. */
+export function legible(el){
+  const cut=node=>node.scrollWidth>node.clientWidth+1&&getComputedStyle(node).overflowX!=='visible'||node.scrollHeight>node.clientHeight+1&&getComputedStyle(node).overflowY!=='visible';
+  if(!el?.textContent||[el,...el.querySelectorAll('*')].some(node=>node.clientWidth&&cut(node)))return '';
+  return squeezed([...el.childNodes].filter(n=>!n.classList?.contains('sr-only')).map(n=>n.textContent).join(''));
+}
+export const squeezed=text=>String(text||'').replace(/\s+/g,'');
+/** Whether the last press was a finger's: it rests on nothing, so what a pointer would be told by hovering, a tap tells. */
+let finger=false;
+globalThis.document?.addEventListener?.('pointerdown',event=>{finger=event.pointerType==='touch';},{capture:true,passive:true});
+export const touching=()=>finger;
 /** Words as somebody said or typed them: shown exactly so. */
 export const spoken = text => document.createTextNode(String(text));
 
@@ -50,7 +61,6 @@ export const initial = (name, fallback = '？') => {
   return first || fallback;
 };
 /** 叙事流右侧的时刻（HH:MM）；完整时间放在 title。 */
-export const fmtClock = (iso) => { const date = iso ? new Date(iso) : null; return date && !Number.isNaN(date.getTime()) ? date.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' }) : ''; };
 export const fmtTime = (iso) => { const date = iso ? new Date(iso) : null; return date && !Number.isNaN(date.getTime()) ? date.toLocaleString('zh-CN', { hour12: false }) : '—'; };
 
 /** 数字与带正负号的加值；缺值一律写「—」。 */

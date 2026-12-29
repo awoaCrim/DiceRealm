@@ -33,11 +33,7 @@ public static class PlayCatalog
         }
         return c with { Inventory = c.Inventory.Select(i => i.Id == id ? i with { Equipped = equip } : i).ToArray() };
     }
-    public static string ItemName(string id) => id switch
-    {
-        "gold-piece"=>"Gold Piece", "silver-piece"=>"Silver Piece", "copper-piece"=>"Copper Piece",
-        _=>Equipment(id)?.Name??""
-    };
+    public static string ItemName(string id) => Purse.Coins.FirstOrDefault(coin => coin.Id == id)?.Name ?? Equipment(id)?.Name ?? "";
     public static readonly string[] Conditions = ["Blinded","Charmed","Deafened","Frightened","Grappled","Incapacitated","Invisible","Paralyzed","Petrified","Poisoned","Prone","Restrained","Stunned","Unconscious"];
     public static string[] ArmorTraining(Character c) => c.BuildMechanics?.ArmorTraining ?? (c.ClassName=="Fighter"?["light","medium","heavy","shield"]:[]);
     public static int EquipSeconds(BuildEquipment e, bool equip) => e.Kind switch

@@ -64,20 +64,20 @@ public sealed partial class StandardCombatEngine
             {
                 Prone(c, z);
             }
-            Add(c, "mastery_topple", a.Id, $"Topple / {z.Name}：CON d20 [{die}] {modifier:+0;-0;+0} = {die + modifier} vs DC{dc}；" + (success ? "成功，未倒地。" : "失败，倒地。"),
+            Add(c, "mastery_topple", a.Id, $"{a.Name}要击倒{z.Name}：体质豁免 d20 [{die}] {modifier:+0;-0;+0} = {die + modifier} 对 DC {dc}；" + (success ? "成功，没有倒地。" : "失败，倒地。"),
                 check: new("constitution", "Topple", [die], die, modifier, die + modifier, dc, success, "normal", Source: "XPHB", TestKind: "save"), target: z.Id,
                 displayText: success ? z.Name + "稳住身形，没有倒地。" : a.Name + "将" + z.Name + "击倒在地。");
         }
-        else if (mastery == "push") Push(c, a, z, 2, "mastery_push", "Push");
+        else if (mastery == "push") Push(c, a, z, 2, "mastery_push", "推击");
         else if (mastery is "sap" or "slow" or "vex")
         {
             AddMasteryEffect(c, a, z, mastery);
-            Add(c, "mastery_" + mastery, a.Id, a.Name + "对" + z.Name + "施加" + mastery + "：" + (mastery switch
+            Add(c, "mastery_" + mastery, a.Id, mastery switch
             {
-                "sap" => "目标下一次攻击具有劣势，至来源自己下回合开始。",
-                "slow" => "速度减10尺（不叠加），至来源自己下回合开始。",
-                _ => "来源对该目标下一次攻击具有优势，至来源自己下回合结束。"
-            }), target: z.Id, displayText: mastery switch
+                "sap" => $"{z.Name}的攻势受挫：{z.Name}下一次攻击有劣势，至{a.Name}下回合开始。",
+                "slow" => $"{z.Name}脚步变慢：速度减10尺（不叠加），至{a.Name}下回合开始。",
+                _ => $"{a.Name}看准了{z.Name}的破绽：{a.Name}下一次攻击{z.Name}有优势，至{a.Name}下回合结束。"
+            }, target: z.Id, displayText: mastery switch
             {
                 "sap" => z.Name + "的攻势受挫，下一次攻击更难命中。",
                 "slow" => z.Name + "脚步变慢。",

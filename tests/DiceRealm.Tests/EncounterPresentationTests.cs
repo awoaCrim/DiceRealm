@@ -78,7 +78,7 @@ internal static class EncounterPresentationTests
             Check.True(run.Status == "waiting" && run.Wait?.Kind == "roll", run.Status + "/" + run.Error);
             Check.Equal(1, dice.Count); Check.Equal(2, model.Calls);
             await h.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, false, c =>
-            { entityId = c.Board!.Entities.Single(e => e.Appearance.Name == secret).Id; return Task.FromResult(true); }, default);
+            { entityId = c.Board!.Entities.Single(e => e.Source.Kind == "enemy").Id; return Task.FromResult(true); }, default);
             async Task AssertPresentation(bool presented)
             {
                 foreach (var viewer in new[] { guest, peer })

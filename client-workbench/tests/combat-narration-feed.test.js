@@ -19,3 +19,18 @@ test('same-input beats keep their own prose; failed final read retries at the sa
  assert.equal(feed.element.textContent.split('第二位敌人绕到侧面。').length-1,1);
  await feed.loadLatest(8);assert.equal(reads,2);assert.deepEqual(loaded,[8]);
 });
+
+test('a portrait painted after the words were read is on the card of the name',async()=>{
+ const url=URL.createObjectURL;URL.createObjectURL=()=>'blob:face';
+ globalThis.createImageBitmap=async()=>({close(){}});globalThis.OffscreenCanvas=class{getContext(){return {drawImage(){}};}async convertToBlob(){return {};}};
+ try{
+  const ctx={snapshot:{id:'room',version:3,party:{isHost:false,members:[]}},read:async endpoint=>endpoint==='npc-portrait'?{}
+   :{entries:[{sequence:2,actionId:'a',actorId:'p',narrative:'〔加鲁〕“三个？”'}],nextAfter:3,hasMore:false}};
+  const {storyTerms,termCard}=await import('../src/story-terms.js'),{createFaces}=await import('../src/play/faces.js');
+  const faces=createFaces(ctx.read,()=>{}),card=()=>{const term=storyTerms(ctx.snapshot,faces.person).find(t=>t.word==='加鲁');return term&&document.createElement('div').appendChild(termCard(term)[0]);};
+  assert.equal(card(),undefined);
+  ctx.snapshot={...ctx.snapshot,world:{faces:[{name:'加鲁',portrait:{id:'g',contentHash:'h'}}]}};
+  const shown=card();await new Promise(done=>setTimeout(done,0));
+  assert.equal(shown.querySelector('img').src,'blob:face');
+ }finally{URL.createObjectURL=url;delete globalThis.createImageBitmap;delete globalThis.OffscreenCanvas;}
+});

@@ -2,7 +2,7 @@ namespace DiceRealm.Server.Domain;
 
 public sealed partial class StandardCombatEngine
 {
-    private void Start(Campaign c, int namingVersion)
+    private void Start(Campaign c)
     {
         var definition = ContentRuntime.AvailableEncounter(c)!;
         EncounterFit.Freeze(c, definition.Id);
@@ -13,7 +13,7 @@ public sealed partial class StandardCombatEngine
         if (preparation is not null) preparation = BoardCombat.Prepare(c, definition, c.BoardMapContext);
         if (!c.AttemptedEncounters.Contains(definition.Id)) c.AttemptedEncounters.Add(definition.Id);
         c.SettledEncounters.Remove(definition.Id);
-        var enemyDefinitions = preparation is null ? NpcNames.EncounterInstances(c, definition.Enemies, namingVersion) : definition.Enemies;
+        var enemyDefinitions = preparation is null ? NpcNames.EncounterInstances(c, definition) : definition.Enemies;
         var players = preparation is not null ? Array.Empty<CombatUnit>() : PartyEngine.Characters(c).Where(p => !GameLifecycle.Dead(c, p.Id)).Select((entry, index) =>
         {
             var ch = entry.Character;
@@ -38,39 +38,50 @@ public sealed partial class StandardCombatEngine
             return unit;
         });
         var units = preparation?.Units ?? players.Concat(enemies).ToArray();
+        bool open = preparation is null && c.OpenField;
+        if (open) foreach (var u in units) { u.X = BoardCombat.OpenX(u.X); u.Y = BoardCombat.OpenY(u.Y); }
+        foreach (var u in units.Where(u => u.Team == "enemy"))
+            if (NpcNames.Kind(c, BoardCombat.EnemyProfile(c, definition, u)) is var kind && kind != u.Name) u.Kind = kind;
         var runtime = c.RuntimeEncounters?.SingleOrDefault(e => e.Definition.Id == definition.Id);
         var initiativeChecks = new Dictionary<string, DiceCheck>();
         // An authored ambush springs: each hidden enemy's Stealth against each member's passive Perception
         // (XPHB p.372). One who noticed none is surprised: Disadvantage on Initiative, no surprise round.
-        var ambush = new List<(string Actor, string Text, DiceCheck? Check)>();
-        var ambushed = new HashSet<string>();
-        if (runtime is null && definition.Hidden && !again && units.Any(u => u.Team == "party"))
+        var ambush = new List<(string Actor, string Text, DiceCheck? Check, string Shown)>();
+        var ambushed = new HashSet<string>(); var hiding = new List<(string Id, string Name, int Total)>(); var lurking = new Dictionary<string, int>();
+        if (runtime is null && definition.Hidden && !again && CombatAgentSessions.Current(c)?.Handoff.Met != true && units.Any(u => u.Team == "party"))
         {
             int lowest = int.MaxValue;
             foreach (var u in units.Where(u => u.Team == "enemy"))
             {
                 int die = Roll(20), modifier = StandardMonsters.Skill(BoardCombat.EnemyProfile(c, definition, u), "stealth", "dexterity");
-                lowest = Math.Min(lowest, die + modifier);
+                lowest = Math.Min(lowest, die + modifier); hiding.Add((u.Id, u.Name, die + modifier));
                 ambush.Add((u.Id, $"{u.Name} 隐匿 d20 [{die}] {modifier:+0;-0;+0} = {die + modifier}。",
-                    new("dexterity", "Stealth", [die], die, modifier, die + modifier, 0, false, "normal", HasDc: false)));
+                    new("dexterity", "Stealth", [die], die, modifier, die + modifier, 0, false, "normal", HasDc: false), ""));
             }
+            var noticed = new List<(CombatUnit Unit, int Passive, string Outcome)>();
             foreach (var u in units.Where(u => u.Team == "party"))
             {
                 int passive = RulesEngine.PassivePerception(PartyEngine.CharacterFor(c, u.Id));
                 bool searched = SearchedHere(c, u.Id), warned = !searched && WarnedHere(c, u.Id), surprised = passive < lowest && !searched && !warned;
                 if (surprised) ambushed.Add(u.Id);
-                ambush.Add((u.Id, $"{u.Name} 被动察觉 {passive}：" + (!surprised ? passive >= lowest ? "察觉到了埋伏。" : searched ? "先前搜索时已有警觉。" : "已得到队友示警。" : "没有察觉埋伏，遭到突袭。"), null));
+                noticed.Add((u, passive, !surprised ? hiding.Count > 1 && hiding.All(f => passive >= f.Total) ? "看破了埋伏。" : passive >= lowest ? "发觉了藏着的" + string.Join("、", hiding.Where(f => passive >= f.Total).Select(f => f.Name)) + "。" : searched ? "先前搜索时已有警觉。" : "已得到队友示警。" : "没有察觉埋伏，遭到突袭。"));
             }
+            // Whoever nobody noticed stays hidden as the fight begins (XPHB, Hide): it takes its turn all the same.
+            if (!units.Any(u => u.Team == "party" && SearchedHere(c, u.Id)))
+                foreach (var foe in hiding.Where(f => noticed.All(n => n.Passive < f.Total))) lurking[foe.Id] = foe.Total;
+            // Those who fared alike share one line: the names of what they noticed are written once.
+            foreach (var alike in noticed.GroupBy(n => n.Outcome).Select(g => g.ToArray()))
+                ambush.Add((alike[0].Unit.Id, (alike.Length == 1 ? $"{alike[0].Unit.Name} 被动察觉 {alike[0].Passive}" : string.Join("、", alike.Select(n => $"{n.Unit.Name} {n.Passive}")) + " 被动察觉") + "：" + alike[0].Outcome, null, ""));
         }
         // The party springs it after creeping up unseen (a Stealth check here that passed, not given away
         // since): every member's Stealth meets each enemy's passive Perception (XPHB p.370). A member who did
         // not roll here rolls now, armor's Disadvantage and all. An enemy who noticed none of them is surprised. Foes faced
         // before can be crept up on again: what gave the party away then is in the events here, or long past.
         var asleep = new List<CombatUnit>(); var handoff = CombatAgentSessions.Current(c)?.Handoff;
-        foreach (var u in units.Where(u => u.Team == "enemy" && Told(handoff?.Surprised, u)))
+        foreach (var u in units.Where(u => !definition.Hidden && u.Team == "enemy" && Told(c, definition, handoff?.Surprised, u)))
         {
-            ambushed.Add(u.Id); ambush.Add((u.Id, u.Name + " 毫无防备，遭到突袭。", null));
-            if (Asleep(c, u)) asleep.Add(u);
+            ambushed.Add(u.Id); ambush.Add((u.Id, u.Name + " 毫无防备，遭到突袭。", null, ""));
+            if (Told(c, definition, handoff?.Asleep, u)) asleep.Add(u);
         }
         if (!definition.Hidden && runtime?.SurprisedActors is not { Length: > 0 } && CreptHere(c) is { } crept && units.Any(u => u.Team == "party") &&
             units.Any(u => u.Team == "enemy" && !ambushed.Contains(u.Id)))
@@ -81,18 +92,20 @@ public sealed partial class StandardCombatEngine
                 bool own = crept.TryGetValue(u.Id, out var check);
                 if (!own) check = new RulesEngine(dice).SheetTest(PartyEngine.CharacterFor(c, u.Id), new("stealth", "Stealth", "dexterity", "Stealth", 0, false), "normal");
                 lowest = Math.Min(lowest, check!.Total);
-                ambush.Add((u.Id, $"{u.Name} 隐匿 {RollText(check)}" + (own ? "（先前潜行）。" : "。"), own ? null : check));
+                ambush.Add((u.Id, $"{u.Name} 隐匿 {RollText(check)}" + (own ? "（先前潜行）。" : "。"), own ? null : check, ""));
             }
             foreach (var u in units.Where(u => u.Team == "enemy" && !ambushed.Contains(u.Id)))
             {
                 var profile = BoardCombat.EnemyProfile(c, definition, u);
                 int passive = profile.Stats?.PassivePerception ?? 10 + StandardMonsters.Skill(profile, "perception", "wisdom");
                 // A sleeper hears with Disadvantage (-5); one who hears nothing sleeps on into the fight.
-                bool sleeps = Asleep(c, u); if (sleeps) passive -= 5;
+                bool sleeps = Told(c, definition, handoff?.Asleep, u); if (sleeps) passive -= 5;
                 bool surprised = passive < lowest;
                 if (surprised) ambushed.Add(u.Id);
                 if (surprised && sleeps) asleep.Add(u);
-                ambush.Add((u.Id, $"{u.Name} {(sleeps ? "睡梦中" : "")}被动察觉 {passive}：" + (sleeps ? surprised ? "没有醒，遭到突袭。" : "被惊醒了。" : surprised ? "没有察觉来袭，遭到突袭。" : "察觉到了来袭。"), null));
+                string outcome = sleeps ? surprised ? "没有醒，遭到突袭。" : "被惊醒了。" : surprised ? "没有察觉来袭，遭到突袭。" : "察觉到了来袭。";
+                // The table sees who was caught out, not the foe's own number.
+                ambush.Add((u.Id, $"{u.Name} {(sleeps ? "睡梦中" : "")}被动察觉 {passive}：{outcome}", null, u.Name + outcome));
             }
         }
         var groups = new Dictionary<string, int>();
@@ -119,19 +132,21 @@ public sealed partial class StandardCombatEngine
             var ch = PartyEngine.CharacterFor(c, u.Id);
             u.Standard!.Holds = ExplorationSpells.Bring(c, ch);
             // A character dying (or stable) outside the fight keeps its death saves in it.
-            if (ch.Dying is { } saves) { u.Standard.DeathSuccesses = saves.Successes; u.Standard.DeathFailures = saves.Failures; u.Standard.Stable = saves.Stable; }
+            if (ch.Dying is { } saves) { u.Standard.DeathSuccesses = saves.Successes; u.Standard.DeathFailures = saves.Failures; u.Standard.Stable = saves.Stable; u.Standard.ZeroHitPointUnconscious = true; }
         }
         var b = c.Combat = new()
         {
             Id = Guid.NewGuid().ToString(), DefinitionId = definition.Id, Title = definition.Title, Cells = preparation?.Cells ?? definition.Cells,
             Units = units, ActiveActorId = "", TurnOrder = units.OrderByDescending(u => u.Initiative).Select(u => u.Id).ToArray(), Standard = new(),
-            BoardLayout = preparation?.Layout, Width = preparation?.Layout.Width ?? 7, Height = preparation?.Layout.Height ?? 5
+            BoardLayout = preparation?.Layout, Width = preparation?.Layout.Width ?? (open ? BoardCombat.OpenWidth : 7), Height = preparation?.Layout.Height ?? (open ? BoardCombat.OpenHeight : 5)
         };
         Measure(c);
         var session = CombatAgentSessions.Current(c);
         bool narrated = session is not null;
         c.StandardCombatFlow = new() { NarratedThrough = narrated ? 0 : null };
-        foreach (var (actor, text, check) in ambush) Add(c, check is null ? "perception" : "stealth", actor, text, check: check);
+        foreach (var (id, total) in lurking)
+            AddHold(c, Unit(c, id), new(id, HideAction, "埋伏", [], "", 0, Dc: Math.Clamp(total, 5, 30), Mods: Rules.NoMods with { Invisible = true, Breaks = true }));
+        foreach (var (actor, text, check, shown) in ambush) Add(c, check is null ? "perception" : "stealth", actor, text, check: check, displayText: shown);
         foreach (var u in units)
         {
             // Every initiative is recorded as a check: the roller's own is the result of their roll.
@@ -145,7 +160,7 @@ public sealed partial class StandardCombatEngine
         foreach (var u in asleep) AddHold(c, u, new(u.Id, SleepAction, "熟睡", ["Unconscious"], "target-turn-start", 0, Wake: true));
         // Drunk or bound before the first blow, and for the whole of the fight.
         foreach (var u in units.Where(u => u.Team == "enemy"))
-            foreach (var a in handoff?.Afflicted?.Where(a => Told([a.Name], u)) ?? [])
+            foreach (var a in handoff?.Afflicted?.Where(a => Told(c, definition, [a.Name], u)) ?? [])
             {
                 AddHold(c, u, new(u.Id, AfflictedAction + a.Condition, a.Cause, [a.Condition], "", 0));
                 Add(c, "condition", u.Id, $"{u.Name} {a.Cause}：{a.Condition}。");
@@ -153,8 +168,7 @@ public sealed partial class StandardCombatEngine
         b.ActiveActorId = b.TurnOrder[0]; BeginTurn(c, Unit(c, b.ActiveActorId)); Continue(c);
     }
     private const string SleepAction = "Asleep", AfflictedAction = "Afflicted/";
-    private static bool Asleep(Campaign c, CombatUnit u) => Told(CombatAgentSessions.Current(c)?.Handoff.Asleep, u);
-    private static bool Told(string[]? names, CombatUnit u) => names?.Any(name => u.Name.StartsWith(name, StringComparison.Ordinal)) == true;
+    private static bool Told(Campaign c, ContentEncounter fight, string[]? ids, CombatUnit u) => ids?.Contains(BoardCombat.EnemyProfile(c, fight, u).Id) == true;
     // A Perception check this member made and passed since the party came to this place: the host
     // judged the search, and what it told stays true when the ambush springs.
     private static bool SearchedHere(Campaign c, string actorId) => HereSince(c).Any(e => e.ActorId == actorId && Spotted(e));
@@ -278,8 +292,9 @@ public sealed partial class StandardCombatEngine
         EndHolds(c);
         // The fight is over: whoever is conscious gets back up, which costs nothing now.
         foreach (var u in b.Units.Where(u => !Npc(u) && u.HitPoints > 0 && !Body(u).Dead)) RemoveCondition(c, u, "Prone");
-        // And whoever lives has back what they dropped or threw. Foes who take it from them say so (PartyGear).
-        foreach (var u in b.Units.Where(u => !Npc(u) && !Body(u).Dead && Body(u).DroppedItems.Length > 0))
+        // And everyone has back what they dropped or threw, the dead too: it goes with the body, and is in their hands again if
+        // they are ever raised. Foes who take it from them say so (PartyGear).
+        foreach (var u in b.Units.Where(u => !Npc(u) && Body(u).DroppedItems.Length > 0))
             PartyEngine.SetCharacter(c, u.Id, EquipmentLoadout.Recover(PartyEngine.CharacterFor(c, u.Id), Body(u).DroppedItems));
         CharacterEngine.Sync(c);
         if (status != "victory") Rejoin(c);
@@ -383,7 +398,7 @@ public sealed partial class StandardCombatEngine
                 if (!Npc(actor) && !step.Reacted.Contains(actor.Id) && RiderOptions(c, actor, step).Length > 0)
                 {
                     b.Standard!.Wait = new("strike", actor.Id, step.TargetId, step.Strike!.Roll.Hit ? $"攻击命中{Unit(c, step.TargetId).Name}{(step.Strike.Roll.Critical ? "，重击" : "")}，掷伤害前可以附加能力。" :
-                        $"攻击未命中{Unit(c, step.TargetId).Name}，结算前还可以施放法术。");
+                        $"攻击未命中{Unit(c, step.TargetId).Name}，结算前还可以施放法术。", step.Strike.Roll.Critical ? "critical" : step.Strike.Roll.Hit ? "hit" : "miss");
                     Add(c, "strike_wait", actor.Id, $"攻击总值{step.Strike.Roll.Total} vs AC {step.Strike.Roll.ArmorClass}：" + b.Standard.Wait.Description, target: step.TargetId, displayText: actor.Name + "击中了" + Unit(c, step.TargetId).Name + "。");
                     return;
                 }
@@ -394,6 +409,7 @@ public sealed partial class StandardCombatEngine
             if (!Steps(c, actor, step)) { steps.RemoveAt(0); continue; }
             if (step.Kind is "move" or "retreat")
             {
+                if (step.Kind == "move" && Blunder(c, actor, step.X, step.Y)) { Halt(c, actor); steps.Remove(step); continue; }
                 foreach (var foe in b.Units.Where(z => Opposed(z, actor) && Able(z) && z.ReactionAvailable && !NoOpportunity(z) && !step.Reacted.Contains(z.Id)))
                 {
                     if (actor.Disengaging || Features(c, actor)?.Flyby == true || !Sees(c, foe, actor) || !CanMelee(c, foe, actor) ||
@@ -428,8 +444,9 @@ public sealed partial class StandardCombatEngine
                     actor.X = step.X; actor.Y = step.Y; Stepped(actor, fromX, fromY);
                     // Whoever it holds in a grapple is dragged into the space it left.
                     if (!Npc(actor) && Grappling(b, actor) is { } dragged && CombatGeometry.Distance(actor, dragged) > 5) (dragged.X, dragged.Y) = (fromX, fromY);
-                    EncounterConcealment.RefreshSight(c, b);
-                    Add(c, "combat.move", actor.Id, $"{actor.Name}移动至({actor.X},{actor.Y})，消耗{cost}尺{Beside(c, actor)}。", displayText: actor.Name + "移动。");
+                    EncounterConcealment.RefreshSight(c, b); if (Lurks(actor)) StumbleOn(c, actor);
+                    Add(c, "combat.move", actor.Id, $"{actor.Name}移动至({actor.X},{actor.Y})，消耗{cost}尺{Beside(c, actor)}。", displayText: actor.Name + "移动。", feet: cost);
+                    if (!Enemy(actor) && StumbleOn(c, actor)) Halt(c, actor);
                     Entered(c, actor, fromX, fromY); Follow(c, actor); RefreshAuras(c);
                     if (Able(actor)) foreach (var held in waiting.Where(p => Strikes(c, p, actor))) steps.Insert(0, new() { Kind = "readied", ActorId = actor.Id, TargetId = held.Id });
                 }
@@ -463,7 +480,7 @@ public sealed partial class StandardCombatEngine
                     b.Standard!.Wait = new("reaction", counter.Id, actor.Id, $"{actor.Name}正在施放{spell.Label}。");
                     Add(c, "reaction_wait", counter.Id, b.Standard.Wait.Description, target: actor.Id, displayText: $"{actor.Name}开始施放{spell.Label}，{counter.Name}可以反应。"); return;
                 }
-                steps.RemoveAt(0); UseSaveAction(c, actor, step);
+                steps.RemoveAt(0); Emerge(c, actor, "出手"); UseSaveAction(c, actor, step);
             }
             else throw new InvalidOperationException("Unknown standard combat continuation.");
             if (Finish(c)) return;

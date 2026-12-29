@@ -170,7 +170,7 @@ test('inventory receipt is visible, correct recipient, no repeated compatibility
   const changes=[{actorId:'p',operation:'inventory',key:'rope',label:'琳 · Rope',before:'1',after:'2'}];
   const value={...entry(1,'a'),origin:{actorName:'琳',input:'拿东西',changes},steps:[{result:{kind:'inventory.grant'},origin:{changes}}]};
   const messages=storyMessages(value,{});assert.equal(messages.filter(m=>m.classList.contains('msg-loot')).length,1);
-  assert.match(messages.find(m=>m.classList.contains('msg-loot')).textContent,/琳获得.*×1，已放入背包/);
+  assert.match(messages.find(m=>m.classList.contains('msg-loot')).textContent,/琳获得「.+」×1。/);
   value.steps.push({sequence:9,result:{status:'resolved',kind:'travel',summary:'墓穴里摆着石棺。',changes:[],awards:['通过陷阱走廊：每人获得 33 经验值。']}});
   assert.deepEqual(storyMessages(value,{}).filter(m=>m.classList.contains('msg-loot')).map(m=>m.textContent).slice(1),['通过陷阱走廊：每人获得 33 经验值。']);
   value.steps=[];value.origin.changes=[];value.narrative='获得10根火把';assert.equal(storyMessages(value,{}).filter(m=>m.classList.contains('msg-loot')).length,0);

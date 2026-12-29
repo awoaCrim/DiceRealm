@@ -22,6 +22,8 @@ public static class AdventureEndpoints
             var result = AdventureSessions.View(run);
             return Results.Accepted($"/api/v1/campaigns/{id}/adventure/sessions/{result.SessionId}", result);
         });
+        api.MapPost("/campaigns/{id}/adventure/ready", async (string id, HttpContext context, GameService game) =>
+            await game.ReadyForOpening(id, token(context), (await ContentEndpoints.Read<OpeningReadyRequest>(context, 64, requireConstructorParameters: true)).Ready, context.RequestAborted));
         api.MapGet("/campaigns/{id}/adventure/progress", (string id, string? actorId, string? actionId, HttpContext context, HarnessRunService runs) =>
             runs.HostProgress(id, token(context), context.RequestAborted, actorId, actionId));
         api.MapGet("/campaigns/{id}/adventure/progress/steps/{number:int}", (string id, string actorId, string actionId, int number, HttpContext context, HarnessRunService runs) =>

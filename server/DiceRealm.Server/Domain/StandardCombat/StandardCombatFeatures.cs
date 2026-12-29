@@ -143,11 +143,11 @@ public sealed partial class StandardCombatEngine
                 result.Add(new(Choice("combat.react", key, card.Label + (extra is { } x ? $" · {x.Dice}d{x.Die} {x.DamageType}" : card.Replaces ? $" · {card.Damage[0].Count + (card.Upcast.FirstOrDefault()?.Count ?? 0) * Above(card, slot)}d{card.Damage[0].Die} {card.Damage[0].Type}" : "") + (slot > 0 ? "（" + slot + "环）" : "（免费次数）"), z.Name,
                     "1附赠动作；" + (s.Resource == "" ? "此来源无资源消耗" : MagicItems.Spent(s)), AfterHitText(card, s, slot, extra)), s.Resource, extra, new(key, s, z.Id, slot, true)));
             }
-        if (strike.Roll.Hit && CharacterEngine.Value(ch, "Giant Ancestry") > 0 && !(strike.Extra ?? []).Any(e => e.Name is "烈火灼烧" or "寒霜刺骨"))
+        if (strike.Roll.Hit && CharacterEngine.Value(ch, "Giant Ancestry") > 0 && !(strike.Extra ?? []).Any(e => e.Source == "Giant Ancestry"))
             switch (ch.Build?.Selections.SingleOrDefault(s => s.Key == "species:goliath/ancestry")?.Values.FirstOrDefault())
             {
-                case "fire": result.Add(new(Choice("combat.react", "rider/fire", "烈火灼烧 · 1d10 火焰", z.Name, "Giant Ancestry ×1", "本次命中附加火焰伤害。"), "Giant Ancestry", new("烈火灼烧", 1, 10, 0, "Fire"))); break;
-                case "frost": result.Add(new(Choice("combat.react", "rider/frost", "寒霜刺骨 · 1d6 寒冷", z.Name, "Giant Ancestry ×1", "本次命中附加寒冷伤害，目标速度减10尺至你的下回合开始。"), "Giant Ancestry", new("寒霜刺骨", 1, 6, 0, "Cold"))); break;
+                case "fire": result.Add(new(Choice("combat.react", "rider/fire", "烈火灼烧 · 1d10 火焰", z.Name, "Giant Ancestry ×1", "本次命中附加火焰伤害。"), "Giant Ancestry", new("烈火灼烧", 1, 10, 0, "Fire", Source: "Giant Ancestry"))); break;
+                case "frost": result.Add(new(Choice("combat.react", "rider/frost", "寒霜刺骨 · 1d6 寒冷", z.Name, "Giant Ancestry ×1", "本次命中附加寒冷伤害，目标速度减10尺至你的下回合开始。"), "Giant Ancestry", new("寒霜刺骨", 1, 6, 0, "Cold", Source: "Giant Ancestry"))); break;
                 case "hill" when !Body(z).Conditions.Contains("Prone"): result.Add(new(Choice("combat.react", "rider/hill", "山丘撼击 · 倒地", z.Name, "Giant Ancestry ×1", "目标倒地。"), "Giant Ancestry", null)); break;
             }
         result.AddRange(ManeuverRiders(c, p, ch, strike, z));
@@ -189,7 +189,7 @@ public sealed partial class StandardCombatEngine
         var near = foes.Where(u => CombatGeometry.Reach(b, p, u)).ToArray();
         var touch = b.Units.Where(u => !Npc(u) && !u.Withdrawn && !Body(u).Dead && (u.Id == p.Id || CombatGeometry.Reach(b, p, u))).ToArray();
         // aim: the creature a choice is used on, so the page picks it on the map like an attack.
-        void Offer(string kind, string target, string label, string name, string cost, string note, string? aim = null) => result.Add(Choice("combat." + kind, target, label, name, cost, note) with { Aim = aim });
+        void Offer(string kind, string target, string label, string name, string cost, string note, string? aim = null, string? economy = null) => result.Add(Choice("combat." + kind, target, label, name, cost, note, economy) with { Aim = aim });
         string attackCost = Body(p).AttacksRemaining > 0 ? "本次 Attack 动作剩余攻击 ×1" : "1 个 Attack 动作中的一次攻击";
 
         int barbarian = Level(ch, "barbarian"), monk = Level(ch, "monk"), rogue = Level(ch, "rogue");
@@ -216,14 +216,14 @@ public sealed partial class StandardCombatEngine
                     Offer("shove", "grapple/" + z.Id, "擒抱 / " + z.Name, z.Name, attackCost, dc + $"则受擒：速度0，攻击你以外的目标劣势，可用动作挣脱（DC{ShoveDc(ch)}）。你可以拖着它走，移动花费加倍。", aim: z.Id);
             }
         result.AddRange(ToppleChoices(c, p));
-        if (Grappling(b, p) is { } caught) Offer("shove", "release/" + caught.Id, "放开 / " + caught.Name, caught.Name, "不消耗动作", "结束擒抱。", aim: caught.Id);
+        if (Grappling(b, p) is { } caught) Offer("shove", "release/" + caught.Id, "放开 / " + caught.Name, caught.Name, "不消耗动作", "结束擒抱。", aim: caught.Id, economy: "free");
         if (turn.Light && !turn.ExtraLight && OffhandWeapon(c, p) is { } off)
         {
             bool nick = WeaponMastery(ch, off.Id) == "nick";
             if (nick || bonus)
                 foreach (var z in foes.Where(z => AttackMode(c, p, z, off) is { Length: > 0 } && AmmunitionBlock(ch, off) == ""))
                     Offer("offhand", z.Id, "副手" + off.Name + " / " + z.Name, z.Name, nick ? "迅击：属于本次攻击动作，不消耗附赠动作" : "1附赠动作",
-                        "轻型武器的额外攻击" + (Feat(ch, "two-weapon-fighting") ? "，伤害计入属性修正。" : "，伤害不加属性修正。") + CoverText(b, p, z), aim: z.Id);
+                        "轻型武器的额外攻击" + (Feat(ch, "two-weapon-fighting") ? "，伤害计入属性修正。" : "，伤害不加属性修正。") + CoverText(b, p, z), aim: z.Id, economy: nick ? "extra" : null);
         }
         if (turn.CleaveFrom != "" && !turn.Cleaved && Weapon(c, p) is { Ranged: false } axe)
             foreach (var z in foes.Where(z => z.Id != turn.CleaveFrom && CombatGeometry.Distance(Unit(c, turn.CleaveFrom), z) <= 5 && CombatGeometry.Reach(b, p, z, axe.Reach)))
@@ -235,7 +235,7 @@ public sealed partial class StandardCombatEngine
             {
                 if (bonus) Offer("martial_arts", z.Id, "武艺徒手 / " + z.Name, z.Name, "1附赠动作", "一次徒手打击；" + UnarmedText(c, p) + "。", aim: z.Id);
                 if (monk >= 2 && (turn.Flurry > 0 || bonus && focus > 0))
-                    Offer("flurry", z.Id, "疾风连击 / " + z.Name, z.Name, turn.Flurry > 0 ? $"剩余 {turn.Flurry} 次打击" : "1附赠动作 + Focus Points ×1", (monk >= 10 ? "三" : "两") + "次徒手打击，逐次选择目标；" + UnarmedText(c, p) + "。", aim: z.Id);
+                    Offer("flurry", z.Id, "疾风连击 / " + z.Name, z.Name, turn.Flurry > 0 ? $"剩余 {turn.Flurry} 次打击" : "1附赠动作 + Focus Points ×1", (monk >= 10 ? "三" : "两") + "次徒手打击，逐次选择目标；" + UnarmedText(c, p) + "。", aim: z.Id, economy: turn.Flurry > 0 ? "extra" : null);
             }
         }
         if (monk >= 2 && bonus)
@@ -273,12 +273,12 @@ public sealed partial class StandardCombatEngine
         if (bonus)
             foreach (var item in ch.Inventory.Where(i => i.Quantity > 0 && i.Magic?.Potion is not null))
                 foreach (var z in touch.Where(z => z.HitPoints < z.MaxHitPoints || item.Magic!.Potion!.Dice == 0 || item.Magic.Potion.Minutes > 0))
-                    Offer("potion", item.Id + "/" + z.Id, item.Name + " / " + z.Name, z.Name, "1附赠动作；消耗1瓶（现有" + item.Quantity + "）", (z.Id == p.Id ? "饮用" : "喂给身旁同伴") + "。" + item.Magic!.Text, aim: z.Id);
+                    Offer("potion", item.Id + "/" + z.Id, item.Name + " / " + z.Name, z.Name, "1附赠动作；消耗1瓶（现有" + item.Quantity + "）", (z.Id == p.Id ? "" : "喂给身旁同伴：") + item.Magic!.Text, aim: z.Id);
         // A fallen companion's own potion, out of their pack.
         if (bonus)
             foreach (var z in touch.Where(z => z.Id != p.Id && z.HitPoints == 0))
                 foreach (var item in MagicItems.HealingPotions(PartyEngine.CharacterFor(c, z.Id)))
-                    Offer("potion", item.Id + "/" + z.Id + "/theirs", item.Name + " / " + z.Name, z.Name, "1附赠动作；消耗" + z.Name + "的1瓶（现有" + item.Quantity + "）", "取出同伴身上的药喂下。" + item.Magic!.Text, aim: z.Id);
+                    Offer("potion", item.Id + "/" + z.Id + "/theirs", item.Name + " / " + z.Name, z.Name, "1附赠动作；消耗" + z.Name + "的1瓶（现有" + item.Quantity + "）", "取出同伴身上的药喂下：" + item.Magic!.Text, aim: z.Id);
         if (p.ActionAvailable && b.Units.Any(u => u.Id != p.Id && !Npc(u) && Able(u)))
             foreach (var z in near)
                 Offer("help", z.Id, "协助攻击 / " + z.Name, z.Name, "1 个 Help 动作", "同伴对该目标的下一次攻击优势，至你的下回合开始。", aim: z.Id);

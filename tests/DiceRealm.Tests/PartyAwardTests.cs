@@ -45,6 +45,14 @@ internal static class PartyAwardTests
         var ale = PartyAwards.Pay(c, intent, new(self, "三杯麦酒", 0, 0, 12, null));
         Check.Equal("party.pay", ale.Kind); Check.True(ale.Summary.Contains("付出 1 银币 2 铜币"), ale.Summary);
         Check.Equal(33, count("gold-piece")); Check.Equal(8, count("silver-piece")); Check.Equal(8, count("copper-piece"));
+        Check.Equal("electrum-piece", DiceRealm.Server.Application.HarnessContextReads.IdOf("", "银金币", null, null));
+        // The other two coins of the 2024 rules are carried as found and spent at their worth; change never comes in them.
+        PartyAwards.Grant(c, new PendingIntent { Id = Guid.NewGuid().ToString(), ActorId = self, Text = "搜钱袋" }, new("第三个腰包", 0, [new(self, "electrum-piece", "", 15), new(self, "platinum-piece", "", 1)]));
+        Check.Equal(3388 + 750 + 1000, Purse.Held(PartyEngine.CharacterFor(c, self))); Check.Equal(15, count("electrum-piece"));
+        PartyAwards.Pay(c, intent, new(self, "住店", 17, 0, 30, null));
+        Check.Equal(3408, Purse.Held(PartyEngine.CharacterFor(c, self))); Check.Equal("34 金币 8 铜币", Purse.Money(3408));
+        PartyEngine.SetCharacter(c, self, Purse.Receive(PartyEngine.CharacterFor(c, self) with { Inventory = [.. PartyEngine.CharacterFor(c, self).Inventory.Where(i => !Purse.IsCoin(i.Id))] }, 3388));
+        Check.Equal(33, count("gold-piece")); Check.Equal(0, count("electrum-piece"));
         int ropes = count("rope");
         PartyAwards.Pay(c, intent, new(self, "巴森补给买绳子", 1, 0, 0, [new("rope", "", 1)]));
         Check.Equal(32, count("gold-piece")); Check.Equal(ropes + 1, count("rope"));
@@ -83,7 +91,7 @@ internal static class PartyAwardTests
         var fallen = PartyEngine.CharacterFor(c, "guest"); string worn = "chain-mail";
         PartyEngine.SetCharacter(c, "guest", fallen with { HitPoints = 0, Conditions = ["Dead"], Inventory = [.. fallen.Inventory, new(worn, "Chain Mail", 1, true)] });
         Check.True(GameLifecycle.Dead(c, "guest"));
-        var twice = Refused(() => PartyAwards.Grant(c, intent, new("收起Lyra身上的链甲", 0, [new(self, worn, "", 1)])));
+        var twice = Refused(() => PartyAwards.Grant(c, intent, new("收起Lyra身上的链甲", 0, [new(self, worn, "", 1, From: "guest")])));
         Check.True(twice.Contains("party_pay") && twice.Contains("guest"), twice);
         Check.True(Refused(() => PartyAwards.Pay(c, intent, new("guest", "买酒", 1))).Contains("已经死了"));
         int purse = PartyEngine.CharacterFor(c, "guest").Inventory.Single(i => i.Id == "gold-piece").Quantity; gold = count("gold-piece"); int mails = count(worn);

@@ -17,7 +17,9 @@ public sealed record StandardZone(string SpellId, string CasterId, int[][] Cells
     string[]? Struck = null, int StruckTurn = 0, int Since = 0, string Type = "", int X = -1, int Y = -1, int Dealt = 0,
     // Antilife Shell: the creatures that may cross it.
     string[]? Admits = null);
-public sealed record StandardCombatWait(string Kind, string ActorId, string TargetId, string Description);
+// Roll: how the attack came out that a "strike" wait stands on: hit, critical or miss.
+public sealed record StandardCombatWait(string Kind, string ActorId, string TargetId, string Description,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Roll = null);
 public sealed record StandardHalf(string Size, string? From = null);
 // Form: the shape chosen at casting (SpellSummon's Forms); Profile: its stat block at the slot it was cast with.
 public sealed record StandardSummon(string CasterId, string SpellId, string Form, int Slot, ContentEnemy Profile);
@@ -157,7 +159,9 @@ public sealed record StandardStrike(AttackRoll Roll, int Dice, int Die, string D
     // A magic weapon that deals its weapon dice's maximum to this target (Hew against plants): those dice are not rolled.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Maximum = false);
 // Sneak Attack, Divine Smite and the like: dice doubled by a critical hit, then a flat amount.
-public sealed record StandardExtra(string Name, int Dice, int Die, int Flat, string DamageType);
+// Source: the resource it was paid with, for what may be used only once on a hit.
+public sealed record StandardExtra(string Name, int Dice, int Die, int Flat, string DamageType,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Source = null);
 
 // The darts of a spell (Magic Missile) and where they go.
 public sealed record StandardMissiles(string SpellId, string SourceKey, int Count, string[] Targets, int SlotLevel);

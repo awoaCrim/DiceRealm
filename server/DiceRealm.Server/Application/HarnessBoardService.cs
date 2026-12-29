@@ -53,8 +53,7 @@ public sealed partial class GameService
             sources.Add(new("npc", npc.Id, "", npc.PublicName, "One actual person; an existing instance is reused."));
         if (ContentRuntime.AvailableEncounter(c) is { } encounter && c.RuntimeEncounters?.Any(e => e.Definition.Id == encounter.Id) != true)
             foreach (var enemy in encounter.Enemies)
-                sources.Add(new("enemy", enemy.Id, encounter.Id, enemy.NpcId is { } npcId && c.Adventure?.Npcs.FirstOrDefault(n => n.Id == npcId) is { } person
-                    ? ContentRuntime.PublicName(c, person) : enemy.Name, "Imported encounter template; each new spawn creates a distinct instance. Use existing IDs when reappearing."));
+                sources.Add(new("enemy", enemy.Id, encounter.Id, NpcNames.InstanceName(c, encounter, enemy), "Imported encounter template; each new spawn creates a distinct instance. Use existing IDs when reappearing."));
         var sourceMaps = mapCatalog.List(c.Id, false, false, true, c.SceneId).Maps.Where(m => m.CurrentScene && m.Status == "ready").Select(m => m.Id).ToArray();
         // A person whose piece was taken off and who is elsewhere now is not here to be placed.
         bool Gone(BoardEntity e) => e.Source.Kind == "npc" && sourceMaps.All(id => SharedBoard.PlacementOn(e, id) is not { OnMap: true }) && sources.All(s => s.Kind != "npc" || s.Id != e.Source.Id);
@@ -71,8 +70,11 @@ public sealed partial class GameService
             if (spawn is null) throw new GameException("invalid_board_command", "缺少要摆放的单位。");
             var look = new BoardAppearance(spawn.Name, spawn.Summary, spawn.IconKey);
             if (spawn.Id.Length == 0)
+            {
+                if (spawn.Kind == "creature" && spawn.Name.Trim() is { Length: > 0 } called && NpcNames.Called(c, called) is null && !NpcNames.FromTables(called)) throw Nameless(c, called);
                 return spawn.Name.Trim().Length > 0 ? new BoardSpawn("", spawn.Kind, new("custom"), look, spawn.X, spawn.Y)
                     : throw new GameException("invalid_board_command", "没有 id 的新单位要写 name。");
+            }
             var piece = c.Board?.Entities.FirstOrDefault(e => e.Id == spawn.Id);
             string member = PartyEngine.Characters(c).FirstOrDefault(p => p.Id == spawn.Id || p.Character.Id == spawn.Id || piece is { ActorId.Length: > 0 } && p.Id == piece.ActorId).Id ?? "";
             var source = sources.Where(s => s.Id == (member.Length > 0 ? member : spawn.Id)).MinBy(s => Array.IndexOf(["player", "existing", "enemy", "npc"], s.Kind))
@@ -86,7 +88,7 @@ public sealed partial class GameService
         }).ToArray();
     }
     private (HarnessToolOutcome Outcome, Resolution? Resolution) ExecuteHarnessBoard(Campaign c, string runId, string input,
-        string commandId, HarnessToolRequest request, BoardMapView? suppliedMap, bool opening = false)
+        string commandId, HarnessToolRequest request, BoardMapView? suppliedMap)
     {
         if (request.Name == HarnessToolShelf.Look)
         {
@@ -120,19 +122,6 @@ public sealed partial class GameService
             throw new GameException("stale_board_map", "棋盘依据的地图版本已变化，请刷新。", 409);
         command = command with { ExpectedMapVersion = suppliedMap.Version };
         SharedBoard.ValidateCommand(command);
-        if (opening)
-        {
-            HarnessOpenings.Require(c);
-            if (command.Operation != "spawn" || command.Spawns is not { Length: 1 } first ||
-                first[0].ExistingId.Length != 0 || first[0].Source.Kind != "player" || first[0].ActorId != c.ActingActorId ||
-                c.Board?.Entities.Any(e => e.ActorId == c.ActingActorId && SharedBoard.PlacementOn(e, map.Id) is { OnMap: true }) == true)
-                throw new GameException("opening_placement_unavailable", "入场只能为本人补充一次当前图初始位置，不能改动既有站位或其他单位。", 409);
-            var (initial, _) = ExecuteBoardCommand(c, map, command, narrator: true, controlPlayers: true);
-            c.Version++;
-            c.StateOnlyVersions.Add(c.Version);
-            return (ToolOutcome(c, new { version = c.Version, result = initial, board = SharedBoard.Project(c, map, publicOnly: true) }),
-                new Resolution("resolved", "board.spawn", "DM已保存初始站位。", null, []));
-        }
         var (result, combatResolution) = ExecuteBoardCommand(c, map, command, narrator: true, controlPlayers: command.Operation != "update");
         var (intent, root) = HarnessRoot(c, runId, input);
         var resolution = combatResolution is not null ? combatResolution with { IntentId = runId } : new Resolution(result.Status == "pending" ? "needs_adjudication" : "resolved", "board." + command.Operation,

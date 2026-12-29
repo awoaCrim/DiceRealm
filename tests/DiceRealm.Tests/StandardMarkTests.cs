@@ -47,6 +47,10 @@ internal static class StandardMarkTests
         engine.Resolve(c, bless.Kind, bless.Target);
         Check.Equal("bless", c.Character.Required().Concentration!.SpellId); Check.Equal(1, CharacterEngine.Value(c.Character, "Spell Slots (1st)"));
         Check.True(c.Combat!.Units.Where(u => u.Team == "party").All(u => u.Standard!.Holds.Single().Action == "bless"));
+        // The records name the spell over its caster and show each ally coming to stand under it; the board says it stands.
+        var cast = Last(c, "combat.cast").Presentation!; Check.Equal("祝福术", cast.Cue!.Label); Check.True(cast.Units.All(u => u.Marks!.Length == 0));
+        Check.True(c.Combat.Log.Where(e => e.Kind == "spell_effect").SelectMany(e => e.Presentation!.Units).SelectMany(u => u.Marks!).Contains(new CombatMark("bless", "祝福术", true)));
+        Check.True(CombatVisibility.Project(c, true)!.Units.All(u => u.Marks!.Any(m => m.Id == "bless") == (u.Team == "party")));
         c = Reload(c); StandardCombatEngine.ValidateState(c);
         engine.Resolve(c, "combat.end_turn", ""); c.ActingActorId = "guest"; Cast(engine, c, "Fire Bolt");
         var attack = Last(c, "attack").Attack!;

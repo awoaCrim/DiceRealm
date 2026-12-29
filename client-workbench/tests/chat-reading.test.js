@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installDom,settle} from './dom-shim.mjs';
 installDom();
-const {dialogueParts,storyParagraphs,proseText,speakerOf}=await import('../src/story-dialogue.js');
+const {storyParagraphs,proseText,storyBlocks}=await import('../src/story-dialogue.js');
 const {playerSheet}=await import('../src/play/sheet.js');
 const {renderStory,storyMessages}=await import('../src/story.js');
 const {createHostTasks,openIntentTask}=await import('../src/pending-panel.js');
@@ -21,13 +21,12 @@ const references=(s,actorId)=>({version:s.version,actorId,characterId:'c1',notic
 test('ability rules use original feature indices, stable keys, acquired groups and safe full text',()=>{
   const rules={notice:'',featureDetails:[{index:2,name:'机智',text:'# 机智\n**完整** <img src=x> 正文',notice:'',group:'物种能力'},
     {index:0,name:'战斗风格',text:'职业正文',notice:'',group:'职业能力'}]};
-  const root=playerSheet({...character,features:['Fighting Style',null,'Resourceful','unknown']},{rules,section:'features',selection:'feature:2'});
-  assert.equal(root.querySelector('.sheet-body').dataset.entry,'feature:2');
-  assert.match(root.querySelector('.sheet-reader').textContent,/<img src=x> 正文/);assert.ok(root.querySelector('.sheet-reader').querySelectorAll('b').some(b=>b.textContent==='完整'));
-  assert.equal(root.querySelectorAll('img').length,0);assert.doesNotMatch(root.querySelector('.sheet-reader').textContent,/#|\*\*/);
+  const root=playerSheet({...character,features:['Fighting Style',null,'Resourceful','unknown']},{rules,section:'features'});
+  const row=key=>root.querySelectorAll('.sheet-entry').find(b=>b.dataset.sheetEntry===key);
+  assert.match(row('feature:2').textContent,/完整 <img src=x> 正文/,'the opening words stand under the name, as text');
+  assert.equal(root.querySelectorAll('img').length,0);assert.doesNotMatch(row('feature:2').textContent,/#|\*\*/);
   assert.deepEqual(root.querySelectorAll('.sheet-entry').map(b=>b.dataset.sheetEntry),['feature:2','feature:0','feature:3']);
-  root.querySelectorAll('.sheet-entry').find(b=>b.dataset.sheetEntry==='feature:3').dispatchEvent({type:'click'});
-  assert.match(root.querySelector('.sheet-reader').textContent,/没有找到/);
+  assert.match(row('feature:3').textContent,/没有找到/);
 });
 
 const entry={sequence:1,actionId:'a1',actorId:'p1',origin:{actorName:'同名旅人',input:'看看码头'},narrative:'守卫抬头。“说吧。”他放下笔。',status:'completed'};
@@ -51,64 +50,26 @@ test('ruling reader keeps the current pending action visible as literal text wit
   assert.equal(body.querySelector('form'),null);assert.match(body.textContent,/请求状态已变化/);
 });
 
-test('matched quotations preserve literal source; incomplete quotes stay plain',()=>{
-  for(const text of ['他说：“<b>不是HTML</b>。”然后走开。','「一」『二』"three"','没有结束的“引号','a\n\nb','']){
-    const parts=dialogueParts(text);assert.equal(parts.map(p=>p.text).join(''),text);
-    if(text==='没有结束的“引号')assert.ok(parts.every(p=>!p.dialogue));
-  }
-  const root=document.createElement('div');root.append(...storyParagraphs('他说：“<img src=x>”\n\n「第二段」'));
-  assert.equal(root.querySelectorAll('p').length,2);assert.equal(root.querySelectorAll('.story-dialogue').length,2);
-  assert.equal(root.querySelectorAll('img').length,0);assert.match(root.textContent,/<img src=x>/);
+
+test('the story is running text: what somebody does and says stand together, bare words say whose they are, the host speaks apart',()=>{
+  const render=text=>{const root=document.createElement('div');root.append(...storyParagraphs(text));return root;};
+  const root=render('柜台后的人抬起头。\n\n〔艾尔玛·巴森〕巴森头也没抬，“要点什么？绳子‘刚到’。”\n\n〔铁匠〕“快关门了，<img src=x>。”\n\n〔主持〕你是想偷摸拿，还是当着她的面拿？');
+  assert.deepEqual(root.querySelectorAll('p').map(n=>n.textContent),['柜台后的人抬起头。','巴森头也没抬，“要点什么？绳子‘刚到’。”','铁匠：“快关门了，<img src=x>。”','主持：你是想偷摸拿，还是当着她的面拿？']);
+  assert.deepEqual(root.querySelectorAll('.story-dialogue').map(n=>n.textContent),['“要点什么？绳子‘刚到’。”','“快关门了，<img src=x>。”']);
+  assert.equal(root.querySelectorAll('img').length,0,'no portrait in the text, and no HTML out of words');
+  assert.equal(root.querySelectorAll('.story-host').length,1);
+  // In a player's own bubble only what they put in quotes is spoken; what they do is not.
+  const own=storyMessages({...entry,origin:{...entry.origin,input:'我看看车上的箱子。'}},snapshot())[0];
+  assert.deepEqual(own.querySelectorAll('.story-dialogue').map(n=>n.textContent),[],'what a player does is not coloured as speech');
+  const both=storyMessages({...entry,origin:{...entry.origin,input:'我蹲下来，“有人吗？”'}},snapshot())[0];
+  assert.deepEqual(both.querySelectorAll('.story-dialogue').map(n=>n.textContent),['“有人吗？”']);
+  const later=storyMessages({...entry,kind:'party.hand',narrative:'',initialResult:{kind:'party.hand',status:'resolved',summary:'阿瓜获得「铁锹」×1。',receipt:{runId:'r',quote:'抽出一把铁锹'}}},snapshot()).at(-1);
+  assert.match((later.fullText||later.querySelector('.msg-brief')?.fullText),/补记.*抽出一把铁锹/);
+  // Who speaks is on record, never read out of the wording.
+  for(const prose of ['巴森：“走。”','主持：走。','“走。”巴森说。'])assert.equal(render(prose).querySelector('.story-name,.story-host'),null,prose);
+  assert.deepEqual(storyBlocks('〔修女〕“先坐。”'),[{speaker:'修女',text:'“先坐。”'}]);
 });
 
-test('a quotation is spoken by the name before it, after it, or the previous paragraph\'s subject',()=>{
-  const names=['林澄','陶叔','明灯'];
-  assert.equal(speakerOf('林澄抬起头，问道：“见过信使吗？”',names),'林澄');
-  assert.equal(speakerOf('“好。”明灯点头。',names),'明灯');
-  // Someone's son speaking is not that someone.
-  assert.equal(speakerOf('不过林澄的小儿子皮普在一旁插嘴道：“我见过！”',names),null);
-  assert.equal(speakerOf('“你见过他吗？”她直接问道。',names,'驿站站长林澄抬起头，望向刚进门的明灯。'),'林澄');
-  // The subject, not a name the sentence mentions: the nearest sentence that names anyone.
-  assert.equal(speakerOf('明灯说是林澄派来的，神色松缓了些。她看了看脚踝“能走。”',names),'明灯');
-  // A sentence led by 她 names its object, not its speaker: the subject is named before it.
-  assert.equal(speakerOf('她停顿了一下，抬头看着明灯，语气直接：“你能去找找吗？”',names,'林澄听见明灯没见过人，眉头微蹙。'),'林澄');
-  // An unnamed subject is no one known, though someone was named sentences before.
-  assert.equal(speakerOf('明灯走进石屋。听见脚步声，年轻人扶着墙站起身，先开口问道：“你是谁？”',names),null);
-  // A name later in the sentence is who the unnamed speaker looks at.
-  assert.equal(speakerOf('一个上了年纪的摆渡人从候船屋里探出头来，打量了明灯一眼，开口说道：“进来歇歇脚。”',names),null);
-  assert.equal(speakerOf('这时，林澄看着明灯说：“去吧。”',names),'林澄');
-  assert.equal(speakerOf('林澄坐在门边，脚踝肿着。听见脚步声，她抬起头，开口问道：“你是谁？”',names),'林澄');
-  assert.equal(speakerOf('“能走。”他伸手搭在明灯的肩上，“有劳。”',names,'林澄松了口气，点点头。'),'林澄');
-  assert.equal(speakerOf('她抬起头，打量着来人，开口问道：“见过信使吗？”',names,'明灯来到驿站时，站长林澄正站在门厅里。'),'林澄');
-  assert.equal(speakerOf('听明灯答应帮忙寻找，林澄点了点头，向他道了谢：“那就拜托你了。”',names),'林澄');
-  assert.equal(speakerOf('只见林澄抬起头：“谁？”',names),'林澄');
-  assert.equal(speakerOf('雨很大。',names),null);
-  assert.equal(speakerOf('“谁？”',names),null);
-  assert.equal(speakerOf('“谁！”它嗓子劈了，一只手往弯刀摸去。',names,'林澄半垂的眼皮抬起来。墙根那五只里，最靠着入口的一只撑起半边身子，眯着眼往这边看。'),null);
-  assert.equal(speakerOf('“手挺稳。”倚墙那个把锤子提起来，掂了掂。',names,'林澄喉咙里咕噜了一声，又松回木板。'),null);
-  assert.equal(speakerOf('“……肉。”它的喉咙里其实没出声，“给我的？”',names,'林澄的话音还没落，石柱后头那团灰色的影子就挪过来，离干粮还有两步就停住。'),null);
-  assert.equal(speakerOf('“……肉。”它的喉咙里其实没出声，“给我的？”',names,'林澄放下干粮。那东西的鼻翼抽了一下，肩膀绷起来。'),null);
-  assert.equal(speakerOf('它把刀一撂：“拿来。”',names,'林澄数完金币，点了点头。'),'林澄');
-  // An unnamed subject keeps the line its own, whoever it stands near; a modifier ending in 的 still leads to the name.
-  assert.equal(speakerOf('领头的恶霸缩在明灯身后不远处，压低声音说道：“就是这扇门后面。”',names),null);
-  assert.equal(speakerOf('站在门边的林澄开口道：“进来。”',names),'林澄');
-  assert.equal(speakerOf('明灯话音落下，跪在地上的林澄低着头连连点头：“我绝不乱动。”',names),'林澄');
-  assert.equal(speakerOf('明灯和林澄刚一踏入洞窟，在无人开口的情况下，一阵笑声钻进了两人的脑海：“又回来了……”',names),null);
-  // 她 after someone unnamed is that someone, not whoever was named before them.
-  assert.equal(speakerOf('阴影里那个卓尔信使到这时才动。她往前半步，声音还是那样平：“定金也付过了。”',names,'林澄把地图卷好塞进衣襟。'),null);
-  // Someone's voice or eyes are theirs; their man or their pack is not.
-  assert.equal(speakerOf('林澄的声音没抬高，也没让：“他来过没有？”',names),'林澄');
-  assert.equal(speakerOf('“红标帮……”林澄的喉结动了一下，声音压得又低又快，“他们签了契的。”',names,'明灯把话摆开。'),'林澄');
-  assert.equal(speakerOf('林澄的手下抬起头：“谁？”',names),null);
-  // Two people talking in one paragraph are heard apart.
-  const two=document.createElement('div');
-  two.append(...storyParagraphs('林澄说：“定金付过了。”明灯扭过头去，只盯着门口：“钱我收了，走。”',{speakers:names.map(name=>({name,face:()=>''}))}));
-  assert.deepEqual([...two.querySelectorAll('.story-who')].map(n=>n.textContent),['林澄','明灯']);
-  const root=document.createElement('div');
-  root.append(...storyParagraphs('林澄抬起头。\n\n“你见过他吗？”她问。',{speakers:[{name:'林澄',face:()=>''}]}));
-  const said=root.querySelector('.story-said');
-  assert.equal(said.querySelector('.story-who').textContent,'林澄');assert.equal(root.querySelectorAll('.story-said').length,1);
-});
 test('prose hides paired bold markers without rewriting player input or interpreting HTML',()=>{
   const raw='伤势 **5/10**。他说：“**<img src=x>**”\n\n未闭合 **标记';
   const record={...entry,narrative:raw,privateText:'**仅本人**',origin:{...entry.origin,input:'**我的原话**'}};
@@ -127,7 +88,7 @@ test('an answer to the host follows the player\'s words; a place\'s arrival read
   const asked={...entry,origin:{...entry.origin,clarifications:[{question:'',answer:'那我跟上去，先不进门。'}]}};
   const rows=storyMessages(asked,snapshot());
   assert.deepEqual(rows.filter(r=>r.classList.contains('msg-player')).map(r=>r.textContent.replace(/\d\d:\d\d$/,'')),
-    ['同名旅人：看看码头','同名旅人：回答主持那我跟上去，先不进门。']);
+    ['同名旅人：看看码头','同名旅人：那我跟上去，先不进门。']);
   const travel={sequence:2,actionId:'a2',actorId:'p1',kind:'travel',status:'completed',narrative:'',origin:{actorName:'同名旅人',input:'',label:'前往下游浅滩'},
     initialResult:{kind:'travel',status:'resolved',summary:'水面淹过原先露出的踏脚石。'}};
   const arrival=storyMessages(travel,snapshot());
@@ -160,7 +121,8 @@ test('the host reads a seat with the player sheet: five sections and no owner op
   assert.match(root.textContent,/9/);assert.match(root.textContent,/15/);
   click(root,'动作');assert.match(root.textContent,/生命骰（d6）/,'resources are with the actions');
   click(root,'能力');assert.match(root.textContent,/奥术恢复/);
-  click(root,'背包');assert.equal(root.querySelectorAll('.sheet-entry').length,1);
+  click(root,'背包');assert.equal(root.querySelectorAll('.bag-cell').length,1);assert.equal(root.querySelectorAll('.bag-none').length,23);
+  assert.equal(root.querySelectorAll('.sheet-group').length,0);assert.equal(root.querySelector('.bag-pane').querySelector('.pop-title').textContent,root.querySelector('.bag-cell').dataset.hint);
   assert.equal(root.querySelectorAll('input').length,0);assert.equal(root.querySelectorAll('select').length,0);
   assert.equal(root.querySelectorAll('.sheet-item-actions,.sheet-operations:not([hidden])').length,0);
 });
@@ -256,10 +218,10 @@ test('late rules respect dialog identity and preserve reading selection',async()
     let dialog=read();assert.notEqual(dialog,old);click(dialog,'能力');
     pending[0].resolve({...references(s,'p1'),featureDetails:[{index:0,name:'过期名称',text:'旧内容',group:'职业能力',notice:''}]});await settle();
     assert.doesNotMatch(dialog.textContent,/过期名称|旧内容/);
-    const reader=dialog.querySelector('.sheet-reader');reader.scrollTop=42;
+    dialog.querySelector('.sheet-page').scrollTop=42;
     pending[1].resolve(references(s,'p1'));await settle();assert.equal(pending.length,2);
-    assert.equal(dialog.querySelector('.sheet-body').dataset.entry,'feature:0');
-    assert.equal(dialog.querySelector('.sheet-reader').scrollTop,42);assert.match(dialog.textContent,/完整规则正文/);
+    assert.equal(dialog.querySelector('.sheet-body').dataset.section,'features');
+    assert.equal(dialog.querySelector('.sheet-page').scrollTop,42);assert.match(dialog.textContent,/完整规则正文/);
   }finally{mount.dispatchEvent(new Event('dispose'));}
 });
 
@@ -282,11 +244,11 @@ test('story removes permanent right cards, reads only authorized member and clos
     assert.equal(mount.querySelector('[aria-label="待处理"]').hidden,false);assert.match(mount.querySelector('[aria-label="待处理"]').textContent,/1 个模型请求失败/);
     const dialog=mount.querySelector('.pl-detail');click(dialog,'法术');
     ctx.snapshot.party.members[0].character.hitPoints=8;ctx.snapshot.version++;timers.shift()();await settle();
-    assert.equal(dialog.querySelector('.sheet-body').dataset.section,'spells');assert.equal(dialog.querySelector('.sheet-body').dataset.entry,'spell:light');
-    assert.match(dialog.querySelector('.sheet-reader').textContent,/权威说明/);
+    assert.equal(dialog.querySelector('.sheet-body').dataset.section,'spells');assert.equal(dialog.querySelector('.sheet-entry').dataset.sheetEntry,'spell:light');
+    assert.match(dialog.querySelector('.sheet-entry').textContent,/权威说明/);
     assert.equal(reads.filter(key=>key==='character-references').length,1,'HP sync does not refetch fixed rules');
     ctx.snapshot.party.members[0].revoked=true;ctx.snapshot.version++;timers.shift()();await settle();
-    assert.equal(mount.querySelector('.pl-detail').children.length,0);assert.ok(reads.every(key=>!key.includes('character-play')));
+    assert.equal(mount.querySelector('.pl-detail'),null);assert.ok(reads.every(key=>!key.includes('character-play')));
   }finally{mount.dispatchEvent(new Event('dispose'));globalThis.setTimeout=original;}
 });
 
@@ -356,39 +318,6 @@ test('who the table waits on stands in the player page top bar, not in the story
   assert.equal(line('p2','awaiting_ruling'),'等待裁定');
 });
 
-test('a line break is a paragraph, and the quotation opening it belongs to the name right after it',()=>{
-  const root=document.createElement('div');root.append(...storyParagraphs('阿瓜睁开眼，胸口起伏转匀。\n“别动，喘匀了再说。”岚音没松手。\n铁锋点点头。',{speakers:[{name:'阿瓜'},{name:'岚音'},{name:'铁锋'}]}));
-  assert.equal(root.querySelector('.story-who').textContent,'岚音');assert.equal(root.querySelectorAll('.story-said').length,1);
-  assert.equal([...root.querySelectorAll('p')].at(-1).textContent,'铁锋点点头。');
-});
-
-test('someone who goes on talking over several paragraphs as 他 stays the speaker',()=>{
-  const whos=text=>{const root=document.createElement('div');root.append(...storyParagraphs(text,{speakers:[{name:'修达'},{name:'哈宾'},{name:'伊阿诺'}]}));return root.querySelectorAll('.story-who').map(n=>n.textContent);};
-  assert.deepEqual(whos('修达把肩上那圈布条按了按，才开口。\n“那是我摊上的差事。”他说，“伊阿诺，联盟的人。”\n“活儿是这样：去庄园看看。”他顿了一下，“把人带回来。”\n他又按了按布条。\n过了半口气，他补上钱的事。“两百金币。”'),['修达','修达','修达']);
-  // Someone told of in between, or someone unnamed, ends it.
-  assert.deepEqual(whos('修达开口：“去庄园。”\n哈宾咳了一声。\n“我没听见。”他说。'),['修达','哈宾']);
-  assert.deepEqual(whos('修达开口：“去庄园。”\n那个女人推门进来。\n“都在这儿？”她说。'),['修达']);
-});
-
-test('a short bare quotation inside a sentence names something and stays narration',()=>{
-  const text='停在镇上最大的贸易站“巴森补给”门前。';
-  assert.ok(dialogueParts(text).every(p=>!p.dialogue));
-  assert.equal(speakerOf(text,['托比']),null);
-  for(const said of ['他大喊“救命”','托比说：“走”','“走吧。”托比说。','「第二段」'])assert.ok(dialogueParts(said).some(p=>p.dialogue),said);
-});
-
-test('a speaker is known by a part of their name and past a topic clause',()=>{
-  const names=['艾尔玛·巴森','托比','刚铎·寻岩者','南卓·寻岩者'];
-  assert.equal(speakerOf('提到镇上的麻烦，巴森摇了摇头，压低声音道：“除了刚铎的事，镇上最近也不太平。”',names),'艾尔玛·巴森');
-  // A part two people share names no one.
-  assert.equal(speakerOf('寻岩者点点头：“好。”',names),null);
-  // A title alone is the one who bears it; borne by nobody known, it is still not whoever was told of before.
-  const said=(text,names)=>{const root=document.createElement('div');root.append(...storyParagraphs(text,{speakers:names.map(name=>({name}))}));return root.querySelectorAll('.story-who').map(n=>n.textContent);};
-  const shrine='铁锋先是手指抽动，随后睁开眼，说不出整句。\n\n“欠的钱我记在账上了。”修女把账簿搁在祭台边，用布把供盘擦干净。\n\n她把那两件东西放回他们手边，又叹了一声：“那帮红斗篷，我实在压不下去。”';
-  assert.deepEqual(said(shrine,['铁锋','加莱尔修女']),['加莱尔修女','加莱尔修女']);
-  assert.deepEqual(said(shrine,['铁锋']),[]);
-  assert.equal(speakerOf('年轻人站起身问道：“你见过信使吗？”',names),null);
-});
 
 test('a place reached while the host is still telling waits for the host\'s narration',()=>{
   const walk={...entry,kind:'intent.request',status:'completed',narrative:'',narrativeSource:'harness',actionId:'a1',

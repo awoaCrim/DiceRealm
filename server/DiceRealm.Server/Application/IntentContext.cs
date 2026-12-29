@@ -30,8 +30,6 @@ public static partial class IntentContexts
     }
     [GeneratedRegex(@"[\p{L}\p{N}]+", RegexOptions.CultureInvariant)]
     private static partial Regex Words();
-    [GeneratedRegex("换|脱|卸|收起|穿上|戴上|摘下|装备|护甲|盔甲")]
-    private static partial Regex Gear();
     private static HashSet<string> Terms(string text)
     {
         var terms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -61,7 +59,7 @@ public static partial class IntentContexts
         // the list): they come up when the words touch them, or on asking for every choice.
         bool Wanted(ActionCandidate value, int score) => value.Category switch
         {
-            "equipment" => score > 0 || Gear().IsMatch(text),
+            "equipment" => score > 0,
             "effect" when Parts(value) is var (name, choice) && crowds.Contains(name) => Score(terms, name + " " + choice) > 0,
             _ => true
         };

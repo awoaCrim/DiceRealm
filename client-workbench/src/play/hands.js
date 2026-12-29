@@ -9,7 +9,7 @@ export const DRAG='application/x-dicerealm-item';
 export const WORDS={wait:'等等',agree:'赞成',hold:'先别动',first:'我先上'};
 const members=s=>(s.party?.members||[]).filter(m=>m?.role==='player'&&!m.revoked&&m.character);
 const dead=c=>(c.conditions||[]).includes('Dead');
-export const matesOf=s=>members(s).filter(m=>m.id!==s.party?.selfActorId&&!dead(m.character)).map(m=>({id:m.id,name:m.character.name,classId:String(m.character.build?.classId||m.character.className||'').toLowerCase()}));
+export const matesOf=s=>members(s).filter(m=>m.id!==s.party?.selfActorId&&!dead(m.character)).map(m=>({id:m.id,name:m.character.name,classId:String(m.character.build?.classId||m.character.className||'').toLowerCase(),speciesId:String(m.character.build?.speciesId||m.character.species||'').toLowerCase()}));
 // What teammates hold for everybody.
 export const sharedOf=s=>members(s).filter(m=>m.id!==s.party?.selfActorId).flatMap(m=>(m.character.inventory||[]).filter(i=>i.shared&&i.quantity>0).map(item=>({holder:m.id,holderName:m.character.name,item})));
 

@@ -8,7 +8,9 @@ public static class CombatVisibility
 
     private static bool CanView(Campaign c, CombatUnit unit, bool publicOnly)
     {
-        if (HostView(c, publicOnly) || unit.Team != "enemy" || unit.BoardEntityId is null) return true;
+        if (HostView(c, publicOnly)) return true;
+        if (StandardCombatEngine.Lurks(unit)) return false;
+        if (unit.Team != "enemy" || unit.BoardEntityId is null) return true;
         var entity = c.Board?.Entities.FirstOrDefault(e => e.Id == unit.BoardEntityId);
         return entity is not null && SharedBoard.CanView(c, entity, publicOnly);
     }
@@ -16,8 +18,16 @@ public static class CombatVisibility
     private static bool CanRead(Campaign c, CombatEntry entry, bool publicOnly) =>
         HostView(c, publicOnly) || entry.Audience is null || entry.Audience.Contains(c.ActingActorId, StringComparer.Ordinal);
 
+    // How well a foe hid is the host's to know, not a player's to read off the dice; they learn only what their own
+    // character noticed. The AI host (publicOnly) still reads it.
+    private static bool Lurking(Campaign c, CombatEntry e) =>
+        e.Kind == "stealth" && e.ActorId != PartyEngine.HostId && c.PartyMembers.All(m => m.Id != e.ActorId);
+
     public static CombatEntry[] ProjectLog(Campaign c, IEnumerable<CombatEntry> entries, bool publicOnly = false) =>
-        entries.Where(e => CanRead(c, e, publicOnly)).Select(e => Copy(e, HostView(c, publicOnly))).ToArray();
+        entries.Where(e => CanRead(c, e, publicOnly) && (publicOnly || HostView(c, publicOnly) || !Lurking(c, e)))
+            .Select(e => Copy(!publicOnly && !HostView(c, publicOnly) && FoeInitiative(c, e) ? e with { Text = "", Check = null } : e, HostView(c, publicOnly))).ToArray();
+    // Where a foe stands in the order is on show; the die it rolled for it is not the players' to read.
+    private static bool FoeInitiative(Campaign c, CombatEntry e) => e.Kind == "initiative" && e.ActorId != PartyEngine.HostId && c.PartyMembers.All(m => m.Id != e.ActorId);
 
     public static Resolution ForViewer(Campaign c, Resolution result, bool publicOnly = false)
     {
@@ -40,12 +50,12 @@ public static class CombatVisibility
     public static ActionOrigin? ProjectOrigin(Campaign c, ActionOrigin? origin, Resolution? result, bool publicOnly = false)
     {
         if (origin is null || HostView(c, publicOnly)) return origin;
-        bool privateResult = result?.CombatLog?.Any(e => !CanRead(c, e, publicOnly)) == true;
+        // Only what names somebody unseen is withheld: that they moved in the same step says nothing about this action.
         bool hiddenTarget = c.Combat?.Units.Any(u => !CanView(c, u, publicOnly) &&
-            origin.Target.Contains(u.Id, StringComparison.Ordinal)) == true;
+            (origin.Target.Contains(u.Id, StringComparison.Ordinal) || origin.Label.Contains(u.Name, StringComparison.Ordinal))) == true;
         // Label/Target are generated action metadata. Input remains the player's actual
         // words, and Changes only records the party's authoritative character changes.
-        return privateResult || hiddenTarget ? origin with { Label = "战斗行动", Target = "" } : origin;
+        return hiddenTarget ? origin with { Label = "战斗行动", Target = "" } : origin;
     }
 
     public static CombatState? Project(Campaign c, bool publicOnly = false)
@@ -56,7 +66,7 @@ public static class CombatVisibility
         {
             Id = b.Id,
             DefinitionId = b.DefinitionId,
-            Title = ContentRuntime.FindEncounter(c, b.DefinitionId) is { } fight ? Revealed.Fight(c, fight) : b.Title,
+            Title = ContentRuntime.FindEncounter(c, b.DefinitionId) is { } fight ? Revealed.Fight(c, fight, units: [.. b.Units.Where(u => !hidden.Contains(u.Id)).Select(u => u.Id)]) : b.Title,
             Status = b.Status,
             Width = b.Width,
             Height = b.Height,
@@ -65,7 +75,7 @@ public static class CombatVisibility
             ActiveActorId = hidden.Contains(b.ActiveActorId) ? "" : b.ActiveActorId,
             TurnOrder = b.TurnOrder.Where(id => !hidden.Contains(id)).ToArray(),
             Cells = b.Cells.Select(cell => cell with { }).ToArray(),
-            Units = b.Units.Where(u => !hidden.Contains(u.Id)).Select(u => u.Team != "party" ? Armed(c, Copy(u, hidden)) : Reaching(c, Copy(u, hidden))).ToArray(),
+            Units = b.Units.Where(u => !hidden.Contains(u.Id)).Select(u => Marked(c, u, u.Team != "party" ? Armed(c, Copy(u, hidden)) : Reaching(c, Copy(u, hidden)), hidden)).ToArray(),
             Log = ProjectLog(c, b.Log, publicOnly).ToList(),
             LogSequence = b.LogSequence,
             RecoveryRestRequired = b.RecoveryRestRequired,
@@ -94,13 +104,20 @@ public static class CombatVisibility
         } : wait with { };
     }
 
-    // The token shows the weapon the enemy's stat block leads with (its first melee attack, else its first).
+    // The token shows the weapon the enemy fights with: an archer's its first ranged attack, anyone else's the first melee one.
     private static CombatUnit Armed(Campaign c, CombatUnit unit)
     {
-        MonsterAttack[] attacks;
-        try { attacks = BoardCombat.EnemyProfile(c, unit).Stats?.Attacks ?? []; } catch (GameException) { return unit; }
-        var lead = attacks.FirstOrDefault(a => a.Melee) ?? attacks.FirstOrDefault();
+        ContentEnemy profile;
+        try { profile = BoardCombat.EnemyProfile(c, unit); } catch (GameException) { return unit; }
+        var attacks = profile.Stats?.Attacks ?? [];
+        var lead = attacks.FirstOrDefault(a => profile.Tactic == "ranged" ? a.Ranged : a.Melee) ?? attacks.FirstOrDefault();
         if (lead is not null) unit.Weapon = lead.Name.Trim().ToLowerInvariant().Replace(' ', '-');
+        return unit;
+    }
+
+    private static CombatUnit Marked(Campaign c, CombatUnit live, CombatUnit unit, HashSet<string> hidden)
+    {
+        if (live.Standard is not null) unit.Marks = StandardCombatEngine.Marks(c, live, hidden.Contains);
         return unit;
     }
 
@@ -115,6 +132,7 @@ public static class CombatVisibility
     {
         Id = u.Id,
         Name = u.Name,
+        Kind = u.Kind,
         Team = u.Team,
         X = u.X,
         Y = u.Y,
@@ -167,7 +185,7 @@ public static class CombatVisibility
         Audience = hostView ? e.Audience?.ToArray() : null,
         Presentation = e.Presentation is { } presentation ? presentation with
         {
-            Units = presentation.Units.Select(u => u with { Conditions = u.Conditions.ToArray() }).ToArray()
+            Units = presentation.Units.Select(u => u with { Conditions = u.Conditions.ToArray(), Marks = u.Marks?.ToArray() }).ToArray()
         } : null,
         Attack = e.Attack is { } attack ? attack with
         {

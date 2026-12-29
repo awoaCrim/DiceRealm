@@ -13,7 +13,7 @@ public sealed record HarnessHarmDamage(string Source, string Type, string Dice =
 public sealed record HarnessHarm(HarnessHarmDamage? Damage = null, bool HalfOnSuccess = false, string[]? Conditions = null, int Minutes = 0, int Exhaustion = 0);
 public sealed record HarnessCheckV62Args(string Ability, string Skill, string SourceId, string Quote, string Mode = "normal",
     int? Dc = null, bool Passive = false, string? EncounterId = null, string CheckType = "ability", string Reason = "", HarnessHarm? OnFailure = null,
-    bool WholeParty = false, string[]? Teammates = null, string? Before = null, string? Because = null)
+    bool WholeParty = false, string[]? Teammates = null, [property: System.Text.Json.Serialization.JsonConverter(typeof(StoryTextConverter))] string? Before = null, string? Because = null)
 {
     internal HarnessCheckArgs Check() => new(Ability, Skill, Mode, SourceId, Quote, Dc, Passive, EncounterId, Because);
 }
@@ -29,10 +29,11 @@ public sealed partial class GameService
     private void Announce(Campaign c, string intentId, string input, string? before)
     {
         if (string.IsNullOrWhiteSpace(before)) return;
-        string text = WorldMemories.Text(EchoedWords.Drop(new NarrativeHarnessArgs(before).Disguised(c).Narrative, [input]), 1200, multiline: true);
+        string text = WorldMemories.Text(EchoedWords.Drop(new NarrativeHarnessArgs(before).Disguised(c).Narrative, PartyEngine.Characters(c).Select(p => p.Character.Name), [input]), 1200, multiline: true);
         var (intent, root) = HarnessRoot(c, intentId, input);
-        CommitNarrative(c, intent, new("narrate", [], Narrative: text, Source: "harness"), [], root);
-        ShowNamed(c, text);
+        (text, var newcomers) = Named(c, text, intent.RootSequence);
+        CommitNarrative(c, intent, new("narrate", [], Narrative: text, Source: "harness"), newcomers, root);
+        Show(c, text, null, null);
     }
 
     // The frozen consequence of an onFailure; the quote is the check's own evidence.
@@ -107,6 +108,8 @@ public sealed partial class GameService
         bool grounded = opposition is not null || HasSceneEvidence(c, context, args.SourceId, quote) || onFailure is null && Told(quote) ||
             pieces.Length > 0 && pieces.All(piece => HasSceneEvidence(c, context, args.SourceId, piece) || onFailure is null && Told(piece));
         if (!grounded) throw new GameException("check_source_unavailable", "quote 要照抄剧本正文或已经讲给玩家的叙事，sourceId 填它的出处（当前地点的 id）。", 409);
+        // The DC and the dice are read out of the quoted words only to hold the call to its own evidence: "DC 15" and "2d6+3" are
+        // the rules' fixed notation, not words to be understood.
         if (args.Dc is { } threshold)
         {
             bool matchingDc = System.Text.RegularExpressions.Regex.IsMatch(quote,

@@ -166,8 +166,10 @@ public static class WearableEquipment
         }
         if (Attunements(ch).Any(a => !ch.Inventory.Any(i => i.Id == a.ItemId && i.Quantity > 0))) issues.Add("同调实物不在当前库存；缺少距离证据，不自动结束。");
         var mechanics = ch.BuildMechanics;
+        // What the character rolls and moves with now: Exhaustion, the ordeal of coming back, armor and items counted.
         if (mechanics is not null) mechanics = mechanics with
         {
+            InitiativeBonus = BoardCombat.InitiativeModifier(ch), PassivePerception = RulesEngine.PassivePerception(ch), Speed = BuildRuntime.Speed(ch),
             Skills = BuildCatalog.Get().Skills.Select(s => new BuildSkillValue(s.Id, s.Name, BuildCatalog.AbilityName(s.Ability),
                 RulesEngine.TestModifier(ch, BuildCatalog.AbilityName(s.Ability), s.Name, false), ch.Skills.Contains(s.Name), (ch.Expertise ?? []).Contains(s.Name))).ToArray(),
             SavingThrows = ch.Abilities.Select(a => new BuildSaveValue(a.Name, RulesEngine.TestModifier(ch, a.Name, "", true), RulesEngine.SavingProficiencies(ch).Contains(a.Name))).ToArray()

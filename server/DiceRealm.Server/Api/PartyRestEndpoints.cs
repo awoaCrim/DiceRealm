@@ -14,10 +14,10 @@ public static class PartyRestEndpoints
             string credential = token(context);
             return await game.RestParty(id, credential, await ContentEndpoints.Read<PartyRestRequest>(context, 8192), context.RequestAborted);
         });
-        api.MapPost("/campaigns/{id}/party/skip", async (string id, HttpContext context, GameService game) =>
+        api.MapPost("/campaigns/{id}/party/skip", async (string id, HttpContext context, HarnessRunService runs) =>
         {
             string credential = token(context);
-            return await game.SkipPlayer(id, credential, await ContentEndpoints.Read<PartySkipRequest>(context, 1024), context.RequestAborted);
+            return await runs.SkipPlayer(id, credential, await ContentEndpoints.Read<PartySkipRequest>(context, 1024), context.RequestAborted);
         });
         api.MapPost("/campaigns/{id}/party/hand", async (string id, HttpContext context, GameService game) =>
         {

@@ -63,7 +63,7 @@ internal static class SharedBoardCombatTests
         try
         {
             AdventureDocument Document() { var d = StandardCombatTests.Document(); return d with { Scenes = d.Scenes.Select(s => s.Encounter is null ? s : s with
-                { Encounter = s.Encounter with { Enemies = [.. s.Encounter.Enemies, new("second", "第二名", 5, 4, 50, 12, 20, AttackBonus: 3, Tactic: "engage")] } }).ToArray() }; }
+                { Encounter = s.Encounter with { Enemies = [.. s.Encounter.Enemies, new("second", "第二名", 5, 4, 50, 12, 20, AttackBonus: 3, Tactic: "engage", Kind: "夹具")] } }).ToArray() }; }
             async Task<(CreatedCampaign Owner, string Id)> Seed(string name)
             {
                 var response = await h.Seed(Fixture.Campaign, new CreateCampaignRequest(name, "Arden", Adventure: Document(),
@@ -118,17 +118,34 @@ internal static class SharedBoardCombatTests
             Check.True(solid.Contains((10, 3)) && solid.Contains((7, 4)) && s.Combat.Cells.Count(cell => cell.Terrain == "difficult") == 2 && s.Combat.Units.All(u => !solid.Contains((u.X, u.Y))));
             Check.Equal((9, 2), (s.Combat.Units.Single(u => u.Id == "player").X, s.Combat.Units.Single(u => u.Id == "player").Y));
 
+            // A picture read only after the fight began: its walls stand from then on, and whoever is in one has a way out.
+            var late = new Campaign { Id = Id(), Name = "late", TokenHash = "x", Character = CharacterEngine.Create("Late", CharacterEngine.Fighter) }; string shelf = Path.Combine(Path.GetTempPath(), "dr-terrain-" + Guid.NewGuid().ToString("N"));
+            var lateLayout = s.Combat.BoardLayout!;
+            CombatUnit Stand(string who, string team, int x, int y) => new() { Id = who, Team = team, Name = who, X = x, Y = y };
+            late.Combat = new() { Status = "active", Width = lateLayout.Width, Height = lateLayout.Height, BoardLayout = lateLayout, Units = [Stand("player", "party", 10, 3), Stand("foe", "enemy", 5, 5)] };
+            TerrainShelf.Settle(shelf, late); Check.Equal(0, late.Combat.Cells.Length);
+            TerrainShelf.Save(shelf, lateLayout.ContentHash, lateLayout, ground);
+            late.StandardCombatFlow = new() { Steps = [new() { Kind = "move", ActorId = "foe", X = 4, Y = 5 }] };
+            TerrainShelf.Settle(shelf, late); Check.Equal(0, late.Combat.Cells.Length);
+            late.StandardCombatFlow = null; TerrainShelf.Settle(shelf, late);
+            Check.True(CombatGeometry.Obstacle(late.Combat, 0, 3) && CombatGeometry.Obstacle(late.Combat, 5, 1) && !CombatGeometry.Obstacle(late.Combat, 10, 3) && !CombatGeometry.Obstacle(late.Combat, 9, 3));
+            Directory.Delete(shelf, true);
+            // Walls all the way round: the way in, behind the one of the party nearest the edge, is open.
+            var shutIn = Enumerable.Range(0, 6).SelectMany(x => Enumerable.Range(0, 5).Select(y => (x, y))).Where(p => p.x is 0 or 5 || p.y is 0 or 4).Select(p => new BattleCell(p.x, p.y, "blocked")).ToArray();
+            var opened = MapTerrain.Around(shutIn, 6, 5, [Stand("player", "party", 1, 2), Stand("foe", "enemy", 4, 2)]);
+            Check.Equal((0, 2), shutIn.Except(opened).Select(cell => (cell.X, cell.Y)).Single());
+
             // Dry floor before water, water before nothing; a wall never.
             var footing = new MapFooting(layout, ground.Cells());
             Check.Equal((2, 3), footing.Take((3, 4))); Check.Equal((3, 3), footing.Take((3, 4)));
             var flooded = new MapFooting(layout, Enumerable.Range(0, layout.Height).SelectMany(y => Enumerable.Range(0, layout.Width).Select(x => new BattleCell(x, y, x == 0 ? "blocked" : "difficult"))));
             Check.Equal((4, 4), flooded.Take((4, 4))); Check.Equal((1, 3), flooded.Take((0, 4)));
 
-            // No tactical map: the encounter's own grid, nothing waits for an image.
+            // No tactical map: open ground as large as one, nothing waits for an image.
             (owner, id) = await Seed("格位开战");
             s = await Confirm(h, (await h.Act((await h.Get(id))!, "combat.start")).Snapshot);
-            Check.True(s.Combat!.BoardLayout is null); Check.Equal(7, s.Combat.Width);
-            Check.Equal((5, 4), (s.Combat.Units.Single(u => u.Name == "第二名").X, s.Combat.Units.Single(u => u.Name == "第二名").Y));
+            Check.True(s.Combat!.BoardLayout is null); Check.Equal((18, 12), (s.Combat.Width, s.Combat.Height));
+            Check.Equal((12, 10), (s.Combat.Units.Single(u => u.Name == "第二名").X, s.Combat.Units.Single(u => u.Name == "第二名").Y));
         }
         finally { await h.DisposeAsync(); }
     }

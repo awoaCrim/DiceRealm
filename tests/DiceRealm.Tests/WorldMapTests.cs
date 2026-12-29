@@ -56,7 +56,7 @@ internal static class WorldMapTests
             var state = (await host.Get(id))!;
             var write = await game.HarnessTool(id, guest.AccessToken, auth.ActorId, Id(), "核对船长消息", state.Version, Id(), Id(),
                 new("world_record", HarnessJson.Element(new NarrativeHarnessArgs("船长已启程，港口留下书信。",
-                    [new("memory-npc", "npc", "船长的留言", "他已出发；此标记表示留言所在港口，并非实时位置。", "resolved", "harbor")])), "memory"),
+                    [new("memory-npc", "npc", "船长的留言", "他已出发；此标记表示留言所在港口，并非实时位置。", "resolved", "harbor", Named: true)])), "memory"),
                 [], default, auth.Profile, contextAlreadyRead: true, offeredMemoryIds: ["memory-npc"]);
             publicMap = (await host.Http.GetFromJsonAsync<MapAssetView>(endpoint + "/" + map.Id))!;
             Check.Equal(automaticId, publicMap.AutomaticMarkers.Single().Id); Check.Equal("resolved", publicMap.AutomaticMarkers.Single().State);

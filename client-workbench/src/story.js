@@ -1,7 +1,7 @@
 // The story feed (shared with the player page) and the host's room: the players' game table with the
 // host's window, tasks and every room page as a window over it.
 // Character readers open from a speaker's name or the party list; nothing covers the story.
-import {h,fmtTime,fmtClock,iconButton,spoken} from './dom.js';
+import {h,iconButton} from './dom.js';
 import {d20} from './d20.js';
 import {icon} from './icons.js';
 import {newUuid,validPrivateSource,samePrivateSource,latestSharedStory,privateSourceKey} from './api.js';
@@ -13,7 +13,7 @@ import {actorLabel} from './tasking.js';
 import {playerSheet} from './play/sheet.js';
 import {renderCorrection,renderAward,renderAdjust,renderPartyRest,COINS} from './host-commands.js';
 import {createRulebook} from './play/rulebook.js';
-import {storyParagraphs} from './story-dialogue.js';
+import {storyParagraphs,hostVoice,ownWords} from './story-dialogue.js';
 import {createFaces} from './play/faces.js';
 import {createHostTasks} from './pending-panel.js';
 import {watchDashboard} from './dashboard-sync.js';
@@ -24,7 +24,7 @@ import {createDmSidebar} from './dm-sidebar.js';
 import {createPresentationMotion} from './presentation-motion.js';
 import {createPop} from './play/pop.js';
 import {createReveal} from './story-reveal.js';
-import {storyTerms,termCard,UNNAMED} from './story-terms.js';
+import {storyTerms,termCard} from './story-terms.js';
 import {matesOf} from './play/hands.js';
 import {natural,recordedCheckText,recordedCheckParts,recordedCheckDice,combatEntryCard,combatEntryText,combatRollFacts,battleRollLine,activityResultItems,duplicatesCombatNarrative,edgeMark} from './combat-log.js';
 import {watchStoryProgress,storyProgressMessage,createStoryProgress} from './story-progress.js';
@@ -58,22 +58,16 @@ function waitingLabel(entry,snapshot){
 export const rollText=recordedCheckText;
 const paragraphs=storyParagraphs;
 const memberFor=(snapshot,id)=>(snapshot.party?.members||[]).find(m=>m.id===id&&!m.revoked&&m.character);
-// The right-hand clock; the feed shows each minute once (see draw).
-function clock(iso){
-  const text=fmtClock(iso);if(!text)return null;
-  return h('time.msg-time',{datetime:iso,title:fmtTime(iso),'data-clock':text,'data-minute':String(Math.floor(new Date(iso).getTime()/60000))});
-}
 const tag=(text,className='msg-label')=>h('span.'+className,{},text);
 // The d20 at the head of a check line.
 const dieMark=()=>d20('roll-die');
 // One check, read in a single line: who, what, DC, saved dice, and the server's verdict.
-function rollCard(check,name,time){
+function rollCard(check,name){
   const parts=recordedCheckParts(check),dice=recordedCheckDice(check);
   const outcome=parts.verdict==='成功'?'success':parts.verdict==='失败'?'failure':'neutral';
-  return h('div.msg.msg-roll',{'data-outcome':outcome,...natural(check,name),'aria-label':name+' · '+rollText(check),...(dice?{title:dice}:{})},
-    h('p.roll-line.msg-c',{},dieMark(),h('span.roll-name',{},name),h('span.roll-label',{},parts.label),edgeMark(check),
-      h('span.roll-dc',{},'DC '+parts.dc),h('span.roll-sep',{'aria-hidden':'true'},'·'),h('span.roll-math',{},parts.math),
-      parts.verdict?h('span.roll-result',{},parts.verdict):null),clock(time));
+  return h('div.msg.msg-roll',{'data-outcome':outcome,...natural(check,name),'aria-label':name+' · '+rollText(check)},
+    h('p.roll-line.msg-c',{'data-hint':parts.math+(parts.dc!=='—'?' 对 DC '+parts.dc:'')},dieMark(),h('span.roll-name',{},name),h('span.roll-label',{},parts.label),edgeMark(check),
+      parts.automatic?null:h('b.roll-total',{},String(check.total)),parts.verdict?h('span.roll-result',{},parts.verdict):null));
 }
 
 // Direct equipment controls stay in activity/audit data, not in the story feed.
@@ -85,13 +79,20 @@ function equipmentControl(entry){
 
 // A record the rules kept (an award, a level, an item) reads in the events as its first sentence, quietly;
 // the whole text is on its hover card.
-function brief(text,kind=''){
+// receipt: the words of the story a booking was read from afterwards.
+function brief(text,kind='',receipt=null){
   const words=String(text).trim(),cut=words.search(/[。；]./),head=cut<0?words:words.slice(0,cut);
-  const line=h('p.msg-system.msg-brief'+(kind?'.msg-'+kind:''),{tabindex:cut<0?null:'0'},playerText(head));
-  if(cut>=0)line.fullText=words;
+  const line=h('p.msg-system.msg-brief'+(kind?'.msg-'+kind:''),{tabindex:cut<0&&!receipt?null:'0'},playerText(head));
+  if(receipt)line.fullText='事后补记，出自这一句：'+receipt.quote;else if(cut>=0)line.fullText=words;
   return line;
 }
 
+// What the board and the turn order show by themselves: no line of its own.
+const SEEN_ELSEWHERE=new Set(['combat.move','combat.end_turn','strike_wait','death_wait','turn']);
+// A foe's initiative comes without its die: where it stands in the order is on the strip.
+const unrolled=log=>log.kind==='initiative'&&!log.check;
+// The saves a fight or a fall calls for: thrown, not something the player said or chose.
+const SAVES=new Set(['combat.death_save','combat.area_save','combat.concentration_save','character.death_save']);
 // One activity entry -> story lines, in the order they happened. Dialogue is "name：words"
 // in body ink, narration one shade lighter, private text a lead tag plus ochre prose.
 // `host` picks the host's wording of combat entries; the player page passes false even for a host seat.
@@ -99,45 +100,45 @@ let recordWindows=null;
 // Feet one plain grid walk covered (0 when the entry is anything else).
 function walkFeet(entry){
   return !entry.origin?.input&&entry.initialResult?.kind==='combat.move'
-    ?(entry.initialResult.combatLog||[]).filter(e=>e.kind==='combat.move'&&e.actorId===entry.actorId).reduce((sum,e)=>sum+Number(/消耗(\d+)尺/.exec(e.text)?.[1]||0),0):0;
+    ?(entry.initialResult.combatLog||[]).filter(e=>e.kind==='combat.move'&&e.actorId===entry.actorId).reduce((sum,e)=>sum+(e.feet||0),0):0;
 }
 export function storyMessages(entry,snapshot,progress=[],openCharacter,progressMessage=storyProgressMessage,sharePrivate,{seen=new Set(),acknowledged=new Set(),sharing=false,host=!!snapshot?.party?.isHost,player=false,shownThrough=null,speakers=[],terms=[],onTerm,tell=null,telling=false,walkedBefore=0}={}){
   if(equipmentControl(entry))return [];
   // A clicked choice given up before its roll never happened; the player page leaves no trace of it.
   if(player&&entry.status==='cancelled'&&!entry.origin?.input)return [];
-  const name=entry.origin?.actorName||actorLabel(snapshot,entry.actorId),time=entry.createdAt,messages=[];
+  const name=entry.origin?.actorName||actorLabel(snapshot,entry.actorId),messages=[];
   // A walk on the grid reads in feet; its cells show on the map.
   const walked=walkFeet(entry)+walkedBefore;
   // Letting a hit land as rolled is no decision worth a line; adding a smite to it is.
-  const plain=!entry.origin?.input&&(entry.origin?.requestedKind==='combat.react'&&entry.origin.target==='pass'||player&&entry.origin?.requestedKind==='combat.end_turn');
+  const plain=!entry.origin?.input&&(player&&SAVES.has(entry.origin?.requestedKind)||entry.origin?.requestedKind==='combat.react'&&entry.origin.target==='pass'||player&&entry.origin?.requestedKind==='combat.end_turn');
   // Confirming a level is the sheet's business, not a line of the story.
   const sheetWork=!entry.origin?.input&&entry.initialResult?.kind==='growth.apply';
   // A check the host asked a party member for is told by its roll; nobody said or chose anything.
-  const askedOf=!entry.origin?.input&&['行动检定','行动豁免'].includes(entry.origin?.label);
+  const askedOf=!entry.origin?.input&&entry.origin?.requestedKind==='check.party';
   const said=entry.continuationOf>0||plain||sheetWork||askedOf||entry.kind==='party.hand'?null:walked?'移动 '+walked+' 尺':entry.origin?.input||shownLabel(entry.origin?.label);
   if(said){
     const available=!!openCharacter&&!!memberFor(snapshot,entry.actorId),portraitKey=String(entry.sequence);
     const lineOf=(actorId,name,available,act,...words)=>{
       const speaker=h('button.msg-speaker',{type:'button','data-actor':actorId,'data-portrait':portraitKey,'aria-label':'查看 '+name+' 的角色资料',
         title:available?'查看角色资料':'该角色资料当前不可用',disabled:!available,onclick:()=>openCharacter?.(actorId,portraitKey)},name);
-      // On the player page what a party member says is a chat bubble under their face, one's own on the right;
+      // What a party member says stands on a strip of its own beside their face, one's own a warmer one;
       // a choice made with a button (an attack, a spell) is a quiet line of what they did.
       const who=speakers.find(s=>s.id===actorId),face=who?.face?.();act=act&&!!who;
-      return h('div.msg.msg-player'+(who?.self?'.is-self':'')+(act?'.is-act':''),{},who&&!act?h('span.story-face',{'aria-hidden':'true','data-initial':name.slice(0,1)},face?h('img',{src:face,alt:'',draggable:'false'}):null):null,
-        h('p.say.msg-c',{},speaker,h('span.colon',{'aria-hidden':'true'},'：'),...words),clock(time));
+      return h('div.msg.msg-player'+(who?.self?'.is-self':'')+(act?'.is-act':''),{},who&&!act?h('span.story-face',{'aria-hidden':'true'},face?h('img',{src:face,alt:'',draggable:'false'}):icon('user')):null,
+        h('p.say.msg-c',{},speaker,h('span.colon',{'aria-hidden':'true'},'：'),...words));
     };
     const line=(...words)=>lineOf(entry.actorId,name,available,!entry.origin?.input,...words);
-    messages.push(line(h('span',{},entry.origin?.input?spoken(said):said)));
+    messages.push(line(entry.origin?.input?ownWords(said):h('span',{},said)));
     // What the host asked back and what was answered: the whole table reads both.
     for(const item of entry.origin?.clarifications||[]){
       const question=String(item?.question??'').trim();
-      if(question)messages.push(h('div.msg.msg-dm.msg-ask',{},h('p.msg-c',{},tag('主持问'),h('span',{},question)),clock(time)));
+      if(question)messages.push(h('div.msg.msg-dm.msg-ask',{},h('div.msg-c',{},hostVoice(question))));
       const answer=String(item?.answer??'').trim();
-      if(answer)messages.push(line(tag('回答主持'),h('span',{},spoken(answer))));
+      if(answer)messages.push(line(ownWords(answer)));
     }
     // What the rest of the table said, answered in the same telling.
     for(const voice of entry.voices||[])
-      messages.push(lineOf(voice.actorId,actorLabel(snapshot,voice.actorId),!!openCharacter&&!!memberFor(snapshot,voice.actorId),false,h('span',{},spoken(voice.text))));
+      messages.push(lineOf(voice.actorId,actorLabel(snapshot,voice.actorId),!!openCharacter&&!!memberFor(snapshot,voice.actorId),false,ownWords(voice.text)));
   }
   const steps=(entry.steps||[]).filter(s=>s.result);
   const combatDetails=[],narrated=entry.narrativeSource==='harness'&&!!entry.narrative?.trim();
@@ -153,7 +154,7 @@ export function storyMessages(entry,snapshot,progress=[],openCharacter,progressM
   for(const item of results){
     // shownThrough: while the map plays this fight back, a record waits until the board reaches it.
     if(Number.isFinite(shownThrough)&&item.entry&&snapshot?.combat&&item.entry.presentation?.combatId===snapshot.combat.id&&item.entry.sequence>shownThrough)continue;
-    if(item.type==='check'){messages.push(rollCard(item.check,name,time));if(standing)messages.push(h('p.msg-system.msg-result',{},playerText(standing)));continue;}
+    if(item.type==='check'){messages.push(rollCard(item.check,name));if(standing)messages.push(h('p.msg-system.msg-result',{},playerText(standing)));continue;}
     const nameFor=id=>(snapshot.combat&&item.entry.presentation?.combatId===snapshot.combat.id?nameUnits(snapshot.combat.units).get(id)?.name:'')
       ||memberFor(snapshot,id)?.character.name||item.entry.presentation?.units?.find(u=>u.id===id)?.name||'敌人';
     const card=()=>combatEntryCard(item.entry,{host,includeCheck:item.includeCheck,compact:true,nameFor});
@@ -161,7 +162,7 @@ export function storyMessages(entry,snapshot,progress=[],openCharacter,progressM
     const kind=item.entry.kind,repeats=struck&&kind==='damage';
     // The hit, the fall and the death come before the damage record that repeats them.
     if(kind==='damage'||item.entry.attack)struck=false;
-    if(repeats||['combat.move','combat.end_turn','strike_wait'].includes(kind)||kind==='unconscious'&&
+    if(repeats||SEEN_ELSEWHERE.has(kind)||unrolled(item.entry)||kind==='unconscious'&&
       results.some(r=>r.entry?.kind==='death'&&r.entry.actorId===item.entry.actorId))continue;
     const roll=battleRollLine(item.entry,{nameFor,die:dieMark});
     // Whose side rolled: the party in gold, its foes in red.
@@ -176,7 +177,7 @@ export function storyMessages(entry,snapshot,progress=[],openCharacter,progressM
   // What the DM had the server record (a spell from a scroll, arms taken, hands bound) comes before the telling of it.
   const recorded=[...steps.map(s=>s.result),entry.initialResult].filter(r=>r?.status==='resolved'&&RECORDED.has(r.kind)).map(r=>String(r.summary||'').trim());
   for(const text of new Set(recorded))if(text)messages.push(h('p.msg-system.msg-result',{},playerText(text)));
-  if(entry.narrative&&!duplicatesCombatNarrative(entry))messages.push(h('div.msg.msg-dm.msg-narrative',{},h('div.msg-c',{},...paragraphs(entry.narrative,{speakers,terms,onTerm})),clock(time)));
+  if(entry.narrative&&!duplicatesCombatNarrative(entry))messages.push(h('div.msg.msg-dm.msg-narrative',{},h('div.msg-c',{},...paragraphs(entry.narrative,{terms,onTerm}))));
   // A result the server only summarised (a rest, a hit die, an award): its summary, when no check,
   // battle line or narration tells it already.
   // A board change shows on the map; its receipt is the engine's audit wording.
@@ -186,13 +187,13 @@ export function storyMessages(entry,snapshot,progress=[],openCharacter,progressM
   // still telling the action (`telling`) it waits for the host's narration, which retells it.
   const place=['travel','observe'].includes(entry.initialResult?.kind);
   if(summary&&!results.length&&!entry.narrative?.trim()&&!waitingStates.has(entry.status)&&!(place&&telling))messages.push(place
-    ?h('div.msg.msg-dm.msg-narrative',{},h('div.msg-c',{},...paragraphs(summary,{terms,onTerm})),clock(time)):brief(summary,'result'));
+    ?h('div.msg.msg-dm.msg-narrative',{},h('div.msg-c',{},...paragraphs(summary,{terms,onTerm}))):brief(summary,'result',entry.initialResult?.receipt));
   // The engine's own records of a narrated fight open in a window, never folded into the story.
   if(combatDetails.length)messages.push(h('button.linkish.msg-combat-details',{type:'button','data-entry':String(entry.sequence),
     onclick:()=>{recordWindows??=createDialogHost(document.createElement('div'));recordWindows.open({title:'战斗记录',wide:false,render:({body})=>body.append(...combatDetails)});}},'战斗记录'));
   const ruling=entry.ruling;
   if(ruling?.rationale&&['resolved','awaiting_roll'].includes(ruling.status))messages.push(h('div.msg.msg-dm.msg-ruling',{},
-    h('div.msg-c',{},...paragraphs(ruling.rationale,{lead:tag('主持回应')}))));
+    h('div.msg-c',{},hostVoice(ruling.rationale))));
   if(ruling?.story?.resultText)messages.push(h('div.msg.msg-dm.msg-ruling',{},h('div.msg-c',{},...paragraphs(ruling.story.resultText,{lead:tag('剧情变化')}))));
   // Arms given back, and what was paid, used up or handed over, are told by their own record.
   const own=r=>['party.gear','party.pay','party.hand'].includes(r?.kind);
@@ -203,12 +204,12 @@ export function storyMessages(entry,snapshot,progress=[],openCharacter,progressM
     const before=Number(change.before),after=Number(change.after);
     if(change.operation!=='inventory'||!change.actorId||change.before===''||change.after===''||!Number.isInteger(before)||!Number.isInteger(after)||before<0||after<0)continue;
     const character=memberFor(snapshot,change.actorId)?.character,actor=character?.name||(entry.actorId===change.actorId?name:actorLabel(snapshot,change.actorId));
-    const coin=COINS.findIndex(([id])=>id===change.key);
-    if(coin>=0){purses.set(actor,(purses.get(actor)||0)+(after-before)*[100,10,1][coin]);continue;}
+    const coin=COINS.find(([id])=>id===change.key);
+    if(coin){purses.set(actor,(purses.get(actor)||0)+(after-before)*coin[2]);continue;}
     if(after<=before)continue;
     const item=character?.inventory?.find(item=>item.id===change.key),prefix=actor+' · ';
     const label=item?.name||(change.label?.startsWith(prefix)?change.label.slice(prefix.length):change.label)||change.key;
-    messages.push(brief(actor+'获得「'+ruleName(label)+'」×'+(after-before)+'，已放入背包。','loot'));
+    messages.push(brief(actor+'获得「'+ruleName(label)+'」×'+(after-before)+'。','loot'));
   }
   for(const [actor,cp] of purses)if(cp)messages.push(brief(actor+(cp>0?'获得 ':'付出 ')+money(Math.abs(cp))+'。','loot'));
   // Experience earned, whether or not the host's narration follows.
@@ -240,7 +241,7 @@ export function storyMessages(entry,snapshot,progress=[],openCharacter,progressM
       :null;
     // Its reader is told it is theirs alone to know; the host's view names whom it went to.
     const label=recipient?'你私下得知':part.source?.partId?'指定玩家可见':'仅 '+actorLabel(snapshot,part.actorId)+' 可见';
-    messages.push(h('div.msg.msg-private',{},h('div.msg-c',{},...paragraphs(part.text,{lead:tag(label,'secret-tag'),terms,onTerm}),share),clock(time)));
+    messages.push(h('div.msg.msg-private',{},h('div.msg-c',{},...paragraphs(part.text,{lead:tag(label,'secret-tag'),terms,onTerm}),share)));
   }
   const correction=correctionNotice(entry.correction);if(correction)messages.push(correction);
   // This round's host-only steps close the DM message they belong to.
@@ -263,22 +264,26 @@ export const fightStatus=f=>FIGHT_STATUS[f.status]||'';
 // than telling the story. The player page reads these apart, in the events window.
 export const isEventMessage=node=>['msg-roll','msg-system','msg-combat'].some(c=>node.classList.contains(c));
 
-// A fight is read on its own (setFight): the story keeps one line where it happened. The player page
+// A fight is told apart from the story while it is on (setFight, `apart`): the story keeps one line where it happened and
+// nobody goes back into it (user 2026-12-28). The player page
 // (player) also reads the events apart: every event, of the story and of every fight, in `events`.
 // `events` reads the events apart without the player's presentation (the host's game table).
 // `open(page)` opens one of the room's page windows (the host's empty story points to its setup).
 const saidText=node=>[...node.querySelectorAll('p')].map(p=>p.textContent).join('\n');
-export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,sharePrivate,onLoaded=()=>{},onFresh=()=>{},onOpenFight=null,onTakeBack=null,onTell=null,player=false,events=player,open=()=>{}}){
-  // Who can be heard speaking in the story: the people the table knows by name and
-  // the party (self: this seat's own character), each with their portrait once it is read (a redraw follows).
+export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,sharePrivate,onLoaded=()=>{},onFresh=()=>{},apart=false,onTakeBack=null,onTell=null,player=false,events=player,open=()=>{}}){
+  // The party beside their own words (self: this seat's character), each with their portrait once it is read (a redraw follows).
   const faces=createFaces(ctx.read,()=>{if(!isDisposed())draw();});
   function speakers(){
     const s=ctx.snapshot,members=s?.party?.members||[],self=s?.party?.selfActorId;
-    return [...(s?.world?.npcs||[]).filter(n=>n?.name).map(n=>({name:n.name,face:()=>faces.npc(n)})),
-      // People the story brought in are heard the same way, their initial standing for a face; one of many (守卫, 地精甲) stays prose.
-      ...(s?.worldMemory||[]).filter(m=>m?.kind==='npc'&&m.name&&!UNNAMED.test(m.name)&&!(s.world?.npcs||[]).some(n=>n?.name===m.name)&&!members.some(p=>p?.character?.name===m.name)).map(m=>({name:m.name})),
-      ...members.filter(m=>m?.character?.name&&!m.revoked).map(m=>({id:m.id,self:player&&m.id===self,name:m.character.name,
-        face:()=>faces.face({id:m.id,team:'party'},members)?.node?.getAttribute?.('src')||''}))];
+    return members.filter(m=>m?.character?.name&&!m.revoked).map(m=>({id:m.id,self:player&&m.id===self,
+      face:()=>faces.face({id:m.id,team:'party'},members)?.node?.getAttribute?.('src')||''}));
+  }
+  // A picture that came in with the snapshot, without a new line in the story: the same lines with their faces.
+  let picturesKey='';
+  function pictured(){
+    const s=ctx.snapshot,key=[...(s?.world?.npcs||[]),...(s?.world?.faces||[]),...(s?.party?.members||[]).map(m=>m?.character)].map(p=>p?.portrait?.contentHash||'').join('|');
+    if(key===picturesKey||isDisposed())return;
+    picturesKey=key;if(newestThrough)draw();
   }
   // News for one player's eyes can be passed on as it stands: to everybody, or to one teammate alone.
   function tellRow(part){
@@ -311,10 +316,14 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
   for(const event of ['wheel','pointerdown','keydown','touchmove'])list.addEventListener(event,()=>{touched=true;readerAt=performance.now();},{passive:true});
   // The top edge fades only once there is something scrolled away above it; the first line reads in full.
   // The events keep to their newest line while the reader does, also when the window around them changes size.
-  let eventsPinned=true;
+  let eventsPinned=true,eventsGrow=null;
   if(eventList){
-    eventList.addEventListener('scroll',()=>{eventsPinned=eventList.scrollHeight-eventList.scrollTop-eventList.clientHeight<48;},{passive:true});
-    if(typeof ResizeObserver==='function')new ResizeObserver(()=>{if(eventsPinned&&!isDisposed())eventList.scrollTop=eventList.scrollHeight;}).observe(eventList);
+    // Only a reader who scrolls back up leaves the newest line; rows that grow and a window that shrinks do not take it away.
+    let last=0;
+    eventList.addEventListener('scroll',()=>{
+      if(eventList.scrollHeight-eventList.scrollTop-eventList.clientHeight<48)eventsPinned=true;else if(eventList.scrollTop<last)eventsPinned=false;
+      last=eventList.scrollTop;},{passive:true});
+    if(typeof ResizeObserver==='function')eventsGrow=new ResizeObserver(()=>{if(eventsPinned&&!isDisposed())eventList.scrollTop=eventList.scrollHeight;});
   }
   for(const feed of [list,eventList].filter(Boolean))feed.addEventListener('scroll',()=>feed.classList.toggle('is-scrolled',feed.scrollTop>4),{passive:true});
   list.addEventListener('scroll',()=>{
@@ -394,12 +403,12 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
     const anchor=[...list.children].find(node=>node.getBoundingClientRect?.().bottom>edge);
     const anchorKey=anchor?.dataset.message,anchorTop=anchor?.getBoundingClientRect().top;
     const focusedCombat=[...list.querySelectorAll('.msg-combat-details')].find(node=>node===document.activeElement)?.dataset.entry;
-    const matched=new Set(),rows=[],eventRows=[],privateOptions={seen:new Set(),acknowledged:ctx.sharedAcknowledgements||new Set(),host:dm(),player,speakers:speakers(),terms:storyTerms(ctx.snapshot),onTerm:(node,term)=>pop?.hover(node,()=>termCard(term),{side:'over'}),tell:onTell&&pop?tellRow:null};
+    const matched=new Set(),rows=[],eventRows=[],privateOptions={seen:new Set(),acknowledged:ctx.sharedAcknowledgements||new Set(),host:dm(),player,speakers:speakers(),terms:storyTerms(ctx.snapshot,faces.person),onTerm:(node,term)=>pop?.hover(node,()=>termCard(term),{side:'over'}),tell:onTell&&pop?tellRow:null};
     const opening=fightView?null:ctx.snapshot.opening;
-    const fights=onOpenFight?ctx.snapshot.fights||[]:[];
+    const fights=apart?ctx.snapshot.fights||[]:[];
     if(!fightView)for(const fight of fights)if(oldestAfter!=null&&(fight.through??Infinity)>oldestAfter&&fight.from<=newestThrough){
       const key='fight:'+fight.id;
-      rows.push({order:fight.from+.5,key,node:h('div.msg-group',{'data-message':key},h('button.msg-fight',{type:'button',onclick:()=>onOpenFight(fight.id)},
+      rows.push({order:fight.from+.5,key,node:h('div.msg-group',{'data-message':key},h('div.msg-fight',{},
         h('span.msg-fight-name',{},fight.title),h('span.msg-fight-status',{'data-status':fight.status},fightStatus(fight))))});
     }
     // 公共正文可以为空；有私人补充时仍要交付，且不画空壳或秘密提示。
@@ -424,6 +433,8 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
     ordered.forEach((entry,i)=>{const next=ordered[i+1];
       if(next&&stepOnly(entry)&&walkFeet(next)>0&&next.actorId===entry.actorId)walkedBefore.set(next.sequence,(walkedBefore.get(entry.sequence)||0)+walkFeet(entry));});
     const walkedOn=new Set([...walkedBefore.keys()]);
+    // A fight opens on the words it broke out of, so its page is not blank until the first blow is told.
+    const from=fightView&&fights.find(f=>f.id===fightView)?.from,lead=from!=null?ordered.findLast(e=>e.sequence<=from&&e.narrative?.trim()&&!fightOf(fights,e.sequence)):null;
     for(const [i,entry] of ordered.entries()){
       const latest=latestByAction.get(actionKey(entry))===entry.sequence;
       const progress=latest?visibleRuns.filter(run=>run.actionId&&run.actionId===entry.actionId&&run.actorId===entry.actorId):[];
@@ -439,7 +450,7 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
         messages.splice(0,messages.length,...messages.filter(node=>!isEventMessage(node)));
       }
       // An entry of the other view takes its run's steps with it.
-      if(fights.length&&(fightOf(fights,entry.sequence)?.id||null)!==fightView)continue;
+      if(fights.length&&entry!==lead&&(fightOf(fights,entry.sequence)?.id||null)!==fightView)continue;
       if(!messages.length&&walkedOn.has(ordered[i+1]?.sequence))continue;
       rows.push({order:entry.sequence,key,node:h('div.msg-group',{'data-message':key,'data-sequence':String(entry.sequence)},
         ...messages,
@@ -465,7 +476,7 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
       // The host sees the exact submitted input even before a domain activity is
       // published. It is replaced by the matching actor/action root, never duplicated.
       const key=run.actionId?'action:'+run.actionId:'run:'+run.id;
-      const input=run.input?storyMessages({sequence:'run:'+run.id,actorId:run.actorId,origin:{input:run.input,actorName:run.actorName}},ctx.snapshot,[],openCharacter):[];
+      const input=run.input?storyMessages({sequence:'run:'+run.id,actorId:run.actorId,origin:{input:run.input,actorName:run.actorName}},ctx.snapshot,[],openCharacter,undefined,undefined,{speakers:privateOptions.speakers}):[];
       // Of runs that stopped at the same point of the story, the one still going is the newer.
       const going=['running','waiting','cancelling'].includes(run.status);
       rows.push({order:(run.version||newestThrough)+(going?0.6:0.5),key,node:h('div.msg-group.run-row',{'data-message':key},...input,progressMessage(run))});
@@ -473,8 +484,7 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
     for(const share of fightView?[]:ctx.snapshot.sharedStories||[]){
       const key='shared:'+share.sequence,retelling=share.publication==='retelling';
       rows.push({order:share.atVersion+.25,shareSequence:share.sequence,key,node:h('div.msg-group',{'data-message':key},h('div.msg.msg-dm.msg-shared',{},
-        h('div.msg-c',{},...paragraphs(share.text,{lead:tag(share.actorName+(retelling?' · 转述给队伍':' · 公开私人信息'))}),
-          retelling?null:h('p.msg-note',{},'原文中的“你”指 '+share.actorName+'。')),clock(share.createdAt)))});
+        h('div.msg-c',{},...paragraphs(share.text,{lead:tag(share.actorName+(retelling?' · 转述给队伍':' · 公开私人信息'))}))))});
     }
     // An event with no visible messages must not leave an empty divider in the reading column.
     for(let i=rows.length-1;i>=0;i--)if(!rows[i].node.children.length)rows.splice(i,1);
@@ -497,12 +507,10 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
       const end=eventsPinned;
       eventList.replaceChildren(...eventRows.map(row=>row.node));
       for(const line of eventList.querySelectorAll('.msg-brief'))if(line.fullText&&pop)pop.hover(line,()=>h('p',{},playerText(line.fullText)));
+      eventsGrow?.disconnect();for(const node of [eventList,...eventList.children])eventsGrow?.observe(node);
       if(end||first)eventList.scrollTop=eventList.scrollHeight;
     }
     if(fresh.length)onFresh(fresh);
-    // Same minute, one clock: later lines of that minute leave the time column empty.
-    let minute='';
-    for(const node of list.querySelectorAll('.msg-time')){node.textContent=node.dataset.minute!==minute?node.dataset.clock:'';minute=node.dataset.minute;}
     if(!rows.length&&!activityError)list.append(emptyGuide());
     for(const node of list.querySelectorAll('.msg-combat-details'))if(node.dataset.entry===focusedCombat)node.focus({preventScroll:true});
     if(restoreFocus&&focused?.isConnected)focused.focus({preventScroll:true});
@@ -533,7 +541,7 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
       // While the map plays the fight back, a record shows once the board has reached it.
       if(Number.isFinite(ctx.replayThrough)&&log.sequence>ctx.replayThrough)continue;
       const repeats=struck&&log.kind==='damage';if(log.kind==='damage'||log.attack)struck=false;
-      if(repeats||['combat.move','combat.end_turn','strike_wait'].includes(log.kind))continue;
+      if(repeats||SEEN_ELSEWHERE.has(log.kind)||unrolled(log))continue;
       const roll=battleRollLine(log,{nameFor,die:dieMark});
       if(roll){roll.dataset.side=memberFor(ctx.snapshot,log.actorId)?'party':'foe';struck=log.attack?.damage>0;}
       const text=roll?null:combatEntryText(log);
@@ -612,21 +620,19 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
   }
   // Space on the page shows narration being revealed whole; false when there is none.
   const finishReveal=()=>reveal?.finish()||false;
-  return {element,events:eventList,loadLatest,updateProgress,mounted,setWords,takenBack,setTelling,refreshShared:draw,loadedVersion:()=>newestThrough,finishReveal,setFight,wentOn,fight:()=>fightView};
+  return {element,events:eventList,loadLatest,updateProgress,mounted,setWords,takenBack,setTelling,refreshShared:draw,pictured,loadedVersion:()=>newestThrough,finishReveal,setFight,wentOn,fight:()=>fightView};
 }
-// The fight on show in the story column. A fight that starts opens its tab. When it is over its last words stay up to be
-// read, until the story goes on; then the story returns, with what is new read out.
-export function createFightTab(feed){
-  let shown=null,followed=null,leaving=null;
+// The fight on show in the story column: the one being fought. When it is over its last words stay up to be read, until the
+// story goes on; then the story returns, with what is new read out.
+export function createFightColumn(feed){
+  let followed=null,leaving=null;
   return {
-    get shown(){return shown;},
-    show(id){leaving=null;shown=id;feed().setFight(id);},
     follow(active){
-      if(active!==followed){leaving=active||shown!==followed?null:followed;followed=active;if(active){shown=active;feed().setFight(active);}}
+      if(active!==followed){leaving=active?null:followed;followed=active;if(active)feed().setFight(active);}
       const since=leaving&&feed().wentOn(leaving);
-      if(since){leaving=shown=null;feed().setFight(null,{since});}
+      if(since){leaving=null;feed().setFight(null,{since});}
     },
-    reset(){shown=followed=leaving=null;}
+    reset(){followed=leaving=null;}
   };
 }
 
@@ -669,23 +675,21 @@ export async function renderStory(mount,ctx){
     const signature=JSON.stringify([character,ctx.snapshot.elapsedSeconds,openedSheet.rulesRevision,!!catalog]);
     if(signature===openedSheet.signature)return;
     const body=openedSheet.body,old=body.querySelector('.sheet-body');
-    const section=old?.dataset.section||'overview',selection=old?.dataset.entry||'',sheetTop=old?.scrollTop||0;
+    const section=old?.dataset.section||'overview',top=body.querySelector('.sheet-page')?.scrollTop||0;
     const focus=document.activeElement?.dataset,focusedEntry=focus?.sheetEntry,focusedTab=focus?.sheetTab;
-    const readerTop=body.querySelector('.sheet-reader')?.scrollTop||0,listTop=body.querySelector('.sheet-entry-list')?.scrollTop||0,top=body.scrollTop;
     openedSheet.signature=signature;
     const actorId=openedSheet.actorId,name=character.name;
     const award=h('button.btn.btn-ghost.btn-sm',{type:'button',disabled:!character.build||character.level>=20,
       onclick:()=>dialogs.open({title:name+' · 成长',wide:false,render:renderAward(ctx,actorId)})},'成长');
     const adjust=h('button.btn.btn-ghost.btn-sm',{type:'button',
       onclick:()=>dialogs.open({title:name+' · 调整',wide:false,render:renderAdjust(ctx,actorId,catalog)})},'调整');
-    const sheet=playerSheet(member.character,{elapsedSeconds:ctx.snapshot.elapsedSeconds,section,selection,rules:openedSheet.rules,catalog,rulebook});
+    const sheet=playerSheet(member.character,{elapsedSeconds:ctx.snapshot.elapsedSeconds,section,rules:openedSheet.rules,catalog,rulebook,portrait:mapPane.portrait(actorId)?.cloneNode(true)||null});
     // The character's name and numbers head the window, where its title would be.
     openedSheet.head.replaceChildren(sheet.querySelector('.sheet-head'));
-    // The host's own commands sit at the end of the tab row.
+    // The host's own commands stand at the foot of the rail.
     sheet.querySelector('.sheet-tabs').append(h('span.sheet-host-actions',{},award,adjust));
     body.replaceChildren(sheet);
-    body.querySelector('.sheet-reader').scrollTop=readerTop;body.querySelector('.sheet-entry-list').scrollTop=listTop;
-    body.querySelector('.sheet-body').scrollTop=sheetTop;body.scrollTop=top;
+    sheet.querySelector('.sheet-page').scrollTop=top;
     const target=[...body.querySelectorAll('button')].find(button=>focusedEntry?button.dataset.sheetEntry===focusedEntry:focusedTab&&button.dataset.sheetTab===focusedTab);
     target?.focus({preventScroll:true});
   }
@@ -706,7 +710,7 @@ export async function renderStory(mount,ctx){
     const member=memberFor(ctx.snapshot,actorId);if(!member||isDisposed())return;
     screen.detail.open({id:'member',title:member.character.name,render:state=>{openedSheet={...state,actorId,signature:'',rulesKey:null,rulesRequest:0,rulesRevision:0,rules:null};updateSheet();}});
   }
-  const feed=createStoryFeed(ctx,{isDisposed,openCharacter,events:true,open:id=>openPage(id),openStory:ruling=>tasks?.openConsequence(ruling),onOpenFight:id=>showFight(id),
+  const feed=createStoryFeed(ctx,{isDisposed,openCharacter,events:true,open:id=>openPage(id),openStory:ruling=>tasks?.openConsequence(ruling),apart:true,
     correct:entry=>dialogs.open({title:'更正叙述',wide:false,render:renderCorrection(ctx,entry.sequence,entry.correction?.text||entry.narrative)}),sharePrivate:openSharePrivate,onLoaded:version=>{
     if(!isDisposed()&&ctx.snapshot.version===version){combatSnapshot=ctx.snapshot;combatReader?.update();}
   }});
@@ -794,36 +798,36 @@ export async function renderStory(mount,ctx){
   // The host moves the whole party from the places list; the engine walks the route.
   const travelTo=go=>{if(!ctx.busy?.())void ctx.submit('party/travel',{requestId:newUuid(),expectedVersion:ctx.snapshot.version,target:go.target});};
   const hostBody=h('div.pl-host');
+  const drawPortrait=({actorId,portraitId,failureId})=>void ctx.read('character-portrait',{actorId,requestId:newUuid(),expectedPortraitId:portraitId,retryFailureId:failureId})
+    .then(()=>ctx.refresh?.()).catch(error=>{if(!isDisposed())ctx.report?.(error);});
   const screen=createScreen({feed:feed.element,events:feed.events,combat:h('div',{hidden:true}),
-    onJournal:openWorld,onMap:open=>openMap(open),onTab:id=>showFight(id),onDisconnect:()=>{location.hash='#/campaigns';},face:id=>mapPane?.face(id)||null,portrait:id=>mapPane?.portrait(id)||null,onUnit:id=>mapPane.centreOn(id),onReport:showReport,
-    details:[{id:'world',title:'世界',open:()=>openWorld()},{id:'report',title:'战报',open:showReport}],
+    onJournal:openWorld,onMap:open=>openMap(open),onDisconnect:()=>{location.hash='#/campaigns';},face:id=>mapPane?.face(id)||null,portrait:id=>mapPane?.portrait(id)||null,onUnit:id=>mapPane.centreOn(id),onDraw:drawPortrait,onReport:showReport,
+    details:[{id:'world',title:'世界',key:'j',open:()=>openWorld()}],
     host:{body:[hostBody],onMember:id=>openCharacter(id,null),entries:[
       {label:'休整',title:'全队休整',icon:'moon',onClick:()=>dialogs.open({title:'全队休整',wide:false,render:renderPartyRest(ctx)})},
       {label:'邀请',title:'邀请',icon:'key',onClick:()=>openPage('room')},
       {label:'存档',title:'存档',icon:'hourglass',onClick:()=>openPage('saves')},
       {label:'剧本',title:'剧本',icon:'castle',onClick:()=>openPage('campaign')},
       {label:'图册',title:'地图图册',icon:'compass',onClick:()=>openPage('maps')}]}});
-  const mapPane=createMapPane(screen.mapSlot,{read:ctx.read,placesSlot:screen.placesSlot,zoomSlot:screen.zoomSlot,table:screen.table,onMove:none,onTarget:none,onPick:none,onTravel:travelTo,members:()=>ctx.snapshot.party?.members||[],
+  const mapPane=createMapPane(screen.mapSlot,{read:ctx.read,placesSlot:screen.placesSlot,zoomSlot:screen.zoomSlot,table:screen.table,onMove:none,onTarget:none,onPick:none,onTravel:travelTo,members:()=>ctx.snapshot.party?.members||[],people:()=>[...ctx.snapshot.world?.npcs||[],...ctx.snapshot.world?.faces||[]],
     onMapless:screen.mapless,onArea:screen.units.area,onFaces:()=>renderTable()});
   function showReport(){openReport({open:view=>screen.detail.open({...view,id:'report'})},ctx.read,ctx.snapshot);}
-  function openWorld(){screen.detail.open({id:'world',title:'世界',render:({body})=>renderWorld(body,ctx)});}
+  function openWorld(){screen.detail.open({id:'world',title:'世界',render:({body})=>renderWorld(body,Object.create(ctx,{face:{value:mapPane.person}}))});}
   function openMap(open=!screen.mapOpen){if(open&&screen.isMapless)return;screen.openMap(open);mapPane.reframe();}
   function renderTable(){
     if(isDisposed())return;
     const s=ctx.snapshot;void backdrop.show(s.sceneArt);
     screen.update({book:bookModel(s),chapter:chapterModel(s),party:partyModel(s,{exact:true}),goals:goalsModel(s),
-      fights:{current:fightTab.shown,list:newestFights().map(f=>({id:f.id,label:f.title+' · '+fightStatus(f)}))},
       thinking:false,ask:'',status:'',notice:null,busy:false,who:whoModel(s,hostRuns),
       composer:{closed:'',quick:[],editable:false,canSend:false,needsText:false,word:'发送',placeholder:''}});
   }
   function onTableKey(event){
     if(document.querySelector('dialog[open]'))return;
     const typing=event.target instanceof HTMLInputElement||event.target instanceof HTMLTextAreaElement||event.target instanceof HTMLSelectElement;
-    if(event.key==='Escape'&&screen.detail.at)screen.detail.close();
-    else if(event.key==='Escape'&&screen.mapOpen)openMap(false);
+    if(event.key==='Escape'&&screen.mapOpen)openMap(false);
     else if(!typing&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
       const key=event.key.toLowerCase();
-      if(key==='j'){event.preventDefault();screen.detail.at==='world'?screen.detail.close():openWorld();}else if(key==='m'){event.preventDefault();openMap();}
+      if(key==='j'){event.preventDefault();openWorld();}else if(key==='m'){event.preventDefault();openMap();}
     }
   }
   // Without a map the scene's picture fills the map window, as on the player's.
@@ -854,13 +858,10 @@ export async function renderStory(mount,ctx){
       ...(over?[h('button.btn.btn-primary',{type:'button',onclick:()=>openPage('saves')},'读档 / 重开')]:[]));
   }
   updateLifecycle();
-  // The story and the fights are read apart in the story window's tabs.
-  const fightTab=createFightTab(()=>feed);
-  const newestFights=()=>[...(ctx.snapshot.fights||[])].reverse();
-  function showFight(id){fightTab.show(id);renderTable();}
+  const fightColumn=createFightColumn(()=>feed);
   function followFight(){
     const s=ctx.snapshot,active=s.combat?.status==='active'&&(s.fights||[]).some(f=>f.id===s.combat.id)?s.combat.id:null;
-    fightTab.follow(active);
+    fightColumn.follow(active);
     renderTable();
   }
   followFight();
@@ -878,6 +879,7 @@ export async function renderStory(mount,ctx){
       void dmSidebar.update();
       if(lifecycleKey(value)!==shownLifecycle){shownLifecycle=lifecycleKey(value);updateLifecycle();feed.refreshShared({live});}
       if(latestSharedStory(value)!==shownShared||(ctx.sharedAcknowledgements?.size||0)!==shownAcks){shownShared=latestSharedStory(value);shownAcks=ctx.sharedAcknowledgements?.size||0;feed.refreshShared({live});}
+      feed.pictured();
       if(value.version>feed.loadedVersion())void feed.loadLatest(value.version,{live});
       if(value.version>shown){shown=value.version;updateSheet();void tasks?.refresh();}
       else void tasks?.reloadErrors(); // Model HTTP errors may arrive without changing the game version.

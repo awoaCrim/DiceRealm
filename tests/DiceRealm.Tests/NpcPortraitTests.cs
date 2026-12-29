@@ -54,11 +54,33 @@ internal static class NpcPortraitTests
         var people = images.Portraits.Where(x => x.Contains("non-player character")).ToArray();
         Check.True(people.Single().Contains("APPEARANCE_MARKER") && !people.Single().Contains(npcs[1].Name));
         var hostile = images.Portraits.Where(x => x.Contains("hostile combatant")).ToArray();
+        // Two of one kind in a fight do not wear one face, whatever they are called there; how many a kind has is bounded.
+        var twins = new[] { "a", "b", "c", "d" }.Select(id => new ContentEnemy(id, "地精", 0, 0)).ToArray();
+        Check.Equal(3, Enumerable.Range(0, NpcPortraits.Faces).Select(face => NpcPortraits.DescribeEnemy(twins[0], face).Id).Distinct().Count());
+        Check.Equal(NpcPortraits.DescribeEnemy(twins[0]).Id, NpcPortraits.DescribeEnemy(twins[3]).Id);
+        // Only the fight where the party stands has its kinds' further faces painted; the rest of the adventure one face a kind.
+        var here = document.Scenes.Single(x => x.Id == s.Scene.Id).Encounter;
+        Check.Equal(here is null ? 0 : Math.Min(NpcPortraits.Faces, here.Enemies.GroupBy(foe => NpcPortraits.DescribeEnemy(foe).Id).Max(kind => kind.Count())) - 1,
+            hostile.Select(x => x.Split("setsApart").Length > 1 ? x.Split("setsApart")[1] : "").Where(x => x != "").Select(x => x[..40]).Distinct().Count());
         Check.True(foes.All(name => hostile.Any(x => x.Contains("\"" + name + "\""))));
         await AssetTests.Until(async () => (await host.Get(s.Id))!.World!.Npcs.Single(n => n.Id == npcs[0].Id).Portrait is not null);
         var portrait = (await host.Get(s.Id))!.World!.Npcs.Single(n => n.Id == npcs[0].Id).Portrait!;
         var route = $"/api/v1/campaigns/{s.Id}/npc-portraits/{portrait.Id}?contentHash={portrait.ContentHash}";
         Check.True(AssetTests.ServedMap(await host.Http.GetByteArrayAsync(route)));
+        // Somebody the host brings in is painted once they speak; what is written of them later does not change their face.
+        Task Record(string summary, string told) => GameSaveTests.Mutate(host, created, c =>
+        {
+            var index = WorldMemoryIndex.For(c);
+            foreach (var (id, name, named) in new[] { ("patron", "加鲁", true), ("silent", "未开口的人", true), ("passer", "酒客", false) })
+                index.Upsert(new(id, "npc", name, summary, "known", c.SceneId, 1, 0, c.Version, PartyEngine.HostId, "harness", Named: named));
+            c.Events.Add(new(Guid.NewGuid().ToString(), ++c.Version, "harness.story", "", told, "harness", DateTimeOffset.UtcNow, null));
+        });
+        await Record("PATRON_MARKER 粗嗓子的酒客", "〔加鲁〕“三个？”\n\n〔酒客〕“是三个。”");
+        await AssetTests.Until(async () => (await host.Get(s.Id))!.World!.Faces?.Any(f => f.Name == "加鲁") == true);
+        var face = (await host.Get(s.Id))!.World!.Faces!.Single(f => f.Name == "加鲁").Portrait;
+        await Record("LATER_MARKER 已经离开", "他走了。");
+        Check.Equal(face, (await host.Get(s.Id))!.World!.Faces!.Single(f => f.Name == "加鲁").Portrait);
+        Check.True(images.Portraits.Count(x => x.Contains("_MARKER 粗嗓子") || x.Contains("LATER_MARKER")) == 1);
         host.Http.DefaultRequestHeaders.Authorization = null;
         Check.Equal(HttpStatusCode.Unauthorized, (await host.Http.GetAsync(route)).StatusCode);
     }

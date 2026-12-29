@@ -12,12 +12,16 @@ import {createDialogHost} from '../workspace-dialog.js';
 import {schools,levelName,damageType,equipmentName} from './dnd.js';
 const modifier=score=>Math.floor((score-10)/2);
 
-export function openBuilder(host,{catalog,saved,evaluate,rulebook,onSave,onAdopt,onClose}){
+export function openBuilder(host,{catalog,saved,evaluate,write,rulebook,onSave,onAdopt,onClose}){
   // portrait: whether a picture of the character is drawn once it takes its seat (docs/character-portraits.md).
   let build=saved?.build||draft.emptyBuild(catalog),step=saved?.step||0,portrait=saved?.portrait!==false;
   let groups=[],evaluation=null,evaluating=false,failed='',notice='',serial=0,timer=0,closed=false,shopCategory='all',shopQuery='',shopBody=null;
   // Extra purchases are an occasional errand: they open in an ordinary window over the builder.
   const shopOwner=h('div'),dialogs=createDialogHost(shopOwner);
+  // The parts of the character's identity the player wrote themselves; the AI writes only the others.
+  const own=new Set((saved?.own||draft.ownWords(build)).filter(k=>k!=='name'));let writing=false,wrote=!!saved?.wrote,refused='';
+  // Whom the player had in mind (someone out of a story, or a line of their own): told to the AI, never part of the character.
+  let prototype=String(saved?.prototype||'');
   let threeBonuses=build.backgroundBonuses.filter(v=>v===1).length===3;
 
   const stepNav=h('nav.bd-steps',{'aria-label':'建卡步骤'});
@@ -36,7 +40,7 @@ export function openBuilder(host,{catalog,saved,evaluate,rulebook,onSave,onAdopt
   // Rules read on a hover card over the thing itself; the page keeps its room for choosing.
   const pop=createPop(element);
 
-  const save=()=>onSave({build,step,portrait});
+  const save=()=>onSave({build,step,portrait,own:[...own],wrote,prototype});
   function change(next,{redraw=true}={}){
     if(!next||closed)return;
     build=next;evaluation=null;notice='';save();
@@ -161,7 +165,7 @@ export function openBuilder(host,{catalog,saved,evaluate,rulebook,onSave,onAdopt
         h('tbody',{},...catalog.abilities.map((id,i)=>{
           const base=scores[i]||0,bonus=bonuses[i]||0,candidate=candidates.includes(i);
           return h('tr',{},
-            h('th',{},hint(h('span.bd-ability-name',{tabindex:'0'},art('ability',id),abilityName(id)),id),
+            h('th',{},hint(h('span.bd-ability-name',{tabindex:'0'},abilityName(id)),id),
               draft.primaryAbility(build.classId)===id?h('small',{},'主属性'):null,saves.includes(id)?h('small.bd-save',{},'豁免熟练'):null),
             h('td.bd-stepper',{},h('button',{type:'button','aria-label':abilityName(id)+' 减一',disabled:!draft.canAdjust(build,catalog,i,-1),onclick:()=>editKey('$abilities',b=>{b.baseScores[i]--;})},'−'),
               h('b',{},base?String(base):'—'),
@@ -193,8 +197,8 @@ export function openBuilder(host,{catalog,saved,evaluate,rulebook,onSave,onAdopt
         const skill=catalog.skills.find(s=>s.id===option.id);
         const note=spell?levelName(spell.level)+(schools[spell.school]?' · '+schools[spell.school]:'')
           :skill?(known.has(option.id)&&!on?'已熟练':''):kind==='feat'||kind==='equipment'?'':ruleText(option.description);
-        const lead=skill?art('ability',skill.ability):kind&&kind!=='feat'?art(kind,option.id,optionLabel(group,option)):null;
-        const node=pointable(h('button.bd-option'+(on?'.is-on':'')+(lead?'.has-art':'')+(skill&&known.has(option.id)&&!on?'.is-known':''),
+        const lead=kind&&kind!=='feat'?art(kind,option.id,optionLabel(group,option)):null;
+        const node=pointable(h('button.bd-option'+(skill?'.is-skill':'')+(on?'.is-on':'')+(lead?'.has-art':'')+(skill&&known.has(option.id)&&!on?'.is-known':''),
           {type:'button','aria-pressed':String(on),disabled:!groups.length,onclick:()=>choose(group,option.id)},
           lead,h('b',{},optionLabel(group,option)),note?h('span',{},note):null),kind&&{kind,id:option.id});
         return skill?hint(node,option.id):node;
@@ -258,24 +262,46 @@ export function openBuilder(host,{catalog,saved,evaluate,rulebook,onSave,onAdopt
   function details(){
     const identity=build.identity;
     const field=(key,label,required,max,multiline)=>{
-      const input=h(multiline?'textarea.input':'input.input',{maxlength:String(max),'aria-label':label,...(multiline?{rows:'4'}:{type:'text'})});
+      const input=h(multiline?'textarea.input':'input.input',{maxlength:String(max),'aria-label':label,'aria-required':required?'true':null,...(multiline?{rows:'4'}:{type:'text'})});
       input.value=identity[key];
-      input.addEventListener('input',()=>editKey('$'+key,b=>{b.identity[key]=input.value;},{redraw:false}));
-      return h('label.field.bd-field',{},h('span',{},label),input);
+      input.addEventListener('input',()=>{
+        if(key==='name')write$.disabled=!canWrite(input.value);
+        else if(input.value.trim())own.add(key);else own.delete(key);
+        editKey('$'+key,b=>{b.identity[key]=input.value;},{redraw:false});
+      });
+      return h('label.field.bd-field'+(required?'.is-required':'')+(writing&&!required&&!own.has(key)?'.is-writing':''),{},h('span',{},label),input);
     };
+    const canWrite=name=>!writing&&!!name.trim()&&!!build.classId&&!!build.speciesId&&!!build.backgroundId&&own.size<draft.OPEN.length;
+    const write$=h('button.btn.bd-write',{type:'button',disabled:!canWrite(identity.name),onclick:writePersona},
+      icon(wrote&&!writing?'refresh':'sparkles'),writing?'正在写…':wrote?'换一个':'AI 代写');
+    const after=h('textarea.input',{rows:'3',maxlength:'20000','aria-label':'原型',disabled:writing});
+    after.value=prototype;
+    after.addEventListener('input',()=>{prototype=after.value;save();if(refused){refused='';trouble.textContent='';}});
+    const trouble=h('p.error.bd-refused',{role:'alert'},refused);
     return [h('div.bd-details',{},field('name','名字',true,40,false),field('pronouns','称谓 / 代词',false,40,false)),
+      h('div.bd-prototype',{},h('label.field.bd-field',{},h('span',{},'原型'),after),write$),trouble,
       section('阵营'),
       h('div.bd-align',{},...catalog.alignments.map(a=>h('button'+(identity.alignment===a.id?'.is-on':''),{type:'button','aria-pressed':String(identity.alignment===a.id),
-        onclick:()=>editKey('$alignment',b=>{b.identity.alignment=a.id;})},buildName('alignment',a.id,a.label)))),
+        onclick:()=>{own.add('alignment');editKey('$alignment',b=>{b.identity.alignment=a.id;});}},buildName('alignment',a.id,a.label)))),
       h('div.bd-details.bd-details-three',{},field('appearance','外貌',false,1000,true),field('personality','性格',false,1000,true),field('backstory','经历',false,4000,true))];
+  }
+  // What the player types while it is being written stays theirs too.
+  async function writePersona(){
+    if(writing)return;
+    writing=true;refused='';renderMain();
+    let said=null,unknown=false;
+    try{said=await write(draft.forWriting(build,own),prototype.trim());}catch(error){refused=error.message;unknown=error.code==='persona_prototype_unknown';}
+    if(closed)return;
+    writing=false;
+    if(said){wrote=true;editKey('$persona',b=>{for(const key of draft.OPEN)if(!own.has(key))b.identity[key]=said[key];},{redraw:false});}
+    if(step===6){renderMain();if(unknown)content.querySelector('.bd-prototype textarea')?.focus();}
   }
   function facts(label,text){return text?h('div.bd-fact',{},h('dt',{},label),h('dd',{},text)):null;}
   const spellNames=list=>list.map(s=>buildName('spell',s.id,s.name)).join('、');
   function review(){
     if(!evaluation)return [h('p.bd-empty',{},failed?'检查未完成，可以重试检查。':'正在检查当前输入…')];
     const list=evaluation.issues;
-    // Fixed reminders shown on every build are left out; limits that change how this character plays stay.
-    const notes=[...new Set(evaluation.notices)].filter(n=>!n.startsWith('仅创建一级单职业角色；')&&!n.startsWith('改变职业、物种、背景或来源分支后'));
+    const notes=[...new Set(evaluation.notices)];
     const c=evaluation.character,m=c?.buildMechanics;
     const draw=h('button.bd-portrait'+(portrait?'.is-on':''),{type:'button','aria-pressed':String(portrait),title:portrait?'入座后按职业、物种和外貌画一张，画好前先用职业图标':'之后可以在角色窗里再生成',onclick:()=>{portrait=!portrait;save();renderMain();}},
       icon(portrait?'check':'plus'),'生成我的角色像');
@@ -338,11 +364,11 @@ export function openBuilder(host,{catalog,saved,evaluate,rulebook,onSave,onAdopt
     const m=c?.buildMechanics,list=(label,items)=>items?.length?h('div',{},h('dt',{},label),h('dd',{},items.join('、'))):null;
     const picks=m?[list('技能',m.skills.filter(s=>s.proficient).map(s=>ruleName(s.name))),list('专长',m.feats.map(id=>buildName('feat',id))),
       list('法术',(c.spellcasting?.spells||[]).filter(s=>!s.level||s.prepared).map(s=>buildName('spell',s.id,s.name)))].filter(Boolean):[];
-    side.replaceChildren(...[h('header.bd-side-head',{},b.classId?art('class',b.classId,buildName('class',b.classId)):h('span.art.is-empty'),
+    side.replaceChildren(...[h('header.bd-side-head',{},art('class',b.classId),
         h('div',{},h('h2',{},b.identity.name.trim()||'未命名角色'),names.length?h('p',{},names.join(' · ')):null)),
       b.baseScores.length===6?h('dl.qb-abilities',{},...catalog.abilities.map((id,i)=>{
         const score=b.baseScores[i]+(b.backgroundBonuses[i]||0);
-        return h('div',{},art('ability',id),h('dt',{},abilityName(id)),h('dd',{},signed(modifier(score)),h('small',{},String(score))));
+        return h('div',{},h('dt',{},abilityName(id)),h('dd',{},signed(modifier(score)),h('small',{},String(score))));
       })):null,
       h('dl.qb-stats',{},...[['生命值',c?.maxHitPoints],['护甲等级',c?.armorClass],['速度',c?.buildMechanics?.speed]]
         .map(([label,value])=>h('div',{},h('dt',{},label),h('dd',{},String(value??'—'))))),

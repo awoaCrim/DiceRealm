@@ -7,8 +7,10 @@ using DiceRealm.Server.Domain;
 
 namespace DiceRealm.Server.Infrastructure;
 
-public sealed class ImageGenerationException(string code, bool retryable) : Exception(code)
+public sealed class ImageGenerationException(string code, bool retryable, string detail = "") : Exception(code)
 {
+    // What the provider said, for the server's log only.
+    public string Detail { get; } = detail;
     public string Code { get; } = code;
     public bool Retryable { get; } = retryable;
 }
@@ -88,7 +90,8 @@ public sealed class OpenAiImages(HttpClient http, IConfiguration configuration, 
         if (!response.IsSuccessStatusCode)
         {
             int code = (int)response.StatusCode;
-            throw new ImageGenerationException(code == 429 ? "image_rate_limited" : "image_provider_rejected", code is 408 or 429 || code >= 500);
+            throw new ImageGenerationException(code == 429 ? "image_rate_limited" : "image_provider_rejected", code is 408 or 429 || code >= 500,
+                "HTTP " + code + " " + await Said(response.Content, cancellationToken));
         }
         var bytes = await BoundedHttp.Read(response.Content, 48 * 1024 * 1024, cancellationToken);
         using var json = JsonDocument.Parse(bytes);
@@ -102,6 +105,18 @@ public sealed class OpenAiImages(HttpClient http, IConfiguration configuration, 
         if (mapImage) PngGuard.ValidateMap(png);
         else PngGuard.Validate(png);
         return png;
+    }
+
+    private static async Task<string> Said(HttpContent content, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(await BoundedHttp.Read(content, 64 * 1024, cancellationToken));
+            string message = json.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object &&
+                error.TryGetProperty("message", out var said) && said.ValueKind == JsonValueKind.String ? said.GetString()! : "";
+            return new([.. message.Take(300).Select(c => char.IsControl(c) ? ' ' : c)]);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or HttpRequestException or IOException or InvalidOperationException) { return ""; }
     }
 }
 
@@ -194,7 +209,11 @@ public sealed class MapWorker(MapCatalog catalog, IMapImageGenerator generator, 
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
                 catch (OperationCanceledException) { catalog.Fail(asset, "image_generation_unconfirmed", false); }
                 catch (ProviderQuotaException) { catalog.Fail(asset, "image_quota_exceeded", false); }
-                catch (ImageGenerationException ex) { catalog.Fail(asset, ex.Code, ex.Retryable); }
+                catch (ImageGenerationException ex)
+                {
+                    logger.LogWarning("Map image refused ({Code}), job {JobId}: {Detail}", ex.Code, asset.Id, ex.Detail);
+                    catalog.Fail(asset, ex.Code, ex.Retryable);
+                }
                 catch (GameException) { catalog.Fail(asset, "reference_unavailable", false); }
                 catch (Exception ex)
                 {

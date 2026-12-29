@@ -12,6 +12,14 @@ export function emptyBuild(catalog){
     identity:{name:'',pronouns:'',appearance:'',personality:'',backstory:'',alignment:'neutral'}};
 }
 
+// ── who the character is ──
+// Which parts of the identity the player wrote, beside the name, which is always theirs. The rest is open: blank, as it came, or
+// written by the AI, which may write it again.
+export const OPEN=['pronouns','alignment','appearance','personality','backstory'];
+export const ownWords=build=>OPEN.filter(k=>k==='alignment'?build.identity[k]!=='neutral':!!build.identity[k].trim());
+// What the AI is given to go by: the player's own words, everything else blank.
+export const forWriting=(build,own)=>({...build,identity:Object.fromEntries(Object.entries(build.identity).map(([k,v])=>[k,k==='name'||own.has(k)?v:'']))});
+
 // Special group keys hold top-level arrays; every other group lives in `selections`.
 const ARRAYS={$classSkills:'classSkills',$expertise:'expertise',$cantrips:'cantrips',$spellbook:'spellbook',$preparedSpells:'preparedSpells'};
 export const selected=(build,key)=>ARRAYS[key]?build[ARRAYS[key]]:build.selections.find(s=>s.key===key)?.values||[];

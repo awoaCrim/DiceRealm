@@ -605,7 +605,7 @@ async function partyTour(){
   await evaluate(`${act('结束回合')}.click()`);
   // The guard acts; round two comes back to the host.
   await use(host);
-  await until(`${calm}&&document.querySelector('.pl-notice').textContent.includes('第 2 轮')`,'round two',120000);
+  await until(`${calm}&&document.querySelector('.pl-turn-round')?.textContent.startsWith('2')`,'round two',120000);
   await sleep(800);await shot('p13-host-round-two');
   await use(guest);await sleep(300);await shot('p14-guest-round-two');
   await use(host);
@@ -702,11 +702,11 @@ try{
   await evaluate(`(()=>{const i=document.querySelector('.pl-input');i.focus();i.value='我四处看看，留意屋里的动静，再想想该走哪条路';i.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await shot('2-typed');
   await click('.pl-send');
-  // The host asks first: the question stands whole under the story, the bar points to the input,
-  // and giving up is a quiet link; the answer goes back through the same input.
+  // The host asks first: the question stands whole under the story,
+  // with giving up at its corner; the answer goes back through the same input.
   await until(`!document.querySelector('.pl-ask').hidden&&document.querySelector('.pl-ask').textContent.includes('鱼市后的窄巷')`,'host question',90000);
-  const asked=await evaluate(`({notice:document.querySelector('.pl-notice').innerText,quiet:document.querySelector('.pl-notice-btn').classList.contains('is-quiet'),send:document.querySelector('.pl-send').innerText})`);
-  if(!asked.notice.includes('在输入框写下你的回答')||!asked.quiet||!asked.send.includes('回答'))throw new Error('question bar: '+JSON.stringify(asked));
+  const asked=await evaluate(`({bar:!document.querySelector('.pl-notice').hidden,out:!!document.querySelector('.pl-ask-stop'),send:document.querySelector('.pl-send').innerText})`);
+  if(asked.bar||!asked.out||!asked.send.includes('回答'))throw new Error('question bar: '+JSON.stringify(asked));
   // No record exists yet, but the seat's own words already stand in the story.
   const ownLine=`[...document.querySelectorAll('.story-feed .msg-player')].filter(n=>n.textContent.includes('再想想该走哪条路')).length`;
   if(await evaluate(ownLine)!==1)throw new Error('own action missing while the host asks');

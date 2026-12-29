@@ -21,15 +21,13 @@
 
 战斗代理首条交接继承父行动输入，用于执行与审计，不是玩家再次发言。服务端按持久`CombatFirstInput`将该条业务`actionText`和主持progress.input投影为空；原Run.Input不改。等待/重启/冷读一致，后续独立请求即使文字相同也正常展示，不能靠正文去重。
 
-## 入场开场：共同一份、个人一次
+## 入场开场：全桌共同一份
 
 新内容可在 `AdventureDocument.opening` 声明 `{mainSceneId,entrySceneIds}`：主线锚点和有序的可入场地点。启用时按**初始可通行作者出口的累计 Seconds**选择到主线最近的候选，同距离按作者候选顺序；不以坐标、地点名称或安全休息标记猜距离。候选必须可达且具有公开 Arrival。未声明时仍用旧 `startSceneId`；空字段省略以保留旧文档指纹。持久生成只在 Harness 战役启用；旧双提示词引擎可使用显式选址，但不建立无法完成的开场等待。已启用房间不迁移位置、不重置主线或重写旧开场。未接受主线的初始局面须由作者资料明确表达，入场生成不替玩家接取任务。源码：[选址与状态](../server/DiceRealm.Server/Domain/AdventureOpening.cs)、[内容启用](../server/DiceRealm.Server/Application/ContentService.cs)。
 
-`POST /api/v1/campaigns/{id}/adventure/opening` 仅接 `{requestId,expectedVersion}`，返回 202 `AdventureSessionView`；没有玩家输入正文。已批准的本人通过原 Harness 队列、冻结 profile、预算与持久回执执行；可信 `Run.Opening` 在v38限制为 `opening_commit` 和只读 `context_read/skills_list/skills_read`；v39增加当前图只读与受限本人首放 `map_state_read/token_read/token_spawn`，普通行动不能冒用提交工具。38..42首次提交保存一份第三人称公共开场和本人可空的第二人称补充；43允许公共正文也为空，个人消息按实际收件人指定，细节见下节。以后入场的 `public` 必须为空，只补已经成立的**当前**相关处境，不重演共同现场。叙事提交本身增加事件与战役版本，不修改 facts、时间、位置、库存或主线状态；v39若存在当前图，先由AI DM保存一次本人初始位置，再提交与实际位置一致的开场（位置步骤不生成玩家行动根）。无图仍保留未知位置，不默认图心；原事件保留作审计和分享来源，但不作为 `/activity` 的玩家行动根，避免重复公共开场或伪造玩家发言。普通新行动在本人尚未完成入场时返回 `opening_required`。
+`POST /api/v1/campaigns/{id}/adventure/ready` 接 `{ready}`，记下本人准备好了没有，不推进战役版本，也不是开始的条件。`POST /api/v1/campaigns/{id}/adventure/opening` 接 `{requestId,expectedVersion}`，返回 202 `AdventureSessionView`：只有队长能按，别人得到 409 `opening_captain`；正在写时再按返回同一次运行；已写过的返回 `opening_completed`。GET、刷新、重启和有人加入都不生成。
 
-快照 `opening` 独立保存共同正文/原序号、本人是否仍需入场及有权阅读的 `privateParts`，不依赖最近100条事件。公共部分交代共享背景、现场可见关系、公开言行与可回应局面；个人部分仅补已成立的来此原因、关系、已知信息和实际处境，无差异可为空。不编造动机、承诺、发现或反应，不免费揭露秘密，不把同队当作相识或信任。两部分描述同一时刻；后来加入以当前事实为准，已异地角色不能借公共叙事获知异地秘密。生成期排除工作情境中的主持专用证据。规则与边界见 [HarnessOpenings](../server/DiceRealm.Server/Application/AdventureOpeningService.cs)。
-
-GET、刷新与重启均不生成。玩家页完成能力发现并进入可行动界面后自动发送一次明确的开场 POST，不自动提交草稿为行动；开场生成期间输入框可用，玩家点「发送」后写下的第一个行动排在开场之后，开场保存后按输入框当时的文字自动发出一次（只在本页内存中排队，刷新后草稿仍在、需重新发送）；已知原运行先恢复。自动提交每连接范围只尝试一次，版本冲突或其他席位忙碌的明确拒绝也不在逐帧更新中连续重发，使用现有“重试开场”入口恢复。丢响应只重试原端点/ID/版本；原请求重放不再次调度。失败或结果未知不自动换 ID 再生成，须先读取原运行及已保存开场，必要的新生成由玩家明确发起。v39有图未摆位的提交返回 `opening_placement_required` 供模型修正；重复/越权首放为 `opening_placement_unavailable`。`opening_completed` 拒绝重复入场，`opening_context_changed` 拒绝首次现场已变化或战斗中的开场；最终自由文本不能绕过 `opening_commit`。实现：[HarnessRunService](../server/DiceRealm.Server/Application/HarnessRunService.cs)。
+快照 `opening` 给出 `needed`、`adventure`、`brief`、`captain`、`ready` 和已写好的正文。委托书由剧本数据给，不经模型。开场只写公共正文和大家看到的地名，不改 facts、时间、位置、库存或主线状态；提交时在场的人都记作已入场，后来加入的由下一轮叙事带进来。写开场时不接受行动（`opening_required`），玩家页那时没有输入框。发给模型的内容、字数和工具见[运行协议](harness-runtime.md#开场契约82)。规则与边界见 [AdventureOpeningService](../server/DiceRealm.Server/Application/AdventureOpeningService.cs)。
 
 ## 私人剧情：按实际知情者交付与主动转述
 

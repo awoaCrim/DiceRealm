@@ -70,7 +70,10 @@ public static class ExplorationSpells
     private static string Name(Campaign c, string id) => PartyEngine.CharacterFor(c, id).Name;
     private static bool Wounded(Campaign c, string id) { var ch = PartyEngine.CharacterFor(c, id); return ch.HitPoints < ch.MaxHitPoints; }
     public static string Targets(Campaign c, Plan p) => string.Join("、", p.Targets.Select(id => Name(c, id)));
-    public static string Note(Campaign c, Plan p)
+    public static SheetCast Way(Campaign c, Plan p) => new(p.Source.SpellId, p.Source.Name, Targets(c, p), p.Choice,
+        p.Card.Level == 0 ? "戏法" : p.Source.Resource == "" ? "" : MagicItems.Spent(p.Source), Does(c, p), p.Card.Concentration ? Math.Max(1, p.Card.Duration / 10) : 0);
+    public static string Note(Campaign c, Plan p) => Does(c, p) + (p.Card.Concentration ? $"专注最多{Math.Max(1, p.Card.Duration / 10)}分钟，替换原专注。" : "");
+    private static string Does(Campaign c, Plan p)
     {
         var card = p.Card;
         string cures = card.Cures.Length == 0 ? "" : "解除" + (card.CureOne ? StandardCombatEngine.CureName(p.Choice) : string.Join("、", card.Cures.Select(StandardCombatEngine.CureName)));
@@ -78,8 +81,7 @@ public static class ExplorationSpells
             card.TempHp is { } temp ? $"获得{temp.Count + (card.TempHpUpcast?.Count ?? 0) * Above(p)}{(temp.Die > 0 ? "d" + temp.Die : "")}" +
                 $"{(temp.Bonus + (card.TempHpUpcast?.Bonus ?? 0) * Above(p) is var flat and not 0 ? (temp.Die > 0 ? $"+{flat}" : flat.ToString()) : "")}临时生命"  : card.Stabilize ? "稳定伤势，仍0HP昏迷" : "";
         string lasting = Effect(c, p, p.Targets[0]) is { } e ? StandardCombatEngine.Describe(card, e, Above(p)) : "";
-        return string.Join("；", new[] { what, cures, lasting }.Where(x => x != "")) + "。" +
-            (card.Concentration ? $"专注最多{Math.Max(1, card.Duration / 10)}分钟，替换原专注。" : "");
+        return string.Join("；", new[] { what, cures, lasting }.Where(x => x != "")) + "。";
     }
     private static int Above(Plan p) => Math.Max(0, p.Slot - p.Card.Level);
     // The card's effect with the caster's pick (Resistance's damage type, Guidance's skill) filled in.

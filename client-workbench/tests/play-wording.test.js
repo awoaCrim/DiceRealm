@@ -17,17 +17,17 @@ test('engine prices read as the turn budget says them', ()=>{
   assert.equal(costText('0 秒'),'');
 });
 
-test('a note keeps what the choice does and whom an area reaches, allies marked', ()=>{
+test('a note keeps what the choice does', ()=>{
   const note='60尺内中心(3,3)，5尺Sphere；DEX失败受Acid伤害，成功无伤害。含中心与施法者，DEX半/四分之三掩护+2/+5，有效Dodge优势。'+
     '本实现格心范围含友伤，完整掩护阻挡；目标：堤道守卫、Bram（同伴）。伤害骰同次一次，各目标分别豁免。';
-  assert.equal(noteText(note),'60尺内中心(3,3)，5尺球形；敏捷豁免失败受强酸伤害，成功无伤害。 波及：堤道守卫、Bram（同伴）。');
+  assert.equal(noteText(note),'60尺内中心(3,3)，5尺球形；敏捷豁免失败受强酸伤害，成功无伤害。');
   assert.equal(noteText('专注最多1分钟；每次针对自己的攻击掷骰减1d4。替换原专注。须能发声。'),'专注最多1分钟；每次针对自己的攻击掷骰减1d4。');
 });
 
-test('a cast choice shows its price and effect, not the ruleset marker or the engine limits', ()=>{
+test('a cast choice shows its price and effect, not the engine limits', ()=>{
   const label=actionLabel('Blade Ward / Arden（class:wizard）');
   assert.equal(label,'剑刃防护 / Arden（法师）');
-  assert.deepEqual(detailLines(label,{targetLabel:'Arden',cost:'1 Magic动作; 此来源无资源消耗',range:'标准2024模式 · 每格5尺',
+  assert.deepEqual(detailLines(label,{targetLabel:'Arden',cost:'1 Magic动作; 此来源无资源消耗',
     note:'专注最多1分钟；每次针对自己的攻击掷骰减1d4。替换原专注。'}),['动作','专注最多1分钟；每次针对自己的攻击掷骰减1d4。']);
   // In a reaction "Shield" is the spell, not the armour; the engine's bilingual actions keep their Chinese.
   assert.equal(actionLabel('Shield / Arden（class:wizard）'),'护盾术 / Arden（法师）');
@@ -44,7 +44,7 @@ test('a cast choice shows its price and effect, not the ruleset marker or the en
 });
 
 test('a roll card says its target and price; other descriptions read in Chinese rule names', ()=>{
-  assert.equal(rollWhy('本人确认候选所列的来源、目标、成分和资源后施放；治疗骰和后续效果由服务端结算。 目标：中心(3,3)。消耗：1 Magic动作; 此来源无资源消耗。'),
+  assert.equal(rollWhy({description:'本人确认候选所列的来源、目标、成分和资源后施放。',target:'中心(3,3)',cost:'1 Magic动作; 此来源无资源消耗'}),
     '目标：中心(3,3) · 消耗：动作');
-  assert.equal(rollWhy('本人确认后进行受伤的CON专注豁免。'),'本人确认后进行受伤的体质专注豁免。');
+  assert.equal(rollWhy({description:'本人确认后进行受伤的CON专注豁免。'}),'本人确认后进行受伤的体质专注豁免。');
 });

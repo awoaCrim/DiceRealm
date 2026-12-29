@@ -53,6 +53,30 @@ public sealed record MapTerrain(double CellPixels, double OffsetX, double Offset
         Math.Abs(CellPixels - layout.Grid.CellPixels) < 1e-6 && Math.Abs(OffsetX - layout.Grid.OffsetX) < 1e-6 && Math.Abs(OffsetY - layout.Grid.OffsetY) < 1e-6;
     public BattleCell[] Cells() => [.. Rows.SelectMany((row, y) => row.Select((ch, x) => (ch, x)).Where(s => Signs.ContainsKey(s.ch)).Select(s => new BattleCell(s.x, y, Signs[s.ch])))];
 
+    // The ground as a fight stands on it. Where somebody stands is floor whatever the reading says, and so is the straight way
+    // from there to other floor. When no floor reaches the picture's edge a door was missed: the way in is behind whichever of
+    // the party stands nearest an edge, and it is the way out again.
+    public static BattleCell[] Around(BattleCell[] cells, int width, int height, IEnumerable<CombatUnit> units)
+    {
+        var solid = cells.Where(cell => Solid(cell.Terrain)).Select(cell => (cell.X, cell.Y)).ToHashSet();
+        if (solid.Count == 0) return cells;
+        var shut = new HashSet<(int X, int Y)>(solid); var here = units.Where(u => !u.Withdrawn).ToArray();
+        bool Floor(int x, int y) => x >= 0 && y >= 0 && x < width && y < height && !shut.Contains((x, y));
+        foreach (var u in here.Where(u => shut.Contains((u.X, u.Y))))
+        {
+            shut.Remove((u.X, u.Y));
+            var near = Enumerable.Range(0, width).SelectMany(x => Enumerable.Range(0, height).Select(y => (X: x, Y: y))).Where(p => !solid.Contains(p))
+                .OrderBy(p => Math.Max(Math.Abs(p.X - u.X), Math.Abs(p.Y - u.Y))).ThenBy(p => Math.Abs(p.X - u.X) + Math.Abs(p.Y - u.Y)).First();
+            // Square by square and never cornerwise: a corner between two walls is no way through.
+            for (var (x, y) = (u.X, u.Y); (x, y) != (near.X, near.Y);) { if (x != near.X) x += Math.Sign(near.X - x); else y += Math.Sign(near.Y - y); shut.Remove((x, y)); }
+        }
+        bool open = Enumerable.Range(0, width).Any(x => Floor(x, 0) || Floor(x, height - 1)) || Enumerable.Range(0, height).Any(y => Floor(0, y) || Floor(width - 1, y));
+        if (!open && here.Where(u => u.Team != "enemy").SelectMany(u => new[] { (u, Dx: -1, Dy: 0, Away: u.X), (u, Dx: 1, Dy: 0, Away: width - 1 - u.X), (u, Dx: 0, Dy: -1, Away: u.Y), (u, Dx: 0, Dy: 1, Away: height - 1 - u.Y) })
+            .OrderBy(way => way.Away).Select(way => ((CombatUnit U, int Dx, int Dy, int Away)?)(way.u, way.Dx, way.Dy, way.Away)).FirstOrDefault() is { } door)
+            for (int step = 1; step <= door.Away; step++) shut.Remove((door.U.X + door.Dx * step, door.U.Y + door.Dy * step));
+        return [.. cells.Where(cell => !solid.Contains((cell.X, cell.Y)) || shut.Contains((cell.X, cell.Y)))];
+    }
+
     // For the host of a fight: the same squares as lines of signs.
     public static object? Drawn(BattleCell[] cells, int width, int height) => cells.Length == 0 ? null : new
     {

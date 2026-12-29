@@ -29,6 +29,7 @@ internal static class StandardRangedTests
     {
         // 100 ft is inside the normal range of 150 ft.
         var c = Bow(out var engine, out var dice, 21, 15, 6, 2);
+        var held = ActivityRecords.Capture(c);
         var choice = Attacks(c).Single(); Check.Equal("Longbow / 标准遭遇夹具", choice.Label);
         Check.True(choice.Details!.Note.Contains("射程150/600") && choice.Details.Cost.Contains("弹药（现有20）"));
         engine.Resolve(c, choice.Kind, choice.Target);
@@ -38,6 +39,7 @@ internal static class StandardRangedTests
         Check.Equal(5, dice.Count);
         // One arrow left the bundle; the other 19 are loose.
         Check.Equal(19, ch.Inventory.Single(i => i.Id == "arrow").Quantity); Check.True(ch.Inventory.All(i => i.Id != "arrows-20"));
+        Check.True(ActivityRecords.Changes(held, c).All(x => x.Operation != "inventory" || x.Key != "arrow"));
         Check.True(c.Combat!.Log.Last(e => e.Kind == "attack").Text.Contains("以Longbow射击"));
         // 155 ft is beyond the normal range: disadvantage.
         c = Bow(out engine, out dice, 32, 17, 5, 4, 2);

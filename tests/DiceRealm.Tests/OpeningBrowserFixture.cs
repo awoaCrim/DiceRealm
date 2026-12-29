@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using DiceRealm.Server.Application;
 using DiceRealm.Server.Infrastructure;
 using System.Text.Json;
@@ -26,10 +25,7 @@ internal static class OpeningBrowserFixture
         {
             if (positionAndRolls) return PositionAndRolls(request);
             if (!request.Tools.Any(t => t.Name == "opening_commit")) throw new InvalidOperationException("Only entry generation is allowed in this fixture.");
-            bool first = request.Messages.Any(m => Regex.IsMatch(m.Content, "\"writePublic\"\\s*:\\s*true"));
-            return Tool("opening_commit", new OpeningNarrativeArgs(first ?
-                "石丘旅店的公共厅里，镇民围坐交谈。老板托布伦·石丘在柜台后抬起头，向进门的旅客问候：‘欢迎。需要歇歇脚吗？’门边留着通往街道的空隙，炉边还有空座。" : "",
-                PrivateMessages: [new([HarnessExecutionProtocolTests.Frame(request).GetProperty("self").GetProperty("actorId").GetString()!], "你尚未答应任何委托。眼前的交谈可以由你自行回应，也可以先留意旅店里的动静。")]));
+            return Tool("opening_commit", new OpeningNarrativeArgs("石丘旅店的公共厅里，镇民围坐交谈。老板托布伦·石丘在柜台后抬起头，向进门的旅客问候：‘欢迎。需要歇歇脚吗？’门边留着通往街道的空隙，炉边还有空座。"));
         });
         await using var h = await Host.Start(root: resumeRoot, dice: dice, configure: Configure(model, extra: b =>
         {
@@ -53,19 +49,16 @@ internal static class OpeningBrowserFixture
     // Explicit fake replies for native UI acceptance. No generated dice or direct state patches.
     private static HarnessModelReply PositionAndRolls(HarnessModelRequest request)
     {
+        if (request.Tools.Any(t => t.Name == "opening_commit")) return Tool("opening_commit", new OpeningNarrativeArgs("厅中正在交谈。窗边有人抬头向来客点了点头。"));
         var frame = HarnessExecutionProtocolTests.Frame(request);
         var self = frame.GetProperty("self");
         string actor = self.GetProperty("actorId").GetString()!, name = self.GetProperty("name").GetString()!;
         var state = frame.GetProperty("board").GetProperty("state");
         bool hasMap = state.ValueKind == JsonValueKind.Object;
-        bool opening = request.Tools.Any(t => t.Name == "opening_commit");
         var token = hasMap ? state.GetProperty("tokens").EnumerateArray().FirstOrDefault(t => t.GetProperty("actorId").GetString() == actor && t.GetProperty("onMap").GetBoolean()) : default;
         string map = hasMap ? state.GetProperty("map").GetProperty("id").GetString()! : "";
         if (hasMap && token.ValueKind == JsonValueKind.Undefined && !request.Messages.Any(m => m.Name == "token_spawn"))
             return Tool("token_spawn", new { mapId = map, spawns = new[] { new { id = actor, x = .22, y = .52 } } });
-        if (opening)
-            return Tool("opening_commit", new OpeningNarrativeArgs(frame.GetProperty("opening").GetProperty("writePublic").GetBoolean()
-                ? name + "站在门旁，听着厅中交谈。窗边有人抬头向来客点了点头。" : "", PrivateMessages: [new([actor], "你想起了路上的雨声，尚未答应任何委托。")]));
         string input = frame.GetProperty("context").GetProperty("intent").GetProperty("text").GetString()!;
         if (input.Contains("靠近", StringComparison.Ordinal))
         {

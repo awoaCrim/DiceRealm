@@ -7,7 +7,8 @@ import {ruleName} from './rule-labels.js';
 import {equipmentName} from './play/dnd.js';
 
 const CONDITIONS=['Blinded','Charmed','Deafened','Frightened','Grappled','Incapacitated','Invisible','Paralyzed','Petrified','Poisoned','Prone','Restrained','Stunned','Unconscious'];
-export const COINS=[['gold-piece','金币'],['silver-piece','银币'],['copper-piece','铜币']];
+// The five coins and what each is worth in copper.
+export const COINS=[['platinum-piece','铂金币',1000],['gold-piece','金币',100],['electrum-piece','银金币',50],['silver-piece','银币',10],['copper-piece','铜币',1]];
 const memberOf=(ctx,actorId)=>(ctx.snapshot.party?.members||[]).find(m=>m.id===actorId&&!m.revoked&&m.character);
 const inCombat=ctx=>ctx.snapshot.combat?.status==='active';
 

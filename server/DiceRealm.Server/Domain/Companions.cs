@@ -34,9 +34,10 @@ public static class Companions
 
         WorldMemoryEntry Newcomer(string name)
         {
-            if (name.All(char.IsAscii) || (c.Adventure?.Npcs ?? []).Any(n => NpcNames.Mentioned(name, n.Name, true)))
-                throw Invalid($"「{name}」不是这一路见过的人物；用 workingContext.people 里的 id，或这个人的名字。");
-            var entry = WorldMemories.Plan(c, [new("", "npc", name, name + "，跟着队伍同行。", "known", c.SceneId)], new HashSet<string>(), new HashSet<string> { c.SceneId }, originSequence, "harness").Single();
+            if (NpcNames.Called(c, name) is { } called) name = called;
+            else if (!NpcNames.FromTables(name)) throw Invalid($"「{name}」不是这一路见过的人物：用 workingContext.people 里的 id 或这个人的名字；头一回带上的人，从 names.spare 里给他挑一个名字。");
+            if ((c.Adventure?.Npcs ?? []).Any(n => ContentRuntime.PublicName(c, n) == name)) throw Invalid($"「{name}」还没到能同行的时候。");
+            var entry = WorldMemories.Plan(c, [new("", "npc", name, name + "，跟着队伍同行。", "known", c.SceneId, Named: true)], new HashSet<string>(), new HashSet<string> { c.SceneId }, originSequence, "harness").Single();
             records = [.. records, entry];
             return entry;
         }
@@ -65,15 +66,10 @@ public static class Companions
                 WorldMemories.Apply(c, [entry with { SceneId = c.SceneId, Revision = entry.Revision + 1, UpdatedSequence = c.Version + 1 }]);
     }
     private static string Home(Campaign c, ContentNpc npc) => c.Companions?.FirstOrDefault(x => x.Id == npc.Id)?.Home ?? ContentRuntime.WrittenPlace(c, npc);
-    // By id or whole name; a part of a name will do when it is one person's. A family shares its surname.
-    private static ContentNpc? Written(Campaign c, string named)
-    {
-        var met = (c.Adventure?.Npcs ?? []).Where(n => ContentRuntime.Matches(c, n.Visible) &&
-            n.Locations.Select(l => l.SceneId).Append(n.SceneId).Any(s => c.VisitedScenes.Contains(s))).ToArray();
-        if (met.FirstOrDefault(n => n.Id == named || ContentRuntime.PublicName(c, n) == named) is { } exact) return exact;
-        var like = met.Where(n => NpcNames.Mentioned(named, ContentRuntime.PublicName(c, n), true)).ToArray();
-        return like.Length < 2 ? like.FirstOrDefault() : throw Invalid($"「{named}」可以指" + string.Join("、", like.Select(n => ContentRuntime.PublicName(c, n))) + "；写全名或 id。");
-    }
+    // By id, whole name, or what they are called for short once the name is known.
+    private static ContentNpc? Written(Campaign c, string named) =>
+        (c.Adventure?.Npcs ?? []).FirstOrDefault(n => (n.Id == named || ContentRuntime.PublicName(c, n) is var known && (known == named || known == n.Name && n.ShortNames?.Contains(named) == true)) && ContentRuntime.Matches(c, n.Visible) &&
+            n.Locations.Select(l => l.SceneId).Append(n.SceneId).Any(s => c.VisitedScenes.Contains(s)));
     private static WorldMemoryEntry? Remembered(Campaign c, string named) =>
         WorldMemories.Find(c, named) is { Kind: "npc" } entry && WorldMemories.IsPublic(c, entry) ? entry
             : WorldMemories.Read(c, [named], "npc", limit: 8).Entries.FirstOrDefault(e => e.Name == named);

@@ -7,7 +7,8 @@ public sealed record ArtJob(string Id, string LeaseId, ImageGenerationRequest Re
 
 // Pictures shared by every room running the same module: one record per identity, PNGs content-addressed.
 // A record is created when players reach or near what it shows; the worker paints it in the background
-// and nothing waits for it. A failed or interrupted picture is not sent again for the same identity.
+// and nothing waits for it. A picture the provider refused is asked for again when players are next near it, later each time
+// (an outage must not leave a blank for good); one that may have been painted and billed is not sent twice.
 // Scene backdrops and NPC portraits are two catalogs of this kind, each in its own folders and size.
 public abstract class ArtCatalog
 {
@@ -16,6 +17,7 @@ public abstract class ArtCatalog
     private readonly int width, height;
     private readonly IMapImageGenerator generator;
     private readonly Dictionary<string, SavedArt> arts = new(StringComparer.Ordinal);
+    private readonly HashSet<string> wanted = new(StringComparer.Ordinal);
     private sealed record SavedArt
     {
         public int SchemaVersion { get; init; } = 1;
@@ -28,7 +30,14 @@ public abstract class ArtCatalog
         public int Width { get; init; }
         public int Height { get; init; }
         public string Error { get; init; } = "";
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] public int Refusals { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public DateTimeOffset? RefusedAt { get; init; }
     }
+    // An hour, four, sixteen, then once in two and a half days; after that the picture stays blank. One whose outcome nobody
+    // learned counts the same: it may be paid for twice, but nobody is there to ask for a missing face again.
+    private const int MaximumRefusals = 5;
+    private static bool Again(SavedArt saved) => saved.Status is "failed" or "unknown" && saved.Refusals < MaximumRefusals &&
+        (saved.RefusedAt is not { } at || DateTimeOffset.UtcNow - at >= TimeSpan.FromHours(Math.Pow(4, saved.Refusals - 1)));
 
     protected ArtCatalog(DataDirectory directory, IMapImageGenerator generator, string folder, int width, int height, string missing)
     {
@@ -43,8 +52,8 @@ public abstract class ArtCatalog
             Validate(saved);
             if (Path.GetFileNameWithoutExtension(path) != saved.Id || !arts.TryAdd(saved.Id, saved))
                 throw new InvalidDataException("Invalid art identity.");
-            // The request may already have been accepted and billed: never resend it.
-            if (saved.Status == "generating") Save(saved with { Status = "unknown", LeaseId = "", Error = "art_interrupted" });
+            // The server went down over it: it is asked for again when somebody next looks.
+            if (saved.Status == "generating") Save(saved with { Status = "unknown", LeaseId = "", Error = "art_interrupted", Refusals = saved.Refusals + 1, RefusedAt = null });
         }
     }
 
@@ -67,15 +76,20 @@ public abstract class ArtCatalog
     }
     private string ImagePath(string hash) => Path.Combine(images, hash + ".png");
 
-    // Queues the pictures that have no record yet. Without an image provider nothing is recorded,
+    // Queues the pictures that have no record yet, and those refused long enough ago. Without an image provider nothing is recorded,
     // so configuring one later paints them.
-    public void Ensure(string campaignId, IEnumerable<ArtSpecification> specifications)
+    // first: they are on the table now, and go before whatever else waits.
+    public void Ensure(string campaignId, IEnumerable<ArtSpecification> specifications, bool first = false)
     {
         if (!generator.Enabled) return;
         lock (gate)
             foreach (var art in specifications)
-                if (!arts.ContainsKey(art.Id))
+            {
+                if (first) wanted.Add(art.Id);
+                if (!arts.TryGetValue(art.Id, out var saved))
                     Save(new SavedArt { Id = art.Id, CampaignId = campaignId, Prompt = art.Prompt });
+                else if (Again(saved)) Save(saved with { Status = "pending", Error = "" });
+            }
     }
 
     public ArtView? View(ArtSpecification art)
@@ -98,7 +112,7 @@ public abstract class ArtCatalog
     {
         lock (gate)
         {
-            foreach (var pending in arts.Values.Where(a => a.Status == "pending").ToArray())
+            foreach (var pending in arts.Values.Where(a => a.Status == "pending").OrderByDescending(a => wanted.Contains(a.Id)).ToArray())
             {
                 if (!generator.Enabled) return null;
                 var saved = pending with { Status = "generating", LeaseId = Guid.NewGuid().ToString() };
@@ -126,7 +140,7 @@ public abstract class ArtCatalog
     public void Fail(ArtJob job, string error, bool unknown = false)
     {
         lock (gate)
-            if (Owns(job, out var saved)) Save(saved with { Status = unknown ? "unknown" : "failed", LeaseId = "", Error = error });
+            if (Owns(job, out var saved)) Save(saved with { Status = unknown ? "unknown" : "failed", LeaseId = "", Error = error, Refusals = saved.Refusals + 1, RefusedAt = DateTimeOffset.UtcNow });
     }
 }
 

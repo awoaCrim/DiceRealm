@@ -33,6 +33,37 @@ internal static class FullBuildOnlyTests
         Check.Equal(0, model.Calls);
     }
 
+    public static async Task PersonaKeepsThePlayersWords()
+    {
+        const string said = """{"name":"另一个人","pronouns":"她","appearance":"瘦高，左手缺一截小指。","personality":"先算账再开口。","backstory":"在码头抄了六年货单。","alignment":"neutral-good"}""";
+        var model = new HarnessTests.Model((call, asked) =>
+        {
+            Check.True(asked.Messages[0].Content.Contains("林雾") && asked.Messages[0].Content.Contains("\"prototype\":\"《水浒传》鲁智深\""));
+            return new HarnessModelReply(call == 1 ? "写不出来" : "好的：" + said, [], 1, 1);
+        });
+        await using var h = await Host.Start(configure: HarnessTests.Configure(model));
+        var build = FullCreationTests.Named("林雾"); build = build with { Identity = new() { Name = "林雾", Alignment = "" } };
+        async Task<HttpResponseMessage> Ask(string token)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/character-build/persona") { Content = JsonContent.Create(new WritePersonaRequest(build, "《水浒传》鲁智深")) };
+            if (token != "") request.Headers.Authorization = new("Bearer", token);
+            return await h.Http.SendAsync(request);
+        }
+        Check.Equal(HttpStatusCode.Unauthorized, (await Ask("")).StatusCode); Check.Equal(0, model.Calls);
+        var response = await Ask(h.Player("writer"));
+        Check.Equal(HttpStatusCode.OK, response.StatusCode); Check.Equal(2, model.Calls);
+        build = build with { Identity = new() { Alignment = "" } };
+        Check.Equal(HttpStatusCode.BadRequest, (await Ask(h.Player("nameless"))).StatusCode); Check.Equal(2, model.Calls);
+        build = build with { Identity = new() { Name = "林雾", Alignment = "" } };
+        var written = (await response.Content.ReadFromJsonAsync<BuildIdentity>())!;
+        Check.Equal(("林雾", "她", "neutral-good"), (written.Name, written.Pronouns, written.Alignment));
+        // Whoever the model does not know is not made up: the player is asked who that is, and the model only once.
+        var unsure = new HarnessTests.Model((_, _) => new HarnessModelReply("""{"prototype":"unknown","pronouns":"","appearance":"","personality":"","backstory":"","alignment":""}""", [], 1, 1));
+        Check.Throws<GameException>(() => new PersonaWriter(unsure, Microsoft.Extensions.Logging.Abstractions.NullLogger<PersonaWriter>.Instance).Write(build, "《没人看过的书》某某", default).GetAwaiter().GetResult());
+        Check.Equal(1, unsure.Calls);
+        Check.True(PersonaWriter.Read(said.Replace("neutral-good", "good"), build.Identity) is null && PersonaWriter.Read(said.Replace("先算账再开口。", ""), build.Identity) is null);
+    }
+
     private static string Id() => Guid.NewGuid().ToString();
     private static Task<string> State(Host h, string id, string token) =>
         h.App.Services.GetRequiredService<CampaignStore>().Access(id, token, false, c => Task.FromResult(JsonSerializer.Serialize(c, JsonFiles.Options)));
@@ -79,7 +110,7 @@ internal static class FullBuildOnlyTests
             Check.True(before.SequenceEqual(Directory.GetFiles(host.Root, "*", SearchOption.AllDirectories).Order()), "Rejected creation wrote files");
         }
         var accepted = await host.Seed(Fixture.Campaign, draft with { Build = valid });
-        Check.Equal(HttpStatusCode.Created, accepted.StatusCode);
+        if (accepted.StatusCode != HttpStatusCode.Created) throw new Exception(await accepted.Content.ReadAsStringAsync());
         var result = (await accepted.Content.ReadFromJsonAsync<CreatedCampaign>())!;
         Check.True(result.Snapshot.Character.Required().Build is not null);
         Check.Equal("host_creation", result.Snapshot.Party!.Members[0].Review!.Source);

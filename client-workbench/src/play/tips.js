@@ -8,8 +8,8 @@ const KEY='dicerealm.play.tips.v1';
 export function createTips(storage,{onDone=()=>{}}={}){
   let seen;
   try{seen=new Set(JSON.parse(storage.getItem(KEY)||'[]'));}catch{seen=new Set();}
-  const text=h('p.pl-tip-text'),step=h('span.pl-tip-step');
-  const element=h('div.pl-tip',{hidden:true,role:'status'},text,h('div.pl-tip-foot',{},step,h('button.pl-tip-ok',{type:'button',onclick:()=>done(current)},'知道了')));
+  const text=h('p.pl-tip-text');
+  const element=h('div.pl-tip',{hidden:true,role:'status'},text,h('div.pl-tip-foot',{},h('button.pl-tip-ok',{type:'button',onclick:()=>done(current)},'知道了')));
   let current='',anchor=null,side='';
   const save=()=>{try{storage.setItem(KEY,JSON.stringify([...seen]));}catch{/* Shown again next time. */}};
   // Above the anchor, centred or ('start') lined up with its left edge, when there is room, else below;
@@ -22,16 +22,16 @@ export function createTips(storage,{onDone=()=>{}}={}){
     element.style.left=Math.round(Math.max(16,Math.min(left,innerWidth-16-w)))+'px';
     element.style.top=Math.round(box.top-12-hgt>=16?box.top-12-hgt:Math.min(box.bottom+12,innerHeight-16-hgt))+'px';
   }
-  // `steps`: [id, anchor element or null, text, number, side] in order; the first not yet seen with an anchor on screen shows.
+  // `steps`: [id, anchor element or null, text, side] in order; the first not yet seen with an anchor on screen shows.
   function update(steps){
     const next=steps.find(([id,node])=>!seen.has(id)&&node?.isConnected&&node.getClientRects().length);
     if(!next){current='';anchor=null;element.hidden=true;return;}
-    const [id,node,words,n,where='']=next;side=where;
-    if(id!==current){current=id;text.textContent=words;step.textContent=n?n+' / 3':'';}
+    const [id,node,words,where='']=next;side=where;
+    if(id!==current){current=id;text.textContent=words;}
     anchor=node;element.hidden=false;place();
   }
   function done(id){if(!id||seen.has(id))return;seen.add(id);save();if(id===current){current='';anchor=null;element.hidden=true;onDone();}}
   addEventListener('resize',place);
   element.addEventListener('dispose',()=>removeEventListener('resize',place),{once:true});
-  return {element,update,done,seen:id=>seen.has(id)};
+  return {element,update,place,done,seen:id=>seen.has(id)};
 }

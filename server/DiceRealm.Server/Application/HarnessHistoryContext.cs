@@ -23,6 +23,7 @@ public static class HarnessHistoryContexts
         // Keep the latest exchange as a whole, including another seat's reply. Relevance
         // adds earlier original context, without certifying that a negotiation is closed.
         string latestGroup = sources.MaxBy(s => s.Version)?.Group ?? "";
+        // A search for earlier exchanges by names on record and by quoted words: it brings text back, and decides nothing by it.
         // People of the story named now. The party's own names are in nearly every exchange, so naming a
         // teammate is no reason to bring back everything they ever did; the summaries already hold that.
         var party = sources.Select(s => s.ActorName).Where(name => name.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);

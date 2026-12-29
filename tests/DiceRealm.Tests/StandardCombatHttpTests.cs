@@ -38,7 +38,7 @@ internal static class StandardCombatHttpTests
         var h = await Host.Start(dice: dice);
         try
         {
-            var owner = await Create(h, StandardCombatTests.Document(damageBonus: 8));
+            var owner = await Create(h, StandardCombatTests.Close(StandardCombatTests.Document(damageBonus: 8)));
             var s = await Confirm(h, (await h.Act(owner.Snapshot, "combat.start")).Snapshot);
             s = (await h.Act(s, "combat.end_turn")).Snapshot;
             Check.Equal(0, s.Character!.HitPoints); Check.Equal("death", s.Combat!.Standard!.Wait!.Kind);
@@ -74,7 +74,7 @@ internal static class StandardCombatHttpTests
     {
         var dice = new SequenceDice(20, 19, 1, 20);
         await using var h = await Host.Start(dice: dice);
-        var owner = await Create(h, StandardCombatTests.Document() with { StartSceneId = "harbor" });
+        var owner = await Create(h, StandardCombatTests.Close() with { StartSceneId = "harbor" });
         var guest = await HarnessBoundaryTests.Guest(h, owner);
         Auth(h, owner.AccessToken);
         var s = (await h.Get(owner.Snapshot.Id))!;
@@ -118,7 +118,7 @@ internal static class StandardCombatHttpTests
         Host h = await Host.Start(dice: dice);
         try
         {
-            var owner = await Create(h, StandardCombatTests.Document("withdraw") with { StartSceneId = "harbor" });
+            var owner = await Create(h, StandardCombatTests.Close(StandardCombatTests.Document("withdraw")) with { StartSceneId = "harbor" });
             var s = owner.Snapshot;
             var guest = await h.Guest(owner, "Guest"); Auth(h, owner.AccessToken);
             s = (await h.Get(s.Id))!; s = (await h.Act(s, "talk")).Snapshot; s = (await h.Act(s, "travel", "causeway")).Snapshot;
@@ -163,7 +163,7 @@ internal static class StandardCombatHttpTests
         var h = await Host.Start(dice: dice);
         try
         {
-            var document = StandardCombatTests.Document("withdraw");
+            var document = StandardCombatTests.Close(StandardCombatTests.Document("withdraw"));
             document = document with { Scenes = document.Scenes.Select(s => s.Id == "causeway" ? s with { SafeRest = true } : s).ToArray() };
             var owner = await Create(h, document); var s = owner.Snapshot;
             s = await Confirm(h, (await h.Act(s, "combat.start")).Snapshot);
@@ -178,7 +178,10 @@ internal static class StandardCombatHttpTests
             var response = await h.JoinRoom(player, request);
             Check.Equal(HttpStatusCode.OK, response.StatusCode);
             var guest = await Host.Joined(player, response);
-            Check.Equal(board, JsonSerializer.Serialize(guest.Snapshot.Combat));
+            // The very board the host saw, but for the die a foe rolled for its place in the order: a player reads the place.
+            var foeRoll = s.Combat.Log.Single(e => e.Kind == "initiative" && e.ActorId == "guardian");
+            s.Combat.Log[s.Combat.Log.IndexOf(foeRoll)] = foeRoll with { Text = "", Check = null };
+            board = JsonSerializer.Serialize(s.Combat); Check.Equal(board, JsonSerializer.Serialize(guest.Snapshot.Combat));
             Check.True(!guest.Snapshot.Combat!.Units.Any(u => u.Id == guest.Snapshot.Party!.SelfActorId));
             guest = await h.ReadGuest(guest);
             Check.True(!guest.Snapshot.AvailableActions.Any(a => a.Kind.StartsWith("combat.", StringComparison.Ordinal)));
@@ -199,7 +202,7 @@ internal static class StandardCombatHttpTests
     {
         var dice = new SequenceDice(20, 1);
         await using var h = await Host.Start(dice: dice);
-        var owner = await Create(h, StandardCombatTests.Document("withdraw"));
+        var owner = await Create(h, StandardCombatTests.Close(StandardCombatTests.Document("withdraw")));
         var s = (await h.Act(owner.Snapshot, "combat.start")).Snapshot; s = await Confirm(h, s);
         s = (await h.Act(s, "combat.end_turn")).Snapshot; Check.Equal("opportunity", s.Combat!.Standard!.Wait!.Kind);
         string file = Path.Combine(h.Root, "campaigns", s.Id + ".sqlite");

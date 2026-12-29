@@ -130,8 +130,9 @@ internal static class SharedBoardTests
             if (call == 1)
             {
                 Check.Equal(0, tokens.GetArrayLength());
+                var free = frame.GetProperty("names").GetProperty("spare").GetProperty("粗犷");
                 return Tool("token_spawn", new { mapId, spawns = Enumerable.Range(0, 4).Select(i => new
-                { name = "Batch " + i, x = .2 + i * .15, y = .4 }).ToArray() });
+                { name = free[i].GetString(), x = .2 + i * .15, y = .4 }).ToArray() });
             }
             Check.Equal(4, tokens.GetArrayLength());
             ids = tokens.EnumerateArray().Select(t => t.GetProperty("id").GetString()!).ToArray();

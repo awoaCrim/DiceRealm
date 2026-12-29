@@ -1,5 +1,8 @@
 namespace DiceRealm.Server.Domain;
 
+// Something of the adventure the players know of, and who does: ReaderId is empty for the whole table.
+public sealed record HeardOf(string Id, string ReaderId);
+
 // What the players' own pages may tell of the place the party has walked into. The script has its foes, its rooms and its
 // outcomes there from the first step; the players know of them once something they could read has told of them.
 public static class Revealed
@@ -13,18 +16,22 @@ public static class Revealed
     // A check of the script is asked for by what is rolled: its own name (搜索通往军械库的暗门) would say what there is to find.
     public const string Check = "行动检定";
     public static string RollLabel(Campaign c, ActionChoice choice) =>
-        choice.Kind == "combat.start" ? ContentRuntime.AvailableEncounter(c) is { } fight ? "与" + Fight(c, fight) + "交战" : choice.Label :
+        choice.Kind == "combat.start" ? ContentRuntime.AvailableEncounter(c) is { } fight ? Awaited(c, fight) ? "遭遇伏击" : "与" + Fight(c, fight, ahead: true) + "交战" : choice.Label :
         ContentRuntime.IsContentKind(choice.Kind) && ContentRuntime.FindAction(c, choice.Kind, choice.Target)?.Check is not null ? Check : choice.Label;
 
     public const string Unseen = "没现身的敌人";
+    // Foes lying in wait whom nobody has met: how many there are and what they are shows as each of them does.
+    public static bool Awaited(Campaign c, ContentEncounter fight) => fight.Hidden && CombatAgentSessions.Current(c)?.Handoff.Met != true;
     // Nobody has shown themselves yet: that a fight can begin here is the host's to know, never an option on a player's page.
     public static bool Ambush(Campaign c) => ContentRuntime.AvailableEncounter(c) is { } fight && (fight.Hidden || Fight(c, fight) == Unseen);
 
     // A fight goes by who is fought, as the party knows them: its title in the script (双子池守卫) names a place nobody has heard of.
-    // Nor whoever still hides from the party.
-    public static string Fight(Campaign c, ContentEncounter encounter) => encounter.Enemies.Where(e => c.Board?.Entities.FirstOrDefault(p =>
-            p.Source.Kind == "enemy" && p.Source.EncounterId == encounter.Id && p.Source.Id == e.Id) is not { } piece || SharedBoard.CanView(c, piece, true)).Select(e => NpcNames.EnemyName(c, e)).GroupBy(NpcNames.Kind, StringComparer.Ordinal)
-        .Select(alike => alike.Count() > 1 ? alike.Key + "×" + alike.Count() : alike.First()).ToArray() switch
+    // Nor whoever still hides from the party. One still ahead is with those left standing; one fought,
+    // with those who came to it (units: the ids they bore in it).
+    public static string Fight(Campaign c, ContentEncounter encounter, bool ahead = false, string[]? units = null) => encounter.Enemies.Where(e =>
+            NpcNames.Piece(c, encounter, e) is var piece && (ahead ? !NpcNames.Fallen(c, encounter, e) : units is not { Length: > 0 } || units.Contains(e.Id) || units.Contains(piece?.Id)) &&
+            (piece is null || SharedBoard.CanView(c, piece, true))).GroupBy(e => NpcNames.Kind(c, e), StringComparer.Ordinal)
+        .Select(alike => alike.Count() > 1 ? alike.Key + "×" + alike.Count() : alike.Key).ToArray() switch
     {
         [] => Unseen,
         { Length: <= 2 } names => string.Join("、", names),
@@ -44,23 +51,30 @@ public static class Revealed
         return result with { Summary = written.Length > 0 && result.Summary.StartsWith(written, StringComparison.Ordinal) ? said + result.Summary[written.Length..] : said };
     }
 
-    // What was earned is known at once; whom it was earned from only by a name the players have heard (解决诺斯怪).
-    public static string[]? Awards(Campaign c, string[]? lines) => lines is null || PartyEngine.IsHost(c) ? lines : lines.Select(line =>
-        Names(c).Any(name => NpcNames.Mentioned(line, name, true) && !Told(c, (text, _) => NpcNames.Mentioned(text, name, true))) || UnheardPlace(c, line)
-            ? line[(line.LastIndexOf('：') + 1)..] : line).ToArray();
-    // A line may shorten a place's title (克拉摩窝点 for 克拉摩窝点洞口): four letters and more in common are that place's name.
-    private const int PlaceLetters = 4;
-    private static bool UnheardPlace(Campaign c, string line) => (c.Adventure?.Scenes ?? []).Select(s => s.Title).Any(title =>
+    // What the players have been shown or told of by name: ids of the adventure's people, places and encounters. The host says so with
+    // each passage (world_record seen, heard), or the one who speaks in it does; the wording of a passage is never searched.
+    public static void Learn(Campaign c, IEnumerable<string> ids, string[]? readers = null)
     {
-        string shared = "";
-        for (int from = 0; from < title.Length; from++)
-            for (int length = title.Length - from; length > Math.Max(shared.Length, PlaceLetters - 1); length--)
-                if (line.Contains(title.Substring(from, length), StringComparison.Ordinal)) { shared = title.Substring(from, length); break; }
-        return shared.Length > 0 && !Told(c, (text, _) => text.Contains(shared, StringComparison.Ordinal));
-    });
-    private static IEnumerable<string> Names(Campaign c) => (c.Adventure?.Npcs ?? []).Select(n => n.Name)
-        .Concat((c.Adventure?.Scenes ?? []).Where(s => s.Encounter is not null).SelectMany(s => s.Encounter!.Enemies).Select(e => e.Name))
-        .Where(n => n.Length > 1).Distinct(StringComparer.Ordinal);
+        foreach (string id in ids)
+            foreach (string reader in readers ?? [""])
+                if (c.Heard?.Contains(new(id, reader)) != true) (c.Heard ??= []).Add(new(id, reader));
+    }
+    private static bool Heard(Campaign c, string id) => c.Heard?.Any(h => h.Id == id && (h.ReaderId.Length == 0 || h.ReaderId == c.ActingActorId || PartyEngine.IsHost(c))) == true;
+    // Which of them the host means: an id, or the whole name as the adventure or the table has it. Null for what the adventure does not know.
+    public static string? Meant(Campaign c, string said)
+    {
+        string name = said.Trim(); if (name.StartsWith("npc:", StringComparison.Ordinal)) name = name[4..];
+        if (name.Length == 0 || c.Adventure is not { } adventure) return null;
+        if ((adventure.Npcs.FirstOrDefault(n => n.Id == name || n.Name == name || ContentRuntime.PublicName(c, n) == name) ??
+            (adventure.Npcs.Where(n => n.ShortNames?.Contains(name) == true).ToArray() is [var only] ? only : null)) is { } person) return person.Id;
+        if (adventure.Scenes.FirstOrDefault(s => s.Id == name || s.Title == name || c.PlaceNames?.GetValueOrDefault(s.Id) == name) is { } place) return place.Id;
+        if (adventure.Scenes.Select(s => s.Encounter).OfType<ContentEncounter>().FirstOrDefault(e => e.Id == name) is { } fight) return fight.Id;
+        return ContentRuntime.WrittenHere(c).FirstOrDefault(e => e.Enemies.Any(x => x.Id == name || NpcNames.Kind(c, x) == name || NpcNames.InstanceName(c, e, x) == name))?.Id;
+    }
+    // Whether the whole table knows of all these: told of them, been there, or met them blade in hand.
+    public static bool AllKnow(Campaign c, string[] ids) => ids.All(id => c.Heard?.Contains(new(id, "")) == true || c.AttemptedEncounters.Contains(id) ||
+        (c.Adventure?.Scenes ?? []).Any(s => s.Id == id && c.VisitedScenes.Contains(id) && PublicPlace(c, id) == Adventure.PlaceName(c, id) || s.Encounter is { } e && c.AttemptedEncounters.Contains(e.Id) && e.Enemies.Any(x => x.NpcId == id)) ||
+        c.Adventure?.Npcs.FirstOrDefault(n => n.Id == id) is { } person && c.VisitedScenes.Contains(person.SceneId) && Fights(c, id).Length == 0);
 
     // A place by the name the players know: the one the host gave it, or its title once they have read it.
     public const string Unfamiliar = "陌生的地方";
@@ -69,7 +83,7 @@ public static class Revealed
     // The same for whoever reads it (a save's name); a place nobody has named yet, for the host to name.
     public static string PublicPlace(Campaign c, string id) => c.PlaceNames?.GetValueOrDefault(id) ?? (Known(c, id) ? Adventure.PlaceName(c, id) : Unfamiliar);
     private static bool Known(Campaign c, string id) => c.PlaceNames is null || !c.VisitedScenes.Contains(id) && id != c.SceneId || WorldRoutes.PublicPlace(c, id) ||
-        Ways(c).Any(w => w.Exit.Target == id && Signed(w.Exit)) || Told(c, (text, scene) => NamesPlace(c, id, text, scene));
+        Ways(c).Any(w => w.Exit.Target == id && Signed(w.Exit)) || Heard(c, id);
     // The host names the place the party stands in, or the one it is about to set out for.
     public static void Name(Campaign c, string? name, string? id = null)
     {
@@ -87,7 +101,7 @@ public static class Revealed
     private static (string From, ContentExit Exit)[] Ways(Campaign c) => c.VisitedScenes.Prepend(c.SceneId).Distinct(StringComparer.Ordinal)
         .SelectMany(from => WorldRoutes.Exits(c, from).Select(e => (from, e))).ToArray();
     public static bool Nameless(Campaign c, string id) => c.PlaceNames is not null && !c.PlaceNames.ContainsKey(id) && !c.VisitedScenes.Contains(id) && id != c.SceneId &&
-        !WorldRoutes.PublicPlace(c, id) && Ways(c).Where(w => w.Exit.Target == id).All(w => !Signed(w.Exit)) && !Told(c, (text, scene) => NamesPlace(c, id, text, scene));
+        !WorldRoutes.PublicPlace(c, id) && Ways(c).Where(w => w.Exit.Target == id).All(w => !Signed(w.Exit)) && !Heard(c, id);
     private const string Beyond = "beyond:";
     private static Dictionary<string, string> Unnamed(Campaign c)
     {
@@ -95,7 +109,7 @@ public static class Revealed
         if (PartyEngine.IsHost(c) || !ContentRuntime.Ready(c)) return result;
         var been = c.VisitedScenes.Prepend(c.SceneId).Distinct(StringComparer.Ordinal).ToArray();
         foreach (var room in Ways(c).Where(w => !been.Contains(w.Exit.Target) && c.PlaceNames?.ContainsKey(w.Exit.Target) != true && !WorldRoutes.PublicPlace(c, w.Exit.Target)).GroupBy(w => w.Exit.Target))
-            if (room.All(w => !Signed(w.Exit)) && !Told(c, (text, scene) => NamesPlace(c, room.Key, text, scene))) result[room.Key] = room.First().From;
+            if (room.All(w => !Signed(w.Exit)) && !Heard(c, room.Key)) result[room.Key] = room.First().From;
         return result;
     }
     // A way somebody found and was told of alone is theirs to speak of: nobody else's list has it before it is used.
@@ -129,13 +143,13 @@ public static class Revealed
         var unnamed = Unnamed(c);
         var apart = map.Nodes.Where(n => FoundApart(c, n.Id)).Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
         if (apart.Count > 0) map = map with { Nodes = map.Nodes.Where(n => !apart.Contains(n.Id)).ToArray(), Edges = map.Edges.Where(e => !apart.Contains(e.From) && !apart.Contains(e.To)).ToArray() };
-        if (!PartyEngine.IsHost(c) && c.PlaceNames is not null) map = map with { Nodes = map.Nodes.Select(n => n.State is "current" or "visited" || c.PlaceNames.ContainsKey(n.Id) ? n with { Title = Place(c, n.Id) } : n).ToArray() };
+        if (!PartyEngine.IsHost(c) && c.PlaceNames is not null) map = map with { Nodes = map.Nodes.Select(n => n.State is "current" or "visited" || c.PlaceNames.ContainsKey(n.Id) ? n with { Title = Place(c, n.Id), Unnamed = !c.PlaceNames.ContainsKey(n.Id) && !Known(c, n.Id) } : n).ToArray() };
         if (unnamed.Count == 0) return map;
         string Shown(string id) => unnamed.TryGetValue(id, out var from) ? Beyond + from : id;
         return map with
         {
             Nodes = map.Nodes.OrderByDescending(n => n.CanTravel).GroupBy(n => Shown(n.Id)).Select(g => unnamed.TryGetValue(g.First().Id, out var from)
-                ? g.First() with { Id = g.Key, Title = BeyondTitle(c, from, unnamed) } : g.First()).OrderBy(n => Array.FindIndex(map.Nodes, m => Shown(m.Id) == n.Id)).ToArray(),
+                ? g.First() with { Id = g.Key, Title = BeyondTitle(c, from, unnamed), Unnamed = true } : g.First()).OrderBy(n => Array.FindIndex(map.Nodes, m => Shown(m.Id) == n.Id)).ToArray(),
             Edges = map.Edges.Select(e => new MapEdge(Shown(e.From), Shown(e.To))).Distinct().ToArray()
         };
     }
@@ -151,37 +165,11 @@ public static class Revealed
         ask is not null && c.PendingIntents.FirstOrDefault(i => i.Id == ask.IntentId)?.Options.FirstOrDefault()?.Action is { Kind: "travel" } go &&
             Unnamed(c) is var unnamed && unnamed.TryGetValue(go.Target, out var from) ? ask with { Label = "前往" + BeyondTitle(c, from, unnamed) } : ask;
 
-    // By its whole title, or by the room's own name (红标帮窝点·军械库) where the site itself is what is being told of: every inn has a common room.
-    private static bool NamesPlace(Campaign c, string id, string text, string? scene)
-    {
-        string title = Adventure.PlaceName(c, id);
-        if (text.Contains(title, StringComparison.Ordinal)) return true;
-        int dot = title.IndexOf('·');
-        return dot > 0 && dot < title.Length - 2 && text.Contains(title[(dot + 1)..], StringComparison.Ordinal) && scene is { Length: > 0 } &&
-            (c.Adventure!.Scenes.FirstOrDefault(s => s.Id == scene)?.Title ?? "").StartsWith(title[..(dot + 1)], StringComparison.Ordinal);
-    }
-
+    private static ContentEncounter[] Fights(Campaign c, string npcId) =>
+        (c.Adventure?.Scenes ?? []).Select(s => s.Encounter).OfType<ContentEncounter>().Where(e => e.Enemies.Any(x => x.NpcId == npcId)).ToArray();
     private static bool Lurking(Campaign c, NpcView person)
     {
-        var fights = (c.Adventure?.Scenes ?? []).Select(s => s.Encounter).OfType<ContentEncounter>().Where(e => e.Enemies.Any(x => x.NpcId == person.Id)).ToArray();
-        return fights.Length > 0 && fights.All(e => !c.AttemptedEncounters.Contains(e.Id) && c.Combat?.DefinitionId != e.Id && (c.CombatAgentSessions ?? []).All(s => s.EncounterId != e.Id)) &&
-            !Told(c, (text, _) => NpcNames.Mentioned(text, person.PublicName, true));
-    }
-
-    // Whether anything this viewer could read tells of it; the text comes with the place it was told in. The latest events are at
-    // hand; what was told before them stays with the action it answered.
-    private static bool Told(Campaign c, Func<string, string?, bool> tells)
-    {
-        bool Tells(string? text, string? scene) => text is { Length: > 0 } && tells(text, scene);
-        return c.PendingIntents.Any(i => i.Published && !i.PrivateRoot && Tells(i.Narrative, i.ResultOrigin?.SceneId)) ||
-            c.Events.Any(e => (Tells(e.Narrative, e.Origin?.SceneId) || Tells(e.Text, e.Origin?.SceneId) || Tells(e.PrivateText, e.Origin?.SceneId) ||
-                (e.PrivateMessages ?? []).Any(m => Tells(m.Text, e.Origin?.SceneId))) && Read(e)) ||
-            (c.SharedStories ?? []).Any(s => Tells(s.Text, null));
-        bool Read(GameEvent e)
-        {
-            if (!ActionUnderstanding.VisibleTo(c, e)) return false;
-            var seen = ActionUnderstanding.Telling(c, e); string? scene = e.Origin?.SceneId;
-            return Tells(seen.Narrative, scene) || Tells(seen.Text, scene) || Tells(seen.PrivatePart?.Text, scene) || (seen.PrivateParts ?? []).Any(p => Tells(p.Text, scene));
-        }
+        var fights = Fights(c, person.Id);
+        return fights.Length > 0 && fights.All(e => !c.AttemptedEncounters.Contains(e.Id) && c.Combat?.DefinitionId != e.Id && (c.CombatAgentSessions ?? []).All(s => s.EncounterId != e.Id)) && !Heard(c, person.Id);
     }
 }

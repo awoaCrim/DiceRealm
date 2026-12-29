@@ -1,8 +1,8 @@
 // What a fight (or a whole adventure) is remembered for: who hit hardest, who the dice hated, the blow that ended it and the
-// thing nobody would have bet on. Read from the server's own records; the card is made to be photographed.
+// thing nobody would have bet on. Read from the server's own records.
 import {h} from '../dom.js';
+import {icon} from '../icons.js';
 import {activityResultItems,recordedCheckParts} from '../combat-log.js';
-import {art,hasArt} from './art.js';
 
 // The chance a d20 had of reaching what it needed.
 export function odds(need,mode='normal',{critical=false}={}){
@@ -38,14 +38,12 @@ export function highlights(entries,members,{fight=null}={}){
       const lost=(was??u.hitPoints)-u.hitPoints,by=people.get(doer);
       if(lost<=0||!by||members.has(u.id))continue;
       by.damage+=lost;by.best=Math.max(by.best,lost);
-      if(u.hitPoints<=0){by.kills++;last={who:by.name,id:by.id,damage:lost,round:log.round,foe:foeName(log.text)};}
+      if(u.hitPoints<=0){by.kills++;last={who:by.name,id:by.id,damage:lost,round:log.round,foe:u.name||''};}
     }
   }
   const top=(key,list=[...people.values()])=>list.reduce((a,b)=>b[key]>(a?.[key]||0)?b:a,null);
   return {people:[...people.values()],rolled,mvp:top('damage'),unlucky:top('ones'),last,odd};
 }
-// "路旁地精承受26点…" names who was struck.
-const foeName=text=>/^(.{1,24}?)(?:承受|受到|死亡|降至)/.exec(text||'')?.[1]||'';
 const percent=x=>Math.max(1,Math.round(x*100))+'%';
 
 export function highlightCards(m){
@@ -56,11 +54,10 @@ export function highlightCards(m){
     m.unlucky&&{kind:'fumble',title:'最非酋',id:m.unlucky.id,who:m.unlucky.name,value:String(m.unlucky.ones),unit:'次天然 1'}
   ].filter(Boolean);
 }
-// title: the fight's or the adventure's name; face: a party member's picture, or null.
-export function highlightElement(m,{title='',sub='',face=()=>null,classOf=()=>''}={}){
+// A line each: the face, what for, who, and how much. face: a party member's picture, or null.
+export function highlightElement(m,{face=()=>null}={}){
   const cards=highlightCards(m);if(!cards.length)return null;
-  return h('section.hl',{'aria-label':title+' 高光'},h('header.hl-head',{},h('h3',{},title),sub?h('p',{},sub):null),
-    h('div.hl-cards',{},...cards.map(c=>h('article.hl-card',{'data-kind':c.kind},h('p.hl-title',{},c.title),
-      h('span.hl-face',{'aria-hidden':'true'},face(c.id)?.cloneNode(true)||(hasArt('class',classOf(c.id))?art('class',classOf(c.id)):h('i',{},c.who.slice(0,1)))),
-      h('b.hl-who',{},c.who),h('p.hl-value',{},h('strong',{},c.value),h('span',{},c.unit))))));
+  return h('ul.hl-cards',{'aria-label':'高光'},...cards.map(c=>h('li.hl-card',{'data-kind':c.kind},
+    h('span.hl-face',{'aria-hidden':'true'},face(c.id)||icon('user')),
+    h('p.hl-title',{},c.title,h('b',{},c.who)),h('p.hl-value',{},h('strong',{},c.value),h('span',{},c.unit)))));
 }

@@ -57,10 +57,10 @@ internal static class MapScaleTests
         Check.Equal(.125, SharedBoard.Project(c, local).Tokens.Single().X);
         var saved = JsonSerializer.Serialize(c.Board, JsonFiles.Options);
         var placements = new[] { TestMonsters.Place("monster:xmm:skeleton", "石牙", "engage", new(.375, .3125)) };
-        Check.Throws<GameException>(() => RuntimeEncounters.Prepare(c, town, new() { Type = "square", CellPixels = 50 }, "test", c.SceneId, "test", "test", placements, namingVersion: 42));
-        Check.Throws<GameException>(() => RuntimeEncounters.Prepare(c, local, local.Grid with { Distance = 5 }, "test", c.SceneId, "test", "test", placements, namingVersion: 42));
+        Check.Throws<GameException>(() => RuntimeEncounters.Prepare(c, town, new() { Type = "square", CellPixels = 50 }, "test", c.SceneId, "test", "test", placements));
+        Check.Throws<GameException>(() => RuntimeEncounters.Prepare(c, local, local.Grid with { Distance = 5 }, "test", c.SceneId, "test", "test", placements));
         Check.Equal(saved, JsonSerializer.Serialize(c.Board, JsonFiles.Options));
-        var setup = RuntimeEncounters.Prepare(c, local, MapScale.TacticalGrid(local), "test", c.SceneId, "test", "test", placements, namingVersion: 42);
+        var setup = RuntimeEncounters.Prepare(c, local, MapScale.TacticalGrid(local), "test", c.SceneId, "test", "test", placements);
         setup = RuntimeEncounters.Establish(c, local, setup, placements, new RulesEngine(new SequenceDice()));
         Check.True(setup.PreservesMapScale);
         Check.Equal(local.Title, SharedBoard.Project(c, local).Map.Title);

@@ -115,6 +115,51 @@ internal static class CombatAgentMultiplayerTests
         Check.Equal("own-b", nextPage.Entries.Single().SourceId);
     }
 
+    // The words that began a fight may hold a deed for the speaker's turn, which is then taken up as a run of the fight's own. Said
+    // before an ambush was sprung they hold none, whatever the host sets apart: they are done, and nobody reads them twice.
+    public static async Task WordsThatBeganTheFightAreTakenUpOnce()
+    {
+        foreach (bool ambush in new[] { false, true })
+        {
+            var document = StandardCombatTests.Document();
+            document = document with { Scenes = document.Scenes.Select(s => s.Id == "causeway" ? s with { Encounter = s.Encounter! with { Hidden = ambush } } : s).ToArray() };
+            int told = 0;
+            var model = new Model((_, request) =>
+            {
+                var frame = HarnessExecutionProtocolTests.Frame(request); var agent = frame.GetProperty("agent");
+                if (agent.GetProperty("role").GetString() == "exploration")
+                    return frame.GetProperty("context").GetProperty("intent").GetProperty("text").GetString() == "我看看四周。" ? Tool("world_record", new { narrative = "路上很静。" })
+                        : Tool("combat_delegate", new CombatDelegateArgs(agent.GetProperty("encounterId").GetString()!, "有人从暗处出来。", []));
+                if (CombatFlow.Narration(request) is not null || told > 0) return ++told == 1 ? Tool("world_record", new { narrative = "双方都抄起了兵器。", left = new[] { "Arden" } }) : Tool("world_record", new { narrative = "他站稳了脚。" });
+                return Tool("actions_propose", new { candidateId = frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
+                    .First(c => c.GetProperty("label").GetString() is { } label && (label == "开战" || label == RuleNames.Label(document.Scenes.Single(s => s.Id == "causeway").Encounter!.StartLabel))).GetProperty("id").GetString()! });
+            });
+            await using var h = await Host.Start(dice: new SequenceDice([20, 1, .. Enumerable.Repeat(1, 40)]), configure: Configure(model));
+            var response = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("开战的那句话", "Arden", document,
+                Preset with { CombatSystemPrompt = "独立战斗提示" }, Build: FullCreationTests.Named("Arden", CharacterEngine.Fighter)));
+            Check.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+            var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!; string id = owner.Snapshot.Id;
+            h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
+            var parent = await StartSeeded(h, id, new(Id(), (await h.Get(id))!.Version, "我看看四周。")); await Settled(h, id, parent.Id);
+            parent = await Start(h, (await h.Get(id))!, "我蹲下来翻看鞍囊。"); parent = await Settled(h, id, parent.Id);
+            Check.True(parent.Status == "delegated", parent.Status + ":" + parent.Error);
+            var child = await Settled(h, id, (await CombatFlow.Current(h, owner)).Inputs[0].RunId); Check.True(child.Status == "waiting", child.Status + ":" + child.Error);
+            var now = (await h.Get(id))!;
+            await Post<ActionResponse>(h, id, "rolls/respond", new RollResponseRequest(Id(), now.Version, now.PendingRoll!.Id, "roll"));
+            await Post<HarnessRunView>(h, id, $"harness/runs/{child.Id}/resume", new HarnessResumeRequest(Id(), (await h.Get(id))!.Version));
+            child = await Settled(h, id, child.Id); Check.True(child.Status == "completed", child.Status + ":" + child.Error);
+            await Task.Delay(300); await CombatFlow.Narrated(h, owner);
+            var session = await CombatFlow.Current(h, owner); var words = session.Inputs.Where(i => i.Command is null).ToArray();
+            Check.Equal(ambush ? 1 : 2, words.Length);
+            Check.True((await h.Http.GetFromJsonAsync<AdventureBoard>($"/api/v1/campaigns/{id}/adventure"))!.Words is null or { Length: 0 });
+            var runs = h.App.Services.GetRequiredService<HarnessRunStore>();
+            foreach (var word in words) Check.True(runs.Read(id, word.ActorId, word.RunId) is { Status: "completed" } run && run.CombatSessionId == session.Id, word.RunId);
+            Check.True(words.All(w => w.RunId != parent.Id));
+            // And the table still listens.
+            var next = await Start(h, (await h.Get(id))!, "我举盾。"); next = await Settled(h, id, next.Id); Check.True(next.Status == "completed", next.Status + ":" + next.Error);
+        }
+    }
+
     // The next player acts while the host still tells the last one's turn; that telling covers what it was shown, the next one
     // the rest. Whose turn it is is heard at once; a teammate's words meanwhile go into the next telling.
     public static async Task PlayGoesOnWhileTheHostTells()
@@ -123,7 +168,7 @@ internal static class CombatAgentMultiplayerTests
         string startLabel = RuleNames.Label(document.Scenes.Single(s => s.Id == "causeway").Encounter!.StartLabel);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var told = new List<int[]>(); bool hold = false;
+        var told = new List<string[]>(); bool hold = false;
         var model = new Model(async (_, request, ct) =>
         {
             var frame = HarnessExecutionProtocolTests.Frame(request); var agent = frame.GetProperty("agent");
@@ -132,9 +177,7 @@ internal static class CombatAgentMultiplayerTests
             bool narrating = agent.TryGetProperty("narration", out var narration) && narration.ValueKind == System.Text.Json.JsonValueKind.Object;
             if (narrating && narration.GetProperty("pending").GetBoolean())
             {
-                int dashes = narration.GetProperty("records").EnumerateArray().Count(r => r.GetProperty("kind").GetString() == "combat.dash");
-                if (dashes > 0) Check.Equal(dashes, frame.GetProperty("tell").GetProperty("deeds").EnumerateArray().Count(d => d.GetString()!.Contains("疾走") || d.GetString()!.Contains("Dash")));
-                told.Add(narration.GetProperty("records").EnumerateArray().Select(r => r.GetProperty("sequence").GetInt32()).ToArray());
+                told.Add(frame.TryGetProperty("tell", out var tell) ? tell.GetProperty("deeds").EnumerateArray().Select(d => d.GetString()![3..]).ToArray() : []);
                 if (hold) { hold = false; var gate = release; entered.TrySetResult(); await gate.Task.WaitAsync(ct); }
                 return Tool("world_record", new NarrativeHarnessArgs("战况第" + told.Count + "段。"));
             }
@@ -183,8 +226,9 @@ internal static class CombatAgentMultiplayerTests
         Check.True((await h.Http.GetFromJsonAsync<HarnessRunView>($"/api/v1/campaigns/{id}/harness/runs/{child.Id}"))!.Telling);
         await Dash(); release.TrySetResult();
         child = await Settled(h, id, child.Id); Check.True(child.Status == "completed", child.Status + ":" + child.Error);
-        Check.Equal(1, told.Count); Check.Equal(told[0].Max(), (await h.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, false,
+        Check.Equal(1, told.Count); Check.True(0 < (await h.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, false,
             c => Task.FromResult(c.StandardCombatFlow!.NarratedThrough)))!.Value);
+        string[] Dashes(string[] deeds) => deeds.Where(d => d.Contains("移动额度")).ToArray();
 
         told.Clear(); entered = new(TaskCreationOptions.RunContinuationsAsynchronously); release = new(TaskCreationOptions.RunContinuationsAsynchronously); hold = true;
         await End();
@@ -206,7 +250,7 @@ internal static class CombatAgentMultiplayerTests
         var secondTelling = await CombatFlow.Telling(h, owner, 2, guest);
         Check.True(secondTelling.Status == "completed", secondTelling.Status + ":" + secondTelling.Error);
         Check.Equal(2, told.Count);
-        Check.True(told[0].Length > 0 && told[1].Length > 0 && told[0].Max() < told[1].Min(), "Each record is told once, in order: " + string.Join("|", told.Select(t => string.Join(",", t))));
+        Check.True(Dashes(told[0]).Length == 1 && Dashes(told[1]).Length == 1 && Dashes(told[0])[0] != Dashes(told[1])[0], "Each dash is told once, by who did it: " + string.Join("|", told.Select(t => string.Join(",", t))));
         var page = (await h.Http.GetFromJsonAsync<ActivityPage>($"/api/v1/campaigns/{id}/activity"))!;
         Check.True(!page.Entries.Any(e => e.Voices is { Length: > 0 }));
         var held = (await h.Http.GetFromJsonAsync<AdventureBoard>($"/api/v1/campaigns/{id}/adventure"))!.Words!.Single();

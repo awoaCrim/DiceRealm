@@ -15,13 +15,23 @@ public sealed class SqliteWorldMemory : IWorldMemoryIndex
     private readonly int storedCount;
     public int LoadedEntries { get; private set; }
     public int Count => storedCount + pending.Keys.Count(id => Stored(id) is null);
-    private const string Columns = "id,kind,name,summary,status,sceneId,revision,originSequence,updatedSequence,actorId,source,hidden,visibility,revealSceneId,nameKey,summaryKey";
+    private const string Columns = "id,kind,name,summary,status,sceneId,revision,originSequence,updatedSequence,actorId,source,hidden,visibility,revealSceneId,nameKey,summaryKey,named";
     private static readonly string[] Fields = Columns.Split(',');
     private static readonly string Overlay = "SELECT " + string.Join(',', Fields.Select(f => "json_extract(value,'$." + f + "') AS " + f)) + " FROM json_each($pending)";
+
+    // A file written before the last column was there reads it as unset; its next save adds it.
+    private readonly string stored;
+    private static bool HasNamed(SqliteConnection db, SqliteTransaction? tx = null)
+    {
+        using var cmd = db.CreateCommand(); cmd.Transaction = tx;
+        cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('world_entries') WHERE name='named'";
+        return Convert.ToInt32(cmd.ExecuteScalar()) == 1;
+    }
 
     public SqliteWorldMemory(SqliteConnection db, int version)
     {
         this.db = db; this.version = version;
+        stored = HasNamed(db) ? Columns : Columns.Replace(",named", ",0 AS named", StringComparison.Ordinal);
         try
         {
             using var cmd = db.CreateCommand();
@@ -43,7 +53,7 @@ public sealed class SqliteWorldMemory : IWorldMemoryIndex
                 originSequence INTEGER NOT NULL, updatedSequence INTEGER NOT NULL,
                 actorId TEXT NOT NULL, source TEXT NOT NULL, hidden INTEGER NOT NULL,
                 visibility TEXT NOT NULL, revealSceneId TEXT NOT NULL,
-                nameKey TEXT NOT NULL, summaryKey TEXT NOT NULL);
+                nameKey TEXT NOT NULL, summaryKey TEXT NOT NULL, named INTEGER NOT NULL DEFAULT 0);
             CREATE UNIQUE INDEX world_names ON world_entries(kind,nameKey);
             CREATE INDEX world_recent ON world_entries(updatedSequence DESC,id);
             CREATE INDEX world_scene_recent ON world_entries(sceneId,updatedSequence DESC,id);
@@ -57,7 +67,7 @@ public sealed class SqliteWorldMemory : IWorldMemoryIndex
     private WorldMemoryEntry? Stored(string id)
     {
         if (cache.TryGetValue(id, out var entry)) return entry;
-        using var cmd = db.CreateCommand(); cmd.CommandText = "SELECT " + Columns + " FROM world_entries WHERE id=$id";
+        using var cmd = db.CreateCommand(); cmd.CommandText = "SELECT " + stored + " FROM world_entries WHERE id=$id";
         cmd.Parameters.AddWithValue("$id", id);
         using var rows = cmd.ExecuteReader(); entry = rows.Read() ? Decode(rows) : null;
         cache.Add(id, entry); return entry;
@@ -85,8 +95,8 @@ public sealed class SqliteWorldMemory : IWorldMemoryIndex
         string index = token is null ? "" : " AND id IN (SELECT entryId FROM world_terms WHERE token=$token)";
         if (token is not null) cmd.Parameters.AddWithValue("$token", token);
         string source = pending.Count == 0
-            ? "SELECT " + Columns + " FROM world_entries WHERE 1=1" + index
-            : "SELECT " + Columns + " FROM world_entries WHERE id NOT IN (SELECT json_extract(value,'$.id') FROM json_each($pending))" + index + " UNION ALL " + Overlay;
+            ? "SELECT " + stored + " FROM world_entries WHERE 1=1" + index
+            : "SELECT " + stored + " FROM world_entries WHERE id NOT IN (SELECT json_extract(value,'$.id') FROM json_each($pending))" + index + " UNION ALL " + Overlay;
         if (pending.Count != 0) cmd.Parameters.AddWithValue("$pending", JsonSerializer.Serialize(pending.Values.Select(Row), JsonFiles.Options));
         var where = new List<string>();
         if (!q.IncludePrivate)
@@ -125,7 +135,7 @@ public sealed class SqliteWorldMemory : IWorldMemoryIndex
         try
         {
             var entry = new WorldMemoryEntry(rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetString(3), rows.GetString(4), rows.GetString(5),
-                rows.GetInt32(6), rows.GetInt32(7), rows.GetInt32(8), rows.GetString(9), rows.GetString(10), rows.GetInt32(11) != 0, rows.GetString(12), rows.GetString(13));
+                rows.GetInt32(6), rows.GetInt32(7), rows.GetInt32(8), rows.GetString(9), rows.GetString(10), rows.GetInt32(11) != 0, rows.GetString(12), rows.GetString(13), rows.GetInt32(16) != 0);
             WorldMemoryIndex.Validate(entry, version + (pendingRead && pending.ContainsKey(entry.Id) ? 1 : 0));
             if (WorldMemoryIndex.Key(entry.Name) != rows.GetString(14) || WorldMemoryIndex.Key(entry.Summary) != rows.GetString(15)) throw WorldMemoryIndex.Invalid();
             LoadedEntries++; return entry;
@@ -134,10 +144,15 @@ public sealed class SqliteWorldMemory : IWorldMemoryIndex
     }
     private static object Row(WorldMemoryEntry e) => new { e.Id, e.Kind, e.Name, e.Summary, e.Status, e.SceneId, e.Revision, e.OriginSequence,
         e.UpdatedSequence, e.ActorId, e.Source, hidden = e.Hidden ? 1 : 0, e.Visibility, e.RevealSceneId,
-        nameKey = WorldMemoryIndex.Key(e.Name), summaryKey = WorldMemoryIndex.Key(e.Summary) };
+        nameKey = WorldMemoryIndex.Key(e.Name), summaryKey = WorldMemoryIndex.Key(e.Summary), named = e.Named ? 1 : 0 };
     public void Save(SqliteConnection target, SqliteTransaction tx, int currentVersion) => Write(target, tx, pending.Values, currentVersion);
     public static void Write(SqliteConnection db, SqliteTransaction tx, IEnumerable<WorldMemoryEntry> entries, int version)
     {
+        if (!HasNamed(db, tx))
+        {
+            using var add = db.CreateCommand(); add.Transaction = tx;
+            add.CommandText = "ALTER TABLE world_entries ADD COLUMN named INTEGER NOT NULL DEFAULT 0"; add.ExecuteNonQuery();
+        }
         using var row = db.CreateCommand(); row.Transaction = tx;
         row.CommandText = "INSERT INTO world_entries(" + Columns + ") VALUES(" + string.Join(',', Fields.Select(f => "$" + f)) + ") ON CONFLICT(id) DO UPDATE SET " +
             string.Join(',', Fields.Skip(1).Select(f => f + "=excluded." + f));
@@ -149,7 +164,7 @@ public sealed class SqliteWorldMemory : IWorldMemoryIndex
         {
             WorldMemoryIndex.Validate(e, version);
             object[] values = [e.Id, e.Kind, e.Name, e.Summary, e.Status, e.SceneId, e.Revision, e.OriginSequence, e.UpdatedSequence,
-                e.ActorId, e.Source, e.Hidden ? 1 : 0, e.Visibility, e.RevealSceneId, WorldMemoryIndex.Key(e.Name), WorldMemoryIndex.Key(e.Summary)];
+                e.ActorId, e.Source, e.Hidden ? 1 : 0, e.Visibility, e.RevealSceneId, WorldMemoryIndex.Key(e.Name), WorldMemoryIndex.Key(e.Summary), e.Named ? 1 : 0];
             for (int i = 0; i < Fields.Length; i++) row.Parameters[i].Value = values[i];
             row.ExecuteNonQuery(); clear.Parameters[0].Value = e.Id; clear.ExecuteNonQuery(); term.Parameters[1].Value = e.Id;
             foreach (string token in WorldMemoryIndex.Tokens(e.Name).Concat(WorldMemoryIndex.Tokens(e.Summary)).Distinct(StringComparer.Ordinal))

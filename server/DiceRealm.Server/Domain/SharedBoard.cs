@@ -6,6 +6,7 @@ public static partial class SharedBoard
     {
         if (entity.ActorId.Length > 0 && !PartyEngine.Characters(c).Any(p => p.Id == entity.ActorId && p.Character.Id == entity.CharacterId)) return false;
         if (!publicOnly && PartyEngine.IsHost(c)) return true;
+        if (c.Combat is { Status: "active" } fight && fight.Units.Any(u => u.BoardEntityId == entity.Id && StandardCombatEngine.Lurks(u))) return false;
         if (entity.Appearance.Visibility != "player" && !EncounterConcealment.PresentedTo(c, entity.Id, c.ActingActorId)) return false;
         return entity.Source.Kind != "npc" || ContentRuntime.World(c).Npcs.Any(n => n.Id == entity.Source.Id);
     }
@@ -25,15 +26,18 @@ public static partial class SharedBoard
             entities.Select(e =>
             {
                 var stats = Statistics(c, e); var p = PlacementOn(e, map.Id)!;
-                return new BoardTokenView(e.Id, e.Id[..8], e.Appearance.Name, e.Kind, e.Appearance.Summary, BoardArt.Icon(e),
+                return new BoardTokenView(e.Id, e.Id[..8], e.Appearance.Name, e.Kind, About(c, e), BoardArt.Icon(e),
                     p.X, p.Y, p.OnMap, CanControl(c, e), e.Appearance.Visibility, stats?.HitPoints, stats?.MaxHitPoints,
-                    stats?.Conditions ?? [], p.Path, e.ActorId) { Surrendered = stats?.Surrendered, Size = stats?.Size ?? (e.Source.Kind == "enemy" ? ContentRuntime.FindEncounter(c, e.Source.EncounterId)?.Enemies.FirstOrDefault(x => x.Id == e.Source.Id)?.Stats?.Size[0] : null) };
+                    stats?.Conditions ?? [], p.Path, e.ActorId) { NpcId = e.Source.Kind == "npc" ? e.Source.Id : e.Source.Kind == "enemy" ? ContentRuntime.FindEncounter(c, e.Source.EncounterId)?.Enemies.FirstOrDefault(x => x.Id == e.Source.Id)?.NpcId : null, Surrendered = stats?.Surrendered, Size = stats?.Size ?? (e.Source.Kind == "enemy" ? ContentRuntime.FindEncounter(c, e.Source.EncounterId)?.Enemies.FirstOrDefault(x => x.Id == e.Source.Id) is { } sized ? StandardMonsters.Size(sized) : null : null) };
             }).ToArray(),
             [], // Legacy response field; operation history is no longer recorded or exposed.
             (c.Board?.Moves ?? []).Where(m => m.Status == "pending" && m.Origin.MapId == map.Id && m.Destination.MapId == map.Id &&
                 ids.Contains(m.EntityId) && (m.ActorId == c.ActingActorId || PartyEngine.IsHost(c)))
                 .Select(m => new BoardMoveView(m.Id, m.EntityId, m.Destination.X, m.Destination.Y, m.Destination.Path, m.RulingId)).ToArray());
     }
+    // A foe's piece goes by the foe's own name; what it is stands beside it.
+    private static string About(Campaign c, BoardEntity e) => e.Appearance.Summary.Length > 0 || e.Source.Kind != "enemy" ? e.Appearance.Summary
+        : ContentRuntime.FindEncounter(c, e.Source.EncounterId)?.Enemies.FirstOrDefault(x => x.Id == e.Source.Id) is { } foe && NpcNames.Kind(c, foe) is var kind && kind != e.Appearance.Name ? kind : "";
     // A person who has gone is no longer where their piece last stood; pieces on other maps stay as they were left.
     public static void TakeOff(Campaign c, string npcId)
     {
@@ -49,7 +53,7 @@ public static partial class SharedBoard
         Character? character = entity.ActorId.Length > 0
             ? PartyEngine.Snapshot(c).Members.Single(p => p.Id == entity.ActorId).Character : entity.Character;
         if ((publicOnly || !PartyEngine.IsHost(c)) && character is not null) character = character with { Build = null, Creation = null };
-        return new(c.Version, entity.Id, entity.Appearance.Name, entity.Kind, entity.Appearance.Summary, BoardArt.Icon(entity),
+        return new(c.Version, entity.Id, entity.Appearance.Name, entity.Kind, About(c, entity), BoardArt.Icon(entity),
             entity.ActorId, entity.FactionId, CanControl(c, entity), Statistics(c, entity),
             !publicOnly && PartyEngine.IsHost(c) ? entity.Source : null, character);
     }
@@ -86,17 +90,9 @@ public static partial class SharedBoard
         if (request.Operation == "spawn")
         {
             var spawns = request.Spawns!;
-            var reservedNames = namingVersion < NpcNames.Version ? null : NpcNames.Reserved(c,
-                spawns.Where(s => s?.Appearance is not null).Select(s => s.Appearance.Name)
-                    .Concat(spawns.Where(s => s?.Build?.Identity is not null).Select(s => s.Build!.Identity!.Name))
-                    .Concat(spawns.Where(s => s?.Source?.Kind == "npc")
-                        .Select(s => c.Adventure?.Npcs.FirstOrDefault(n => n.Id == s.Source.Id) is { } npc ? ContentRuntime.PublicName(c, npc) : null).OfType<string>())
-                    .Concat(spawns.Where(s => s?.Source?.Kind == "enemy")
-                        .Select(s => ContentRuntime.FindEncounter(c, s.Source.EncounterId)?.Enemies.FirstOrDefault(e => e.Id == s.Source.Id)?.Name).OfType<string>()));
             foreach (var spawn in spawns)
             {
-                var entity = Create(c, entities, spawn, narrator, controlPlayers: controlPlayers,
-                    namingVersion: namingVersion, reservedNames: reservedNames);
+                var entity = Create(c, entities, spawn, narrator, controlPlayers: controlPlayers, namingVersion: namingVersion);
                 if (!arrival && entities.Any(e => e.Id == entity.Id) && Held(c, entity, narrator))
                     throw new GameException("board_move_restricted", "此实例有已知移动限制；再次摆放不能绕过原移动裁定。", 409);
                 if (changedIds.Contains(entity.Id)) throw Invalid("同一批不能重复摆放同一实例。");
@@ -145,6 +141,8 @@ public static partial class SharedBoard
                     var appearance = request.Appearance!;
                     if (namingVersion >= NpcNames.Version && entity.ActorId.Length > 0)
                         appearance = appearance with { Name = PartyEngine.CharacterFor(c, entity.ActorId).Name };
+                    // A foe keeps the name it was given: the records and the turn order have it too.
+                    if (entity.Source.Kind == "enemy") appearance = appearance with { Name = entity.Appearance.Name };
                     updated = entity with { Appearance = appearance }; break;
                 case "remove": updated = WithPlacement(entity, placement with { OnMap = false, Path = [] }); break;
             }
@@ -180,7 +178,7 @@ public static partial class SharedBoard
     }
 
     private static BoardEntity Create(Campaign c, List<BoardEntity> entities, BoardSpawn spawn, bool narrator, bool encounterSetup = false, bool controlPlayers = false,
-        int namingVersion = NpcNames.Version, ISet<string>? reservedNames = null)
+        int namingVersion = NpcNames.Version)
     {
         if (spawn is null || spawn.Source is null || spawn.Appearance is null || spawn.ExistingId is null || spawn.ActorId is null) throw Invalid();
         if (spawn.ExistingId.Length > 0)
@@ -196,7 +194,6 @@ public static partial class SharedBoard
         string actor = "", characterId = "", faction = "";
         BoardStatistics? statistics = spawn.Statistics; var appearance = spawn.Appearance; var source = spawn.Source;
         Character? builtCharacter = null;
-        string? sourceName = null;
         if (spawn.Build is not null)
         {
             if (narrator || !PartyEngine.IsHost(c)) throw new GameException("forbidden", "完整NPC建卡由主持提交已验证的构筑选择。", 403);
@@ -229,8 +226,7 @@ public static partial class SharedBoard
                     var existing = entities.SingleOrDefault(e => e.Source.Kind == "npc" && e.Source.Id == npc.Id);
                     if (existing is not null) return existing;
                     faction = npc.FactionId;
-                    sourceName = ContentRuntime.PublicName(c, npc);
-                    if (namingVersion >= NpcNames.Version && !NpcNames.IsGeneric(sourceName)) appearance = appearance with { Name = sourceName };
+                    if (namingVersion >= NpcNames.Version) appearance = appearance with { Name = ContentRuntime.PublicName(c, npc) };
                     break;
                 case "enemy":
                     if (statistics is not null || spawn.Kind != "creature") throw Invalid("遭遇单位的初始数值来自原内容。");
@@ -244,8 +240,7 @@ public static partial class SharedBoard
                     statistics = new(enemy.HitPoints, enemy.HitPoints, enemy.ArmorClass, enemy.Speed, enemy.InitiativeModifier,
                         SavingThrows: enemy.SavingThrows);
                     source = source with { RulesId = enemy.RulesId ?? "" };
-                    sourceName = NpcNames.InstanceName(c, encounter, enemy);
-                    if (namingVersion >= NpcNames.Version && !encounterSetup && appearance.Name == NpcNames.EnemyName(c, enemy)) appearance = appearance with { Name = sourceName };
+                    if (namingVersion >= NpcNames.Version && !encounterSetup) appearance = appearance with { Name = NpcNames.InstanceName(c, encounter, enemy) };
                     break;
                 case "custom":
                     if (source.Id.Length != 0 || source.EncounterId.Length != 0 || source.RulesId.Length != 0) throw Invalid("自定义单位不能冒充规则来源。");
@@ -254,16 +249,9 @@ public static partial class SharedBoard
                 default: throw Invalid("来源须为player、npc、enemy或custom。");
             }
         }
-        if (appearance.IconKey.Length == 0) appearance = appearance with { IconKey = BoardArt.Default(appearance.Name, source.Kind, source.RulesId) };
-        if (namingVersion >= NpcNames.Version && spawn.Kind == "creature" && actor.Length == 0 && !encounterSetup)
-        {
-            // Full builds retain their validated identity. A named author source wins over a
-            // generic appearance, while a supplied individual name on a template stays intact.
-            string name = builtCharacter?.Name ?? (NpcNames.IsGeneric(appearance.Name) && sourceName is not null && !NpcNames.IsGeneric(sourceName)
-                ? sourceName : appearance.Name);
-            appearance = appearance with { Name = builtCharacter is null
-                ? NpcNames.ForCreation(name, reservedNames ?? NpcNames.Reserved(c, entities.Select(e => e.Appearance.Name))) : name };
-        }
+        if (appearance.IconKey.Length == 0) appearance = appearance with { IconKey = BoardArt.Default(source.Kind, source.RulesId) };
+        // A full build goes by the name it was built with.
+        if (builtCharacter is not null) appearance = appearance with { Name = builtCharacter.Name };
         if (source.Kind is "npc" or "enemy") source = source with { ContentVersion = c.Adventure!.Version };
         string id;
         do id = Guid.NewGuid().ToString();

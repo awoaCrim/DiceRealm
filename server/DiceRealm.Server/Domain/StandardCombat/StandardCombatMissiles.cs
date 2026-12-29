@@ -14,10 +14,12 @@ public sealed partial class StandardCombatEngine
     private static ActionChoice MissileChoice(Campaign c, CastChoice o, SpellCard card)
     {
         var s = o.Source; var caster = Unit(c, c.ActingActorId);
+        bool sources = CharacterPlayEngine.SpellSources(PartyEngine.CharacterFor(c, caster.Id)).Count(x => x.SpellId == s.SpellId) > 1;
         return Choice("combat.cast", o.Key, s.Name + " / " + caster.Name + "（" + s.Source + "）", caster.Name,
             "先编辑分配；确认施放时才消耗1 Magic动作；" + (s.Resource == "" ? "此来源无资源消耗" : MagicItems.Spent(s)),
             $"{Darts(card, o.SlotLevel)}枚飞弹，每枚{Dart(card)}，{card.Range}尺内可见目标。先编辑确切分配（可取消、此时无消耗/骰点），分配完成后本人另行确认Magic动作和原来源，再开放各目标的反应。" +
-            (Spoken(s.SpellId) ? "须能发声" : "无需发声") + (Gestured(s.SpellId) ? "，且需要手势（可免费收起一件武器腾出手）。" : "。") + (MagicItems.ChargeLevel(s.Resource) == 0 && SlotLevel(s.Resource) > 0 ? "每个回合最多消耗一个法术位。" : ""));
+            (Spoken(s.SpellId) ? "须能发声" : "无需发声") + (Gestured(s.SpellId) ? "，且需要手势（可免费收起一件武器腾出手）。" : "。") + (MagicItems.ChargeLevel(s.Resource) == 0 && SlotLevel(s.Resource) > 0 ? "每个回合最多消耗一个法术位。" : "")) with
+            { Subject = s.SpellId, Name = s.Name, Source = sources ? s.Source : null, Pay = s.Resource == "" ? "" : MagicItems.Spent(s), Effect = $"{Darts(card, o.SlotLevel)}枚飞弹，每枚{Dart(card)}，{card.Range}尺内可见目标。" };
     }
     private static ActionChoice[] MissileChoices(Campaign c, CombatUnit p)
     {
@@ -67,7 +69,7 @@ public sealed partial class StandardCombatEngine
             if (!Npc(Unit(c, id))) Queue(c, new() { Kind = "missile-shield", ActorId = p.Id, TargetId = id });
         Queue(c, new() { Kind = "missile-impact", ActorId = p.Id, TargetId = p.Id, Missiles = plan });
         var card = SpellCards.Get(plan.SpellId);
-        Add(c, "combat.cast", p.Id, $"{card.Label}：来源{option.Source.Source}，消耗{option.Source.Resource}；" +
+        AddCast(c, p, card, $"{card.Label}：来源{option.Source.Source}，消耗{option.Source.Resource}；" +
             string.Join("、", plan.Targets.GroupBy(id => id).Select(g => Unit(c, g.Key).Name + "×" + g.Count())) + $"。所有反应之前不掷伤害。每枚独立{Dart(card)}，同次伤害先全部结算，再处理每枚造成的专注触发（本实现明确政策）。", targets: plan.Targets,
             displayText: p.Name + "施放「" + option.Source.Name + "」，飞弹飞向" + string.Join("、", plan.Targets.Distinct().Select(id => Unit(c, id).Name)) + "。");
     }

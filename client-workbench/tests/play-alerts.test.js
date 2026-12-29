@@ -18,12 +18,15 @@ test('the strip names whose words the host is on and who is waited on for what',
   const each=seatsModel([{actorId:'a',state:'consent'},{actorId:'b',state:'consent'},{actorId:'c',state:'host'}],{names,words:[{actorId:'c',state:'heard',text:'我去看看'}]}).flatMap(x=>x.each);
   assert.deepEqual(each.map(x=>[x.name,x.label,x.text||''].join('|')),['铁锋|等点头|','岚音|等点头|','阿瓜|主持在回应|我去看看'],'the hover card goes seat by seat');
   assert.deepEqual(read([{actorId:'b',state:'roll',what:'dexterity',save:true}]),['岚音|等投掷：敏捷豁免|']);
+  assert.deepEqual(read([{actorId:'a',state:'roll',what:'death'},{actorId:'b',state:'roll',what:'death'}],{self:'a'}),['死亡豁免|未掷 铁锋、岚音|']);
+  assert.deepEqual(read([{actorId:'a',state:'roll',what:'death'},{actorId:'b',state:'choice'}],{self:'a'}),['岚音|等选择|'],'what is asked of oneself is on the card');
+  assert.deepEqual(read([{actorId:'a',state:'initiative'}],{self:'a'}),[]);
   // A check whose matter is hidden says only that a roll is awaited.
   assert.deepEqual(read([{actorId:'b',state:'roll'}]),['岚音|等投掷|']);
   // A proposal waits for the others: whoever made it is no longer the host's business.
   assert.deepEqual(read([{actorId:'a',state:'proposed'},{actorId:'b',state:'consent'},{actorId:'c',state:'consent'}]),['岚音、阿瓜|等点头|']);
-  assert.deepEqual(read([]),['主持|等你们行动|']);
-  assert.deepEqual(read([],{fight:true,telling:true}),['主持|在写|']);
+  assert.deepEqual(read([]),[]);
+  assert.deepEqual(read([],{telling:true}),['主持|在写|']);
 });
 
 const snap=more=>({version:3,archived:false,party:{selfActorId:'a',members:[{id:'a',role:'player',character:{name:'铁锋',hitPoints:9,maxHitPoints:12}},{id:'b',role:'player',character:{name:'岚音',hitPoints:8,maxHitPoints:8}}]},...more});

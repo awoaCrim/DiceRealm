@@ -81,7 +81,7 @@ public sealed record HarnessAdventureBook(string ChapterId, string Text, string[
         var texts = document.Chapters!.Select(Places).SelectMany(p => p).Where(p => p.Key.Length > 0).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
         string overview = Places(chapter)[""];
         // What a place is about, without the words that greet the players there.
-        string Gist(string id) => texts.GetValueOrDefault(id, "").Split('\n').Where(l => l.Length > 0).OrderBy(l => l.StartsWith("入场：", StringComparison.Ordinal)).FirstOrDefault() is { } line
+        string Gist(string id) => texts.GetValueOrDefault(id, "").Split('\n').Where(l => l.Length > 0).OrderBy(l => document.Scenes.FirstOrDefault(s => s.Id == id)?.Arrival is { Length: > 0 } arrival && l.EndsWith(arrival.Split('\n')[0], StringComparison.Ordinal)).FirstOrDefault() is { } line
             ? "：" + (line.Length <= Brief ? line : line[..Brief] + "…") : "";
 
         var text = new StringBuilder("# 剧本正文：" + chapter.Title + "（sourceId=" + chapter.Id + "，只有你能看到）\n");

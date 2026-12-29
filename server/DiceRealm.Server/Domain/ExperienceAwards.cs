@@ -23,7 +23,7 @@ public static class ExperienceAwards
     {
         if (!ContentRuntime.Ready(c) || c.Adventure!.Experience is not { } table) return [];
         return table.Where(e => !Granted(c, e.Id) && ContentRuntime.Matches(c, e.When))
-            .Select(e => Grant(c, e.Id, e.Reason, e.Amount, e.Each)).OfType<string>().ToArray();
+            .Select(e => Grant(c, e.Id, e.Reason, e.Amount, e.Each, e.About is { } about && Revealed.AllKnow(c, about) ? e.Reason : "")).OfType<string>().ToArray();
     }
     public static Resolution Settle(Campaign c, Resolution result) => With(c, result, Settle(c));
 
@@ -34,7 +34,7 @@ public static class ExperienceAwards
         bool written = c.Adventure?.Scenes.Any(s => s.Encounter?.Id == encounter.Id) == true;
         int worth = encounter.Enemies.Sum(Worth);
         if (!(written && c.Adventure!.Experience is not null) && worth > 0 && !Granted(c, "encounter:" + encounter.Id) &&
-            Grant(c, "encounter:" + encounter.Id, encounter.Title.Length > 0 ? encounter.Title : encounter.StartLabel, worth, false) is { } line)
+            Grant(c, "encounter:" + encounter.Id, encounter.Title.Length > 0 ? encounter.Title : encounter.StartLabel, worth, false, Revealed.Fight(c, encounter)) is { } line)
             lines.Add(line);
         return lines.ToArray();
     }
@@ -48,7 +48,8 @@ public static class ExperienceAwards
     internal static (string Id, Character Character)[] Living(Campaign c) => PartyEngine.Characters(c)
         .Where(p => !GameLifecycle.Dead(c, p.Id) && p.Character.Build is not null).Select(p => (p.Id, p.Character)).ToArray();
     private static bool Granted(Campaign c, string source) => c.AdvancementAwards?.Any(a => a.Source == source) == true;
-    private static string? Grant(Campaign c, string source, string reason, int amount, bool each)
+    // told: what the players read it was for; empty when that would name what they have not heard of.
+    private static string? Grant(Campaign c, string source, string reason, int amount, bool each, string told)
     {
         var living = Living(c);
         int share = living.Length == 0 ? 0 : each ? amount : amount / living.Length;
@@ -61,6 +62,6 @@ public static class ExperienceAwards
             AdvancementOpportunities.Award(c, new("", c.Version, member.Id, "experience", room, reason), source);
             given++;
         }
-        return given == 0 ? null : $"{reason}：{(living.Length == 1 ? living[0].Character.Name : "每人")}获得 {share} 经验值。";
+        return given == 0 ? null : $"{(told.Length == 0 ? "" : told + "：")}{(living.Length == 1 ? living[0].Character.Name : "每人")}获得 {share} 经验值。";
     }
 }

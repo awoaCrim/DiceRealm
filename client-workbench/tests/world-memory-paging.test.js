@@ -82,10 +82,10 @@ test('category switches keep query, reset offset and ignore older requests inclu
   const query=input(card,'搜索记录');query.value='灯';await click(button(card,'任务'));
   assert.deepEqual(reads[2].args,{expectedVersion:4,query:'灯',kind:'quest',offset:0,limit:32,scope:'host'});
   reads[2].reject(new Error('临时读取失败'));await settle();assert.match(card.textContent,/临时读取失败/);
-  assert.equal(tabs[1].getAttribute('aria-selected'),'true');assert.equal(query.value,'灯');
+  assert.equal(tabs[0].getAttribute('aria-selected'),'true');assert.equal(query.value,'灯');
   query.dispatchEvent({type:'keydown',key:'Enter',preventDefault(){}});await settle();assert.equal(reads[3].args.kind,'quest');
   reads[3].resolve({...page([]),total:0});await settle();assert.match(card.textContent,/没有符合条件的任务/);
-  tabs[1].dispatchEvent({type:'keydown',key:'ArrowRight',preventDefault(){}});
+  tabs[1].dispatchEvent({type:'keydown',key:'ArrowDown',preventDefault(){}});
   assert.equal(document.activeElement,tabs[2]);assert.equal(reads[4].args.kind,'place');
   assert.deepEqual(tabs.map(tab=>tab.tabIndex),[-1,-1,0,-1,-1]);
   reads[4].resolve({...page([]),total:0});await settle();

@@ -68,7 +68,7 @@ internal static class StoryIntentContextTests
                 Check.True(request.Tools.Single(t => t.Name == "actions_propose").Description.Contains("完整含义"));
                 Check.True(request.Rules.Contains("不替玩家加上承诺、接任务"), "no invented agreements or accepted quests");
                 Check.True(!request.Tools.Any(t => t.Name == "ruling_request") && request.Rules.Contains("没有人类主持"), "no human host to wait for");
-                Check.True(request.Rules.Contains("威胁、对峙、发现敌人 → 仍按交流处理"), "threats do not count as attacks");
+                Check.True(request.Rules.Contains("威胁、对峙、发现敌人、跟对面耍嘴皮子拖时间 → 仍按交流处理"), "threats do not count as attacks");
                 return Tool("world_record", new NarrativeHarnessArgs("莫娜回答了当前问题，没有替你决定接下委托。", []));
             }
             catch (Exception e) { failure = e; throw; }

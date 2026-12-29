@@ -83,7 +83,7 @@ public sealed partial class StandardCombatEngine
         if (option.Maintain)
         {
             p.ActionAvailable = false; SetTurn(p, t => t with { Maintained = true });
-            Add(c, "combat.cast", p.Id, $"{option.Source.Name}：用Magic动作维持控制。", displayText: $"{p.Name}凝神维持「{card.Label}」。");
+            AddCast(c, p, card, $"{option.Source.Name}：用Magic动作维持控制。", displayText: $"{p.Name}凝神维持「{card.Label}」。");
             return;
         }
         // A held spell made again or moved: no slot, and the action its card names.
@@ -113,7 +113,7 @@ public sealed partial class StandardCombatEngine
         var ch = PartyEngine.CharacterFor(c, p.Id);
         var (read, text, check) = MagicItems.ReadCheck(ch, option.Source, Roll);
         if (check is null) return true;
-        Add(c, "combat.cast", p.Id, $"{p.Name}{text}。", check: check, displayText: read ? $"{p.Name}念出{option.Source.Source}上的咒文。" : $"{option.Source.Source}上的字迹化为灰烬，法术没有成形。");
+        AddCast(c, p, Card(option.Source.SpellId)!, $"{p.Name}{text}。", check: check, displayText: read ? $"{p.Name}念出{option.Source.Source}上的咒文。" : $"{option.Source.Source}上的字迹化为灰烬，法术没有成形。");
         if (!read) { PartyEngine.SetCharacter(c, p.Id, MagicItems.Spend(ch, option.Source.Resource)); Reveal(c, p); }
         return read;
     }

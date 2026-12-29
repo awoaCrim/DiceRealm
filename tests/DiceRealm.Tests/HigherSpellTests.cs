@@ -1097,6 +1097,13 @@ internal static class HigherSpellTests
         Check.Equal(100000 + 3600L, c.ElapsedSeconds);
         Check.Equal(3, PlayResources.LongRest(back).Ordeal);
         Check.True(RulesEngine.TestModifierParts(back, "strength", "", false).Any(x => x.Kind == "ordeal" && x.Value == -4));
+        // The sheet shows the numbers it rolls with.
+        if (back.BuildMechanics is { } built)
+        {
+            var shown = WearableEquipment.Project(c, back).BuildMechanics!;
+            Check.Equal(built.InitiativeBonus - 4, shown.InitiativeBonus);
+            Check.Equal(RulesEngine.PassivePerception(back), shown.PassivePerception);
+        }
         return Task.CompletedTask;
     }
 

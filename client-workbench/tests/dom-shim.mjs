@@ -20,6 +20,7 @@ class Element {
     return node;
   }
   append(...nodes){nodes.forEach(n=>{if(n==null||n===false)return;this.appendChild(n);});}
+  replaceWith(...nodes){const list=this.parentNode.childNodes,at=[...list].indexOf(this),after=[...list].slice(at+1),host=this.parentNode;for(const n of [this,...after])n.remove();host.append(...nodes,...after);}
   replaceChildren(...nodes){this.children=[];this._text='';this.append(...nodes.map(node=>node!==null&&typeof node==='object'?node:{__text:true,textContent:String(node)}));}
   removeChild(node){this.children=this.children.filter(c=>c!==node);return node;}
   remove(){this.parentNode?.removeChild(this);}
@@ -59,7 +60,7 @@ function matches(el,sel){
   const attr=sel.match(/\[([^\]]+)\]/),base=sel.replace(/\[[^\]]+\]/g,''),parts=base.split('.').filter(Boolean);
   let tag=null,classes=parts;
   if(!base.startsWith('.')){tag=parts.shift();classes=parts;}
-  if(tag&&el.tagName!==tag.toUpperCase())return false;
+  if(tag&&tag!=='*'&&el.tagName!==tag.toUpperCase())return false;
   if(classes.some(c=>!el.classList.contains(c)))return false;
   if(attr){
     const raw=attr[1],name=raw.replace(/=.*$/,''),want=raw.includes('=')?raw.split('=')[1].replace(/^["']|["']$/g,''):null;

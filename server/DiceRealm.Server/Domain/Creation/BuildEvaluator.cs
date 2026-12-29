@@ -41,7 +41,7 @@ public static class BuildEvaluator
         var resolver = new BuildChoices(data, build, issues); resolver.Resolve(cls, species, background);
         var (inventory, copper) = Equipment(data, build, cls, background, resolver, issues);
         resolver.Finish();
-        var notices = new List<string> { "仅创建一级单职业角色；建卡选择与游戏内自动结算分开。未自动化的能力、法术、装备效果需主持裁定，不会由文字直接修改数值。", "改变职业、物种、背景或来源分支后，请复查依赖步骤；当前选择须重新检查后才能采用。" };
+        var notices = new List<string>();
         if (resolver.Skills.Count != resolver.Skills.Distinct().Count()) notices.Add("存在重复获得的技能熟练：同一技能只计一次熟练加值，不自动叠加、转换为专精或赠送其他技能。");
         // The numbers do not depend on the name or story, so a build missing only those still previews.
         Character? character = null;

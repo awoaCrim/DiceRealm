@@ -15,7 +15,8 @@ public static class StandardMonsters
         e.RulesId is { } id && id.StartsWith("monster:", StringComparison.Ordinal) && e.SavingThrows is null &&
         e.HitPoints == s.HitPoints && e.ArmorClass == s.ArmorClass && e.Speed == s.Speed.GetValueOrDefault("walk") && e.InitiativeModifier == s.Initiative;
     public static int? Save(ContentEnemy e, string ability) => e.Stats is { } s ? s.Saves[ability] : e.SavingThrows?.GetValueOrDefault(ability);
-    public static string? Size(ContentEnemy e) => e.Stats?.Size[0];
+    // "Medium or Small" is the stat block's leave to choose, not a small creature: it is Medium unless somebody says otherwise.
+    public static string? Size(ContentEnemy e) => e.Stats?.Size is not { } sizes ? null : sizes.Contains("M") ? "M" : sizes[0];
     public static bool Larger(ContentEnemy e) => Size(e) is "L" or "H" or "G";
     public static bool Is(ContentEnemy e, params string[] types) => e.Stats is { } s && types.Contains(s.Type);
     public static MonsterFeatures? Features(ContentEnemy e) => e.Stats?.Features;

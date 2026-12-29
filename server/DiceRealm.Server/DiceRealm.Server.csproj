@@ -23,6 +23,7 @@
     <EmbeddedResource Include="Application/character-rule-sections.json" LogicalName="DiceRealm.RuleSections.json" />
     <EmbeddedResource Include="Application/dm-tools-2024.json" LogicalName="DiceRealm.DmTools.2024.json" />
     <EmbeddedResource Include="Domain/CharacterPlay/item-metadata.json" LogicalName="DiceRealm.ItemMetadata.json" />
+    <EmbeddedResource Include="Domain/npc-names.json" LogicalName="DiceRealm.NpcNames.json" />
     <EmbeddedResource Include="Domain/CharacterPlay/equipment-packs.json" LogicalName="DiceRealm.EquipmentPacks.json" />
     <EmbeddedResource Include="Domain/CharacterPlay/action-repertoire.json" LogicalName="DiceRealm.ActionRepertoire.json" />
     <EmbeddedResource Include="../../schemas/adventure-v1.schema.json" LogicalName="DiceRealm.Workbench.schemas.adventure-v1.schema.json" />

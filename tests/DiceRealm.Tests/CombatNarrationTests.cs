@@ -30,13 +30,45 @@ internal static class CombatNarrationTests
         return reopened;
     }
 
+    // The things to tell: a blow with its wound and what the weapon's mastery did, who did it, in the table's words, and no bookkeeping.
+    public static Task DeedsNameTheDoerAndTheMastery()
+    {
+        HarnessCombatBeat Beat(int n, string actor, string kind, string text) => new(n, actor, kind, text, "public");
+        var names = new Dictionary<string, string> { ["a"] = "阿瓜", ["f"] = "弗林" };
+        var deeds = HarnessProviderContext.Deeds([Beat(1, "a", "initiative", "阿瓜 先攻 12。"), Beat(2, "a", "combat.cover", "铁锋不在桌前，由同伴代为行动。"),
+            Beat(3, "a", "attack", "阿瓜攻击弗林：命中。"), Beat(4, "f", "damage", "弗林承受12点Piercing伤害。"), Beat(5, "a", "mastery_vex", "阿瓜看准了弗林的破绽。"),
+            Beat(6, "f", "turn", "第2轮 · 弗林的回合。"), Beat(7, "f", "combat.dash", "Dash 增加移动额度。")], names);
+        Check.Equal(2, deeds.Length);
+        Check.Equal("1. 阿瓜攻击弗林：命中。弗林承受12点穿刺伤害。阿瓜看准了弗林的破绽。", deeds[0]);
+        Check.True(deeds[1].StartsWith("2. 弗林：", StringComparison.Ordinal) && !System.Text.RegularExpressions.Regex.IsMatch(deeds[1], "[A-Za-z]"), deeds[1]);
+        // The report's page names no tool or field it is not given.
+        foreach (string absent in new[] { "actions_propose", "encounter_engage", "combat_yield", "combat_condition", "ask_player", "story_advance", "combat_return", "names.", "agent.", "table.", "dmChecklist", "board", "left" })
+            Check.True(!HarnessRuleBook.Report.Contains(absent, StringComparison.Ordinal), absent);
+        Check.True(HarnessRuleBook.Report.Length * 4 < HarnessRuleBook.For(true).Length);
+        // "Small or Medium" is a person of ordinary size.
+        ContentEnemy Of(params string[] sizes) => StandardMonsters.FromStats("x", "恶霸", 1, 1, "monster:xmm:tough", MonsterStatsTests.Raider() with { Size = sizes }, "engage");
+        Check.Equal("M", StandardMonsters.Size(Of("S", "M"))); Check.Equal("S", StandardMonsters.Size(Of("S"))); Check.Equal("L", StandardMonsters.Size(Of("L")));
+        return Task.CompletedTask;
+    }
+
+    // One who falls and dies has their weapon by them when the fight closes: raised later, it is in their hands.
+    public static Task TheDeadKeepWhatTheyDropped()
+    {
+        var c = StandardCombatTests.Campaign(damageBonus: 20); c.Character = c.Character.Required() with { HitPoints = 5, MaxHitPoints = 5 }; var engine = new CombatEngine(new SequenceDice(20, 1, 19, 1, 1, 1));
+        engine.Resolve(c, "combat.start", ""); var held = EquipmentLoadout.Held(c.Character.Required()).Select(h => h.Item.Id).ToArray(); Check.True(held.Length > 0);
+        engine.Resolve(c, "combat.end_turn", "");
+        Check.True(GameLifecycle.Dead(c.Character.Required()) && c.Combat!.Status == "defeated", c.Combat!.Status);
+        Check.True(EquipmentLoadout.Held(c.Character.Required()).Select(h => h.Item.Id).SequenceEqual(held));
+        return Task.CompletedTask;
+    }
+
     public static Task EnemyTurnsRunToThePlayerAndRestart()
     {
         var c = Narrated();
         c.Adventure = c.Adventure! with { Scenes = c.Adventure.Scenes.Select(s => s.Id != "causeway" ? s : s with
         {
             Encounter = s.Encounter! with { Enemies = Enumerable.Range(0, 3).Select(i =>
-                new ContentEnemy("foe" + i, "敌人" + i, 2 + i / 3, 1 + i % 3, 50, 12, 20, AttackBonus: 3, DamageBonus: 1, Tactic: "engage")).ToArray() }
+                new ContentEnemy("foe" + i, "敌人" + i, 2 + i / 3, 1 + i % 3, 50, 12, 20, AttackBonus: 3, DamageBonus: 1, Tactic: "engage", Kind: "敌人")).ToArray() }
         }).ToArray() };
         ContentValidator.Validate(c.Adventure);
         var dice = new SequenceDice(20, 1, 1, 1, 15, 2, 15, 2, 15, 2);
@@ -71,7 +103,7 @@ internal static class CombatNarrationTests
         var c = Narrated(hp: 1, damageBonus: 8); c.Character = c.Character.Required() with { MaxHitPoints = 12 };
         c.Adventure = c.Adventure! with { Scenes = c.Adventure.Scenes.Select(s => s.Id != "causeway" ? s : s with
         { Encounter = s.Encounter! with { Enemies = Enumerable.Range(0, 3).Select(i =>
-            new ContentEnemy("foe" + i, "敌人" + i, 2, 1 + i, 50, 12, 20, AttackBonus: 3, DamageBonus: 8, Tactic: "engage")).ToArray() } }).ToArray() };
+            new ContentEnemy("foe" + i, "敌人" + i, 2, 1 + i, 50, 12, 20, AttackBonus: 3, DamageBonus: 8, Tactic: "engage", Kind: "敌人")).ToArray() } }).ToArray() };
         // Once the player is down the foes swing at them (advantage: two d20s each); natural 1s miss.
         var dice = new SequenceDice(20, 1, 1, 1, 15, 4, 1, 1, 1, 1, 10, 1, 1, 1, 1, 1, 1); var engine = new CombatEngine(dice);
         engine.Resolve(c, "combat.start", ""); StandardCombatEngine.AcknowledgeNarration(c);

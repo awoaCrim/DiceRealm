@@ -10,7 +10,8 @@ public static class ExplorationDying
     public static ActionChoice[] Choices(Campaign c)
     {
         var ch = c.ActingCharacter;
-        return Dying(ch) ? [new("character.death_save", "", "死亡豁免")] : Stable(ch) ? [new("character.recover_stable", "", "恢复意识")] : [];
+        return Dying(ch) ? [new("character.death_save", "", "死亡豁免")] : Stable(ch) ? [new("character.recover_stable", "", "恢复意识 · " +
+            (ch.Dying!.WakesAt is { } wakes ? $"约 {Math.Max(1, (wakes - c.ElapsedSeconds + 3599) / 3600)}" : "1–4") + " 小时")] : [];
     }
     public static int Modifier(Character ch) => RulesEngine.DeathSaveParts(ch).Sum(p => p.Value);
 

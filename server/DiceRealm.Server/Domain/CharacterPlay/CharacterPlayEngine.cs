@@ -5,7 +5,7 @@ namespace DiceRealm.Server.Domain;
 public sealed class CharacterPlayEngine(RulesEngine rules)
 {
     public static string Block(Campaign c) => !GameLifecycle.CanAct(c) ? GameLifecycle.View(c).Message : c.Archived?"战役已归档。":!ContentRuntime.Ready(c)?"请先导入并启用内容。":
-        CombatEngine.InCombat(c)?"战斗还没打完，这里暂时不能改动角色；轮到你时用行动栏。":"";
+        CombatEngine.InCombat(c)?"战斗中不能改动角色，请用行动栏。":"";
     internal static bool Unable(Character c) => c.HitPoints<=0 || c.Exhaustion>=6 || c.Conditions.Any(x=>x is "Dead" or "Unconscious" or "Incapacitated" or "Paralyzed" or "Petrified" or "Stunned");
     public static CharacterSheetView View(Campaign c, bool includeEffects = true, string executingIntentId = "")
     {
@@ -47,7 +47,7 @@ public sealed class CharacterPlayEngine(RulesEngine rules)
             ChatSpells: (ch.Spellcasting?.Spells.Select(s => s.Id) ?? []).Concat(ch.BuildMechanics?.SpellGrants.Select(g => g.Id) ?? [])
                 .Distinct().Where(id => !(SpellCards.All.TryGetValue(id, out var card) && card.Complete)).ToArray());
         return !includeEffects ? view : view with { Effects = NaturalActions.Choices(c, view)
-            .Select(x => new SheetEffectOption(x.Key, x.Label, x.ItemId, x.SpellSource, NaturalActions.Details(x))).ToArray() };
+            .Select(x => new SheetEffectOption(x.Key, x.Label, x.ItemId, x.SpellSource, NaturalActions.Details(x), x.Cast)).ToArray() };
     }
     public static SheetPreparation Preparation(Campaign c,Character ch)
     {

@@ -11,21 +11,62 @@ public sealed record StorySupply(string Id, string SceneId, string ItemId, strin
     public int Remaining => Quantity - Claimed;
 }
 
-// Local narrated stock only; authored rewards, shops and mechanical effects keep their own owners.
+// What can be taken here, and how much of it is left: goods the adventure writes down (Stock), what somebody set down (Left) and
+// what the host recorded in the telling. Authored rewards, shops and mechanical effects keep their own owners.
 public static class StorySupplies
 {
+    public const string Stock = "stock", Left = "left", Here = "here";
     public static StorySupply[] Current(Campaign c) => c.VisitedScenes.Contains(c.SceneId)
-        ? (c.StorySupplies ?? []).Where(s => IsCurrent(c, s)).ToArray() : [];
+        ? [.. Authored(c), .. (c.StorySupplies ?? []).Where(s => IsCurrent(c, s))] : [];
+
+    // The adventure's own goods, less what was taken: only that is on record.
+    private static IEnumerable<StorySupply> Authored(Campaign c) => (c.Adventure?.Stocks ?? []).Where(stock => stock.SceneIds.Contains(c.SceneId) && ContentRuntime.Matches(c, stock.Here)).SelectMany(stock => stock.Items.Select(item =>
+    {
+        string id = Stock + ":" + stock.Id + ":" + (item.ItemId.Length > 0 ? item.ItemId : Key(item.Name));
+        return new StorySupply(id, c.SceneId, item.ItemId, item.Name, item.Quantity, Math.Min(item.Quantity, (c.StorySupplies ?? []).FirstOrDefault(s => s.Id == id)?.Claimed ?? 0),
+            item.Unit, "allowed", new(Stock, stock.Id, stock.Name));
+    }));
+    // What a thing out of these goods is drawn as, when whoever books it did not say.
+    public static string Look(Campaign c, StorySupply supply) => c.Adventure?.Stocks?.FirstOrDefault(s => s.Id == supply.Source.Id)?.Items.FirstOrDefault(i => i.Name == supply.Name)?.Look ?? "";
+    private static string Key(string name) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..16];
+    // Everything on record, with the adventure's goods as they stand.
+    private static List<StorySupply> Ledger(Campaign c)
+    {
+        var authored = Authored(c).ToArray();
+        return [.. authored, .. (c.StorySupplies ?? []).Where(s => authored.All(a => a.Id != s.Id))];
+    }
+
+    // Where a thing being taken comes from: the goods named by id, or the only ones here of that very kind, so that nothing is taken twice over.
+    public static StorySupply? Source(Campaign c, string? from, string itemId, string name)
+    {
+        var here = Current(c);
+        return here.FirstOrDefault(s => s.Id == from) ?? here.Where(s => s.ItemId == itemId && (itemId != "" || s.Name == name.Trim())).SingleOrDefaultSafe();
+    }
+    public static void Claim(Campaign c, StorySupply supply, int quantity)
+    {
+        var all = Ledger(c); int at = all.FindIndex(s => s.Id == supply.Id);
+        if (at < 0 || quantity > all[at].Remaining) throw Invalid("剩下的不够。");
+        all[at] = all[at] with { Claimed = Math.Max(0, all[at].Claimed + quantity) }; c.StorySupplies = all;
+    }
+    // Set down here, or put back where it came from: whoever wants it later takes it from there.
+    public static void SetDown(Campaign c, string itemId, string name, int quantity)
+    {
+        if (Source(c, null, itemId, name) is { Claimed: var claimed } known && claimed >= quantity) { Claim(c, known, -quantity); return; }
+        string id = Left + ":" + c.SceneId + ":" + (itemId.Length > 0 ? itemId : Key(name.Trim())); var all = Ledger(c); int at = all.FindIndex(s => s.Id == id);
+        if (at >= 0) all[at] = all[at] with { Quantity = all[at].Quantity + quantity };
+        else all.Add(new(id, c.SceneId, itemId, itemId.Length > 0 ? "" : name.Trim(), quantity, 0, "件", "allowed", new(Left, c.SceneId, "队员放在这里的")));
+        c.StorySupplies = all;
+    }
 
     private static bool IsCurrent(Campaign c, StorySupply s) => s.SceneId == c.SceneId && c.VisitedScenes.Contains(c.SceneId) &&
-        (s.Source.Kind == "current_scene" && s.Source.Id == c.SceneId || s.Source.Kind == "public_memory" &&
+        (s.Source.Kind == Left || s.Source.Kind == "current_scene" && s.Source.Id == c.SceneId || s.Source.Kind == "public_memory" &&
             WorldMemories.Find(c, s.Source.Id) is { } source && WorldMemories.IsPublic(c, source) &&
             source.SceneId == c.SceneId && source.Kind is "npc" or "place" or "clue");
 
     public static (List<StorySupply> Supplies, StoryItemGrant[]? Grants) Plan(Campaign c, PendingIntent intent,
         StorySupplyProposal[]? proposals, StoryItemGrant[]? grants, IReadOnlySet<string> memoryIds)
     {
-        var supplies = (c.StorySupplies ?? []).ToList();
+        var supplies = Ledger(c);
         var created = new HashSet<string>(StringComparer.Ordinal);
         if (proposals is { Length: > 16 }) throw Invalid("一次最多记录16种当地物资。");
         foreach (var p in proposals ?? [])
@@ -58,7 +99,7 @@ public static class StorySupplies
             if (grant.ItemId == "") grant = grant with { Name = grant.Name.Trim() };
             normalized[i] = grant;
             var previous = (intent.StoryAcquisitions ?? []).FirstOrDefault(g => g.ItemId == grant.ItemId && g.Name.Trim() == grant.Name);
-            var matches = supplies.Where(s => IsCurrent(c, s) && s.ItemId == grant.ItemId && s.Name == grant.Name.Trim()).ToArray();
+            var matches = supplies.Where(s => (s.Source.Kind == Stock && s.SceneId == c.SceneId && Current(c).Any(x => x.Id == s.Id) || IsCurrent(c, s)) && s.ItemId == grant.ItemId && s.Name == grant.Name.Trim()).ToArray();
             if (grant.Source?.Kind != "supply")
             {
                 if (matches.Length > 0) throw Invalid("该物品已有当地物资记录；领取必须引用其supply ID，不能绕过剩余量。");

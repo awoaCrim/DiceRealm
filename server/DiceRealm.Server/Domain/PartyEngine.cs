@@ -93,7 +93,7 @@ public static class PartyEngine
     {
         if (!GameLifecycle.CanAct(c) || !CharacterReviews.CanAct(c) || PartyRest.IsInitiation(a.Kind)) return false;
         // Daily world actions belong to every approved player; management still requires host.
-        return a.Kind == "travel" ? CanTravel(c) : a.Kind != "combat.start" || Ready(c);
+        return a.Kind == "travel" ? CanTravel(c) : a.Kind != "combat.start" || StandardCombatEngine.CanStart(c);
     }
     public static CombatUnit? Unit(Campaign c, string? actorId = null) => c.Combat?.Units.FirstOrDefault(u => u.Id == (actorId ?? c.ActingActorId));
     public static bool NeedsRecovery(Campaign c) => Unit(c)?.RecoveryRestRequired == true || (IsHost(c) && c.Combat?.RecoveryRestRequired == true);

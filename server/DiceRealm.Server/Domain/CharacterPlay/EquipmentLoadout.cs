@@ -114,6 +114,8 @@ public static class EquipmentLoadout
             if (item.Slot is { } slot && Id(l, slot) == "" && Set(l, slot, item.Id) is var next && Validate(c, next) == "") l = next;
         return TakeUp(Commit(c, l), dropped.Where(d => d.Slot is null).Select(d => d.Id));
     }
+    // Taken in hand now, whatever set it belongs to; what was held stays ready beside it.
+    public static Character Draw(Character c, string id) => Held(c).Any(h => h.Slot.EndsWith("-main", StringComparison.Ordinal) && h.Item.Id == id) ? c : Commit(c, Change(Read(c), "draw:" + id));
     public static CharacterLoadout Legacy(Character c, string id, bool equip)
     {
         var l = Read(c); var e = PlayCatalog.Equipment(id);
@@ -131,6 +133,8 @@ public static class EquipmentLoadout
         {
             "assign" when parts.Length == 3 && HandSlots.Contains(parts[1]) => Set(l, parts[1], parts[2]) with
                 { MeleeGrip = parts[1] == "melee-main" && PlayCatalog.Equipment(parts[2])?.Properties.Contains("V") != true ? "one" : l.MeleeGrip },
+            "draw" when parts.Length == 2 && (PlayCatalog.Equipment(parts[1])?.Kind == "R" ? "ranged" : "melee") is var set => Change(
+                PlayCatalog.Equipment(parts[1])?.Properties.Contains("2H") == true ? Set(l, set + "-off", "") : l, "assign:" + set + "-main:" + parts[1]) with { ActiveSet = set },
             "clear" when parts.Length == 2 && HandSlots.Contains(parts[1]) => Set(l, parts[1], "") with
                 { MeleeGrip = parts[1] == "melee-main" ? "one" : l.MeleeGrip },
             "set" when parts.Length == 2 => l with { ActiveSet = parts[1] },
@@ -162,6 +166,7 @@ public static class EquipmentLoadout
                 Add("assign:" + slot + ":" + item.Id, Label(slot) + " → " + item.Name, slot, item.Id);
             if (Id(l, slot) != "") Add("clear:" + slot, "清空" + Label(slot), slot);
         }
+        foreach (var item in c.Inventory.Where(i => i.Quantity > 0 && PlayCatalog.Equipment(i.Id)?.WeaponCategory is { Length: > 0 })) Add("draw:" + item.Id, "拿在手里 → " + item.Name, "", item.Id);
         Add("set:melee", "使用近战"); Add("set:ranged", "使用远程");
         if (PlayCatalog.Equipment(l.MeleeMainHandId)?.Properties.Contains("V") == true)
         { Add("grip:one", "单手握持"); Add("grip:two", "双手握持"); }

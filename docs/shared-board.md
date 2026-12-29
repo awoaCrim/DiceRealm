@@ -56,9 +56,9 @@ API 路径均以 `/api/v1` 为前缀：
 
 `controlPlayers` 只存在于服务端受信调用，必须同时是 narrator；HTTP/tool schema没有该字段。当前公开图的 `board.sources` 可包含获准全队角色，首放仍绑定真实 ActorId/CharacterId。跨席位外观修改不因此开放；战斗移动仍限原执行者的合法回合/预算/借机与反应路径，不允许越权代打。
 
-自动开场只额外开放 `token_read/token_spawn`，仅可为本人在当前图首放一次；不能移动已放置角色或摆放其他席位。存在当前图但未首放时，`opening_commit` 返回可修正的 `opening_placement_required`；非法首放返回 `opening_placement_unavailable`。首放保存位置、版本及幂等回执，不虚构玩家行动或推进时间。无当前图可以完成开场，未知位置不补图心坐标。详细开场合同见[业务冒险](adventure-sessions.md)。
+开场不摆棋子（契约82）：谁站在哪儿由之后的叙事或开战时定，未知位置不补图心坐标。
 
-回归：`DmPositionTests` 覆盖直接全队摆位/多次路径移动、旧版本权限、HTTP拒绝、开场先摆位后提交、重复拒绝与重启零骰重放。
+回归：`DmPositionTests` 覆盖直接全队摆位/多次路径移动、旧版本权限、HTTP拒绝、开场不需要摆位、重复拒绝与重启零骰重放。
 
 ## 发现与地图同步（契约40）
 

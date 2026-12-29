@@ -223,7 +223,7 @@ public sealed partial class StandardCombatEngine
         }).ToArray();
         int total = damage + extras.Sum(e => e.Damage);
         if (savage) attacker.SavageAttackerUsed = true;
-        var result = attack with { ArmorClass = armor, Hit = hit, Critical = critical, DamageRolls = raw, AlternateRolls = alternate, EffectiveDice = effective, Damage = total, Graze = graze, Extras = extras.Length == 0 ? null : extras };
+        var result = attack with { ArmorClass = armor, Hit = hit, Critical = critical, DamageRolls = raw, AlternateRolls = alternate, EffectiveDice = effective, Damage = total, Graze = graze, Extras = extras.Length == 0 ? null : extras, DamageType = strike.DamageType };
         string head = strike.SpellId is not null ? $"{attacker.Name}施放{strike.Name}攻击{defender.Name}" :
             strike.Mode == "ranged" ? $"{attacker.Name}以{strike.Name}射击{defender.Name}" :
             strike.Mode == "thrown" ? $"{attacker.Name}投掷{strike.Name}攻击{defender.Name}" :
@@ -433,7 +433,7 @@ public sealed partial class StandardCombatEngine
                 };
             }
         }
-        SyncCharacter(c, u);
+        SyncCharacter(c, u); Emerge(c, u, "受了伤");
         Add(c, "damage", u.Id, $"{u.Name}承受{amount}点{type}伤害（临时HP吸收{absorbed}）；HP {u.HitPoints}/{u.MaxHitPoints}{(u.HitPoints > 0 && Bloodied(u) ? "（浴血）" : "")}，临时HP {state.TemporaryHitPoints}。",
             displayText: $"{u.Name}受到{amount}点伤害" + (absorbed > 0 ? $"，临时防护吸收{absorbed}点" : "") +
                 (dies || state.Dead ? "，已死亡。" : u.HitPoints == 0 ? "，倒地昏迷。" : Bloodied(u) && old > u.MaxHitPoints / 2 ? "，浴血。" : "。"));
@@ -505,6 +505,13 @@ public sealed partial class StandardCombatEngine
     private void Stabilize(Campaign c, CombatUnit actor, CombatUnit target)
     {
         var ch = PartyEngine.CharacterFor(c, actor.Id);
+        if (HealersKit.Left(ch) > 0)
+        {
+            PartyEngine.SetCharacter(c, actor.Id, HealersKit.Use(ch)); MakeStable(c, target);
+            string told = $"{actor.Name}用医疗包给{target.Name}包扎，伤势稳定，仍未苏醒。";
+            Add(c, "stabilize", actor.Id, told, target: target.Id, displayText: told);
+            return;
+        }
         var check = new RulesEngine(dice).SheetTest(ch, new("medicine", "Medicine", "wisdom", "Medicine", 0, false), "normal", Lucky(c, actor));
         check = Aided(c, actor, CheckDice(c, actor, check with { Dc = 10, HasDc = true, Success = check.Total >= 10 }));
         if (check.Success) MakeStable(c, target);

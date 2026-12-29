@@ -2,8 +2,8 @@ using System.Globalization;
 
 namespace DiceRealm.Server.Domain;
 
-// Only the small consent vocabulary is deterministic. Ordinary language goes to the
-// configured interpreter, which still cannot invent an executable command.
+// The fixed commands of the old typed endpoint (actions/input, rooms without an AI host): a whole line that is one of them, never a
+// word found inside one. No page of ours uses the endpoint; TODO: retire it with these words (docs/current-status.md).
 public static class InputContinuation
 {
     public static bool Cancel(string text) => text.Trim().ToLowerInvariant() is "取消" or "放弃" or "取消这次行动" or "cancel";

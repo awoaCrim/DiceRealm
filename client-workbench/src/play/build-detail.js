@@ -11,7 +11,7 @@ const FEAT_CATEGORY={O:'起源专长',G:'通用专长',FS:'战斗风格',EB:'传
 
 const row=(label,value)=>value&&(!Array.isArray(value)||value.length)?h('div.bd-fact',{},h('dt',{},label),h('dd',{},value)):null;
 const tags=list=>list.filter(Boolean).length?h('p.bd-tags',{},...list.filter(Boolean).map(t=>h('span',{},t))):null;
-const abilityList=ids=>h('span.bd-abilities-inline',{},...ids.map(id=>h('span',{},art('ability',id),abilityName(id))));
+const abilityList=ids=>h('span.bd-abilities-inline',{},...ids.map(id=>h('span',{},abilityName(id))));
 const names=(list,kind)=>list.map(id=>buildName(kind,id)).join('、');
 
 // The rulebook entry as DOM: nothing while it is on its way, nothing when there is none. A class,

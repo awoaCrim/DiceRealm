@@ -27,13 +27,7 @@ internal static class PlayBrowserFixture
         var dice = new SequenceDice(14, 6, 17);
         var model = new Model((_, request) =>
         {
-            if (request.Tools.Any(t => t.Name == "opening_commit"))
-            {
-                var frame = HarnessExecutionProtocolTests.Frame(request);
-                string who = frame.GetProperty("self").GetProperty("name").GetString()!;
-                return Tool("opening_commit", new OpeningNarrativeArgs(frame.GetProperty("opening").GetProperty("writePublic").GetBoolean()
-                    ? who + "站在门旁，雨水顺着檐角落下，码头上的灯一盏盏亮起。" : "", PrivateMessages: [new([frame.GetProperty("self").GetProperty("actorId").GetString()!], "你想起了路上的雨声，尚未答应任何委托。")]));
-            }
+            if (request.Tools.Any(t => t.Name == "opening_commit")) return Tool("opening_commit", new OpeningNarrativeArgs("雨水顺着檐角落下，码头上的灯一盏盏亮起。"));
             // An action asking "哪条路" first gets the host's question, so a tour can walk the answer path.
             using (var initial = JsonDocument.Parse(request.Messages.First(m => m.Role == "user").Content))
                 if (initial.RootElement.GetProperty("input").GetString()!.Contains("哪条路") && !request.Messages.Any(m => m.Role == "tool" && m.Name == "ask_player"))

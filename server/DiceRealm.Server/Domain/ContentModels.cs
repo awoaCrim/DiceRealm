@@ -51,6 +51,9 @@ public sealed record ContentScene
     public string? Weather { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Ambience { get; init; }
+    // What kind of place it is (dungeon, town, wild): the music there (SceneMusic). Absent sounds like the open country.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Setting { get; init; }
     public bool PreGenerate { get; init; }
     public ContentExit[] Exits { get; init; } = [];
     public ContentAction[] Actions { get; init; } = [];
@@ -74,6 +77,9 @@ public sealed record ContentNpc(string Id, string Name, string SceneId, string F
     // How the NPC looks, for their portrait (age, build, face, hair, clothes). Absent stays absent.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Appearance { get; init; }
+    // What people call them for short once their name is known (巴森 for 艾尔玛·巴森).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? ShortNames { get; init; }
     // What the party calls them until their own name comes out (a title or epithet such as 玻璃手杖);
     // Named is when it does. The two go together.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -88,8 +94,10 @@ public sealed record ContentLocation(ContentCondition When, string SceneId);
 public sealed record ContentAdjustment(ContentCondition When, int Amount);
 public sealed record ContentFaction(string Id, string Name, ContentCondition Visible, ContentAdjustment[] Adjustments);
 // Experience the adventure awards, given by the server once, as soon as When holds. Each: Amount is every member's own;
-// otherwise it is the total the living share.
-public sealed record ContentExperience(string Id, string Reason, int Amount, ContentCondition When, bool Each = false);
+// otherwise it is the total the living share. About: the people, places and encounters (ids) its Reason speaks of; the players read
+// the reason when they know of all of them, and without About only what they earned.
+public sealed record ContentExperience(string Id, string Reason, int Amount, ContentCondition When, bool Each = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? About = null);
 // Where the adventure brings the dead back: NpcId performs the rite in SceneId for gold, Prices[0] for a level 1 character
 // and so on, the last for every higher level. Text tells the rite (Revivals).
 public sealed record ContentRevival(string SceneId, string NpcId, int[] Prices, string Text);
@@ -106,7 +114,13 @@ public sealed record ContentEnemy(string Id, string Name, int X, int Y, int HitP
     // The adventure's person this enemy is: the fight names them as the party knows them then.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NpcId = null,
     // When this enemy gives up: at or below these hit points as its turn begins, and what that settles.
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContentYield? Yield = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContentYield? Yield = null,
+    // What it is (地精). With it, Name is this one's own name; without it, Name says what it is and the room gives it a name (NpcNames).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind = null,
+    // The manner of that name where its stat block's is not the one (npc-names.json).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NameStyle = null,
+    // How this one looks, for its portrait.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Appearance = null);
 public sealed record ContentYield(int HitPoints, ContentEffect[] Effects);
 public sealed record ContentEncounter
 {
@@ -134,6 +148,10 @@ public sealed record InitialKnowledgeEntry(string Id, string Kind, string Name, 
 // A chapter of the adventure as its book tells it, for the AI host alone: the places it covers and the text itself.
 // The scenes, exits and actions below are what the engine can settle; where they fall short, this text decides.
 public sealed record ContentChapter(string Id, string Title, string[] SceneIds, string Text);
+// Goods the party has the run of in these scenes while Here holds (a cart they escort): so many of each, and no more. An item is
+// the catalogue's by ItemId, or a thing without rules by Name, drawn as Look (ItemLooks).
+public sealed record ContentStockItem(string ItemId, int Quantity, string Unit, string Name = "", string Look = "");
+public sealed record ContentStock(string Id, string Name, string[] SceneIds, ContentCondition Here, ContentStockItem[] Items);
 public sealed record AdventureDocument
 {
     public int FormatVersion { get; init; } = 1;
@@ -156,6 +174,8 @@ public sealed record AdventureDocument
     // Null: the adventure writes no experience down, and a won encounter is worth its stat blocks.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ContentExperience[]? Experience { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ContentStock[]? Stocks { get; init; }
     // Null: only the party's own magic brings anyone back.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ContentRevival? Revival { get; init; }

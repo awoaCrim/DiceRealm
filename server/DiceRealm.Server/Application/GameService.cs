@@ -201,24 +201,23 @@ public sealed partial class GameService(
         {
             var choices = Adventure.Choices(campaign);
             var choice = ActionInformation.Build(campaign, choices).First(a => a.Kind == intent.Kind && a.Target == intent.Target);
-            description += " 目标：" + choice.Details!.TargetLabel + "。消耗：" + choice.Details.Cost + "。";
             string label = Revealed.RollLabel(campaign, choice);
             var roll = new PendingRoll { Id = Guid.NewGuid().ToString(), ActorId = campaign.ActingActorId,
-                Label = label, Description = description, Version = campaign.Version + 1,
+                Label = label, Description = description, Target = choice.Details!.TargetLabel, Cost = choice.Details.Cost, Version = campaign.Version + 1,
                 Action = request, Intent = intent, PromptCalls = promptCalls.ToArray(), IntentId = intentId,
                 NpcNamingVersion = intent.Kind == "combat.start" && namingVersion >= NpcNames.Version ? NpcNames.Version : 0,
                 UseCurrentBoardMap = intent.Kind == "combat.start" && useCurrentBoardMap };
             if (intent.Kind == "combat.start")
             {
                 foreach (var (actor, _) in PartyEngine.Characters(campaign).Where(p => !GameLifecycle.Dead(campaign, p.Id))) ContextualRolls.RequireNoPending(campaign, actor);
-                roll = new PendingRoll { Id = roll.Id, ActorId = roll.ActorId, Label = roll.Label, Description = roll.Description,
+                roll = new PendingRoll { Id = roll.Id, ActorId = roll.ActorId, Label = roll.Label, Description = roll.Description, Target = roll.Target, Cost = roll.Cost,
                     Version = roll.Version, Action = roll.Action, Intent = roll.Intent, PromptCalls = roll.PromptCalls, GroupId = roll.Id, IntentId = intentId,
                     NpcNamingVersion = roll.NpcNamingVersion, UseCurrentBoardMap = roll.UseCurrentBoardMap };
                 // Only the teammates at the table are asked; one away goes along (ContextualRolls.AwaitingTeammates).
                 foreach (var (actor, _) in PartyEngine.Characters(campaign).Where(x => x.Id != campaign.ActingActorId && !GameLifecycle.Dead(campaign, x.Id) &&
                     SeatPresence.Online(campaign.Id, x.Id)))
                     campaign.PendingRolls.Add(new PendingRoll { Id = Guid.NewGuid().ToString(), ActorId = actor, Label = label,
-                        Description = description, Version = roll.Version, GroupId = roll.Id });
+                        Description = description, Target = roll.Target, Cost = roll.Cost, Version = roll.Version, GroupId = roll.Id });
             }
             campaign.PendingRolls.Add(roll);
             var waiting = new Resolution("awaiting_roll", "roll.request", "等待投掷：" + label + "。尚未掷骰或结算消耗。", null, [], RollId: roll.Id, IntentId: intentId);
@@ -249,7 +248,7 @@ public sealed partial class GameService(
         var resolution = intent is null ? Adjudicate(campaign, request.Text) : GrowthEngine.Kinds.Contains(intent.Kind)
             ? growth.Resolve(campaign, intent.Kind, intent.Target) : CharacterEngine.Kinds.Contains(intent.Kind)
             ? characters.Resolve(campaign, intent.Kind, intent.Target) : CombatEngine.Kinds.Contains(intent.Kind)
-            ? combat.Resolve(campaign, intent.Kind, intent.Target, namingVersion) : Revivals.Kinds.Contains(intent.Kind)
+            ? combat.Resolve(campaign, intent.Kind, intent.Target) : Revivals.Kinds.Contains(intent.Kind)
             ? Revivals.Resolve(campaign, intent.Kind, intent.Target) : ContentRuntime.IsContentKind(intent.Kind)
             ? ContentRuntime.Resolve(campaign, intent.Kind, intent.Target, rules) : Resolve(campaign, intent);
         if (intent?.Kind == "combat.move" && request.Kind == "combat.move" && intentId == "") StandardCombatEngine.AcknowledgeWalk(campaign, resolution);
@@ -303,7 +302,7 @@ public sealed partial class GameService(
         }
         ActionUnderstanding.Complete(campaign, resolution, origin, narrative.Text, narrative.Source);
         // Nothing is chosen in a death save: for an empty seat it is rolled at once, and the fight does not wait on it.
-        if (await PrepareAutomaticDeathSave(campaign, rollId) is { } asked && asked.ActorId != campaign.ActingActorId && SeatPresence.Known(campaign.Id, asked.ActorId) == false)
+        if (await PrepareAutomaticDeathSave(campaign) is { } asked && asked.ActorId != campaign.ActingActorId && SeatPresence.Known(campaign.Id, asked.ActorId) == false)
         {
             string seat = campaign.ActingActorId;
             try { campaign.ActingActorId = asked.ActorId; await RespondToRollCore(campaign, new(Guid.NewGuid().ToString(), campaign.Version, asked.Id, "roll")); }
@@ -333,21 +332,74 @@ public sealed partial class GameService(
         if (world is null || campaign.Adventure is null) return world;
         // A player sees people as the party knows them; the host's table keeps the whole record.
         if (!PartyEngine.IsHost(campaign)) world = world with { Npcs = Revealed.People(campaign, world.Npcs).Select(n => n.Public()).ToArray() };
-        var specs = campaign.Adventure.Npcs.Where(n => world.Npcs.Any(v => v.Id == n.Id)).ToDictionary(n => n.Id, NpcPortraits.Describe);
+        var specs = campaign.Adventure.Npcs.Where(n => world.Npcs.Any(v => v.Id == n.Id)).ToDictionary(n => n.Id, n => Person(campaign, n));
         if (!campaign.Archived && !campaign.OfflineTrial) npcPortraits.Ensure(campaign.Id, specs.Values);
-        return world with { Npcs = world.Npcs.Select(n => specs.TryGetValue(n.Id, out var spec) ? n with { Portrait = npcPortraits.View(spec) } : n).ToArray() };
+        return world with { Npcs = world.Npcs.Select(n => specs.TryGetValue(n.Id, out var spec) ? n with { Portrait = npcPortraits.View(spec) } : n).ToArray(), Faces = Faces(campaign) };
     }
 
-    // Every enemy the module's encounters (and the DM's) can field is painted ahead, so a fight opens with
-    // faces; a fight's enemies carry theirs once ready.
+    // A foe who talks, or stands on the map, before (or without) a fight has a face too, and so has whoever the host brought in. Only names the table has read speaking
+    // or sees on the board are looked up, so nobody learns from it who else is about.
+    private const int HeardEvents = 200;
+    private FaceView[]? Faces(Campaign campaign)
+    {
+        var met = campaign.Events.TakeLast(HeardEvents).Where(e => !e.HostOnly && e.ReviewActorId.Length == 0).SelectMany(e => StoryBlocks.Speech(e.Narrative)).Select(s => s.Speaker)
+            .Concat((campaign.Board?.Entities ?? []).Where(e => e.ActorId.Length == 0 && e.Appearance.Visibility == "player" && campaign.Combat?.Units.Any(u => u.BoardEntityId == e.Id && StandardCombatEngine.Lurks(u)) != true).Select(e => e.Appearance.Name)).ToHashSet(StringComparer.Ordinal);
+        // Only fights somebody was met of have given names.
+        var faces = Encounters(campaign).Where(e => campaign.GivenNames?.Any(g => g.EncounterId == e.Id) == true || e.Enemies.Any(foe => foe.Kind is not null))
+            .SelectMany(e => e.Enemies.Where(foe => foe.NpcId is null).Select(foe => (Name: NpcNames.InstanceName(campaign, e, foe), Foe: foe, In: e)))
+            .Where(v => met.Contains(v.Name)).DistinctBy(v => v.Name)
+            .Select(v => Face(campaign, v.In, v.Foe) is { } face ? new FaceView(v.Name, face, NpcNames.Kind(campaign, v.Foe)) : null).OfType<FaceView>();
+        // Whoever the host brought in is painted once they have spoken, and keeps the face in the journal after that.
+        var others = NpcNames.Taken(campaign);
+        var brought = WorldMemories.Read(campaign, kind: "npc", limit: WorldMemories.SnapshotLimit).Entries.Where(e => e.Named && !others.Contains(e.Name))
+            .Select(e => (e.Name, Spec: NpcPortraits.DescribeRecorded(campaign.Id, e))).ToArray();
+        if (!campaign.Archived && !campaign.OfflineTrial) npcPortraits.Ensure(campaign.Id, brought.Where(p => met.Contains(p.Name)).Select(p => p.Spec));
+        var all = faces.Concat(brought.Select(p => npcPortraits.View(p.Spec) is { } face ? new FaceView(p.Name, face) : null).OfType<FaceView>()).ToArray();
+        return all.Length == 0 ? null : all;
+    }
+    // Foes the host brought in share the picture of their kind; a name given in the room is not part of how one looks.
+    // Several of one kind in a fight take turns at that kind's faces, so that two side by side are told apart by sight.
+    // Somebody of the adventure's own has one face, met as a person or in a fight: whichever of the two is painted, and only
+    // where neither is, the person's is asked for.
+    private ArtSpecification Person(Campaign campaign, ContentNpc npc)
+    {
+        var own = NpcPortraits.Describe(npc);
+        return npcPortraits.View(own) is not null ? own :
+            Encounters(campaign).SelectMany(e => e.Enemies).Where(foe => foe.NpcId == npc.Id).Select(foe => NpcPortraits.DescribeEnemy(foe)).FirstOrDefault(s => npcPortraits.View(s) is not null) ?? own;
+    }
+    private ArtSpecification Likeness(Campaign campaign, ContentEncounter? fight, ContentEnemy foe)
+    {
+        if (foe.NpcId is { } who && campaign.Adventure!.Npcs.FirstOrDefault(n => n.Id == who) is { } person) return Person(campaign, person);
+        bool brought = fight is not null && campaign.RuntimeEncounters?.Any(e => e.Definition.Id == fight.Id) == true;
+        ContentEnemy Plain(ContentEnemy e) => brought && e.Kind is { } kind ? e with { Name = kind } : e;
+        string own = NpcPortraits.DescribeEnemy(Plain(foe)).Id;
+        int alike = fight?.Enemies.TakeWhile(e => e.Id != foe.Id).Count(e => NpcPortraits.DescribeEnemy(Plain(e)).Id == own) ?? 0;
+        return NpcPortraits.DescribeEnemy(Plain(foe), alike % NpcPortraits.Faces);
+    }
+    // Until its own is painted it wears the face its kind already has.
+    private ArtView? Face(Campaign campaign, ContentEncounter? fight, ContentEnemy foe) =>
+        npcPortraits.View(Likeness(campaign, fight, foe)) ?? (fight is null ? null : npcPortraits.View(Likeness(campaign, fight with { Enemies = [] }, foe)));
+    private static IEnumerable<ContentEncounter> Encounters(Campaign campaign) =>
+        campaign.Adventure!.Scenes.Select(s => s.Encounter).Concat((campaign.RuntimeEncounters ?? []).Select(e => e.Definition)).OfType<ContentEncounter>();
+
+    // Every kind of enemy the module's encounters (and the DM's) can field is painted ahead once, so a fight opens with
+    // faces; the further faces of a kind only for the fight at hand: the one going on, or the one where the party stands.
     private CombatState? WithFoes(Campaign campaign, CombatState? combat)
     {
         if (campaign.Adventure is null) return combat;
-        var foes = campaign.Adventure.Scenes.Select(s => s.Encounter).Concat((campaign.RuntimeEncounters ?? []).Select(e => e.Definition))
-            .OfType<ContentEncounter>().SelectMany(e => e.Enemies).Select(NpcPortraits.DescribeEnemy).DistinctBy(s => s.Id);
-        if (!campaign.Archived && !campaign.OfflineTrial) npcPortraits.Ensure(campaign.Id, foes);
+        if (!campaign.Archived && !campaign.OfflineTrial)
+        {
+            string here = campaign.Adventure.Scenes.FirstOrDefault(s => s.Id == campaign.SceneId)?.Encounter?.Id ?? "";
+            foreach (var fights in Encounters(campaign).ToLookup(e => e.Id == here || e.Id == combat?.DefinitionId))
+                npcPortraits.Ensure(campaign.Id, fights.SelectMany(e => e.Enemies.Select(foe => Likeness(campaign, fights.Key ? e : e with { Enemies = [] }, foe)))
+                    .DistinctBy(s => s.Id), first: fights.Key);
+        }
         foreach (var unit in combat?.Units.Where(u => u.Team == "enemy") ?? [])
-            try { unit.Portrait = npcPortraits.View(NpcPortraits.DescribeEnemy(BoardCombat.EnemyProfile(campaign, unit))); } catch (GameException) { }
+            try
+            {
+                unit.Portrait = Face(campaign, Encounters(campaign).FirstOrDefault(e => e.Id == combat!.DefinitionId), BoardCombat.EnemyProfile(campaign, unit));
+            }
+            catch (GameException) { }
         return combat;
     }
 
@@ -364,7 +416,7 @@ public sealed partial class GameService(
         var map = Revealed.Map(campaign, Adventure.Map(campaign, PartyEngine.IsHost(campaign) && !campaign.Archived && !CombatEngine.InCombat(campaign) ? [.. choices, .. Journeys.Routes(campaign).Select(r => new ActionChoice("travel", r.Target, ""))] : choices));
         (choices, options) = (Revealed.Ways(campaign, choices), Revealed.Ways(campaign, options));
         return new(campaign.Id, campaign.Name, campaign.Ruleset, campaign.Version, campaign.Chapter,
-            PartyEngine.HasCharacter(campaign) ? ProjectPortrait(campaign, campaign.ActingActorId, WearableEquipment.Project(campaign, campaign.ActingCharacter)) : null, new(scene.Id, campaign.PlaceNames is null || PartyEngine.IsHost(campaign) ? scene.Title : Revealed.Place(campaign, scene.Id), scene.Summary, true, WorldClock.Minute(campaign), WorldClock.Minute(campaign) is int minute ? WorldClock.Part(minute) : null, WorldClock.Weather(campaign), WorldClock.Ambience(campaign), WorldClock.Day(campaign), SceneMusic.Track(campaign), SceneMusic.Mood(campaign)),
+            PartyEngine.HasCharacter(campaign) ? ProjectPortrait(campaign, campaign.ActingActorId, WearableEquipment.Project(campaign, campaign.ActingCharacter)) : null, new(scene.Id, campaign.PlaceNames is null || PartyEngine.IsHost(campaign) ? scene.Title : Revealed.Place(campaign, scene.Id), scene.Summary, true, WorldClock.Minute(campaign), WorldClock.Minute(campaign) is int minute ? WorldClock.Part(minute) : null, WorldClock.Weather(campaign), WorldClock.Ambience(campaign), WorldClock.Day(campaign), SceneMusic.Track(campaign), SceneMusic.Mood(campaign), campaign.Adventure is null || scene.Id.Length == 0 ? null : campaign.PlaceNames is null || PartyEngine.IsHost(campaign) ? Adventure.PlaceName(campaign, scene.Id) : Revealed.Place(campaign, scene.Id)),
             choices, campaign.Events.TakeLast(100).Where(e => ActionUnderstanding.VisibleTo(campaign, e)).Select(e => ActionUnderstanding.ForViewer(campaign, e)).ToArray(), PartyEngine.IsHost(campaign) ? campaign.Facts.ToArray() : [],
             campaign.VisitedScenes.ToArray(), campaign.PendingRulings.Select(r => ActionUnderstanding.ForViewer(campaign, r)).ToArray(), art, map, WithFoes(campaign, CombatVisibility.Project(campaign)), campaign.ElapsedMinutes, WithPortraits(campaign, StoryEngine.Snapshot(campaign)), campaign.ElapsedSeconds, ProjectPortraits(campaign, PartyEngine.Snapshot(campaign)), campaign.Archived, ContentView(campaign), options, RollView(campaign), Revealed.Intent(campaign, ActionUnderstanding.View(campaign)), WorldMemories.View(campaign), campaign.AdventureCorrections.ToArray(), WorldMemories.Paging(campaign), campaign.SharedStories?.TakeLast(100).ToArray(), OpeningView(campaign), campaign.TimelineId, GameLifecycle.View(campaign), CombatFights.View(campaign), Revealed.Ask(campaign, ActionUnderstanding.Asked(campaign)),
             CombatEngine.InCombat(campaign) && PartyEngine.HasCharacter(campaign) && RollAids.Offered(campaign, campaign.ActingCharacter, "ability", true) is { Length: > 0 } aids ? aids : null,

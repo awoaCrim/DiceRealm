@@ -28,6 +28,9 @@ public sealed class PortraitCatalog
         public int Height { get; init; }
         public string Error { get; init; } = "";
         public string FailureId { get; init; } = "";
+        // How often the provider was away in a row, and when last: such a portrait is asked for again by itself.
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] public int Outages { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public DateTimeOffset? AwayAt { get; init; }
         public Dictionary<string, string> Receipts { get; init; } = new(StringComparer.Ordinal);
     }
 
@@ -164,10 +167,19 @@ public sealed class PortraitCatalog
         }
     }
 
+    // A minute, four, sixteen ... some four days in all. Only for a provider that was away or busy: one that may have painted
+    // and billed the picture, or that turned it down, is asked again by the player alone.
+    private const int MaximumOutages = 7;
+    private static bool Again(SavedPortrait saved) => saved.Status == "failed" && saved.AwayAt is { } at && saved.Outages <= MaximumOutages &&
+        DateTimeOffset.UtcNow - at >= TimeSpan.FromMinutes(Math.Pow(4, saved.Outages - 1));
+
     public PortraitGenerationJob? Claim()
     {
         lock (gate)
         {
+            if (generator.Enabled)
+                foreach (var away in portraits.Values.Where(Again).ToArray())
+                    Save(away with { Status = "pending", Error = "", FailureId = "", ProviderIdentity = generator.CacheIdentity });
             foreach (var pending in portraits.Values.ToArray())
             {
                 if (pending.Status != "pending") continue;
@@ -197,9 +209,10 @@ public sealed class PortraitCatalog
                 LeaseId = "", Error = "", FailureId = "" });
         }
     }
-    public void Fail(PortraitGenerationJob job, string error, bool unknown = false)
+    public void Fail(PortraitGenerationJob job, string error, bool unknown = false, bool away = false)
     {
         lock (gate)
-            if (Owns(job, out var saved)) Save(Failure(saved, unknown ? "unknown" : "failed", error));
+            if (Owns(job, out var saved)) Save(Failure(saved, unknown ? "unknown" : "failed", error) with
+            { Outages = away ? saved.Outages + 1 : 0, AwayAt = away ? DateTimeOffset.UtcNow : null });
     }
 }

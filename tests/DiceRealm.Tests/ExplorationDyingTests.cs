@@ -21,12 +21,10 @@ internal static class ExplorationDyingTests
         Check.Equal(new DeathSaves(0, 0, true, start + 18 + 3 * 3600), c.Character!.Dying);
         Check.True(!Has(c, "character.death_save") && Has(c, "character.recover_stable"));
         // Time spent on anything counts: an hour's walk is not enough, three are.
-        var asked = new PendingRoll { Id = "wake", ActorId = c.ActingActorId, Label = "恢复意识", Description = "", Intent = new("character.recover_stable", "") }; c.PendingRolls.Add(asked);
-        CharacterEngine.Advance(c, 3600); Check.Equal(0, c.Character!.HitPoints); Check.Equal("pending", asked.Status);
+        Check.Equal("恢复意识 · 约 3 小时", ExplorationDying.Choices(c).Single().Label); Check.True(ContextualRolls.Describe(c, new("character.recover_stable", "")) is null, "no die for the player: the hours simply pass");
+        CharacterEngine.Advance(c, 3600); Check.Equal(0, c.Character!.HitPoints);
         var walked = c.Character; long at = c.ElapsedSeconds; CharacterEngine.Advance(c, 2 * 3600);
         Check.True(c.Character!.HitPoints == 1 && c.Character.Dying is null && !c.Character.Conditions.Contains("Unconscious"));
-        // Awake already: the roll that would have waited it out is no longer asked for.
-        Check.Equal("cancelled", asked.Status);
         c.Character = walked; c.ElapsedSeconds = at;
         // Or the player waits it out.
         new CharacterEngine(new SequenceDice()).Resolve(c, "character.recover_stable", "");
@@ -64,6 +62,15 @@ internal static class ExplorationDyingTests
             new(Guid.NewGuid().ToString(), other.Version, "execute", NaturalActions.Choices(other).Single(a => a.Effect == "stabilize").Key));
         Check.True(steady.Check!.Success && steady.Summary == $"{me.Name}为Bram急救，Bram伤势稳定，仍昏迷。", steady.Summary);
         Check.True(other.PartyMembers[0].Character!.Dying is { Stable: true, WakesAt: not null });
+        // A Healer's Kit needs no check, and one of its ten uses goes; the last use goes with the kit.
+        var kitted = StandardCombatTests.Campaign(); kitted.Character = me with { Inventory = [.. me.Inventory, new Item("healer-s-kit", "Healer's Kit", 1, false)] };
+        kitted.PartyMembers.Add(new() { Id = "friend0", TokenHash = "test-only", Character = Down(SpellCardTests.Caster("fighter", [], []) with { Name = "Bram" }) });
+        CharacterEngine.Sync(kitted);
+        var bound = new CharacterPlayEngine(new RulesEngine(new StandardMarkTests.Script(3))).Resolve(kitted,
+            new(Guid.NewGuid().ToString(), kitted.Version, "execute", NaturalActions.Choices(kitted).Single(a => a.Effect == "stabilize").Key));
+        Check.True(bound.Check is null && kitted.PartyMembers[0].Character!.Dying is { Stable: true }); Check.Equal(9, HealersKit.Left(kitted.Character!));
+        for (int i = 0; i < 9; i++) kitted.Character = HealersKit.Use(kitted.Character!);
+        Check.True(HealersKit.Left(kitted.Character!) == 0 && kitted.Character!.Inventory.All(i => i.Id != "healer-s-kit"));
         // His own potion, out of his own pack, does it too.
         var potion = new Item("healing-draught", "治疗药水", 2, false, Magic: new("恢复 2d4+2 HP。", Potion: new(2, 4, 2)));
         other.PartyMembers[0].Character = other.PartyMembers[0].Character! with { Inventory = [.. other.PartyMembers[0].Character!.Inventory, potion] };
@@ -75,6 +82,19 @@ internal static class ExplorationDyingTests
         // Healing brings him back: awake and up again, no more death saves.
         Do(NaturalActions.Choices(c).First(a => a.Label.StartsWith("Cure Wounds / Bram", StringComparison.Ordinal)).Key, 4, 4);
         Check.True(Bram().HitPoints > 0 && Bram().Dying is null && !Bram().Conditions.Contains("Unconscious") && !Bram().Conditions.Contains("Prone"));
+        return Task.CompletedTask;
+    }
+    // A fight breaks out while somebody lies dying: they come into it with the saves they have, as long as another stands.
+    public static Task AFightOverTheFallen()
+    {
+        var c = StandardCombatTests.Campaign();
+        c.PartyMembers.Add(new() { Id = "friend0", TokenHash = "test-only", Character = Down(SpellCardTests.Caster("fighter", [], []) with { Name = "Bram" }) with { Dying = new(1, 1, false) } });
+        CharacterEngine.Sync(c);
+        Check.True(StandardCombatEngine.CanStart(c)); new CombatEngine(new SequenceDice(20, 10, 5, 5, 5, 5)).Resolve(c, "combat.start", "");
+        var bram = c.Combat!.Units.Single(u => u.Id == "friend0");
+        Check.True(bram is { HitPoints: 0, Standard: { ZeroHitPointUnconscious: true, DeathSuccesses: 1, DeathFailures: 1, Stable: false } });
+        StandardCombatEngine.ValidateState(c);
+        c = StandardCombatTests.Campaign(); c.Character = Down(c.Character!); Check.True(!StandardCombatEngine.CanStart(c), "nobody is left to fight");
         return Task.CompletedTask;
     }
 }

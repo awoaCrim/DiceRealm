@@ -7,13 +7,16 @@ import {icon} from '../icons.js';
 import {actionLabel} from '../rule-labels.js';
 import {detailLines,playerText,costText,noteText,spellSummary,payText} from './wording.js';
 import {art,hasArt} from './art.js';
+import {glyph} from '../glyphs.js';
 import {createPop} from './pop.js';
-import {nameUnits} from './units.js';
+import {danger} from './model.js';
 
 // Unity sent these without a review step; everything else shows its price first. A death save and
 // the final missile cast only open the server's own consent card, which states the cost.
-const DIRECT=new Set(['combat.move','combat.attack','combat.dodge','combat.dash','combat.disengage','combat.end_turn',
+const DIRECT=new Set(['combat.move','combat.attack','combat.dodge','combat.dash','combat.disengage','combat.end_turn','combat.ready',
   'combat.death_save','combat.missile_cast']);
+// What has a card or a place of its own to be confirmed in.
+const ASKED=new Set(['combat.attack','combat.cast','combat.end_turn','combat.death_save','combat.missile_cast','combat.react']);
 const NAMES={'combat.attack':'攻击','combat.cast':'施法','combat.dodge':'闪避','combat.dash':'疾走','combat.disengage':'撤离',
   'combat.second_wind':'回气','combat.action_surge':'动作如潮','combat.haste':'加速','combat.react':'反应','combat.stand':'起身','combat.search':'搜寻',
   'combat.pick_up':'拾取','combat.switch':'换装','combat.retreat':'撤退','combat.stabilize':'稳定伤者','combat.death_save':'死亡豁免',
@@ -25,8 +28,19 @@ const NAMES={'combat.attack':'攻击','combat.cast':'施法','combat.dodge':'闪
   'combat.innate_sorcery':'先天术法','combat.adrenaline_rush':'肾上腺激涌','combat.escape':'挣脱','combat.inspire':'诗人激励','combat.channel':'引导神力',
   'combat.hide':'躲藏','combat.ready':'准备攻击','combat.maneuver':'战技'};
 
+// Deeds that strike nobody, by the record they leave: the map names them over whoever does them.
+const DEEDS=new Set(['combat.dodge','combat.dash','combat.quick_dash','combat.disengage','combat.haste','combat.second_wind','combat.action_surge','combat.rage','combat.reckless',
+  'combat.patient_defense','combat.step_of_the_wind','combat.cunning','combat.steady_aim','combat.lay_on_hands','combat.healing_hands','combat.potion','combat.help',
+  'combat.innate_sorcery','combat.adrenaline_rush','combat.inspire','combat.channel','combat.ready']);
+export const deedName=kind=>DEEDS.has(kind)?NAMES[kind]:'';
+
+// What seldom decides a turn stands behind one key, so that the row holds what one plays by.
+const SELDOM=new Set(['combat.shove','combat.help','combat.ready','combat.switch','combat.unarmed','combat.search','combat.hide']);
+
 const WAITS={reaction:'反应',opportunity:'借机攻击',death:'死亡豁免',concentration:'专注豁免','area-save':'区域豁免',
   'missile-allocation':'分配魔法飞弹',strike:'命中',readied:'准备好的攻击'};
+
+const STRIKES={hit:'命中',critical:'重击',miss:'未命中'};
 
 // The wait the battle holds for this seat (a reaction, save or missile allocation), often in someone
 // else's turn, with the choices that answer it. `key` names it so the card opens by itself only once.
@@ -34,8 +48,9 @@ export function respondModel(s){
   const combat=s?.combat,wait=combat?.status==='active'?combat.standard?.wait:null;
   if(!wait||wait.actorId!==(s.party?.selfActorId??'player'))return null;
   const options=combatView(s).groups.filter(g=>g.kind!=='combat.end_turn').flatMap(g=>g.options);
-  return {key:[combat.id,combat.standard.turnSerial,wait.kind,wait.targetId].join(':'),title:wait.kind==='strike'&&/重击/.test(wait.description||'')?'重击':WAITS[wait.kind]||'需要你回应',
-    why:playerText(wait.description),options};
+  return {key:[combat.id,combat.standard.turnSerial,wait.kind,wait.targetId].join(':'),title:STRIKES[wait.roll]||WAITS[wait.kind]||'需要你回应',
+    // A death save is a die to throw: its rule and the throw, nothing to weigh.
+    throws:wait.kind==='death',why:playerText(wait.description),options};
 }
 
 // The snapshot's choices that `keep` selects. One is open only if whitelisted and the server gave no
@@ -43,16 +58,10 @@ export function respondModel(s){
 export function offeredChoices(s,keep){
   const allowed=new Set((s?.availableActions||[]).map(a=>a.kind+'\n'+a.target));
   const listed=s?.actionOptions?.length?s.actionOptions:s?.availableActions||[];
-  // A choice aimed at one of several of a name says which, as the map and the turn order do.
-  const units=s?.combat?.status==='active'?s.combat.units||[]:[],named=nameUnits(units);
-  const which=a=>{const unit=units.find(u=>u.id===(a.aim||(a.kind==='combat.attack'?a.target:''))),name=unit&&named.get(unit.id).name;
-    if(!name||name===unit.name)return a;
-    const say=text=>typeof text==='string'?text.replace(unit.name,()=>name):text;
-    return {...a,label:say(a.label),details:a.details?{...a.details,targetLabel:say(a.details.targetLabel)}:a.details};};
-  return listed.filter(a=>a?.kind&&keep(a)).map(which).map(a=>{
+  return listed.filter(a=>a?.kind&&keep(a)).map(a=>{
     const reason=a.details?.unavailableReason||'';
     const available=allowed.has(a.kind+'\n'+a.target)&&!reason;
-    return {kind:a.kind,target:a.target||'',label:actionLabel(a.label)||NAMES[a.kind]||a.kind,details:a.details||null,area:a.area||null,aim:a.aim||null,subject:a.subject||null,hitWhy:a.hitWhy||'',edge:a.edge||'',edgeWhy:a.edgeWhy||'',damage:a.damage||'',path:a.path||null,hitChance:a.hitChance??null,available,
+    return {kind:a.kind,target:a.target||'',label:actionLabel(a.label)||NAMES[a.kind]||a.kind,details:a.details||null,area:a.area||null,aim:a.aim||null,aims:a.aims||(a.aim?[a.aim]:null),subject:a.subject||null,hitWhy:a.hitWhy||'',edge:a.edge||'',edgeWhy:a.edgeWhy||'',damage:a.damage||'',path:a.path||null,economy:a.economy||'free',risks:a.risks||[],feet:a.feet??null,name:a.name?actionLabel(a.name):'',use:a.use||'',source:a.source||'',pay:a.pay??null,effect:a.effect||'',focusMinutes:a.focusMinutes||0,hitChance:a.hitChance??null,available,
       reason:available?'':reason||'当前不可用'};
   });
 }
@@ -66,6 +75,9 @@ export function combatView(s){
   const moves=new Map(options.filter(o=>o.kind==='combat.move').map(o=>[o.target,o]));
   const attacks=new Map();
   for(const o of options.filter(o=>o.kind==='combat.attack'))attacks.set(o.target,[...(attacks.get(o.target)||[]),o]);
+  // With the main attacks made, clicking a foe strikes with the off-hand weapon while it still may.
+  if(![...attacks.values()].flat().some(o=>o.available))
+    for(const o of options.filter(o=>o.kind==='combat.offhand'&&o.available))attacks.set(o.target,[o]);
   const groups=[];
   for(const o of options){
     if(o.kind==='combat.move')continue;
@@ -88,31 +100,26 @@ export function combatView(s){
 }
 
 // An area spell that can land on many cells (Acid Splash) is listed once and its centre is picked on
-// the map; the picked centre then opens its own card with the server's note. The server builds such a
-// label as "<spell> / <targetLabel>（<source>）", so dropping the target part names the spell.
-// A spell aimed at one creature is listed once as well when it has several, and the creature is picked on the map.
+// the map; the picked centre then opens its own card with the server's note.
+// A spell aimed at one creature is listed once as well, and the creature is picked on the map, also when there is only one.
 export function reviewEntries(options){
   // An aimed spell is one pick whatever pays for it (the slot is chosen after the target); a placed
   // shape keeps one pick per source, its centres being that source's.
-  const key=o=>{
-    const named=o.details?.targetLabel;if(!(o.area||o.aim)||!named)return '';
-    const cut=[named,actionLabel(named)].find(t=>o.label.includes(' / '+t));
-    return !cut?'':o.aim?o.label.replace(' / '+cut,'').replace(/（[^（]*）$/,''):o.label.replace(' / '+cut,'');
-  };
+  const key=o=>(o.area||o.aims)&&o.name?o.name+(o.use?' · '+o.use:'')+(o.area&&o.source?'（'+actionLabel(o.source)+'）':''):'';
   const count=new Map();
   for(const o of options){const k=key(o);if(k)count.set(k,(count.get(k)||0)+1);}
   const entries=[];
   for(const o of options){
     const k=key(o);
     // A placed shape is always picked on the map, so its cells are seen before anything is spent.
-    if(!k||count.get(k)<2&&!o.area?.cells){entries.push(o);continue;}
+    if(!k||!o.aims&&count.get(k)<2&&!o.area.cells){entries.push(o);continue;}
     let entry=entries.find(e=>e.pick&&e.label===k);
-    if(!entry)entries.push(entry={kind:o.kind,target:'',label:k,pick:true,aim:!!o.aim,subject:o.subject||null,options:[]});
+    if(!entry)entries.push(entry={kind:o.kind,target:'',label:k,name:o.name,pick:true,aim:!!o.aims,subject:o.subject||null,options:[]});
     entry.options.push(o);
   }
   for(const e of entries.filter(e=>e.pick)){
     // A place is counted once however many slots could pay for it.
-    const open=new Set(e.options.filter(o=>o.available).map(o=>o.area?o.area.x+','+o.area.y:o.target)).size;
+    const open=new Set(e.options.filter(o=>o.available).flatMap(o=>o.area?[o.area.x+','+o.area.y]:o.aims)).size;
     e.available=open>0;e.reason=open?'':e.options[0].reason;
     // An aimed spell is cast on the creature clicked, so its effect is read here; a centre opens its own card.
     e.details={targetLabel:e.aim?'在地图上选择目标（'+open+' 个可选）':'在地图上选择位置（'+open+' 处可选）',cost:e.options[0].details?.cost||'',
@@ -121,12 +128,22 @@ export function reviewEntries(options){
   return entries;
 }
 
-// An action used on a creature (shove, help, lay on hands) that can reach more than one is picked on
-// the map like an attack; the card after the click holds only that creature's choices. Spells have their own pick.
+// An action used on a creature (shove, help, lay on hands) is picked on the map like an attack, also when only one is in reach; the card after the click holds only that creature's choices. Spells have their own pick.
 export function groupPick(group){
   const aims=new Set((group?.options||[]).map(o=>o.aim||''));
-  if(!group||group.kind==='combat.cast'||group.kind==='combat.missile_cast'||aims.has('')||aims.size<2)return null;
+  if(!group||group.kind==='combat.cast'||group.kind==='combat.missile_cast'||aims.has('')||!aims.size)return null;
   return {kind:group.kind,label:group.name,pick:true,aim:true,whole:true,available:group.options.some(o=>o.available),options:group.options};
+}
+// What one does by oneself (Dodge, Dash) is aimed too, at one's own piece: the button only takes it up, and a press on the
+// piece does it, as with an attack (user 2026-12-29). Ending the turn asks in its own way, and a death save is thrown.
+export function selfPick(group,self){
+  const [option]=group?.options.length===1&&!group.spell&&!ASKED.has(group.kind)?group.options:[];
+  return option?.available&&!option.aim&&!option.area?{kind:group.kind,label:group.name,pick:true,aim:true,whole:true,own:true,available:true,options:[{...option,aim:self,aims:[self]}]}:null;
+}
+// The chance to hit as it stands beside a target: one figure, or from the least to the most where the ways differ.
+export function oddsText(options){
+  const all=(options||[]).filter(o=>o.available&&o.hitChance!=null).map(o=>o.hitChance),low=Math.min(...all),high=Math.max(...all);
+  return all.length?(low===high?'':low+'–')+high+'%':'';
 }
 // The card for one creature's choices: its name joins the title, and leaves each choice's label.
 export function aimedCard(title,options){
@@ -139,13 +156,9 @@ export function aimedCard(title,options){
 // it (each slot level or free use once); the choice sent is the one at that target paid that way.
 // `summary` is the spell on one line. Map picks (an aimed or placed spell) are not concrete choices.
 export function spellCard(name,options){
-  const parse=o=>{
-    const [cast,...rest]=String(o.details?.cost||'').split(/[;；]/);
-    return {where:String(o.label).split(' / ').slice(1).join(' / ').replace(/（[^（]*）$/,'').trim(),pay:payText(rest.join('；')),cast};
-  };
   const levels=[],targets=[];
   for(const o of options){
-    const {where,pay}=parse(o);
+    const where=[o.use,o.details?.targetLabel].filter(Boolean).join(' '),pay=payText(o.pay);
     if(!levels.includes(pay))levels.push(pay);
     let target=targets.find(t=>t.label===where);
     if(!target)targets.push(target={label:where,by:new Map()});
@@ -153,7 +166,7 @@ export function spellCard(name,options){
   }
   const first=options.find(o=>o.available)||options[0];
   const level=levels.find(l=>targets.some(t=>t.by.get(l)?.available))||levels[0];
-  return {kind:'spell',title:name,subject:first?.subject||null,summary:spellSummary(first?.details?.note,first?parse(first).cast:''),levels,level,targets};
+  return {kind:'spell',title:name,subject:first?.subject||null,summary:spellSummary(first),levels,level,targets};
 }
 
 // The review card's lines for one choice, in the player's words (wording.js), and why it is closed.
@@ -188,7 +201,8 @@ const ACT_ART={'combat.attack':'attack','combat.offhand':'attack','combat.cleave
   'combat.retreat':'retreat','combat.react':'opportunity-attack',
   'combat.stabilize':'stabilize','combat.death_save':'death-save','combat.stand':'stand','combat.pick_up':'pick-up','combat.switch':'switch','combat.potion':'potion'};
 function slotFace(group){
-  if(group.picture&&group.subject&&hasArt(group.picture,group.subject))return art(group.picture,group.subject);
+  // A weapon or a potion is shown by its action's drawing: the bar is one set of line drawings, no painted things among them.
+  if(group.picture==='spell'&&group.subject&&hasArt(group.picture,group.subject))return art(group.picture,group.subject);
   const name=ACT_ART[group.kind];
   return name&&hasArt('action',name)?art('action',name):icon(actIcons[group.kind]||'sparkles');
 }
@@ -200,10 +214,10 @@ export function sharedEdge(options){
   const open=(options||[]).filter(o=>o.available&&o.hitChance!=null),edge=open[0]?.edge||'';
   return open.every(o=>o.edge===edge)?edge:'';
 }
-// Which part of the turn a group is paid with, read from the server's own price.
+// Which part of the turn a group is paid with.
 export function economy(group){
-  const cost=(group.options.find(o=>o.available)||group.options[0])?.details?.cost||'';
-  return /附赠/.test(cost)?'bonus':/动作/.test(cost)&&!/不消耗动作|免费/.test(cost)?'action':'other';
+  const part=(group.options.find(o=>o.available)||group.options[0])?.economy;
+  return part==='action'||part==='bonus'?part:'other';
 }
 // What the hover card over an action button says: its price, reach and effect when every choice shares
 // them, otherwise the choices themselves, and why it is closed.
@@ -215,7 +229,7 @@ export function actionHint(group){
   if(group.spell)return {name:group.name,rows:[edge].filter(Boolean),note:spellCard(group.name,group.options).summary,choices:[],more:0,hint:'',reason:group.available?'':group.reason};
   const same=key=>options.every(o=>(o.details?.[key]||'')===(first.details?.[key]||''));
   const cost=same('cost')?costText(first.details?.cost):'',note=same('note')?noteText(first.details?.note):'';
-  const range=same('range')&&!/标准2024模式/.test(first.details?.range||'')?playerText(first.details?.range):'';
+  const range=same('range')?playerText(first.details?.range):'';
   const attack=group.kind==='combat.attack',entries=options.length>1&&!attack?reviewEntries(options).map(o=>o.label):[];
   return {name:attack&&group.weapon?group.name+' · '+group.weapon:group.name,rows:[cost&&['消耗',cost],range&&['距离',range],edge].filter(Boolean),note,
     choices:entries.slice(0,6),more:Math.max(0,entries.length-6),
@@ -225,16 +239,17 @@ export function actionHint(group){
 // on offer could use. Ending the turn then asks first.
 export function unusedTurn(view){
   const unit=view?.unit;if(!view?.mine||!unit)return [];
-  // Casting again the spell one already concentrates on is no use left in the turn.
-  const again=(g,o)=>g.kind==='combat.cast'&&!!view.focus&&base(o.label).toLowerCase().replace(/[^a-z0-9]+/g,'-')===view.focus;
-  // A Nick off-hand attack belongs to the Attack action: it is named as itself, not as the bonus action it spares.
-  const extra=o=>/不消耗附赠/.test(o.details?.cost||'');
-  const open=id=>view.groups.some(g=>!['combat.end_turn','combat.react'].includes(g.kind)&&g.options.some(o=>o.available&&!again(g,o)&&(id==='extra'?extra(o):!extra(o)&&economy({options:[o]})===id)));
-  return [unit.actionAvailable&&open('action')?'动作':'',unit.bonusActionAvailable&&open('bonus')?'附赠动作':'',open('extra')?'副手攻击':''].filter(Boolean);
+  // Paying again for the spell one already concentrates on is no use left in the turn.
+  const again=o=>!!view.focus&&o.subject===view.focus&&!!o.pay;
+  const open=view.groups.filter(g=>!['combat.end_turn','combat.react'].includes(g.kind)).flatMap(g=>g.options.filter(o=>o.available&&!again(o)).map(o=>({g,o})));
+  const has=part=>open.some(({o})=>o.economy===part);
+  // The attacks left of an Attack action already begun, and what else the turn gives (a Nick off-hand attack, Haste,
+  // the next ray), are named as themselves.
+  return [unit.actionAvailable&&has('action')?'动作':unit.standard?.attacksRemaining>0&&has('action')?'一次攻击':'',
+    unit.bonusActionAvailable&&has('bonus')?'附赠动作':'',...new Set(open.filter(({o})=>o.economy==='extra').map(({g,o})=>g.kind==='combat.cast'?o.name:g.name))].filter(Boolean);
 }
 // The hotbar's slots: a weapon attack under its weapon's name and picture, each spell on its own slot
 // (its choices are its targets), everything else as the server groups it.
-const base=label=>String(label||'').split(' / ')[0].replace(/（[^（]*）$/,'').trim();
 const slotKey=g=>g.kind+':'+(g.spell||'');
 // `seen` (slots in the order first shown) grows with the new ones; those not offered now stay, closed.
 export function keep(seen,now,reason){
@@ -252,25 +267,24 @@ export function slots(groups){
   for(const g of groups){
     if(g.kind==='combat.cast'&&g.options.some(o=>o.subject)){
       const bySpell=new Map();
-      for(const o of g.options){const k=o.subject||base(o.label);if(!bySpell.has(k))bySpell.set(k,[]);bySpell.get(k).push(o);}
+      for(const o of g.options){const k=o.subject;if(!bySpell.has(k))bySpell.set(k,[]);bySpell.get(k).push(o);}
       for(const [k,options] of bySpell){
         const open=options.filter(o=>o.available);
-        out.push({...g,name:base(options[0].label),options,subject:options[0].subject||null,picture:'spell',available:open.length>0,reason:open.length?'':options[0].reason,direct:false,spell:k});
+        out.push({...g,name:options[0].name,options,subject:options[0].subject||null,picture:'spell',available:open.length>0,reason:open.length?'':options[0].reason,direct:false,spell:k});
       }
       continue;
     }
     // Attacking is always 「攻击」 with the weapon in hand as its picture; the target is clicked on the map.
     if(g.kind==='combat.attack'){
       const plain=g.options.find(o=>!o.target.startsWith('mastery/'))||g.options[0];
-      out.push({...g,name:NAMES['combat.attack'],weapon:plain?base(plain.label):g.weapon||'',subject:plain?.subject||g.subject||null,picture:'equipment'});continue;
+      out.push({...g,name:NAMES['combat.attack'],weapon:plain?plain.name:g.weapon||'',subject:plain?.subject||g.subject||null,picture:'equipment'});continue;
     }
     out.push({...g,subject:g.options.find(o=>o.subject)?.subject||null,picture:g.kind==='combat.potion'?'equipment':null});
   }
   return out;
 }
-// The hotbar's geometry: a slot is 56px (its picture, its name under it) with a 4px gap; a page arrow is
-// 24px; the end-of-turn key is 64px, 12px beside them. The bar's own frame and padding take 44px.
-const GAP=4,PITCH=56+GAP,PAGE=24,END=64;
+// The hotbar's geometry: a slot is 64px (its picture, its name under it) with a 4px gap; a page arrow is 24px.
+const GAP=4,PITCH=64+GAP,PAGE=24;
 export function createCombatBar({onGroup,onAid}){
   const budget=h('div.pl-budget');
   const buttons=h('div.pl-acts.pl-hotbar');
@@ -281,14 +295,24 @@ export function createCombatBar({onGroup,onAid}){
   const next=h('button.pl-hot-page',{type:'button','aria-label':'下一页',title:'下一页',hidden:true,onclick:()=>page(1)},icon('chevron-right'));
   // Ending the turn is the bar's one large key, at its right end beside the whole of it.
   const endSlot=h('div.pl-end-slot',{hidden:true});
-  const element=h('div.pl-combat',{hidden:true,'aria-label':'战斗行动'},budget,h('div.pl-hot-line',{},prev,buttons,next),endSlot);
+  const others=h('button.pl-slot.pl-others',{type:'button',hidden:true,'aria-haspopup':'menu','aria-label':'其他行动'},h('span.pl-slot-face',{},glyph('more')),h('span.pl-slot-name',{},'其他'));
+  const line=h('div.pl-hot-line',{},prev,buttons,next,others);
+  const element=h('div.pl-combat',{hidden:true,'aria-label':'战斗行动'},budget,line,endSlot);
   const pop=createPop(element);
+  let seldom=[],state={};
+  pop.menu(others,()=>seldom.map(group=>{
+    const closed=state.busy||!group.available,edge=sharedEdge(group.options);
+    return h('button.btn.pl-other',{type:'button','aria-disabled':closed?'true':null,'aria-label':group.name,onclick:()=>{if(!closed)onGroup(group);}},
+      h('span.pl-other-face',{'aria-hidden':'true'},slotFace(group)),h('span.pl-other-text',{},h('b',{},group.name),group.available?edge?h('small',{'data-edge':edge},EDGES[edge]):null:h('small',{},group.reason)));
+  }),{over:true});
   let room=0;
   function edges(){prev.disabled=buttons.scrollLeft<=1;next.disabled=buttons.scrollLeft+buttons.clientWidth>=buttons.scrollWidth-1;}
   function fit(){
     const count=buttons.querySelectorAll('.pl-slot').length;
     if(!room||!count)return;
-    const free=room-44-(endSlot.hidden?0:END+12),paged=count*PITCH-GAP>free;
+    // Beside the row stand the turn's economy (in a thin bar), the other actions and the end of the turn.
+    const wide=node=>node.hidden?0:node.offsetWidth+GAP,thin=!!element.closest('.is-thin');
+    const free=room-56-wide(endSlot)-16-wide(others)-(thin?wide(budget)+16:0),paged=count*PITCH-GAP>free;
     const shown=Math.max(1,Math.floor((free-(paged?2*(PAGE+GAP):0)+GAP)/PITCH));
     buttons.style.width=paged?shown*PITCH-GAP+'px':'';
     prev.hidden=next.hidden=!paged;edges();
@@ -312,17 +336,23 @@ export function createCombatBar({onGroup,onAid}){
   let key='';
   // What the turn still holds, each with its own gem (a circle, a triangle, a diamond; a bar for the feet): lit until spent.
   function chip(kind,label,open,text=''){
-    return h('span.pl-chip'+(open?'':'.is-spent'),{'data-kind':kind},h('i.pl-gem',{'aria-hidden':'true'}),h('b',{},label),text?h('span',{},text):null,open?null:h('span.sr-only',{},'已用'));
+    // 「移动」 lights up, while pointed at or pressed, every square within reach (adventure.css).
+    return h((kind==='move'?'button':'span')+'.pl-chip'+(open?'':'.is-spent'),{'data-kind':kind,type:kind==='move'?'button':null},h('i.pl-gem',{'aria-hidden':'true'}),h('b',{},label),text?h('span',{},text):null,open?null:h('span.sr-only',{},'已用'));
   }
+  // The party's window rests behind its tab in a fight: one's own hit points stay in sight here.
+  const life=unit=>h('span.pl-chip',{'data-kind':'life',role:'img','aria-label':'生命 '+unit.hitPoints+'/'+unit.maxHitPoints+(unit.standard?.temporaryHitPoints?'，临时生命 '+unit.standard?.temporaryHitPoints:'')},
+    glyph('heart'),h('b',{'data-level':danger(unit.hitPoints/unit.maxHitPoints)},unit.hitPoints+'/'+unit.maxHitPoints),unit.standard?.temporaryHitPoints?h('span.pl-spare',{},'+'+unit.standard?.temporaryHitPoints):null);
   let lastWeapon={};
   // On one's own turn every slot this battle has shown keeps its place, closed while it has no use,
   // so the buttons never move under the cursor as targets come into reach or go.
   let steadyFor='',steady={action:[],bonus:[],other:[]};
   function update(view,{busy=false,targeting=false,picking=false,aids=[],armed=new Set()}={}){
     const unit=view?.unit,show=!!view&&(view.mine||view.groups.length>0);
-    element.hidden=!show;
-    if(!show){key='';return;}
-    const next=JSON.stringify([unit&&[unit.movementRemaining,unit.speed,unit.actionAvailable,unit.bonusActionAvailable,unit.reactionAvailable],
+    // Between one's turns the bar rests where it is, dimmed: the field above it keeps its size.
+    const rest=!show&&!!view&&buttons.childElementCount>0;
+    element.hidden=!show&&!rest;element.inert=rest;element.classList.toggle('is-resting',rest);
+    if(!show){key='';if(!view)buttons.replaceChildren();return;}
+    const next=JSON.stringify([unit&&[unit.movementRemaining,unit.speed,unit.actionAvailable,unit.bonusActionAvailable,unit.reactionAvailable,unit.hitPoints,unit.standard?.temporaryHitPoints],
       view.groups.map(g=>[g.kind,g.name,g.available,g.reason,g.options.length,g.options.map(o=>o.edge+o.edgeWhy).join()]),busy,targeting,picking,view.mine,aids.map(a=>[a.id,armed.has(a.id)])]);
     if(next===key)return;
     key=next;
@@ -335,15 +365,14 @@ export function createCombatBar({onGroup,onAid}){
     // 「攻击」 always heads the seat's own turn, closed with the reason when nothing can be attacked.
     // It keeps the picture of the weapon last offered.
     const offered=rows.action.find(g=>g.kind==='combat.attack')?.options.find(o=>!o.target.startsWith('mastery/'));
-    if(offered)lastWeapon={subject:offered.subject||null,weapon:base(offered.label)};
+    if(offered)lastWeapon={subject:offered.subject||null,weapon:offered.name};
     if(view.mine&&able&&!offered&&!rows.action.some(g=>g.kind==='combat.attack'))
       rows.action.unshift({kind:'combat.attack',name:NAMES['combat.attack'],options:[],...lastWeapon,available:false,
         reason:unit&&!unit.actionAvailable?'这回合的动作已经用了':'现在没有能攻击的目标',direct:false});
     budget.replaceChildren(...(unit&&able?[
       ...(view.mine?[]:[h('span.pl-budget-who',{},'回合外')]),
-      chip('move','移动',unit.movementRemaining>0,unit.movementRemaining+'/'+unit.speed),
-      chip('action','动作',unit.actionAvailable),chip('bonus','附赠',unit.bonusActionAvailable),
-      chip('reaction','反应',unit.reactionAvailable)]:[]),
+      life(unit),chip('action','动作',unit.actionAvailable),chip('bonus','附赠',unit.bonusActionAvailable),
+      chip('move','移动',unit.movementRemaining>0,unit.movementRemaining+'/'+unit.speed),chip('reaction','反应',unit.reactionAvailable)]:[]),
       // What can be spent on one's own next roll: set beforehand, so no roll has to stop and ask.
       ...aids.map(a=>h('button.pl-aid',{type:'button','aria-pressed':String(armed.has(a.id)),onclick:()=>onAid(a.id)},a.label)));
     endSlot.replaceChildren(...(end?[button(end,{busy,targeting,picking})]:[]));endSlot.hidden=!end;
@@ -359,26 +388,40 @@ export function createCombatBar({onGroup,onAid}){
     if(steadyFor!==battle){steadyFor=battle;steady={action:[anyone('combat.shove'),anyone('combat.help')],bonus:[],other:[]};}
     const spent={action:unit&&!unit.actionAvailable?'这回合的动作已经用了':'',bonus:unit&&!unit.bonusActionAvailable?'这回合的附赠动作已经用了':'',other:''};
     const row=id=>view.mine&&able?keep(steady[id],slots(rows[id]),spent[id]||'现在没有能用它的目标或位置'):slots(rows[id]);
-    buttons.replaceChildren(...['action','bonus','other'].map(id=>[id,row(id)]).filter(([,list])=>list.length).map(([id,list])=>h('div.pl-hot',{'data-economy':id},
+    const all=['action','bonus','other'].map(id=>[id,row(id)]),rare=g=>SELDOM.has(g.kind);
+    seldom=all.flatMap(([,list])=>list.filter(rare));state={busy};
+    others.hidden=!seldom.length;others.setAttribute('aria-disabled',String(!seldom.some(g=>g.available)));others.setAttribute('aria-pressed',String(!!picking&&seldom.some(g=>!g.spell&&g.kind===picking.kind)));
+    buttons.replaceChildren(...all.map(([id,list])=>[id,list.filter(g=>!rare(g))]).filter(([,list])=>list.length).map(([id,list])=>h('div.pl-hot',{'data-economy':id},
       ...list.map(group=>slot(group,{busy,targeting,picking})))));
     // The first nine slots answer to the number keys, in the order they stand.
     [...buttons.querySelectorAll('.pl-slot')].slice(0,9).forEach((node,i)=>{node.dataset.key=String(i+1);
-      node.querySelector('.pl-slot-face').append(h('kbd.pl-slot-key',{'aria-hidden':'true'},String(i+1)));});
-    fit();buttons.scrollLeft=left;edges();
+      node.querySelector('.pl-slot-foot').append(h('kbd.pl-slot-key',{'aria-hidden':'true'},String(i+1)));});
+    fit();buttons.scrollLeft=left;if(!busy)bring();edges();
+  }
+  // With the action spent, what is still open may stand past the end of the row: it is brought into sight, once.
+  let opened='';
+  function bring(){
+    const open=[...buttons.querySelectorAll('.pl-slot')].filter(n=>n.getAttribute('aria-disabled')!=='true'),names=open.map(n=>n.getAttribute('aria-label')).join();
+    if(names===opened)return;opened=names;
+    if(prev.hidden||!open.length)return;
+    const at=n=>n.offsetLeft-buttons.offsetLeft,seen=n=>at(n)>=buttons.scrollLeft-1&&at(n)+n.offsetWidth<=buttons.scrollLeft+buttons.clientWidth+1;
+    if(!open.some(seen))buttons.scrollLeft=at(open[0]);
   }
   function slot(group,{busy,targeting,picking}){
-    const attack=group.kind==='combat.attack',cast=group.kind==='combat.cast';
+    const attack=group.kind==='combat.attack',cast=!!group.spell;
     const face=slotFace(group),edge=sharedEdge(group.options);
     // aria-disabled, not disabled: a closed choice still shows the server's reason on hover.
     const node=h('button.pl-slot',{type:'button','aria-disabled':busy||!group.available?'true':null,'aria-label':group.name,
-      'aria-pressed':attack?String(targeting):cast?String(!!picking&&picking.label===group.name):null,'aria-description':group.available?'':group.reason||null,
-      onclick:()=>{pop.hide();if(!busy&&group.available)onGroup(group);}},h('span.pl-slot-face',{},face,edge?h('span.pl-slot-edge',{'data-edge':edge},EDGES[edge]):null),h('span.pl-slot-name',{},group.name));
-    pop.hover(node,()=>hint(group),{delay:120,side:'over'});
+      'aria-pressed':String(attack?targeting:!!picking&&(cast?picking.label===group.name:picking.kind===group.kind)),'aria-description':group.available?'':group.reason||null,
+      onclick:()=>{pop.hide();if(!busy&&group.available)onGroup(group);}},h('span.pl-slot-face',{},face),
+      // The plate on the face's lower edge: the slot's number key, and the edge the attack would have.
+      h('span.pl-slot-foot',{},edge?h('span.pl-slot-edge',{'data-edge':edge},EDGES[edge]):null),h('span.pl-slot-name',{},group.name));
+    pop.hover(node,()=>hint(group),{side:'over',clear:element});
     return node;
   }
   // A number key presses its slot; Space ends the turn (which still asks when something is left to use).
-  function press(n){const node=buttons.querySelector('.pl-slot[data-key="'+n+'"]');if(!node||element.hidden)return false;node.click();return true;}
-  function endTurn(){const node=endSlot.querySelector('.pl-act.is-end');if(!node||element.hidden||node.getAttribute('aria-disabled')==='true')return false;node.click();return true;}
+  function press(n){const node=buttons.querySelector('.pl-slot[data-key="'+n+'"]');if(!node||element.hidden||element.inert)return false;node.click();return true;}
+  function endTurn(){const node=endSlot.querySelector('.pl-act.is-end');if(!node||element.hidden||element.inert||node.getAttribute('aria-disabled')==='true')return false;node.click();return true;}
   function button(group,{busy,targeting,picking}){
     const node=h('button.pl-act.is-end',{type:'button','aria-disabled':busy||!group.available?'true':null,'aria-label':group.name,'aria-description':group.available?'':group.reason||null,
       onclick:()=>{if(!busy&&group.available)onGroup(group);}},icon('hourglass'),h('span',{},group.name));

@@ -15,11 +15,14 @@ internal sealed class HarnessProviderSettings(IConfiguration configuration)
     public bool IsGemini => endpoint == "gemini";
     // Named protocols; anything else in Endpoint is a complete chat completions address.
     public static bool Named(string? endpoint) => endpoint is "gemini" or "openai-chat" or "openai-responses";
-    private readonly string exploration = Level(configuration, "ThinkingLevel", "low"), combat = Level(configuration, "CombatThinkingLevel", "low");
+    private readonly string exploration = Level(configuration, "ThinkingLevel", "low"), combat = Level(configuration, "CombatThinkingLevel", "low"),
+        report = Level(configuration, "ReportThinkingLevel", "low");
     public string ThinkingLevel(bool inCombat) => inCombat ? combat : exploration;
+    // Writing down what a turn settled decides nothing, so it has a level of its own.
+    public string ThinkingLevel(HarnessModelRequest request) => request.Thinking ?? (request.Report ? report : ThinkingLevel(request.Combat));
     // The host telling the story takes a looser hand than a fight or an errand of the server's own.
     private readonly double story = RuntimeSettings.Temperature(configuration, true), everyday = RuntimeSettings.Temperature(configuration, false);
-    public double Temperature(bool telling) => telling ? story : everyday;
+    public double Temperature(bool writing) => writing ? story : everyday;
     public bool IncludeThoughts { get; } = RuntimeSettings.Read(configuration, "HarnessAi:IncludeThoughts") == 1;
     public int RetryCount { get; } = RuntimeSettings.Read(configuration, "HarnessAi:RetryCount");
     public int RetryInitialDelayMilliseconds { get; } = RuntimeSettings.Read(configuration, "HarnessAi:RetryInitialDelayMilliseconds");

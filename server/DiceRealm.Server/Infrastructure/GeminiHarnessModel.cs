@@ -111,9 +111,12 @@ public sealed class GeminiHarnessModel(HttpClient http, IConfiguration configura
         }
     }
 
+    // What Google has a caller send for a function call its model did not write; a call without any signature is refused.
+    // https://ai.google.dev/gemini-api/docs/thought-signatures
+    private const string Unsigned = "skip_thought_signature_validator";
     private JsonElement Build(HarnessModelRequest request, string identity)
     {
-        if (request.MaxTokens is < 0 or > 4096 || request.Messages is null || request.Messages.Length < 1 ||
+        if (request.MaxTokens < 0 || request.Messages is null || request.Messages.Length < 1 ||
             request.ContextPolicy != HarnessContextCompactor.HistoryPolicy && request.Messages.Length > 128 ||
             request.Tools is null || request.ProviderHistory is null || request.System is null || request.PriorProviderIdentities is null ||
             request.PriorProviderIdentities.Any(prior => prior != identity)) throw Output();
@@ -129,6 +132,15 @@ public sealed class GeminiHarnessModel(HttpClient http, IConfiguration configura
                 if (outstanding.Count != 0 || assistant >= request.ProviderHistory.Length) throw Output();
                 var exchange = request.ProviderHistory[assistant++];
                 var saved = exchange.Continuation;
+                if (saved is null && exchange.Reply is { ByServer: true, ToolCalls.Length: > 0 } put)
+                {
+                    if (message.Content != put.Text || !SameCalls(put.ToolCalls, message.ToolCalls ?? [])) throw Output();
+                    contents.Add(new("model", put.ToolCalls.Select((call, i) => i == 0
+                        ? HarnessJson.Element(new { functionCall = new { name = call.Name, args = call.Arguments }, thoughtSignature = Unsigned })
+                        : HarnessJson.Element(new { functionCall = new { name = call.Name, args = call.Arguments } })).ToList()));
+                    foreach (var call in put.ToolCalls) outstanding.Add(call.Id, new(call.Name, null));
+                    continue;
+                }
                 if (saved is null || saved.Identity != identity) throw Output();
                 saved.Validate();
                 var native = HarnessJson.Read<NativeHistory>(saved.Data);
@@ -172,15 +184,19 @@ public sealed class GeminiHarnessModel(HttpClient http, IConfiguration configura
             else throw Output();
         }
         if (assistant != request.ProviderHistory.Length || outstanding.Count != 0) throw Output();
-        var generation = new Dictionary<string, object> { ["candidateCount"] = 1, ["thinkingConfig"] = ThinkingConfig(request.Thinking ?? settings.ThinkingLevel(request.Combat)),
-            ["temperature"] = settings.Temperature(!request.Combat && request.Thinking is null) };
+        var generation = new Dictionary<string, object> { ["candidateCount"] = 1, ["thinkingConfig"] = ThinkingConfig(settings.ThinkingLevel(request)),
+            ["temperature"] = settings.Temperature(request.Writing) };
         if (request.MaxTokens > 0) generation["maxOutputTokens"] = request.MaxTokens;
-        return HarnessJson.Element(new
+        var payload = new Dictionary<string, object>
         {
-            systemInstruction = new { parts = (request.Rules.Length > 0 ? new[] { request.System, request.Rules } : new[] { request.System }).Select(text => new { text }).ToArray() }, contents,
-            tools = new[] { new { functionDeclarations = request.Tools.Select(t => new { name = t.Name, description = t.Description, parametersJsonSchema = t.InputSchema }).ToArray() } },
-            generationConfig = generation
-        });
+            ["systemInstruction"] = new { parts = (request.Rules.Length > 0 ? new[] { request.System, request.Rules } : new[] { request.System }).Select(text => new { text }).ToArray() },
+            ["contents"] = contents
+        };
+        // An errand of the server's own (reading a picture) offers no tools, and an empty list of them is no valid request.
+        if (request.Tools.Length > 0)
+            payload["tools"] = new[] { new { functionDeclarations = request.Tools.Select(t => new { name = t.Name, description = t.Description, parametersJsonSchema = t.InputSchema }).ToArray() } };
+        payload["generationConfig"] = generation;
+        return HarnessJson.Element(payload);
     }
     private Dictionary<string, object> ThinkingConfig(string level)
     {

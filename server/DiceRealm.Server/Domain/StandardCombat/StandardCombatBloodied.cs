@@ -19,10 +19,9 @@ public sealed partial class StandardCombatEngine
         string size = SizeOrder[Array.IndexOf(SizeOrder, Size(c, u)) - 1], root = Body(u).Half?.From ?? u.Id;
         int whole = u.HitPoints, share = whole / 2;
         u.ReactionAvailable = false; u.HitPoints = u.MaxHitPoints = share; Body(u).Half = new(size, Body(u).Half?.From);
-        int others = b.Units.Count(x => Body(x).Half?.From == root) + 1;
         var half = new CombatUnit
         {
-            Id = $"split-{b.LogSequence + 1}", Team = u.Team, Name = Unit(c, root).Name + "（裂体" + (others > 1 ? others : "") + "）", X = spot[0], Y = spot[1],
+            Id = $"split-{b.LogSequence + 1}", Team = u.Team, Name = NpcNames.Another(c, BoardCombat.EnemyProfile(c, u)), Kind = Unit(c, root).Kind, X = spot[0], Y = spot[1],
             HitPoints = share, MaxHitPoints = share, ArmorClass = u.ArmorClass, Speed = u.Speed, InitiativeRoll = u.InitiativeRoll,
             InitiativeModifier = u.InitiativeModifier, Initiative = u.Initiative, ReactionAvailable = false, Standard = new() { Half = new(size, root) }
         };

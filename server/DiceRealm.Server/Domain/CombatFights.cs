@@ -8,7 +8,8 @@ public static class CombatFights
 {
     public static CombatFight[] View(Campaign c) => (c.CombatAgentSessions ?? [])
         .Where(s => s.BattleId is not null && (PartyEngine.IsHost(c) || s.Members.Contains(c.ActingActorId)))
-        .Select(s => new CombatFight(s.BattleId!, ContentRuntime.FindEncounter(c, s.EncounterId) is { } fight ? Revealed.Fight(c, fight)
+        .Select(s => new CombatFight(s.BattleId!, ContentRuntime.FindEncounter(c, s.EncounterId) is { } fight
+            ? Revealed.Fight(c, fight, units: [.. s.Return?.Units?.Select(u => u.Id) ?? (c.Combat?.Id == s.BattleId ? c.Combat!.Units.Select(u => u.Id) : [])])
             : Revealed.Place(c, s.SceneId), s.StartedVersion, s.Return?.Version, s.Return?.Status ?? (c.Combat?.Id == s.BattleId ? c.Combat!.Status : "active")))
         .ToArray();
 }

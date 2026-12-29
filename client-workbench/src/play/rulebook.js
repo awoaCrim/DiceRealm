@@ -47,7 +47,7 @@ const inline=text=>{
 };
 // The rules pack's light Markdown (headings, lists, tables, bold) as elements; never innerHTML.
 export function ruleBody(text){
-  const root=h('div.rule-body'),lines=String(text||'').replace(/\r/g,'').split('\n');
+  const root=h('div.rule-body'),lines=String(text||'').replace(/\r/g,'').replace(/：：/g,'：').split('\n');
   let list=null,table=null,paragraph=null;
   const close=()=>{list=table=paragraph=null;};
   for(const raw of lines){

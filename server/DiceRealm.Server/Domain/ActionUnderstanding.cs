@@ -106,8 +106,7 @@ public static class ActionUnderstanding
     private static bool IsRulingRequest(Resolution? result) => result is { Status: "needs_adjudication", Kind: "adjudicate" };
     public static Resolution ForViewer(Campaign c, Resolution result)
     {
-        var seen = CombatVisibility.ForViewer(c, !PartyEngine.IsHost(c) && IsRulingRequest(result) ? result with { Summary = RulingRequestSummary } : Revealed.Outcome(c, result));
-        return seen.Awards is null ? seen : seen with { Awards = Revealed.Awards(c, seen.Awards) };
+        return CombatVisibility.ForViewer(c, !PartyEngine.IsHost(c) && IsRulingRequest(result) ? result with { Summary = RulingRequestSummary } : Revealed.Outcome(c, result));
     }
     public static GameEvent ForViewer(Campaign c, GameEvent e)
     {
@@ -245,16 +244,16 @@ public static class ActionUnderstanding
         }
         foreach (var spell in sheet.Spells.Where(s => includeRecording && s.Available))
             Add(spell.Name + "（" + spell.Source + (spell.Resource == "" ? " · 不消耗已记录资源" : " · " + spell.Resource) + "）", "spell",
-                new(spell.Name, spell.Resource == "" ? "不消耗已记录的法术资源" : spell.Resource + " ×1（余 " + spell.Remaining + "）",
+                new(spell.Name, spell.Resource == "" ? "" : spell.Resource + " ×1（余 " + spell.Remaining + "）",
                     "目标与效果待裁定", "只记录这一来源的施法；材料、专注、时间与目标效果仍由主持确认。"),
                 character: new("spell", spell.Id));
         if (includeRecording && sheet.ActionBlock == "")
         {
             foreach (var item in sheet.Character.Inventory.Where(i => i.Quantity > 0))
-                Add("使用 " + item.Name, "item", new(item.Name, "请求阶段不扣除物品", "用法与目标待裁定", "持有 " + item.Quantity + "；不会自动应用物品效果。"),
+                Add("使用 " + item.Name, "item", new(item.Name, "", "用法与目标待裁定", "持有 " + item.Quantity + "；不会自动应用物品效果。"),
                     character: new("use", item.Id));
             for (int index = 0; index < sheet.Character.Features.Length; index++)
-                Add("运用能力：" + sheet.Character.Features[index], "feature", new(sheet.Character.Features[index], "请求阶段不扣资源", "触发与目标待裁定",
+                Add("运用能力：" + sheet.Character.Features[index], "feature", new(sheet.Character.Features[index], "", "触发与目标待裁定",
                     "仅请求已有能力的裁定，不代表已经生效。"), character: new("feature", index.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         }
         if (includeNatural)

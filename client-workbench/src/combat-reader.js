@@ -113,7 +113,7 @@ function unitList(combat,snapshot,selected,select){
         type:'button','aria-pressed':String(unit.id===selected),'data-combat-focus':'unit:'+unit.id,
         'data-current':String(current),onclick:()=>select(unit.id)
       },h('span.combat-unit-heading',{},h('span.combat-unit-number',{},String(index+1)),
-        h('strong',{},unit.name||'未命名单位'),h('span.combat-team',{},teamNames[unit.team]||unit.team),
+        h('strong',{},unit.name||'未命名单位'),h('span.combat-team',{},[unit.kind,teamNames[unit.team]||unit.team].filter(Boolean).join(' · ')),
         current?h('span.combat-current',{},'当前行动者'):null),
         h('span.combat-unit-values',{},'先攻 '+number(unit.initiative)+' · HP '+number(unit.hitPoints)+' / '+number(unit.maxHitPoints)+
           (temp>0?' · 临时 HP '+temp:'')+' · AC '+number(unit.armorClass)),

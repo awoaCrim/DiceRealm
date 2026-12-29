@@ -281,6 +281,35 @@ internal static class AutomaticMapTests
         Check.True(maps.Get(campaign, den, false).Published);
         return Task.CompletedTask;
     }
+    // One adventure's place is drawn once: another room, a later version of the adventure or other wording take the same picture.
+    public static Task PlacesAreDrawnOncePerAdventure()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "dicerealm-map-places-" + Id());
+        var config = AssetTests.Config(new() { ["DataPath"] = root });
+        using var directory = new DataDirectory(config);
+        var maps = new MapCatalog(directory, new Images(), new SceneReferences(directory), config);
+        MapPublicExit Out(string to) => new(to, to, "authored", "", 0, "左边缘中部", new(.06, .5));
+        MapSpecification Place(string version, string summary, params string[] exits) => AssetTests.Spec() with
+        {
+            Grid = new() { Uncalibrated = true }, Purpose = "tactical", Prompt = version + summary,
+            GenerationBasis = new(new("lmop", version, JsonFiles.Hash(version)), "den", 1, "洞穴", summary, [], [.. exits.Select(Out)])
+        };
+        AutomaticMapResponse Ask(string room, MapSpecification spec) => CatalogCall<AutomaticMapResponse>(maps, "RequestAutomatic", room, "den", 3, "engine", "encounter-map:den", "encounter-map:den", spec, Type.Missing, 90d);
+        string first = Id(), second = Id();
+        string drawn = Ask(first, Place("1.0", "潮湿的洞穴", "road", "secret")).Map.Id; maps.Complete(maps.Claim()!, AssetTests.Png);
+        var again = Ask(second, Place("1.1", "潮湿的洞穴", "hall", "road", "secret"));
+        Check.True(again.Map.Status == "ready" && maps.Claim() is null);
+        var (one, two) = (maps.Get(first, drawn, true), maps.Get(second, again.Map.Id, true)); Check.Equal(one.ContentHash, two.ContentHash);
+        Check.Equal("road,secret", string.Join(",", two.Specification!.GenerationBasis!.Exits.Select(e => e.SceneId)));
+        // A picture that shows a way this room has not found is not for it, and a place that has changed is another picture.
+        Check.Equal("pending", Ask(Id(), Place("1.1", "潮湿的洞穴", "road")).Map.Status);
+        Check.Equal("pending", Ask(Id(), Place("1.1", "洞穴塌了", "road", "secret")).Map.Status);
+        // It outlives the room it was drawn for.
+        Directory.Delete(Path.Combine(root, "maps", first), true); Directory.Delete(Path.Combine(root, "maps", second), true);
+        maps = new MapCatalog(directory, new Images(), new SceneReferences(directory), config);
+        Check.Equal("ready", Ask(Id(), Place("2.0", "潮湿的洞穴", "secret", "road")).Map.Status);
+        return Task.CompletedTask;
+    }
     public static async Task DisabledAndInterruptedNeverRebill()
     {
         var model = new Model((_, _) => throw new Exception("No model calls"));

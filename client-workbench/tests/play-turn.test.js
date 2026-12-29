@@ -31,15 +31,9 @@ test('the composer turns text into exactly one request, or says why not',()=>{
   assert.deepEqual(turn.composerRequest(ready({session:answer}),'左边'),{endpoint:'adventure-continue',payload:{sessionId:S1,text:'左边'}});
   const lost=view({phase:'unconfirmed',actionText:'推门'});
   for(const words of ['推门','翻窗'])assert.equal(turn.composerRequest(ready({session:lost}),words).endpoint,'adventure-act');
-  // Roll consent: only the two words count; a stale wait can only be cancelled.
-  const roll={id:'r1',version:5,available:true,label:'察觉'};
-  const waiting=ready({snapshot:snap({pendingRoll:roll}),session:rollWait()});
-  assert.deepEqual(turn.composerRequest(waiting,'投掷'),{endpoint:'rolls/respond',payload:{rollId:'r1',decision:'roll'}});
-  assert.deepEqual(turn.composerRequest(waiting,'取消'),{endpoint:'rolls/respond',payload:{rollId:'r1',decision:'cancel'}});
-  assert.match(turn.composerRequest(waiting,'好').message,/投掷/);
-  const stale=ready({snapshot:snap({pendingRoll:{...roll,version:4,reason:'情况已变化'}}),session:rollWait()});
-  assert.equal(turn.composerRequest(stale,'投掷').message,'情况已变化');
-  assert.equal(turn.composerRequest(stale,'取消').payload.decision,'cancel');
+  // A roll is answered on its card, not by words.
+  const waiting=ready({snapshot:snap({pendingRoll:{id:'r1',version:5,available:true,label:'察觉'}}),session:rollWait()});
+  for(const words of ['投掷','取消','好'])assert.match(turn.composerRequest(waiting,words).message,/投掷/);
   // Entering the scene needs no text and only starts when nothing else is open.
   const opening=snap({opening:{needed:true}});
   assert.deepEqual(turn.composerRequest(ready({snapshot:opening}),''),{endpoint:'adventure-opening',payload:{}});
@@ -108,17 +102,16 @@ test('the notice bar asks for the most urgent thing first',()=>{
   const held={...roll,available:false,reason:'你已确认，等待其他队员确认。'};
   assert.deepEqual(noticeModel(ready({snapshot:snap({pendingRoll:held}),session:rollWait()})),
     {tone:'idle',label:'等待投掷',text:'你已确认，等待其他队员确认。',action:'查看',act:'roll'});
-  // The question stands whole under the story; the bar points to the input and offers a quiet way out.
-  assert.deepEqual(noticeModel(ready({session:view({phase:'needsAnswer',question:'哪扇门？'})})),
-    {tone:'turn',label:'主持在问你',text:'',action:'放弃这次行动',act:'stop',quiet:true});
+  // The question stands whole under the story with its own way out: the bar has nothing to add.
+  assert.equal(noticeModel(ready({session:view({phase:'needsAnswer',question:'哪扇门？'})})),null);
   assert.equal(noticeModel(ready(),{recovery:true}).act,'continue');
   assert.equal(noticeModel(ready({active:[view(),view({sessionId:S2})]})).act,'sessions');
   const fight=(c,offered=true)=>ready({snapshot:snap({combat:{status:'active',round:2,activeActorId:c,units:[{id:'g',name:'哥布林'}]},
     availableActions:offered?[{kind:'combat.end_turn',target:''}]:[]})});
-  assert.equal(noticeModel(fight('me')).label,'轮到你行动');
+  assert.equal(noticeModel(fight('me')),null,'whose turn it is stands on the board and in the turn order');
   // The turn has come but what came before it is still being told: no choices yet, so it does not say go.
   assert.equal(noticeModel(fight('me',false)).label,'马上轮到你');
-  assert.equal(noticeModel(fight('g')).text,'哥布林 正在行动');
+  assert.equal(noticeModel(fight('g')),null);
   const saving=fight('g');saving.snapshot.combat={...saving.snapshot.combat,units:[...saving.snapshot.combat.units,{id:'mate',name:'岚音'}],standard:{wait:{actorId:'mate',description:'专注豁免'}}};
   assert.equal(noticeModel(saving).text,'岚音 正在回应');
   assert.equal(noticeModel(ready()),null);
@@ -171,11 +164,13 @@ test('the player page module graph links',async()=>{
 });
 
 test('a new player is offered three first words from what is here',()=>{
-  const s=snap({scene:{id:'ferry'},world:{npcs:[{name:'陶叔',sceneId:'ferry',met:true},{name:'林澄',sceneId:'ferry',met:false}]},
+  const s=snap({opening:{fresh:true},scene:{id:'ferry'},world:{npcs:[{name:'陶叔',sceneId:'ferry',met:true},{name:'林澄',sceneId:'ferry',met:false}]},
     availableActions:[{kind:'travel',target:'bridge',details:{targetLabel:'雨桥',unavailableReason:''}}]});
   assert.deepEqual(examplesModel(s),['环顾四周，看看有什么值得注意的','向陶叔打听这里的情况','去雨桥看看']);
   // An unmet NPC's name is not told; without a place to go, two lines.
-  assert.deepEqual(examplesModel(snap({scene:{id:'x'},world:{npcs:[{name:'林澄',sceneId:'x',met:false}]}})),['环顾四周，看看有什么值得注意的','问问同伴接下来怎么办']);
+  assert.deepEqual(examplesModel(snap({opening:{fresh:true},scene:{id:'x'},world:{npcs:[{name:'林澄',sceneId:'x',met:false}]}})),['环顾四周，看看有什么值得注意的','问问同伴接下来怎么办']);
+  // Once anybody has acted, no stock lines: the scene may be a standoff.
+  assert.deepEqual(examplesModel({...s,opening:{}}),[]);
 });
 
 test('the host sees who the table waits on, idle seats left out',()=>{

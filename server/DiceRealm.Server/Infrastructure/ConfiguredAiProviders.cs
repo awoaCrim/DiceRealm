@@ -10,6 +10,11 @@ public sealed class ConfiguredHarnessModel(AiConfigurationStore settings, IHttpC
 {
     public bool Enabled => settings.Capture().Main.Enabled;
     public IHarnessModel Capture() => new Frozen(settings.ProviderConfiguration(settings.Capture(), true), clients, budget, loggers);
+    public IHarnessModel Helper()
+    {
+        var now = settings.Capture();
+        return now.Helper.Enabled ? new Frozen(settings.ProviderConfiguration(now with { Main = now.Helper, ThinkingLevel = now.HelperThinkingLevel }, true), clients, budget, loggers) : Capture();
+    }
     public Task<HarnessModelReply> Complete(HarnessModelRequest request, string campaignId, CancellationToken ct) =>
         Capture().Complete(request, campaignId, ct);
     private sealed class Frozen(IConfiguration configuration, IHttpClientFactory clients, ProviderBudget budget,

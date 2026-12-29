@@ -63,7 +63,7 @@ public sealed partial class HarnessRunService
             CombatSessionId = session.Id, CombatFirstInput = input == session.Inputs[0], CombatCommand = input.Command,
             CombatParentRunId = input.ActorId == session.ParentActorId ? session.ParentRunId : null,
             Status = cancelled ? "cancelled" : "running", CancelRequested = cancelled,
-            CombatHistory = HarnessCombatHistories.Capture(runs, campaign, session, input), Words = words is { Count: > 0 } ? words : null,
+            CombatHistory = HarnessCombatHistories.Capture(session, input), Words = words is { Count: > 0 } ? words : null,
             Limits = new(RuntimeSettings.Read(configuration, "Harness:MaxModelCalls"),
                 RuntimeSettings.Read(configuration, "Harness:MaxToolCalls"), ProviderDefaultOutput: true),
             Turns = [HarnessJson.Serialize(new { input = input.Input, ruleset = "dnd2024", memory })],
@@ -88,7 +88,13 @@ public sealed partial class HarnessRunService
         var first = session.Inputs[0];
         var child = runs.Read(parent.CampaignId, first.ActorId, first.RunId) ?? CreateCombatRun(parent.CampaignId, session, first, timelineId: parent.TimelineId, words: parent.Words);
         // What was said when it came to blows goes with the fight: a deed called out then is kept for its speaker's turn.
-        if (table.TryGetValue(parent.CampaignId, out var lines)) foreach (var line in lines.Where(l => l.RunId == parent.Id)) line.RunId = child.Id;
+        // Said before an ambush was sprung they hold no such deed, for nobody knew of a fight: they were told on the way into it and end there.
+        if (table.TryGetValue(parent.CampaignId, out var lines))
+        {
+            bool ambushed = (await game.ReadTable(parent.CampaignId, token, ct, ExecutionAuthority(parent))).Ambushed;
+            foreach (var line in lines.Where(l => l.RunId == parent.Id).ToArray())
+                if (ambushed) lines.Remove(line); else line.RunId = child.Id;
+        }
         // A started model remains unknown even if its parent replays the delegation.
         if (child.Status == "running" && child.Steps.Count == 0) Schedule(child, token);
     }

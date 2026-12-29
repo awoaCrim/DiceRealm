@@ -40,15 +40,14 @@ public sealed class CharacterEngine(IDice dice)
             if (ch.Dying is not null && (ch.HitPoints > 0 || GameLifecycle.Dead(ch)))
                 ch = ch with { Dying = null, Conditions = ch.HitPoints <= 0 ? ch.Conditions
                     : CombatEngine.InCombat(c) ? ch.Conditions.Where(x => x != "Unconscious").ToArray() : ExplorationDying.Awake(ch.Conditions) };
-            // A roll asked of the dying, or of the stable one, is moot once they are neither: time or a companion got there first.
-            foreach (var roll in c.PendingRolls.Where(r => r.ActorId == id && r.Status == "pending" &&
-                (r.Intent?.Kind == "character.death_save" && ch.Dying is not { Stable: false } || r.Intent?.Kind == "character.recover_stable" && ch.Dying is not { Stable: true })))
+            // A roll asked of the dying is moot once they are not: a companion got there first.
+            foreach (var roll in c.PendingRolls.Where(r => r.ActorId == id && r.Status == "pending" && r.Intent?.Kind == "character.death_save" && ch.Dying is not { Stable: false }))
                 roll.Status = "cancelled";
             var updated = ch with { Effects = effects, Conditions = ch.Conditions.Where(x => !ended.Contains(x)).ToArray(), Concentration = ConcentrationEffects.Current(c, ch),
                 // Barkskin: at least this AC.
                 ArmorClass = Math.Max(BuildRuntime.ArmorClass(ch, BuildRuntime.SpellArmor(ch with { Effects = effects })), effects.Select(e => e.Hold?.Mods?.AcFloor ?? 0).DefaultIfEmpty(0).Max()),
                 BuildMechanics = ch.BuildMechanics is null ? null : ch.BuildMechanics with { Speed = BuildRuntime.Speed(ch),
-                    CurrencyCp = (int)Math.Min(int.MaxValue,ch.Inventory.Sum(i=>(long)i.Quantity*(i.Id=="gold-piece"?100:i.Id=="silver-piece"?10:i.Id=="copper-piece"?1:0))) } }; 
+                    CurrencyCp = (int)Math.Min(int.MaxValue,Purse.Held(ch)) } }; 
             PartyEngine.SetCharacter(c, id, updated);
             // Closed combats are historical records. Only synchronize the live board.
             if (CombatEngine.InCombat(c) && PartyEngine.Unit(c, id) is { } p)

@@ -5,12 +5,13 @@ import {installDom} from './dom-shim.mjs';
 installDom();
 const {nameUnits,linkUnits}=await import('../src/play/units.js');
 const {h}=await import('../src/dom.js');
-const marks=names=>{const named=nameUnits(names.map((name,i)=>({id:'u'+i,name})));return names.map((_,i)=>named.get('u'+i).name+'|'+named.get('u'+i).mark);};
 
-test('combatants are told apart by the end of their name, or by a number when they share it',()=>{
-  assert.deepEqual(marks(['托比','红标帮恶霸甲','艾尔玛·巴森','Goblin 2']),['托比|','红标帮恶霸甲|甲','艾尔玛·巴森|','Goblin 2|2']);
-  assert.deepEqual(marks(['烤火地精','烤火地精','耶米克','烤火地精','烤火地精']),['烤火地精 1|1','烤火地精 2|2','耶米克|','烤火地精 3|3','烤火地精 4|4']);
-  assert.deepEqual(marks(['地精','地精 1','地精']),['地精 2|2','地精 1|1','地精 3|3'],'a number someone already bears is not given twice');
+test('a foe named in the story lights its piece on the map while the fight is on',async()=>{
+  const {storyTerms}=await import('../src/story-terms.js'),{storyParagraphs}=await import('../src/story-dialogue.js');
+  const s={party:{members:[{character:{name:'阿瓜'}}]},combat:{status:'active',units:[{id:'g1',name:'古拉什',team:'enemy'},{id:'a',name:'阿瓜',team:'party'}]}};
+  const spans=snapshot=>storyParagraphs('古拉什扑向阿瓜。',{terms:storyTerms(snapshot)})[0].querySelectorAll('.story-term').map(n=>n.textContent+'|'+(n.dataset.unit||''));
+  assert.deepEqual(spans(s),['古拉什|g1']);assert.deepEqual(spans({...s,combat:{...s.combat,status:'ended'}}),[]);
+  assert.equal(nameUnits(s.combat.units).get('g1').name,'古拉什');
 });
 test('pointing at one of a unit lights all of it; an area and a pick light theirs until something else is pointed at',()=>{
   const [face,row,token,other]=['a','a','a','b'].map(id=>h('p',{'data-unit':id}));for(const node of [face,row,token,other])node.closest=()=>node;

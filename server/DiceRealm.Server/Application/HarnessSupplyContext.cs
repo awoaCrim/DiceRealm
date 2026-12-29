@@ -21,7 +21,7 @@ public sealed record HarnessSupplyContext(int Version, string SceneId, StorySupp
                 s.SceneId != sceneId || string.IsNullOrEmpty(s.Id) || s.Id.Length > 160 || s.ItemId is null || s.ItemId.Length > 160 ||
                 s.Name is null || s.Name.Length > 60 || s.Quantity is < 0 or > 9999 || s.Claimed < 0 || s.Claimed > s.Quantity ||
                 string.IsNullOrWhiteSpace(s.Unit) || s.Unit.Length > 24 || s.Permission is not ("allowed" or "ask" or "unavailable") ||
-                s.Source is null || s.Source.Kind is not ("current_scene" or "public_memory") || string.IsNullOrEmpty(s.Source.Id) ||
+                s.Source is null || s.Source.Kind is not ("current_scene" or "public_memory" or StorySupplies.Stock or StorySupplies.Left) || string.IsNullOrEmpty(s.Source.Id) ||
                 s.Source.Id.Length > 160 || string.IsNullOrWhiteSpace(s.Source.Detail) || s.Source.Detail.Length > 240) ||
             value.Entries.Select(s => s.Id).Distinct(StringComparer.Ordinal).Count() != value.Entries.Length)
             throw new InvalidDataException("Invalid local supplies frame.");

@@ -11,17 +11,6 @@ internal static class HarnessFinalNarrativeTests
 {
     private const string FinalText = "“急，但你只有一个人也是实情。你打算去哪儿找帮手？”";
 
-    // A fight's run that signs off in plain words tells the table nothing; settled actions and real replies are kept.
-    public static Task SignOffsAreNoStory()
-    {
-        Check.True(GameService.SignsOff("已完成本段战斗叙事交付，当前已进入第2轮岚音的回合，交由玩家本人行动。", ["turn"]));
-        Check.True(GameService.SignsOff("（已将上述情况交付，等待岚音的下一步行动。）", []));
-        Check.True(!GameService.SignsOff("（已将上述情况交付。）", ["attack", "turn"]));
-        Check.True(!GameService.SignsOff(FinalText, []));
-        Check.True(!GameService.SignsOff("（低声）“快走。”（他挥了挥手）", []));
-        return Task.CompletedTask;
-    }
-
     public static async Task RealPiFinalStopsBatchAndSavesOnce()
     {
         var model = new Model((call, _) =>

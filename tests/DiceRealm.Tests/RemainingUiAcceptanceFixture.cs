@@ -42,10 +42,10 @@ internal static class RemainingUiAcceptanceFixture
         var model = new HarnessTests.Model(async (_, request, ct) =>
         {
             if (!keyboardMode) throw new InvalidOperationException("UI fixture forbids model generation.");
-            var frame = HarnessExecutionProtocolTests.Frame(request);
             if (request.Tools.Any(t => t.Name == "opening_commit"))
                 return HarnessTests.Tool("opening_commit", new OpeningNarrativeArgs(
                     "[固定模型键盘QA开场] 仅验证输入与HTTP，不代表真实模型质量。"));
+            var frame = HarnessExecutionProtocolTests.Frame(request);
             string input = frame.GetProperty("context").GetProperty("intent").GetProperty("text").GetString()!;
             keyboardInputs.Enqueue(input);
             // Keep the genuine pending interval observable for repeated-key checks.

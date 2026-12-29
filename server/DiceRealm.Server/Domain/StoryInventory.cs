@@ -9,11 +9,13 @@ namespace DiceRealm.Server.Domain;
 public sealed record StoryItemSource(string Kind, string Id, string Detail);
 public sealed record StoryItemGrant(string ItemId, string Name, int Quantity,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    StoryItemSource? Source = null);
+    StoryItemSource? Source = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Look = null);
 public static class StoryInventory
 {
     public static string[] CatalogIds(bool includeWearables = false) => BuildCatalog.Get().Equipment.Select(e => BuildCatalog.ItemId(e.Id))
-        .Concat(["gold-piece", "silver-piece", "copper-piece"]).Concat(includeWearables ? WearableCatalog.Items.Select(i => i.Id) : [])
+        .Concat(Purse.Coins.Select(coin => coin.Id)).Concat(includeWearables ? WearableCatalog.Items.Select(i => i.Id) : [])
         .Distinct(StringComparer.Ordinal).ToArray();
     public static string InstancePrefix(string intentId, string catalogId) => "magic-item:" +
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(intentId + "\n" + catalogId)))[..24] + ":";
@@ -106,7 +108,8 @@ public static class StoryInventory
             var previous = index < 0 ? null : inventory[index];
             if ((long)(previous?.Quantity ?? 0) + grant.Quantity > 9999) throw Invalid();
             var next = new Item(id, previous?.Name ?? name, (previous?.Quantity ?? 0) + grant.Quantity, previous?.Equipped == true,
-                previous?.RulesId ?? (adventureItem is null ? null : MagicItems.RulesPrefix + c.Adventure!.Id + ":" + adventureItem.Id), previous?.Magic ?? adventureItem?.Magic);
+                previous?.RulesId ?? (adventureItem is null ? null : MagicItems.RulesPrefix + c.Adventure!.Id + ":" + adventureItem.Id), previous?.Magic ?? adventureItem?.Magic,
+                Look: grant.ItemId == "" ? ItemLooks.Of(grant.Look) ?? previous?.Look ?? ItemLooks.Default : previous?.Look);
             if (index < 0) inventory.Add(next); else inventory[index] = next;
         }
         if (inventory.Count > 400) throw Invalid();

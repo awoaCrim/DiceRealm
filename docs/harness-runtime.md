@@ -16,12 +16,58 @@
 
 预设 `systemPrompt` 原文包括前后空白逐字保留。契约63起，服务端规则书 `HarnessRuleBook` 作为第二段 system 发出（`HarnessModelRequest.Rules`），不改第一段原文。SDK 自动重试、压缩和 cache warming 关闭；每次模型调用必须经过父回调。MCP 可能调整 JSON 对象键的排列，因此回放指纹规范化对象键；数组顺序、字段值和文字仍必须相同。
 
+## 正文分段与谁露了面（契约78）
+
+用户 2026-12-27 定的工程原则：不用词表、子串匹配或结尾字正则去猜身份、剧情语义和分类，改由数据字段、存档标记或模型的结构化输出说明。
+
+- **正文是一段段的**：`world_record.narrative`、`opening_commit.public` 和各处的 `before` 都是 `[{speaker?,text}]`。有人开口的那一段写 `speaker`，写法见下面的契约81。存档里每段一行，有 `speaker` 的记成 `〔名字〕正文`（`Domain/StoryBlocks.cs`），玩家页只认这个记号，不从引号和语序猜谁在说话。 有 `speaker` 的段落里只有说出口的话用 “”，绰号、招牌、字条用 ‘’（契约84）：页面只给有说话人的段落里的 “…” 上台词色。私信没有 `speaker`，里面的话不上色。
+- **谁露了面、说出了什么名字**：`seen` 写此刻在队伍眼前的剧本人物（全名或 id）和敌人（遭遇 id），服务端照它把棋子摆上地图；`heard` 写正文里说出名字的人物和地点。有 `speaker` 的人自动算露过面。记录在 `Campaign.Heard`（`{Id,ReaderId}`，只有私信的一段只算收件人知道），玩家页显不显示一个名字只看它（`Domain/Revealed.cs`），不再搜正文。
+- **出场的人都有名字**（用户 2026-12-27）：
+  - 剧本只写了「是什么」的敌人（红标帮恶霸×4），由服务端从 `Domain/npc-names.json` 起名。表按 2024 DMG 分六类：常见、粗犷、抒情、单音节、阴冷、奇趣；用哪一类看怪物数据卡和类型，剧本可以用 `nameStyle` 指定。
+  - 同一场遭遇不重名、首字也不同（棋子角标写首字），并避开剧本人物、队员和世界记录里的人。名字写进 `Campaign.GivenNames` 和单位记录，之后棋子、先攻、战报、正文都读它；`kind` 另写他是什么。旧房间的敌人在下一次写入时补上名字。
+  - 主持读到 `names.here`（在场还站着的敌人）和 `names.spare`（每类四个没人用的名字）。说话的人、新摆的生物、同行的人和 `memory` 里的 npc 都要有名字：不认识又不在表里的叫法会被退回，附上可用的名字；用表里名字开口的新人自动记进世界记录。
+  - 开场的帧只给 `names.spare`，不提埋伏在附近的敌人。
+- **这句话结不结束回合**：战斗里回应当回合玩家的话时，`world_record.endsTurn` 必填；填 true 而回合还在，会被退回（`turn_not_ended`）。照办一步后还要结束回合，用原有的 `more`。
+- **发奖的来处**：`party_award.items[].from` 必填，新得来的写 `loot`，从队员身上拿的写他的 actorId，后者会退回并提示改用 `party_pay`。钱币有五种（`Purse.Coins`：铂金币、金币、银金币、银币、铜币），照剧本写的种类原样进背包；付钱时按面值算，找零和报数只用金、银、铜。
+- **去新地点的路**：`world_route_set` 填 `memoryId` 时写 `setting`（dungeon / town / wild），配乐照它选。
+- 睡着、遭突袭、带着状态的敌人按名字写，服务端当场对成敌人 id 保存；名字要和遭遇里的一致，不再按开头几个字对。同行的人、`left`、`agreed`、`answered` 同样只认全名或 id。
+- 同一件事只有写了 id，或名字相同，才更新原来的记录；不再按内容相似度合并。
+- 队友身上的魔法物品列在 `party[].magic`。玩家说要用的东西谁都没有时，规则书要主持写他摸了个空；服务端不再从话里找「药水」「卷轴」和法术名。
+
+## 两种声音与长短（契约81）
+
+用户 2026-12-28：气泡不适合要写神态和动作的跑团，改成纯文字；主持不只会写剧情，也该像人那样询问、拒绝、提醒。
+
+- **有人开口的一段**：动作、神态和说出口的话写在同一个 `text` 里，话放在“”里，话中引语用‘’。一段一个人。相邻两段换着排法，不许段段「某某做了个动作，然后说」。只有话、没写引号的，保存时补上；同一块里没有引号的那一行按旁白存。
+- **主持本人的声音**：`speaker` 写固定值「主持」（`StoryBlocks.Host`），用“你”直接对玩家说：拒绝、提醒、叫检定（`before` 的最后一段）、答规则。要等回答的用 `ask_player`，同样的口气。它不算故事里的人：不查名字、不摆棋子、不进「谁露了面」，掷完骰「停在哪一句」也跳过它；历史摘要只记它定下的结果。何时开口、不说什么在 `HarnessRuleBook.AtTheTable`，探索和战斗都有；战报（`Report`）和开场没有。
+- **长短看事情**：没有最少段数。一句说得完的只写一句（“门从里面闩死了。”）就停笔；没被问到的人不跟着开口。
+- **要求只喊一遍**（契约80，用户 2026-12-28 指出尤尔格连催两轮解剑）：喊过、玩家没照做的，下一轮局面得动（上手、数数、放箭示警、让步），一次一步，整伙人算在一起。
+- **嘴炮和拖时间不等于开打**（契约81，用户 2026-12-28）：玩家在说话就是在应付，对面先接住话的内容；想骗住、吓住、拖住人而有悬念的叫一次检定，成了真拖住，没成逼近一步。只有玩家动手，或对面把最后一步亮在明处（数到了头、箭搭上弦说了再动就放）而玩家仍硬顶，才选开战。局面走到哪一步由主持判断，写在规则书里，代码不数轮次、不从话里猜；代码只管掷骰、先攻和「没有开战候选就打不起来」。真实模型走过：四轮扯皮、两次欺瞒失败，对面数「一」「二」「三」才动手。
+- 2026-12-28 用真实模型两人同桌走过：要没有的药水和传送被主持一句话拒绝，规则问题直接答，「把那袋钱弄过来」先问是哪一袋，再「行，过个巧手」。
+
+## 开场（契约82）
+
+用户 2026-12-28：不要有玩家进来主持就开写；开场交待得太少；动静分开。
+
+- **谁开始**：公共开场没写之前，房间里的人都在大厅。`POST adventure/ready {ready}` 记谁准备好了（`Campaign.Opening.Ready`，只作告知，不是开始的条件）；`POST adventure/opening` 只有队长能按，别人得到 409 `opening_captain`「由X开始。」。队长是第一个有角色、没有离线的席位（`AdventureOpenings.Captain`）：管理员不占角色席位，不能指定房主。再按一次拿回正在写的那一次运行。
+- **委托书不用 AI**：`opening.brief:[{label,text}]` 由剧本写（委托人、差事、报酬、货车、路程、风声），大厅和手记「任务」页直接显示。剧本没写的，大厅用公开的初始见闻和已有任务代替；手记里这两样本来就有，不再重复。之后探索的帧也带着 `brief`，玩家照委托书用车上的东西、问报酬，主持答得上来；战斗的帧不带。
+- **请求很小**：生成开场的那次只发 `HarnessRuleBook.Opening` 一条 system、一条 `{opening,names}` 和一个工具 `opening_commit {public,placeName,seen,heard}`，不带规则书、遭遇、棋盘、地点真名和角色外貌装备。实测同一房间从 193,832 字节降到 6,304 字节。
+- **写什么**：100–180 字，只写眼前：在哪儿、什么动静、能动手的东西，停在需要玩家拿主意的地方。委托书上有的不重讲，不发私人消息，不摆棋子。
+- **后来的人**：不再为他单独跑一次开场。在场的人在提交时都记作已入场；之后加入的，在他第一次行动那一轮由 `HarnessRuleBook.Newcomers` 提醒主持顺手把人带进来。契约58 的到场句作废。
+- **地点真名**：玩家还不知道的地点名，在发给主持的 `intent.context.place`、`scenePresentation.title`、`knownScenes[].title` 和棋盘地图标题里都换成玩家看到的那个。
+
+## 主持的提问归谁（契约82）
+
+- 非私密的提问全桌都看得到。`ask_player` 不写 `table` 就是问行动者本人要怎么做：页面标出在等谁，队友说的只算出主意，`world_record.answered` 里也没有他的名字可选。`table=true` 问整队，谁答都行，由主持在 `answered` 里了结。
+- 公开的提问只能用大家都知道的事；只有他一人知道的走 `privateMessages`。
+- 人不在时不卡住全桌：别人照常行动；主持端的「跳过」（`party/skip`）对只欠一个回答的人也有效，那个问题连同它问的那件事一起放下。
+
 ## 规则书与提示词结构（契约63）
 
 - 规则：`HarnessRuleBook.For(combat)` 返回探索或战斗规则书（中文），每条规则只出现一次。`HarnessExecutionProtocol.Project` 把它放进 `Rules`；Gemini 适配器发成 `systemInstruction.parts[1]`，OpenAI 兼容适配器发成第二条 system 消息。
 - 工具：`HarnessRuleBook.Tools(v62)` 保留 62 的工具与 schema，只换描述（工具描述 ≤400 字，参数描述按 `tool:/path` 给中文，没列出的去掉）。描述总量从约 31k 字降到约 3.3k。
 - 帧：保存的帧与 62 相同。发给模型时 `HarnessProviderContext.Strip` 去掉 `contract`、`phase`、`availableTools`、`narrativeContract`、`dmChecklist.instructions` 及各处固定 notice/note/coordinates、`readPreload.encounter.tactics`、历史开场的 `opening.instruction`、空的 `party`；历史信封去掉 `memory.notice`。
-- 按状态注入：`workingContext.guidance` 换成 `HarnessExecutionService.Situation`（遭遇局面一句 + 有队友时 `PartyRule` + 无地图时 `NoMapRule`）；正在生成的开场 `opening.instruction` 换成 `HarnessRuleBook.Opening`。
+- 按状态注入：`workingContext.guidance` 换成 `HarnessExecutionService.Situation`（遭遇局面一句 + 有队友时 `PartyRule` + 无地图时 `NoMapRule`）。开场另发，见[开场](#开场契约82)。
 - 实测（2026-12-08，同一房间）：探索请求除历史信封外的文字从 88.6k 字降到 44.5k，战斗从 59.5k 降到 33.1k。
 - 历史脱水（只在发给模型的投影里，存档与回放不变）：去掉 `protectedOriginals`；去掉只推进叙事的回执（文字以 `HarnessHistorySources.NarrationOnlyNote` 结尾）；结算结果只留一份：战斗留纯文本，检定把结构化部分压成一行。相关原文（`relatedOriginalSupplements`）只取相关度最高的 3 组交流（`HarnessHistoryContexts.MaximumRelatedGroups`），最近一组、点名人物和引号原文照旧。
 - 历史引用：每条来源用 `ref` 指代，即正文 revision 的前 12 位（`HarnessHistorySources.Ref`，内容地址，同一正文同一个 ref）。发给模型的历史行只有 `ref/actorName/kind/text`，有值时加 `sceneId/round`；摘要只有 `tier/sources/text`，`sources` 是 ref 列表，正文里摘要模型写的 `(id/part)` 引用换成 ref；本人受众写作 `private`，不发 id、版本、分组和 actorId。`ctx_search` 返回同样的行，`ctx_expand` 只收 `ref`。
@@ -51,10 +97,6 @@
 ## 检定速查随清单给出（契约59）
 
 契约59只在探索 checklist 末尾追加 `HarnessDmChecklist.CheckReferenceRule`：DC 六档（非常简单5、简单10、中等15、困难20、非常困难25、几乎不可能30）和常见能力/技能搭配，并说明普通检定不必再调用 `dm_reference(checks)` 或 `rules_search`。工具目录与战斗 checklist 同契约58，旧 0..58 运行不变。来源是2026-11-22网页真实模型实测：一条“答应委托、追问、去门口看泥地”的行动，主持在 `check_request` 前先调用 `dm_reference(checks)`（20s）和 `rules_search("Survival 追踪 脚印")`（15s），模型思考写明不确定 DC 与技能才去查；查到的速查只有六档 DC 和一句说明。改后同一房间两次检定（作者检定与自定 DC 的奥秘检定）都没有再查速查或规则。
-
-## 后加入的公开到场（契约58）
-
-契约58只改开场：公共开场保存后才入场的玩家，开场帧带 `opening.writeArrival=true`，`public` 可写最多两句、200 字以内的第三人称到场，只写本人加入当前场景，不重述地点、他人或已保存的开场；已有公开内容写过此人时留空。`writePublic` 仍只表示第一份公共开场，`opening.publicText` 不变，到场句作为该座位的 `story.opening` 公共事件保存。工具目录只在 `opening_commit` 描述后追加这一例外，探索与战斗checklist与契约57相同，旧0..57运行不变。来源是2026-11-22网页真实模型多人实测：第二位玩家加入后，其他人的剧情里没有任何他到场的叙述。同一契约起，当前场景的可委派遭遇若由剧本写定，探索帧的遭遇说明追加 `GameService.AuthoredEncounterRule`：敌人数值随遭遇保存，可直接委派；`encounter_plan` 的 `executableProfileId` 只限 `encounter_prepare` 新建敌人；委派前缺少的队员与敌人站位先用 `token_spawn` 从 `board.sources` 摆好。来源同一次实测：空白方格装好后，AI主持把规划工具的这条说明当成剧本河匪不能开战，转交了裁定。加上这句后，真实房间的情境说明（`workingContext.guidance`，全部为服务端文字）超过原 1000 字结构上限，帧校验失败、行动未调用模型就失败；上限改为 2000（`HarnessSceneContexts.MaximumGuidance`），对所有契约只放宽、不改帧内容。回归入口 `HarnessExecutionProtocolTests.CatalogIsShortAndFrozen`、`AdventureOpeningTests.OpeningCannotExecuteActionsOrRewritePublic`。
 
 ## 叙事不复述玩家原话（契约57）
 
@@ -129,11 +171,14 @@
 
 - 每段只覆盖它的帧里给出的记录：`agent.narration.through` 是截止序号，提交时只把 `NarratedThrough` 推到那里，之后结算的留给下一段，不重不漏。正在进行的本人回合不算（`NarratableThrough`），等人反应时这一回合也还没过去；只有回合交替的记录不单独写（`NarrationDue`）。
 - 写作是独立的一条线（`HarnessRunService.Tell`），一间房同一时刻最多一段，与行动并行；写的时候又过了几个回合，就在下一段里一起写。写失败的，等有人再说话或行动时重试。帧末尾的 `tell.deeds` 列出这一段要写的事，`tell.words` 是玩家这段时间说过的话。
+- 写战报的请求只带写得到的东西（用户 2026-12-27）。规则是一页「战报规则」（`HarnessRuleBook.Report`），不提这一轮没有的工具；工具只有 `context_read`、`world_record`、`combat_truce`、`tools_open`，`world_record` 去掉战报用不到的字段。帧只留 `Report` 列的那几项：单位的名字、伤势和状态，队友手里的东西，要写的事。
+- 每个回合的结算只出现一次：战报看 `tell.deeds`，帧里没有 `combat.recent`，memory 去掉带回合号的 `settled_result`。武器精通（破绽、削弱、击退……）跟在打出它的那一击后面，每一条都写明是谁做的。
+- 所有战斗帧的 `board.tokens` 只列不在 `combat.units` 里的棋子：前一场倒下的人留在地图上，不算这一场的单位。`combat.recent` 里的规则词都是中文。
 - 玩家打字的行动只负责照办：动作做成（`actions_propose`、`combat_yield`、`combat_condition`、`combat_truce`）这次运行就结束，不写叙事；一句话有几步时模型给前面的步骤填 `more=true`。说出口的动作直接执行，只有会挨借机攻击的移动先问一句。
 - 写作期间战况变了就跟到当前版本（`HarnessRunService.Follow`）；只是多存了一段叙事的，不影响正在判断的行动（`OnlyTold`）。
 - 细节没说清时按最省、最顺手的做，不停下来问；真要问的，那一回合过去后问题自动作废（`Lapse`）。
 
-剧本写定的遭遇由引擎开战：探索主持对开战候选 `actions_propose` 时，服务端直接委派战斗主持（交接理由为候选名加玩家原话），不再要求探索主持选图、摆棋子或 `combat_delegate`。先攻确认时引擎布阵：当前场景有可用的已发布战术图（能得到 5 尺方格布局），队员留在原位（不在图上的放到中央空格），敌人按遭遇自带布局转向队伍一侧摆放；没有战术图、或遭遇带作者地形格时，用遭遇自带的 7×5 格位，不为开战等生图。运行时遭遇仍走原 `encounter_prepare` + `combat_delegate` 流程。战斗运行交给 Node 的工具定义与模型看到的一致（战斗变体）。战斗帧不附地图图片：位置和地形以帧里的结构化数据为准，免得把图上的美术细节写成并不存在的掩护。
+剧本写定的遭遇由引擎开战：探索主持对开战候选 `actions_propose` 时，服务端直接委派战斗主持（交接理由为候选名加玩家原话），不再要求探索主持选图、摆棋子或 `combat_delegate`。先攻确认时引擎布阵：当前场景有可用的已发布战术图（能得到 5 尺方格布局），队员留在原位（不在图上的放到中央空格），敌人按遭遇自带布局转向队伍一侧摆放；没有战术图、或遭遇带作者地形格时，不为开战等生图：没有图时铺一块 18×12 的空场地，遭遇自带的站位按两倍间距摊开；带作者地形格的仍用自带格位。运行时遭遇仍走原 `encounter_prepare` + `combat_delegate` 流程。战斗运行交给 Node 的工具定义与模型看到的一致（战斗变体）。战斗帧不附地图图片：位置和地形以帧里的结构化数据为准，免得把图上的美术细节写成并不存在的掩护。
 
 战斗执行帧 `agent.narration={pending,records,through}` 只包含本次未交付且当前席位合法可见的日志，`records[].audience` 按首次保存的真实受众标记 public/actor。有实际公共行动时 `world_record` 需非空公共正文；全为私有/不可见记录时可以空公共确认，不为填满公共栏泄密。world_record与叙事指针同事务保存。
 
@@ -147,8 +192,8 @@
 
 - **状态条**：`seats` 是常驻的一行：谁在和主持说话、主持在等谁投掷什么（多人先攻逐个标已掷/未掷）、等谁回答、现在是谁的回合（`AdventureSeat(actorId,state,what,save?,done?)`，`HarnessTable.SeatWaits` 与 `HarnessRunService.ListActive` 合并）。
 - **看得到**：`GET /adventure` 的 `words` 是所有还没入册的话，`state` 为 `heard`（主持在处理）、`waiting`（等主持）、`turn`（留到说话人自己的回合）；`writing` 是正在输入的人（`POST /adventure/writing`，6 秒没有新的输入自动消失），`othersAsked` 带主持问队友的原问题，`telling` 表示主持在写刚过去的回合。每一处变化都发 `CampaignChanges.Signal`，等待中的页面立即重读。
-- **合并**：一轮由最早的一句领头，其余进 `table.words`；模型每走一步之前再收一次新说的话。有人正在输入时最多等 4 秒。一起回应的话记在 `PendingIntent.Voices`，剧情里各自成一条气泡。
-- **`world_record` 的分拣**：`left` 是要单独处理的人（战斗里就是留到他自己的回合，到点自动照办，只办一次），名字略写能对上唯一一人时照办，对不上的整次退回并列出这一轮说过话的人，不当作已经处理；`answered` 是这段话已经替谁回答了主持的提问；`agree` 替说话人答应或拒绝队友的全队提议；`talk` 是队友之间的闲聊，不写叙事。提议时已经在桌上答应的人填进 `agreed`，不再弹确认。
+- **合并**：一轮由最早的一句领头，其余进 `table.words`；模型每走一步之前再收一次新说的话。有人正在输入时最多等 4 秒。一起回应的话记在 `PendingIntent.Voices`，剧情里各自成一条。
+- **`world_record` 的分拣**：`left` 是要单独处理的人（战斗里就是留到他自己的回合，到点自动照办，只办一次），名字略写能对上唯一一人时照办，对不上的整次退回并列出这一轮说过话的人，不当作已经处理；引出战斗的那几句随战斗走，里面若有留给自己回合的动作照旧留着，但被伏击时说的话在开打那一刻就算办完，不再进战斗（用户 2026-12-29：那句话在自己回合又出现一次）；退回桌上的话一律换新的运行编号；`answered` 是这段话已经替谁回答了主持的提问；`agree` 替说话人答应或拒绝队友的全队提议；`talk` 是队友之间的闲聊，不写叙事。提议时已经在桌上答应的人填进 `agreed`，不再弹确认。
 - **战斗中只听当回合的人**：其他人的话留在桌上（`turn`），到自己回合才交给战斗主持；叙事写作和行动仍是两条线。
 - **没办完的话不丢**：一轮失败时，开头那句和对主持提问的回答留在说话人自己的失败记录里，其余的话（包括他后来补的）回到桌上等下一轮；玩家自己停止时，他在这一轮里说的一并收回。
 - **探索中陪聊**：主持为一个人办事时，别人的话由旁边一轮回应（`HarnessRun.Aside`，只有查读和 `world_record`；帧里 `table.beside=true`、`table.meanwhile` 是主持正在办的话）。要动手、检定、花费、走动，或要等那边结果的，写进 `left`，那边办完接着办。两边各写各的：只多了叙事的版本变化不作废正在进行的一轮（`OnlyTold`），主轮要写的事陪聊那边刚说过时提醒一次（`told_meanwhile`）。
@@ -251,7 +296,7 @@ v43以空公共消息建立的行动根保存 `PendingIntent.PrivateRoot=true`�
 
 旧0..38工具目录和已保存帧不升级。新 `NarrativeContract` 按版本冻结：公共故事第三人称、私人故事第二人称，NPC对白和有归属的引用保留自然人称；个人正文只写可感知的故事，不夹骰点、修正、DC、成功/失败标签或工具回执。机械结果仍保存在独立检定/日志投影。该合同约束新的模型生成，不正则改写已存历史，也不将fake脚本视为真实模型文风验收。
 
-AI位置无需第二次同意，玩家无初始摆位入口；自动开场可先执行受限本人首放，再提交开场。详见[共享棋盘](shared-board.md#初始位置与ai控制契约39)。
+AI位置无需第二次同意，玩家无初始摆位入口；开场不摆位。详见[共享棋盘](shared-board.md#初始位置与ai控制契约39)。
 
 契约39–53的探索帧以 `agent.combatPromptReady` 检查是否已采用独立战斗system源，缺失时不提供 `combat_delegate`。契约54起，新行动可直接使用服务端嵌入的 `content/prompts/dm-combat.md`；自定义战斗正文优先，默认稿不写回战役预设、不拼接探索system，也不触发战斗或模型调用。新战斗委派时冻结实际正文、版本和哈希；在途战斗、旧Run、已保存骰点与遭遇均保持原状。旧 `combat_prompt_required` 失败不自动重发，从当前局面发起新行动即可使用默认稿。工作台可查看和修改默认稿，清空并保存自定义稿后恢复默认。
 
@@ -283,8 +328,8 @@ dotnet run --project tests/DiceRealm.Tests -c Release --artifacts-path artifacts
 | `HarnessAi:BaseUrl` | 含 API 版本的前缀，如 `https://供应商/v1beta` 或 `/v1`；HTTPS 或 loopback HTTP，无 userinfo/query/fragment |
 | `HarnessAi:Endpoint` | 显式协议类型 `gemini`（原生 generateContent）、`openai-responses`（`/responses`，始终流式）或 `openai-chat`；不根据模型名推断，不跟随重定向 |
 | `HarnessAi:Model`、`HarnessAi:ApiKey` | 均须显式配置，不复用/回退到 `TextAi`；key只在服务端 header，禁止空白/非 ASCII/超长值 |
-| `HarnessAi:ThinkingLevel` / `HarnessAi:CombatThinkingLevel` | 探索与战斗各自的思考等级，默认都是 `low`；`off/minimal/low/medium/high`，协议映射与模型兼容见下文。战斗子会话的请求用战斗等级，其余用探索等级。轻量辅助模型（历史摘要、私信转述、备团）用自己的 `TextAi:ThinkingLevel`。「测试连通」按该模型所选的等级发请求。只是首次启动的初始值：管理员在工作台「AI 设置」的主模型里保存过之后，以保存的等级为准 |
-| `HarnessAi:StoryTemperature` / `HarnessAi:Temperature` | 写剧情（探索里的主持）与其余请求（战斗、历史摘要、辅助模型、读地图）的温度，默认 `1.09` / `1`，范围0..2，最多两位小数；只随 Gemini 原生协议的 `generationConfig.temperature` 发送，OpenAI 两种协议不带。管理员在「AI 设置 · 运行参数」里改，保存即生效 |
+| `HarnessAi:ThinkingLevel` / `HarnessAi:CombatThinkingLevel` | 探索与战斗各自的思考等级，默认都是 `low`；`off/minimal/low/medium/high`，协议映射与模型兼容见下文。战斗子会话的请求用战斗等级，其余用探索等级；只写战报的请求用 `HarnessAi:ReportThinkingLevel`（默认 `low`，工作台「战报思考等级」可改），裁定和代敌人决定的请求不受它影响。轻量辅助模型（历史摘要、私信转述、备团）用自己的 `TextAi:ThinkingLevel`。「测试连通」按该模型所选的等级发请求。只是首次启动的初始值：管理员在工作台「AI 设置」的主模型里保存过之后，以保存的等级为准 |
+| `HarnessAi:StoryTemperature` / `HarnessAi:Temperature` | 只写正文的请求（开场、战报、敌人和队友回合的收尾叙事，手里没有要判定的事）与其余一切请求（带工具的判定轮、战斗、历史摘要、辅助模型、读地图、核对背包）的温度，默认 `1.09` / `1`，范围0..2，最多两位小数。由服务端按请求的性质标明（`HarnessExecutionProtocol.Project` 的 `Writing`），不看模型写了什么；用户 2026-12-29：判定和调工具的轮次按 1.0，纯叙事才 1.09。只随 Gemini 原生协议的 `generationConfig.temperature` 发送，OpenAI 两种协议不带。管理员在「AI 设置 · 运行参数」里改，保存即生效 |
 | `HarnessAi:IncludeThoughts` | 默认 `true`；Gemini请求返回thought分段，仅留私有续接，不作为玩家叙事 |
 | `HarnessAi:RetryCount` | 默认3次额外重试，即最多4次HTTP尝试；0关闭，范围0..10 |
 | `HarnessAi:RetryInitialDelayMilliseconds` | 默认1000，范围1..60000；指数递增并封顶60秒，默认1/2/4秒 |
@@ -636,7 +681,7 @@ Gemini把思考等级映射为 `generationConfig.thinkingConfig.thinkingLevel`�
 
 Gemini 的 `thoughtSignature` 可能在函数、文本或空文本分段上。服务端保留有序原生 parts 和工具 ID 映射，以 `HarnessStep.ProviderContinuation` 与完成结果原子持久化；每份最多128KiB。一次行动的记录写入与读取同限16MiB；每个新的模型步骤开始时，之前各步放下当时看到的资料（`ExecutionFrame`：剧情历史、地图图片等，约0.75MB），只留回复与回执，发给模型的原始请求见下文请求日志。原生缺少工具 ID 时只为内部回执生成一次 ID，不伪造并外发原生 ID。默认显式发送 `thinkingLevel=high, includeThoughts=true`（可配置）；供应商返回的 thought 分段只属于私有续接，不进入文本、Node wire、HTTP、导出或日志。
 
-下一次外发只从**当前已授权 Run** 的已完成模型步骤获取元数据。适配器逐项核对普通 assistant 消息、工具名/参数/ID及非秘密的端点+模型身份哈希，再原样恢复签名与分段。不跨 Run 查缓存，不接受 Node 提供私有历史。`HarnessModelRequest.ProviderHistory` / `HarnessModelReply.ProviderContinuation` 为进程内 `JsonIgnore`，普通回执、wire1、schema1 和旧指纹不变；旧步骤缺省元数据为 null。缺失、错配或更换端点/模型的原生续接在外发前拒绝；不能丢掉签名降级重发。新存储需匹配版本读取，回退旧二进制不能靠删字段迁移。
+下一次外发只从**当前已授权 Run** 的已完成模型步骤获取元数据。适配器逐项核对普通 assistant 消息、工具名/参数/ID及非秘密的端点+模型身份哈希，再原样恢复签名与分段。不跨 Run 查缓存，不接受 Node 提供私有历史。`HarnessModelRequest.ProviderHistory` / `HarnessModelReply.ProviderContinuation` 为进程内 `JsonIgnore`，普通回执、wire1、schema1 和旧指纹不变；旧步骤缺省元数据为 null。缺失、错配或更换端点/模型的原生续接在外发前拒绝；不能丢掉签名降级重发。唯一没有签名的是服务端自己代填的调用（开战时直接叫先攻，`HarnessModelReply.ByServer`）：按 Google 文档发 `skip_thought_signature_validator`；没有这个标记而缺签名的仍一律拒绝。新存储需匹配版本读取，回退旧二进制不能靠删字段迁移。
 
 OpenAI 最终文本的 `tool_calls:null` 与缺失/空数组等价；不放宽其他容器、重复字段或 length 截断。两个适配器的失败诊断只记录固定阶段、状态/字节数、JSON 字段类型、封闭 finish 类别和异常**类型名**。禁止传异常对象、原始请求/响应、签名、密钥、模型文字和用户字段值；诊断日志不是未发送证明。
 
@@ -786,7 +831,7 @@ v26只用于新Run，0..25目录、旧items查询结果及回放保持原样；f
 - 几人一起动手的检定（`teammates` / `wholeParty`）：队友各自掷的结果在帧的 `progress.teammateRolls` 里，掷完的由主持连同成败写进叙事，没掷的只写到出手；掷得晚的留到下一次叙事为止。
 - 检定的依据可以引用剧本正文，也可以引用这里已经讲给玩家的叙事和公开记忆；带伤害的检定仍要剧本依据。
 - 有人被束缚时帧里带 `BoundRule`：怎么拦住他、挣脱绳子 DC 15（Acrobatics）、崩断 DC 20（Athletics）、铐子再难 5；自由的队友能直接解开。两件工具平时在工具架上，这时和战后自动出现。
-- 等待中的「恢复意识」或死亡豁免投掷，在时间或队友先让角色醒来后自动作废。
+- 等待中的死亡豁免投掷，在队友先让角色稳定或醒来后自动作废。
 
 **押送不是开路（契约77）**
 
@@ -806,7 +851,7 @@ v26只用于新Run，0..25目录、旧items查询结果及回放保持原样；f
 - `combat_condition({unitId,condition,present,cause,until?,action?,saveAbility?,saveDc?})`：只给战斗主持。候选里没有的即兴做法（撒沙迷眼、掀桌绊人、甩绳套人、挣开绳套）由主持裁定成不成，服务端负责记账：`action` 用掉当前玩家的动作，`saveAbility`+`saveDc` 由服务端替目标掷豁免，`until=turn` 到目标下回合结束，`stays` 留到主持解除。不改伤害和生命；免疫的怪物、由法术维持的状态会被拒绝并说明。只在轮到玩家决定时可用。战斗外仍用 `party_condition`。
 - 中文正文里混进小写外文单词（「岩缝 colder」）时，`world_record` 退回一次并指出是哪个词；人名（大写开头）、路径、玩家自己用过的词不算（`Domain/StrayWords.cs`）。
 - 一次回复连着办：战斗外，主持在同一条回复里发出的 `actions_propose`（不同的候选）、`story_advance`、`world_route_set`、`item_enhance` 和棋子工具按先后执行，不因前一步改了状态就退回；发奖励、付钱、缴械、捆绑、押走、化解遭遇和移动棋子说了就成，正文和检定可以跟在后面同一条回复里（其中一件被退回，后面的正文就不执行）；候选、进展、休息之后的正文，以及出图和开战，仍要等回执。候选的 id 由它代表的命令算出（`option-` 加 8 位），同一件事在每份状态里 id 不变，用过一次的不能在同一条回复里再用。`party_award`、`party_pay` 的 `itemId` 可以留空，服务器按确切名字认出有机制的物品。2026-12-23 实测同类的一步从 14 次模型请求降到 2–4 次。
-- 人物说话的写法在 `HarnessRuleBook.Speech`：每人一段正文里总共两三句、只讲一件事，像平常聊天那样一次说顺；不念资料全称，不剁碎句，不写「不是……也不是……」，没讲过的东西顺口说明；只凭看见、听说和猜测开口。情绪靠动作和措辞，套话和气氛收尾不写，正文停在最后一个动作或一句对白上（`Narration`）；历史摘要只记具体的人和事（`ConfiguredHarnessHistorian`）。`VoiceRule` 放在 `dmChecklist` 末尾，是模型动笔前最后读到的一句，免得它照着历史里的长段对白写。
+- 人物说话的写法在 `HarnessRuleBook.Speech`：每人在一次正文里总共两三句、只讲一件事，像平常聊天那样一次说顺；不念资料全称，不剁碎句，不写「不是……也不是……」，没讲过的东西顺口说明；只凭看见、听说和猜测开口。情绪靠动作和措辞，套话和气氛收尾不写，正文停在最后一个动作或一句对白上（`Narration`）；历史摘要只记具体的人和事（`ConfiguredHarnessHistorian`）。`VoiceRule` 放在 `dmChecklist` 末尾，是模型动笔前最后读到的一句，免得它照着历史里的长段对白写。
 - `encounter_settle` 必须写明敌人现在怎样：`surrendered`、`agreed`、`left` 才记为化解；`hostile`（还在对峙）什么都不记。队伍刚被这群敌人全员打倒时不收 `left`：得胜走开不是化解，遭遇照旧留着，也没有经验。
 - 不常用的工具收在 `tools_open` 里，它排在工具列表最后；`actions_list` 又排在可取工具的最后，眼前的候选本来就在状态里。
 - 剧本行动的回执文字是预写的：和已经发生的事对不上时，主持按已发生的写。
@@ -822,6 +867,15 @@ v26只用于新Run，0..25目录、旧items查询结果及回放保持原样；f
 - 主持先追问、玩家回答后才开打的，交给战斗主持的是最后那句回答，追问前的话放在 `handoff.originalInput`；候选行动也按回答挑选。
 - 「长休到某时」先等后睡，两次长休的间隔从真正睡下时算起，早上说「今晚睡一觉」不会被拒。
 - 短休只有一小时；想「歇到某时」是 `wait`。还没醒的队员（稳定昏迷）不会被休息叫醒，`wait` 不写到几时就是等到他们醒。休息会错过约好的期限时，主持先用 `ask_player` 问。
+- 开战时手里拿什么（契约83）：玩家说了拔哪件兵器，`actions_propose` 选开战候选时带 `drawn`（只列背包里的兵器），引擎在先攻前就把它握到手里（`EquipmentLoadout.Draw`），不必另发一次换装；平时换装候选也多了「拿在手里 → 短弓」，原来的「远程主手 → 短弓」只填备用位。
+- 突袭只看局面，不看玩家嘴上怎么说（契约83）：遭遇写明是埋伏（`hidden`）时，工具里没有 `unseen`、`asleep`、`surprised`，引擎也不认；没有开战候选时四个参数都不出现。
+- 东西的去向由服务端记，不靠主持自报（契约84，取代契约83的 `world_record.took` 和 `gain_unrecorded` 退回重写；用户 2026-12-29 指出忘了入账的模型一样会忘了申报）：
+  - **库存**：剧本 `stocks` 写明这里有什么、几件（见[剧本导入](content-import.md#剧本包)），进 `workingContext` 的补给清单。`party_award` 每件必答 `from`（某处库存、某人、`loot`），从库存拿的当场扣，拿完了工具就拒绝；`party_pay` 的 `spent.to:"here"` 是放下，库存里的放回原处，别的留在这个场景里，之后还能捡。
+  - **核对**：`LedgerClerk` 在正文已经给玩家之后，后台再读一遍这段正文、各人背包和本轮已记的变化，把漏掉的拿、放、递、用补记成事件，一件一条。它不占回合时间、不退回重写；库存没有的、背包里没有的不补；钱、箭和战斗里的损失不归它管，开场和战斗回合不查。
+    - **下一句等它**（用户 2026-12-29）：这段还在核对时，桌上的下一句先排队，最多等 8 秒（`ToldPassages.Patience`）；超时就照常开始，核对结果不写，那段正文并进下一次核对。背包在它读的时候被人动过，就按新的背包重读，至多三次。补记之后重新自动存档。
+    - **有据可查**：补记的事件带回执（`Resolution.Receipt`：哪一轮、出自哪一句），玩家在事件行上悬停就看得到；每次核对，不论补没补、超时还是失败，都在 `<数据目录>/harness/<战役>/ledger.jsonl` 记一行（时间、耗时、结果、对应的轮次、每一笔和被拒的原因），满 1 MB 换新文件，留上一份。
+    - 它是第二双眼，不是证明：读错或漏读时背包仍可能不准，服务重启时排着队的那一段不会再查。
+  - 主持自己起名的东西带 `look`（`ItemLooks` 里选一种图），页面不猜。
 - 趁人睡着动手：`actions_propose` 与 `combat_delegate` 带 `asleep`（谁睡着）和 `unseen`（队伍没被发现）。睡着的敌人昏迷，受伤或轮到自己时醒；没醒透的先攻照样劣势。剧本写明自动遭突袭的写 `surprised`（不比隐匿），开打前就喝醉、被捆的写 `afflicted`（状态与玩家看得见的原因，整场都在）。
 - 队友同意一次，就包括这句话里要办的全部事；换了别的事会重新弹出来问。
 - 开战前还有没把握的一步（挣断绳子、夺回兵器），先检定再选开战。

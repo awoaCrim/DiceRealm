@@ -160,7 +160,7 @@ internal static class WorldScaleTests
                 using var output = JsonDocument.Parse(r.Messages.Last(m => m.Name == "world_search").Content);
                 selected = HarnessJson.Read<WorldMemoryEntry>(output.RootElement.GetProperty("entries")[0]);
                 return Tool("world_record", new NarrativeHarnessArgs("重新核对了较早的公开世界信息。",
-                    [new(selected.Id, selected.Kind, selected.Name, "远行书信已经核实；未获得通行许可或奖励。", "active", selected.SceneId)]));
+                    [new(selected.Id, selected.Kind, selected.Name, "远行书信已经核实；未获得通行许可或奖励。", "active", selected.SceneId, Named: selected.Kind == "npc")]));
             }
             Check.Equal(4, n); return Text("较早的记录已更新，身份保持不变。");
         });

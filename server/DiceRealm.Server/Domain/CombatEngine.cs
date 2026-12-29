@@ -29,16 +29,16 @@ public sealed class CombatEngine(IDice dice)
         choices.AddRange(CharacterEngine.Choices(c));
         if (StandardCombatEngine.IsStandard(c)) choices.AddRange(StandardCombatEngine.Choices(c));
         if (!c.ActingCharacter.Conditions.Contains("Prone") && !c.ActingCharacter.Conditions.Contains("Unconscious") &&
-            ContentRuntime.AvailableEncounter(c) is { } encounter && CharacterReviews.CanAct(c) && PartyEngine.Ready(c) && StandardCombatEngine.CanStart(c))
+            ContentRuntime.AvailableEncounter(c) is { } encounter && CharacterReviews.CanAct(c) && StandardCombatEngine.CanStart(c))
             choices.Add(new("combat.start", "", encounter.StartLabel));
         return choices.ToArray();
     }
-    public Resolution Resolve(Campaign c, string kind, string target, int namingVersion = NpcNames.Version)
+    public Resolution Resolve(Campaign c, string kind, string target)
     {
         if (!Choices(c).Any(a => a.Kind == kind && a.Target == target) &&
             !(kind == "combat.move" && StandardCombatEngine.IsStandard(c) && StandardCombatEngine.FarMoves(c).Any(a => a.Target == target)))
             throw new GameException("action_unavailable", "当前回合、距离或资源不允许此行动。", 409);
-        if (StandardCombatEngine.Uses(c, kind)) return new StandardCombatEngine(dice).Resolve(c, kind, target, namingVersion);
+        if (StandardCombatEngine.Uses(c, kind)) return new StandardCombatEngine(dice).Resolve(c, kind, target);
         if (CharacterEngine.Kinds.Contains(kind)) return new CharacterEngine(dice).Resolve(c, kind, target);
         throw new GameException("action_unavailable", "当前回合、距离或资源不允许此行动。", 409);
     }

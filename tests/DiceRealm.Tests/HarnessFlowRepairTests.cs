@@ -65,7 +65,7 @@ internal static class HarnessFlowRepairTests
             Check.Equal("承接真实检定；没有自动改变剧情事实。\n\n" + @"字面引用 C:\new\notes 和 \n 保留。", run.Text);
             var saved = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, PartyEngine.HostId, run.Id)!;
             var original = saved.Steps.Last(s => s.ToolName == "world_record").ToolRequest!.Arguments;
-            Check.True(original.GetProperty("narrative").GetString()!.EndsWith(@"字面引用 C:\new\notes 和 \n 保留。", StringComparison.Ordinal));
+            Check.True(StoryTextConverter.Of(original.GetProperty("narrative"))!.EndsWith(@"字面引用 C:\new\notes 和 \n 保留。", StringComparison.Ordinal));
         }
         finally { await h.DisposeAsync(); }
     }
@@ -229,12 +229,12 @@ internal static class HarnessFlowRepairTests
     {
         string mapId = "", character = "";
         var harbor = TestContent.Document.Scenes.Single(s => s.Id == "harbor") with { Encounter = new() { Id = "dock-watch", Title = "码头哨兵", StartLabel = "与哨兵交战", Mode = "standard-2024", Nonlethal = false,
-            Enemies = [TestMonsters.Enemy("monster:xmm:goblin-warrior", "独眼", 4, 1) with { Id = "w1" }], Victory = new("哨兵倒下了。", []) } };
+            Enemies = [TestMonsters.Enemy("monster:xmm:goblin-warrior", "独眼", 4, 1) with { Id = "w1", Kind = "地精哨兵" }], Victory = new("哨兵倒下了。", []) } };
         var document = TestContent.Document with { Scenes = TestContent.Document.Scenes.Select(s => s.Id == "harbor" ? harbor : s).ToArray() };
         var model = new Model((call, request) =>
         {
             string last = request.Messages.LastOrDefault(m => m.Role == "tool")?.Content ?? "";
-            if (call is 1 or 2) return Tool("token_spawn", new { mapId, spawns = new object[] { new { id = character, x = .3, y = .4 }, new { id = "w1", x = .5 + call * .1, y = .4 }, new { name = "看热闹的老艄公", x = .1, y = .1 } }.Take(call == 1 ? 3 : 2) });
+            if (call is 1 or 2) return Tool("token_spawn", new { mapId, spawns = new object[] { new { id = character, x = .3, y = .4 }, new { id = "w1", x = .5 + call * .1, y = .4 }, new { name = "塞缪尔", x = .1, y = .1 } }.Take(call == 1 ? 3 : 2) });
             if (call == 3) return Tool("encounter_prepare", new HarnessEncounterPrepare(mapId, "harbor", harbor.Summary, "哨兵站在栈桥上。", [new("monster:xmm:goblin-warrior", "独眼", "engage", .6, .4)], [], "dock-watch"));
             // Nor is it made anew, or searched as one the host prepared: the reason says what does work.
             Check.True(last.Contains("encounter_is_written") && last.Contains("actions_propose") && last.Contains("hideDc"), last);
@@ -247,7 +247,7 @@ internal static class HarnessFlowRepairTests
         var run = await Start(h, owner.Snapshot, "我打量栈桥上的哨兵。"); run = await Settled(h, id, run.Id);
         Check.True(run.Status == "completed", run.Status + "/" + run.Error); Check.Equal(6, model.Calls);
         var tokens = (await h.Http.GetFromJsonAsync<BoardView>($"/api/v1/campaigns/{id}/maps/{mapId}/board"))!.Tokens;
-        Check.Equal(3, tokens.Length); Check.Equal(.7, tokens.Single(t => t.Name == "独眼").X); Check.True(tokens.Any(t => t.ActorId == "player") && tokens.Any(t => t.Name == "看热闹的老艄公"));
+        Check.Equal(3, tokens.Length); Check.Equal(.7, tokens.Single(t => t.Name == "独眼").X); Check.True(tokens.Any(t => t.ActorId == "player") && tokens.Any(t => t.Name == "塞缪尔"));
     }
 
     // However long the host looks things up, the players are told something before the requests run out.

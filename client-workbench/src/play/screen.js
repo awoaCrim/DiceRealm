@@ -4,19 +4,23 @@
 // fight's records), the party, and what is read in detail (detail.js). Built once and updated in place so typing, focus and scroll survive every poll.
 // The DM workbench uses the same table for the host (`host`): no input box, the host's own window and
 // toolbar entries, and a party member opens that character.
-import {h} from '../dom.js';
+import {h,touching} from '../dom.js';
 import {proseText} from '../rule-labels.js';
 import {icon} from '../icons.js';
 import {d20} from '../d20.js';
-import {glyph,wordGlyph,pips} from '../glyphs.js';
-import {art,hasArt,resourceArt} from './art.js';
+import {glyph,plainSign,deathSaves} from '../glyphs.js';
+import {faceArt} from './art.js';
 import {installHints} from './hint.js';
 import {soundOn,setSound,ambienceOn,setAmbienceOn,soundVolume,setVolume,ambience,music,musicVolume,setMusicVolume,fate} from './sfx.js';
 import {pieceFor} from './music.js';
 import {skyLight,WEATHER} from './sky.js';
 import {createWindows} from './windows.js';
 import {createDetail} from './detail.js';
-import {createPop} from './pop.js';
+import {createLobby} from './lobby.js';
+import {hostVoice} from '../story-dialogue.js';
+import {createPop,pressAway} from './pop.js';
+import {armBadge} from './faces.js';
+import {cursorsOn,setCursors} from './live.js';
 import {danger,MEANS} from './model.js';
 import {linkUnits} from './units.js';
 import {memberLines} from './member-card.js';
@@ -25,11 +29,10 @@ import {ruleId} from './rulebook.js';
 import {WORDS,dropOn} from './hands.js';
 
 // What a member holds, as its picture (the spell, the action it pays for), else its sign.
-const chipFace=s=>s.spell&&hasArt('spell',s.spell)?art('spell',s.spell):s.resource&&resourceArt(s.resource)||glyph(s.level?'gem':s.kind==='focus'?'focus':'spark');
-// Death saves so far: three hearts, three skulls.
-const saves=text=>{const m=/^死亡豁免 成功(\d) · 失败(\d)$/.exec(text);
-  return m&&h('span.pl-saves',{'data-hint':text,role:'img','aria-label':text},glyph('heart'),pips(Number(m[1]),3),glyph('skull'),pips(Number(m[2]),3));};
-const tagNode=text=>saves(text)||h('span.pl-tag',{},wordGlyph(text),text);
+const chipFace=s=>glyph(s.level?'gem':s.kind==='focus'?'focus':'spark');
+// mark: what a tag stands for beyond its words — death saves as pips, or the sign it wears.
+const tagNode=(text,mark)=>mark?.saves?deathSaves(mark.saves)
+  :(sign=>h('span.pl-tag'+(sign?'.is-sign':''),sign?{tabindex:'0',role:'img','aria-label':text}:{},sign||text))(plainSign(text,mark?.sign));
 // A host turn can take from half a minute to several (provider speed varies). Past ten seconds the
 // waiting line says how long it has been, so a slow answer does not look like a stuck page.
 function waitClock(line){
@@ -45,8 +48,8 @@ function waitClock(line){
   };
 }
 
-export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},onNotice=()=>{},onCharacter=null,onJournal,onMap,onQuick=()=>{},onTab,onDisconnect,onWord=null,onHost=null,onHelp=null,onDrop=null,onUnit=()=>{},onHands=null,face=()=>null,
-  onMember=null,onDraw=()=>{},onReport=()=>{},portrait=()=>null,rulebook=null,details=[],host=null}){
+export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},onNotice=()=>{},onGiveUp=()=>{},onCharacter=null,onJournal,onMap,onQuick=()=>{},onDisconnect,onWord=null,onHost=null,onHelp=null,onDrop=null,onUnit=()=>{},onHands=null,face=()=>null,
+  onMember=null,onBegin=()=>{},onReady=()=>{},onDraw=()=>{},onReport=()=>{},portrait=()=>null,rulebook=null,details=[],host=null}){
   // A party member opens their sheet: the host's window with its commands, a player's read-only.
   const openMember=host?.onMember||onMember;
   const title=h('h1.pl-book-title'),sub=h('p.pl-book-sub');
@@ -64,85 +67,94 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
     const step=done?'已完成':now.objectives.find(o=>!o.done)?.text||now.summary;
     const card=(node,g)=>{pop.hover(node,()=>goalLines(g));return node;};
     const at=card(h('button.pl-goal'+(done?'.is-done':''),{type:'button',onclick:openJournal},glyph('flag'),
-      h('span.pl-goal-text',{},h('span.pl-goal-label',{},'当前目标'),h('strong.pl-goal-title'+(now.title.length>8?'.is-long':''),{},now.title),step?h('span.pl-goal-step',{},step):null)),now);
+      h('span.pl-goal-text',{},h('strong.pl-goal-title'+(now.title.length>8?'.is-long':''),{},now.title),step?h('span.pl-goal-step',{},step):null)),now);
     goals.replaceChildren(at,...(rest.length?[h('div.pl-goal-rest',{},...rest.slice(0,OTHERS).map(g=>card(h('button.pl-goal-other',{type:'button','aria-label':'设为当前目标：'+g.title,onclick:()=>pick(g)},glyph('flag'),h('span',{},g.title)),g)),
       rest.length>OTHERS?h('button.pl-goal-other',{type:'button','aria-label':'还有 '+(rest.length-OTHERS)+' 个目标，打开冒险手记',onclick:openJournal},'+'+(rest.length-OTHERS)):null)]:[]));
     // A new goal or a new step lights the plate up once.
     const word=now.title+'|'+step;if(goalNow&&goalNow!==word)at.classList.add('is-new');goalNow=word;
   }
   // Sound is on until the player turns it off; the choice stays on this browser.
-  // A toolbar button is its picture and its name; the key shows on hover. The pictures are the local art's
-  // gilded ones, or a sign where there is none; they are listed after the page starts, so `faces` draws them again.
-  const PICTURES={story:['spells','book'],map:['map','sign'],party:['character','people'],events:['dice','die'],host:['host','star'],character:['character','helm'],more:['menu','']};
-  const entryFaces=[],faces=()=>{for(const [node,id] of entryFaces){
-    const [picture,sign]=PICTURES[id],face=()=>picture&&hasArt('interface',picture)?art('interface',picture):sign?glyph(sign):icon('more');
-    // The party is the character's helmet twice over.
-    node.replaceChildren(...(id==='party'&&hasArt('interface',picture)?[face(),face()]:[face()]));}};
-  const entry=(sel,label,id,attrs,...rest)=>{const face=h('span.pl-entry-face',{'data-face':id,'aria-hidden':'true'});entryFaces.push([face,id]);
-    return h('button.pl-entry'+sel,{type:'button','data-hint':label,...attrs},face,h('span.pl-entry-label',{},label),...rest);};
-  // 更多 opens a small panel: the journal, the host's pages, the report, the sound and leaving.
+  // A toolbar button is its sign and its name; the key shows on hover.
+  const SIGNS={story:'book',journal:'quill',map:'map',party:'people',events:'die',host:'crown',character:'person',more:'more'};
+  const entry=(sel,label,id,attrs,...rest)=>h('button.pl-entry'+sel,{type:'button','data-hint':label,...attrs},glyph(SIGNS[id]),h('span.pl-entry-label',{},label),...rest);
+  // 更多 opens a small panel: the host's pages, the report, the sound and leaving.
   const switchButton=(label,on,set)=>{const b=h('button.pl-switch',{type:'button',role:'switch','aria-checked':String(on()),onclick:()=>{set(!on());b.setAttribute('aria-checked',String(on()));}},label);return b;};
   const volumeInput=h('input.pl-volume',{type:'range',min:'0',max:'100',step:'5','aria-label':'音量',value:String(Math.round(soundVolume()*100)),
     oninput:()=>setVolume(Number(volumeInput.value)/100)});
   const musicInput=h('input.pl-volume',{type:'range',min:'0',max:'100',step:'5','aria-label':'音乐音量',value:String(Math.round(musicVolume()*100)),
     oninput:()=>setMusicVolume(Number(musicInput.value)/100)});
-  const row=(label,glyph,act,key='')=>h('button.pl-more-row',{type:'button',role:'menuitem',onclick:()=>{showMore(false);act();}},icon(glyph),h('span',{},label),key?h('kbd',{},key):null);
+  const row=(label,act,key='')=>h('button.pl-more-row',{type:'button',role:'menuitem',onclick:()=>{showMore(false);act();}},h('span',{},label),key?h('kbd',{},key):null);
   // Only once a window has been moved or sized is there anything to put back.
-  const resetRow=row('窗口复位','refresh',()=>windows.reset());
+  const resetRow=row('窗口复位',()=>windows.reset());
   const morePanel=h('div.pl-more-panel',{hidden:true,role:'menu','aria-label':'更多'},
-    row(host?'世界记录':'冒险手记','book-open',onJournal,'J'),
-    ...(host?.entries||[]).map(e=>row(e.label,e.icon,e.onClick)),
-    row('冒险战报','flag',onReport),resetRow,
+    ...(host?.entries||[]).map(e=>row(e.label,e.onClick)),
+    row('冒险战报',onReport),resetRow,
     h('div.pl-more-sound',{},switchButton('音效',soundOn,setSound),switchButton('环境音',ambienceOn,setAmbienceOn),
-      h('label.pl-volume-row',{},h('span',{},'音乐'),musicInput),h('label.pl-volume-row',{},h('span',{},'总音量'),volumeInput)),
-    row(host?'返回房间列表':'离开房间','logout',onDisconnect));
-  // A press anywhere else puts the panel away.
-  const outside=event=>{if(!morePanel.contains(event.target)&&!more.contains(event.target))showMore(false);};
+      h('label.pl-volume-row',{},h('span',{},'音乐'),musicInput),h('label.pl-volume-row',{},h('span',{},'总音量'),volumeInput),
+        switchButton('队友光标',cursorsOn,on=>{setCursors(on);element.classList.toggle('is-cursorless',!on);})),
+    row(host?'返回房间列表':'离开房间',onDisconnect));
+  let unwatchMore=null;
   function showMore(on){
+    unwatchMore?.();unwatchMore=null;
     morePanel.hidden=!on;more.setAttribute('aria-expanded',String(on));resetRow.hidden=!windows.moved();
     if(on){const box=more.getBoundingClientRect(),hud0=hud.getBoundingClientRect();morePanel.style.left=Math.round(box.left-hud0.left)+'px';
-      more.ownerDocument.addEventListener('pointerdown',outside,{capture:true});}
-    else more.ownerDocument.removeEventListener('pointerdown',outside,{capture:true});
+      // A press anywhere else puts the panel away.
+      unwatchMore=pressAway(node=>morePanel.contains(node)||more.contains(node),()=>showMore(false));}
   }
   const more=entry('','更多','more',{'aria-expanded':'false','aria-haspopup':'menu',onclick:()=>showMore(morePanel.hidden)});
-  // A window's button is pressed while it is open; a dot says something new arrived while it was closed.
+  // A closed window has a button here to bring it back, with a dot once something new arrived in it. An open one has its own ×.
   const windowEntries=new Map([['story','剧情'],['party','队伍'],['events','事件'],...(host?[['host','主持']]:[])].map(([id,name])=>
-    [id,entry('.pl-win-entry',name,id,{onclick:()=>{
-      // What is read in detail has the side's room: a press on what it covers brings that back.
-      if(detail.at&&id!=='story'&&windows.element.querySelector?.('[data-win='+id+']')?.hidden){detail.close();windows.toggle(id,true);}else windows.toggle(id);}},h('i.pl-unread',{'aria-hidden':'true'}))]));
+    [id,entry('.pl-win-entry',name,id,{onclick:()=>windows.toggle(id)},h('i.pl-unread',{'aria-hidden':'true'}))]));
   // A level earned and not yet taken marks the character's button until it is.
-  const characterEntry=onCharacter?entry('.pl-win-entry','角色','character',{'data-key':'C','aria-pressed':'false',onclick:()=>onCharacter()},h('i.pl-unread',{'aria-hidden':'true'})):null;
+  const characterEntry=onCharacter?entry('.pl-win-entry','角色','character',{'data-key':'C','aria-haspopup':'dialog',onclick:()=>onCharacter()},h('i.pl-unread',{'aria-hidden':'true'})):null;
   // Whoever runs the room and plays in it has the host's own controls in a menu here (host.js).
   const hostEntry=onHost?entry('','主持','host',{'aria-haspopup':'menu'}):null;
   // The map is not on the table while exploring: this button (or M) spreads it over the table, and again closes it.
   const mapEntry=entry('.pl-win-entry','地图','map',{'data-key':'M','aria-pressed':'false',onclick:()=>onMap(!element.classList.contains('is-map-open'))});
+  const cleanups=[];
   const windows=createWindows({host:!!host,onToggle:(id,open)=>{
     const entry=windowEntries.get(id),state=windows.state(id);if(!entry)return;
     entry.classList.toggle('has-unread',state.unread);
   },onLayout:at=>{
-    place0=at;for(const [id,entry] of windowEntries)entry.setAttribute('aria-pressed',String(at.shown.has(id)));placeBar();}});
-  let place0={map:null,room:0,spread:false};
-  const detail=createDetail({onChange:id=>characterEntry?.setAttribute('aria-pressed',String(id==='character'))});
-  // The fight's action bar sits along the bottom of the map window, no wider than it (its slots wrap),
-  // so it never covers the story beside it; with the map closed it centres on the table. In a fight a
-  // decision card (a spell's targets, a roll) opens just above the bar, where the player is looking.
-  // The turn order hangs from the top of the map window the same way, under its title bar.
+    place0=at;for(const [id,entry] of windowEntries){
+      // On a page of one column the tabs above it lead there (the events lie under the party).
+      // On the rail of a fight they stay, and the one being looked at is lit; the story is what is there without them.
+      entry.hidden=at.rail?id==='story'&&at.shares.includes(id):at.shown.has(id)||at.tabs.includes(id)||at.room<600&&id==='events'&&at.tabs.includes('party');
+      if(at.rail)entry.setAttribute('aria-pressed',String(at.at===id));else entry.removeAttribute('aria-pressed');
+      entry.classList.toggle('has-unread',windows.state(id).unread||!!at.rail&&at.fresh.has(id));
+    }
+    element.classList.toggle('is-railed',!!at.rail);mapEntry.hidden=!!at.rail;
+    placeBar();}});
+  let place0={map:null,room:0,spread:false,tabs:[]};
+  const detail=createDetail();
+  // In a fight a decision card (a spell's targets, a roll) opens just above the actions, where the player is looking.
+  // The turn order stands in the toolbar's row, over the board; where that row has no room for it, over the top of the board.
   let turnStrip=null;
   const cardDock=h('div.pl-card-dock'),dock=h('div.pl-dock',{},cardDock,combat);
+  // Many combatants, or a narrow map window, take the small faces: everybody and the round stay in sight.
+  let turnRoom=0,framed='';
+  function fitTurns(){const many=turnStrip.querySelectorAll('.pl-turn').length;turnStrip.classList.toggle('is-many',many>8||turnRoom>0&&72+many*60>turnRoom);}
   function placeBar(){
     if(!dock.style?.setProperty)return;
-    // Spread out, the map is the whole page: the turn order hangs right under the toolbar.
-    const {map:r,room:wide,spread}=place0;
+    const {map:r,room:wide,spread,rail=false}=place0;
+    // The turn order and the actions belong to the map: with it out of sight only what must be decided stays.
+    element.classList.toggle('is-boardless',!r);
     // Beside an open sheet the bar gives up the room's name before anything that changes.
-    hud.classList.toggle('is-tight',wide<1020);
-    element.style.setProperty('--room',wide+'px');element.style.setProperty('--map-x',r?Math.round(r.x+r.w/2)+'px':'50%');
+    hud.classList.toggle('is-tight',wide<1020);hud.classList.toggle('is-slim',wide<720);
+    element.style.setProperty('--room',wide+'px');
     dock.style.setProperty('--bar-x',r?Math.round(r.x+r.w/2)+'px':'50%');
     const room=r?Math.max(320,Math.round(r.w-32)):(globalThis.innerWidth||1440)-48;
-    dock.style.setProperty('--bar-w',room+'px');
-    combat.dispatchEvent?.(new CustomEvent('fit',{detail:room}));
     if(turnStrip){
-      const head=spread?hud.offsetTop+hud.offsetHeight:52;
-      turnStrip.style.left=r?Math.round(r.x+r.w/2)+'px':'';turnStrip.style.top=r?Math.round(r.y+head+12)+'px':'';turnStrip.style.maxWidth=room+'px';
+      const seated=!!r&&!spread&&!rail,laid=[rail,element.classList.contains('is-thin')].join();
+      // On the rail's page the zoom has the board's corner: the order keeps clear of it on both sides.
+      turnStrip.style.left=!r?'':Math.round(r.x+r.w/2)+'px';turnStrip.style.top=!r?'':Math.round(r.y+(rail?16:12))+'px';
+      // Wide enough, the bar is one thin row: the turn's economy, the actions, the end of the turn.
+      element.classList.toggle('is-thin',(seated?r.w:room)>=720);
+      // Beside the story the actions are the map window's own foot, under the field; spread out, they float over it.
+      dock.classList.toggle('is-seated',seated);if(r)dock.style.setProperty('--bar-bottom',(seated?Math.round(globalThis.innerHeight-r.y-r.h):rail?16:24)+'px');
+      dock.style.setProperty('--bar-w',(seated?r.w:room)+'px');combat.dispatchEvent?.(new CustomEvent('fit',{detail:seated?r.w:room}));
+      turnRoom=!r?room:rail?r.w-144:seated?r.w-24:room;turnStrip.style.maxWidth=turnRoom+'px';fitTurns();
+      if(laid!==framed){framed=laid;mapSlot.dispatchEvent(new CustomEvent('frame'));}
     }
   }
   // The places button ends the toolbar; its list opens below it.
@@ -161,12 +173,12 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   const who=h('ul.pl-who',{hidden:true,role:'status','aria-label':'桌面状态'});let whoKey='',waiting=[];
   // The game table: the background under every window (spec/frontend/visual-game.md).
   const table=h('div.pl-table',{'aria-hidden':'true'});
-  // The toolbar rests folded into its seal and opens out while the pointer or focus is on it, folding back
-  // a moment after it leaves. Pressing the seal pins it open (or folds it again); that choice is remembered.
+  // The map, the character, a closed window and 更多 (sound, leaving) always stand on the bar. The rest rests folded
+  // to their right, so that they stay put, opens out while the pointer or focus is on the bar, and folds back a moment after it leaves. Pressing the seal pins it open (or folds it again); that choice is remembered.
   const HUD_KEY='dicerealm.play.hud.v2';
   let folded=true;
   try{folded=localStorage.getItem(HUD_KEY)!=='open';}catch{/* Rests folded. */}
-  const sealButton=h('button.pl-book-seal',{type:'button',onclick:()=>fold(!folded)},d20());
+  const sealButton=h('button.pl-book-seal',{type:'button',onclick:()=>{fold(!folded);hud.classList.toggle('is-shut',folded);}},d20());
   const hudInner=h('div.pl-hud-inner');
   const hudBody=h('div.pl-hud-body',{},hudInner);
   function fold(on,remember=true){
@@ -176,20 +188,17 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
     sealButton.setAttribute('aria-expanded',String(!on));sealButton.title=on?'固定展开工具条':'收起工具条';sealButton.setAttribute('aria-label',sealButton.title);
     clearTimeout(fold.timer);fold.timer=setTimeout(()=>hud.classList.remove('is-folding'),360);
   }
-  const hud=h('header.pl-hud',{},sealButton,hudBody,clock,who,morePanel);
-  const [storyEntry,...restEntries]=windowEntries.values();
-  hudInner.append(h('div.pl-brand-text',{},title,sub),
-    h('nav.pl-menu',{'aria-label':'入口'},storyEntry,mapEntry,...restEntries,
-      characterEntry,hostEntry,more),placesSlot);
+  // Folded by hand it stays shut under the resting pointer; once that or the focus has left, coming back opens it.
+  const reopen=()=>hud.classList.remove('is-shut');
+  const hud=h('header.pl-hud',{onpointerleave:reopen,onfocusout:reopen},sealButton,
+    h('nav.pl-menu',{'aria-label':'常用入口'},mapEntry,characterEntry,...windowEntries.values(),more),hudBody,clock,who,morePanel);
+  const journalEntry=entry('',host?'世界':'手记','journal',{'data-key':'J','aria-haspopup':'dialog',onclick:()=>onJournal()});
+  hudInner.append(h('nav.pl-menu',{'aria-label':'更多入口'},placesSlot,journalEntry,hostEntry),h('div.pl-brand-text',{},title,sub));
   fold(folded,false);
+  // Who the table waits for comes and goes on the toolbar: the turn order keeps clear of it.
+  if(globalThis.ResizeObserver){const watch=new ResizeObserver(()=>{if(turnStrip&&!turnStrip.hidden)placeBar();});watch.observe(who);cleanups.push(()=>watch.disconnect());}
 
   const place=h('h2.pl-place');
-  // The story and the fights are read apart: one tab each, and a fight picked when there are several.
-  let fightList=[],fightKey='';
-  const storyTab=h('button.pl-tab',{type:'button',role:'tab',onclick:()=>onTab(null)},'剧情');
-  const fightTab=h('button.pl-tab',{type:'button',role:'tab',onclick:()=>onTab(fightList[0]?.id||null)},'战斗');
-  const fightPick=h('select.pl-fight-pick',{'aria-label':'战斗',onchange:()=>onTab(fightPick.value)});
-  const tabs=h('div.pl-tabs',{role:'tablist',hidden:true},storyTab,fightTab,fightPick);
   // The host at work on this seat's action, step by step: reading it, the check (in a fight, the rules), the telling.
   const STAGES=['understand','check','describe'];
   const stageNodes=STAGES.map(id=>h('span.pl-step',{'data-stage':id}));
@@ -202,10 +211,10 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   // Before the first story arrives: grey lines where it will be, so an empty window does not look stuck.
   const skeleton=h('div.pl-skeleton',{hidden:true,'aria-hidden':'true'},h('i'),h('i'),h('i'),h('i'));
   // A new player's first words, under the story: a click puts one in the input to send or change.
-  const tryRow=h('div.pl-try-acts'),tryBox=h('div.pl-try',{hidden:true},tryRow,h('p.pl-try-note',{},'做不到的事，主持会告诉你原因和别的办法。'));
+  const tryRow=h('div.pl-try-acts'),tryBox=h('div.pl-try',{hidden:true},tryRow);
   let tryKey='';
-  // The host's question, whole, where the story ends: the notice bar only says to answer below.
-  const askText=h('span'),ask=h('p.pl-ask',{hidden:true},h('span.pl-ask-tag',{},'主持提问'),askText);
+  // The host's question, whole, where the story ends; it is answered in the input, or the action given up at its corner.
+  const ask=h('div.pl-ask',{hidden:true});let askKey='';
   // What the host asked a teammate: the whole table reads it, and anyone may speak to it.
   const asked=h('div.pl-asked',{hidden:true});let askedKey='';
   const status=h('p.pl-status',{role:'status'});
@@ -228,12 +237,13 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   // short rest, standing up), each opening the usual review card. Absent otherwise.
   const quick=h('div.pl-quick',{hidden:true});let quickKey='';
   const composer=h('section.pl-composer',{hidden:!!host},notice,quick,form,lifecycle);
+  const lobby=createLobby({onBegin,onReady});
   input.addEventListener('input',()=>{onDraft(input.value);send.classList.toggle('is-empty',!input.value.trim());});
   input.addEventListener('focus',()=>composer.classList.add('is-focus'));
   input.addEventListener('blur',()=>composer.classList.remove('is-focus'));
   // The place's name heads the story window; its description and the fight are told by the story and the turn order.
   let fighting=false;
-  windows.add('story',{title:place,label:'剧情',head:[tabs],body:[h('div.pl-feed-wrap',{},feed,skeleton,thinking,asked,ask,writing,tryBox),cardSlot,status,composer]});
+  windows.add('story',{title:place,label:'剧情',body:[h('div.pl-feed-wrap',{},lobby.element,feed,skeleton,thinking,asked,ask,writing,tryBox),cardSlot,status,composer]});
   windows.add('events',{title:'事件',body:[events],fit:!host});
   // The host sees everyone's hit points, a line more per member.
   // Sharing out money and handing things over start from the party's own window.
@@ -249,7 +259,6 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   const mapGrow=h('button.pl-win-close.pl-win-grow',{type:'button','aria-label':'放大地图',title:'放大（M）',onclick:()=>onMap(true)},icon('maximize'));
   const map=h('section.pl-map',{'aria-label':'地图'},h('div.pl-plate',{},mapSlot),mapClose);
   windows.add('map',{title:'地图',head:[zoomSlot,mapGrow],body:[map],transient:true});
-  detail.attach(windows,details);
   // In a fight the turn order runs along the top of the table, each combatant with its token's picture.
   const turns=h('ol.pl-turns',{'aria-label':'先攻顺序',hidden:true});
   turnStrip=turns;
@@ -266,59 +275,62 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
     if(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
     table.parentElement&&windows.element.animate?.([0,-7,6,-5,3,-1,0].map((x,i)=>({transform:`translate(${x}px,${i%2?-x/2:x/2}px)`})),{duration:460,easing:'ease-out'});
   }
-  const element=h('div.pl-stage'+(host?'.is-host':''),{},table,windows.element,turns,dock,hud,arrival,fateCard);
+  const element=h('div.pl-stage'+(host?'.is-host':'')+(cursorsOn()?'':'.is-cursorless'),{},table,windows.element,turns,dock,hud,arrival,fateCard);
+  detail.attach(element,details);
   // One hover card (visual-v3 §5): beside the entry under the pointer or keyboard focus.
   const pop=createPop(element);
   // Pointing at a combatant anywhere lights the same one everywhere (units.js); a press on it in a list finds it on the map.
-  const units=linkUnits(element),find=id=>{pop.hide();units.pick(id);onUnit(id);};
+  const units=linkUnits(element),find=id=>{if(!touching())pop.hide();units.pick(id);onUnit(id);};
   if(handsButton)pop.menu(handsButton,()=>onHands(handsButton,pop));
   // Who each seat is waited on for, seat by seat, with the words the host is on in full.
   pop.hover(who,()=>waiting.flatMap(w=>w.each||[]).length?[h('dl.pl-hc-rows',{},...waiting.flatMap(w=>w.each||[]).flatMap(x=>[h('dt',{},x.name),h('dd',{},x.label,x.text?h('q',{},x.text):null)]))]:[],{delay:120,side:'under'});
   if(hostEntry)pop.menu(hostEntry,onHost);
   if(gesture)pop.menu(gesture,()=>Object.entries(WORDS).map(([id,word])=>h('button.btn.btn-sm',{type:'button',onclick:()=>onWord(id)},word)));
   function goalLines(g){
-    return [h('p.pl-hc-name',{},g.title),g.sub?h('p.pl-hc-sub',{},g.sub):null,
+    return [h('p.pl-hc-name',{},g.title),g.sub&&!g.objectives.length?h('p.pl-hc-sub',{},g.sub):null,
       g.summary?h('p.pl-hc-text',{},g.summary):null,
+      g.reward?h('dl.pl-hc-rows',{},h('dt',{},'报酬'),h('dd',{},g.reward)):null,
       g.objectives.length?h('ul.pl-hc-goals',{},...g.objectives.map(o=>h('li'+(o.done?'.is-done':''),{},h('i',{'aria-hidden':'true'},o.done?'✓':'○'),o.text))):null];
   }
 
   // A resource or a spell at work: its name, what is left and when it comes back, at once; then the spell's own text.
   function chip(s,node){pop.hover(node,()=>ruleCard(rulebook,s.spell?ruleId.spell(s.spell):'',s.text,s.facts),{delay:0});return node;}
   // A condition's rule, on the word itself.
-  function tagged(m,text){const node=tagNode(text),id=m.conditions?.[text];if(id||MEANS[text])pop.hover(node,()=>ruleCard(rulebook,id?ruleId.condition(id):'',text,MEANS[text]),{delay:0});return node;}
+  function tagged(m,text){const node=tagNode(text,m.marks?.[text]),id=m.conditions?.[text];
+    // The sign alone says which; its word and rule come up under the pointer, on focus or at a tap, which is not a press on the entry.
+    if(id||MEANS[text]||node.classList.contains('is-sign')){pop.hover(node,()=>ruleCard(rulebook,id?ruleId.condition(id):'',text,MEANS[text]),{delay:0});node.addEventListener('click',event=>event.stopPropagation());}
+    return node;}
   let partyKey='';
   function drawParty(list){
-    // The turn order runs along the top; here one's own side comes first, then its foes, and those out of the fight last on theirs.
-    const members=[...list].sort((a,b)=>(a.foe?1:0)-(b.foe?1:0)||(a.gone?1:0)-(b.gone?1:0));
-    // A member's seal is their portrait once it is drawn, else their class's picture, else a letter; a
-    // foe's, its painted portrait once ready.
-    const pictures=members.map(m=>m.foe?(f=>f?.classList?.contains('is-weapon')?null:f)(face(m.id)):portrait(m.id));
+    // Oneself first, then the others; the foes of a fight stand in the turn order and on the map.
+    const members=list.filter(m=>!m.foe).sort((a,b)=>(b.self?1:0)-(a.self?1:0)||(a.gone?1:0)-(b.gone?1:0));
+    // A member's seal is their portrait once it is drawn, else their class's picture, else a letter.
+    const pictures=members.map(m=>portrait(m.id));
     const key=JSON.stringify([members,pictures.map(p=>p?.getAttribute?.('src')||'')]);if(key===partyKey)return;partyKey=key;
     party.replaceChildren(...members.map((m,i)=>{
-      // How someone stands is a sign beside their name; everyone has a bar, but only your own has numbers.
-      const wound=['完好','轻伤'].includes(m.health)?null:h('span.pl-wound',{'data-level':m.health==='重伤'?'grave':m.health==='浴血'?'hurt':'out'},m.health);
+      // How someone stands is seen on their face and bar; only your own has numbers.
       // In a fight the entry finds its token and the face opens the sheet; out of one the whole entry does.
-      const fighter=m.foe!=null,sheet=openMember&&!m.foe?()=>{pop.hide();openMember(m.id);}:null;
-      const entry=h('li.pl-member'+(m.self?'.is-me':'')+(m.foe?'.is-foe':'')+(m.current?'.is-current':'')+(m.gone?'.is-gone':''),
-        {tabindex:'0','data-unit':m.id,'aria-label':m.name+(m.self?'（你）':'')+(m.current?'，正在行动':'')+' · '+(m.self?'生命 '+m.hp+'/'+m.maxHp:m.health)+
+      const fighter=m.foe!=null,sheet=openMember?()=>{pop.hide();openMember(m.id);}:null;
+      const entry=h('li.pl-member'+(m.self?'.is-me':'')+(m.current?'.is-current':'')+(m.gone?'.is-gone':'')+(m.away?'.is-away':''),
+        {tabindex:'0','data-unit':m.id,'data-wound':m.wound||null,'aria-label':m.name+(m.self?'（你）':'')+(m.current?'，正在行动':'')+' · '+(m.self?lifeText(m):m.health)+
           (m.card.rows.length?'；'+m.card.rows.map(([label,value])=>label+' '+value).join('，'):''),
           onclick:event=>{if(fighter&&!(sheet&&event.target.closest?.('.pl-seal')))find(m.id);else sheet?.();},
           onkeydown:event=>{if(event.key==='Enter'){if(sheet)sheet();else find(m.id);}}},
-        h('span.pl-seal'+(pictures[i]?'.is-portrait':''),{'aria-hidden':'true'},pictures[i]||(hasArt('class',m.classId)?art('class',m.classId):h('i',{},m.name.slice(0,1)||'?'))),
+        h('span.pl-seal'+(pictures[i]?'.is-portrait':''),{'aria-hidden':'true'},pictures[i]||faceArt(m.speciesId,m.classId)||icon('user')),
         h('div.pl-m-body',{},
-          h('p.pl-m-line1',{},h('span.pl-m-name',{},m.name),m.self?h('span.pl-m-you',{},'你'):null,wound,
+          h('p.pl-m-line1',{},h('span.pl-m-name',{},m.name),m.self?h('span.pl-m-you',{},'你'):null,
             m.ac!=null?h('span.pl-ac',{'data-hint':'护甲等级',role:'img','aria-label':'护甲等级 '+m.ac},glyph('shield'),String(m.ac)):null),
-          h('p.pl-m-line2',{},h('span.pl-hp'+(m.foe?'.is-foe':''),{'aria-hidden':'true'},hpFill(m)),m.self||m.exact?h('span.pl-hp-n',{},m.hp+'/'+m.maxHp):null),
-          m.tags.length?h('p.pl-tags',{},...m.tags.map(t=>tagged(m,t))):null,
+          h('p.pl-m-line2',{},h('span.pl-hp',{'aria-hidden':'true'},hpFill(m)),m.self||m.exact?h('span.pl-hp-n',{},m.hp+'/'+m.maxHp,m.spare?h('b',{},'+'+m.spare):null):null),
+          (m.signs||[]).length+m.tags.length?h('p.pl-tags',{},...[...m.signs||[],...m.tags].map(t=>tagged(m,t))):null,
           m.status?.length?h('p.pl-m-status',{},...m.status.map(s=>chip(s,h('span.pl-chip-s'+(s.maximum>0&&s.current<=0?'.is-spent':''),{'data-kind':s.kind,role:'img','aria-label':[s.text,s.facts].filter(Boolean).join('，')},
-            chipFace(s),h('span.pl-chip-tag',{},s.tag),s.maximum>0?h('b',{},s.current+'/'+s.maximum):null)))):null),
-        m.draw?h('button.pl-m-draw',{type:'button','data-hint':'生成我的角色像','aria-label':'生成我的角色像',onclick:event=>{event.stopPropagation();event.currentTarget.disabled=true;onDraw(m.draw);}},icon('sparkles')):null,
+            chipFace(s),s.kind==='focus'?null:h('span.pl-chip-tag',{},s.tag),s.maximum>0?h('b',{},s.current+'/'+s.maximum):null)))):null),
+        m.draw?h('button.pl-m-draw',{type:'button','data-hint':m.self?'生成我的角色像':'生成'+m.name+'的角色像','aria-label':m.self?'生成我的角色像':'生成'+m.name+'的角色像',onclick:event=>{event.stopPropagation();event.currentTarget.disabled=true;onDraw(m.draw);}},icon('sparkles')):null,
         // Standing by a teammate for their next ability check.
         m.helped!=null&&onHelp?h('button.pl-m-help',{type:'button','aria-pressed':String(m.helped),'data-hint':m.helped?'不再协助':'协助：下次检定用你熟练的技能时有优势','aria-label':(m.helped?'不再协助':'协助')+m.name,
           onclick:event=>{event.stopPropagation();onHelp(m.id,!m.helped);}},icon('hand')):null,
         m.said?h('span.pl-m-said',{role:'status'},m.said):null);
-      if(!m.self&&!m.foe&&onDrop)dropOn(entry,id=>onDrop(id,m.id,entry,pop));
-      pop.hover(entry,()=>memberLines(m));
+      if(!m.self&&onDrop)dropOn(entry,id=>onDrop(id,m.id,entry,pop));
+      pop.hover(entry,()=>memberLines(m),{slim:true,tap:'also'});
       return entry;
     }));
     // A long turn order keeps whoever is acting in view.
@@ -327,6 +339,8 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   // Centred over the free table, but never under the toolbar: when they would meet it starts just past it.
   // The party's bars are true to size (only one's own has numbers), as on their map tokens; a foe's says no more than its wound does.
   const SHARE={完好:1,轻伤:.75,浴血:.5,重伤:.25,倒地:0,死亡:0};
+  // Temporary hit points take a blow first: without them on show a hit would seem to do nothing.
+  const lifeText=m=>'生命 '+m.hp+'/'+m.maxHp+(m.spare?'，临时生命 '+m.spare:'');
   const hpShare=m=>!m.foe&&m.maxHp>0?Math.max(0,Math.min(1,m.hp/m.maxHp)):SHARE[m.health];
   let turnsKey='';
   function drawTurns(members,round){
@@ -334,17 +348,18 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
     const key=JSON.stringify([members,round,pictures.map(p=>p?.getAttribute?.('src')||'')]);if(key===turnsKey)return;turnsKey=key;
     // The round heads the turn order.
     turns.replaceChildren(...(round?[h('li.pl-turn-round',{'aria-label':'第 '+round+' 轮',},h('b',{},String(round)),h('span',{},'轮'))]:[]),...members.map((m,i)=>{
-      const share=hpShare(m),mark=m.mark;
+      const share=hpShare(m);
       const bar=share==null?null:h('i');if(bar){bar.style.width=Math.round(share*100)+'%';if(!m.foe)bar.dataset.level=danger(share);}
-      const entry=h('li.pl-turn'+(m.self?'.is-me':'')+(m.foe?'.is-foe':'')+(m.current?'.is-current':'')+(['倒地','死亡','投降'].includes(m.health)?'.is-down':''),
-        {tabindex:'0','data-unit':m.id,'aria-label':m.name+(m.current?'，正在行动':'')+' · '+(m.self?'生命 '+m.hp+'/'+m.maxHp:m.health),
+      const entry=h('li.pl-turn'+(m.self?'.is-me':'')+(m.foe?'.is-foe':'')+(m.current?'.is-current':'')+'',
+        {tabindex:'0','data-unit':m.id,'data-wound':m.wound||null,'aria-label':m.name+(m.current?'，正在行动':'')+' · '+(m.self?lifeText(m):m.health),
           onclick:()=>find(m.id),onkeydown:event=>{if(event.key==='Enter')find(m.id);}},
-        h('span.pl-turn-face',{'aria-hidden':'true'},pictures[i]||(hasArt('class',m.classId)?art('class',m.classId):h('b',{},m.name.slice(0,1)||'?'))),
-        mark?h('b.pl-turn-mark',{'aria-hidden':'true'},mark):null,bar?h('span.pl-turn-hp',{'aria-hidden':'true'},bar):null);
-      pop.hover(entry,()=>memberLines(m),{side:'under'});
+        h('span.pl-turn-face',{'aria-hidden':'true'},pictures[i]||faceArt(m.speciesId,m.classId)||icon('user')),
+        m.portrait?armBadge({team:'enemy',weapon:m.weapon}):null,
+        bar?h('span.pl-turn-hp',{'aria-hidden':'true'},bar):null,h('span.pl-turn-name',{'aria-hidden':'true'},m.name));
+      pop.hover(entry,()=>memberLines(m),{side:'under',tap:'also'});
       return entry;
     }));
-    turns.classList.toggle('is-many',members.length>8);
+    fitTurns();
     // A big fight outgrows the map: the strip scrolls and keeps whoever is acting in the middle.
     const now=turns.querySelector('.is-current');
     if(now)turns.scrollLeft=now.offsetLeft-(turns.clientWidth-now.offsetWidth)/2;
@@ -364,8 +379,7 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
     setPieceTimer=setTimeout(()=>element.classList.remove('is-setpiece'),ms);
   }
   function arrive(c){
-    // The card names the place; a state in brackets (伏击者已除) stays in the window's title.
-    arriveTitle.textContent=c.place.replace(/（[^（）]*）$/,'')||c.place;arriveSub.textContent=[c.daypart,WEATHER[c.weather]].filter(Boolean).join(' · ');arriveSub.hidden=!arriveSub.textContent;
+    arriveTitle.textContent=c.place;arriveSub.textContent=[c.daypart,WEATHER[c.weather]].filter(Boolean).join(' · ');arriveSub.hidden=!arriveSub.textContent;
     arrival.hidden=false;arrival.classList.remove('is-on');void arrival.offsetWidth;arrival.classList.add('is-on');
     clearTimeout(arrive.timer);arrive.timer=setTimeout(()=>{arrival.hidden=true;arrival.classList.remove('is-on');},2800);
     setPiece(2800);
@@ -391,15 +405,8 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
     setting(m.chapter);tellTime(m.chapter);
     title.textContent=m.book.title;title.title=m.book.title;
     sub.textContent=m.book.sub;sub.hidden=!m.book.sub;
-    // A place's state in brackets (（伏击者已除）) is the host's note, not its name. With several fights to pick from, the
-    // picker says which one is being read.
-    place.textContent=m.chapter.place.replace(/（[^（）]*）$/,'')||m.chapter.place;place.hidden=!!m.fights.current&&m.fights.list.length>1;
+    place.textContent=m.chapter.place;
     if(characterEntry){characterEntry.classList.toggle('has-unread',m.book.levelUp);characterEntry.setAttribute('aria-label',m.book.levelUp?'角色，可以升级':'角色');}
-    fightList=m.fights.list;tabs.hidden=!fightList.length;
-    storyTab.setAttribute('aria-selected',String(!m.fights.current));fightTab.setAttribute('aria-selected',String(!!m.fights.current));
-    const fights=JSON.stringify(fightList);
-    if(fights!==fightKey){fightKey=fights;fightPick.replaceChildren(...fightList.map(f=>h('option',{value:f.id},f.label)));}
-    fightPick.hidden=!m.fights.current||fightList.length<2;if(m.fights.current)fightPick.value=m.fights.current;
     // In a fight the turn order also runs along the top of the map.
     const fight=!!m.chapter.fight;turns.hidden=!fight;
     if(fight!==fighting){fighting=fight;element.classList.toggle('is-fighting',fight);windows.fight(fight);windows.toggle('map',fight||element.classList.contains('is-map-open'));}
@@ -408,19 +415,19 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
     // In a fight the window is the turn order; the quests wait until it ends.
     drawGoals(m.goals);const after=!!m.goals.length&&!fight;if(after!==windows.state('goal').open)windows.toggle('goal',after);
     thinking.hidden=!m.thinking;thinkingClock(!!m.thinking);
-    const at=Math.max(0,STAGES.indexOf(m.stage||'understand')),words=['理解行动',m.chapter.fight?'结算':'检定','描写'];
+    const at=Math.max(0,STAGES.indexOf(m.stage||'understand')),words=m.lobby?['正在写开场','','']:['理解行动',m.chapter.fight?'结算':'检定','描写'];
     stageNodes.forEach((node,i)=>{node.textContent=words[i];node.dataset.state=i<at?'done':i===at?'now':'';});
-    ask.hidden=!m.ask;askText.textContent=m.ask||'';
+    if((m.ask||'')!==askKey){askKey=m.ask||'';ask.hidden=!askKey;ask.replaceChildren(...askKey?[hostVoice(askKey),h('button.pl-ask-stop',{type:'button','data-hint':'放弃这次行动','aria-label':'放弃这次行动',onclick:()=>onGiveUp()},icon('x'))]:[]);}
     writing.hidden=!m.writing;writingText.textContent=m.writing||'';
     const questions=m.asked||[];
     if(JSON.stringify(questions)!==askedKey){askedKey=JSON.stringify(questions);asked.hidden=!questions.length;
-      asked.replaceChildren(...questions.map(q=>h('p.pl-ask',{},h('span.pl-ask-tag',{},'主持问 '+q.name),h('span',{},q.question))));}
+      asked.replaceChildren(...questions.map(q=>hostVoice(q.question,q.name)));}
     const waits=m.who||[];waiting=waits;
     if(JSON.stringify(waits)!==whoKey){whoKey=JSON.stringify(waits);who.hidden=!waits.length;
       who.replaceChildren(...waits.map(w=>h('li.pl-who-item',{'data-state':w.state},h('b',{},w.name),h('span',{},w.label),w.text&&waits.length===1?h('q',{},w.text):null)));}
     skeleton.hidden=!(m.thinking||m.loading)||!!feed.querySelector('.msg');
     const examples=m.examples||[];tryBox.hidden=!examples.length;
-    if(JSON.stringify(examples)!==tryKey){tryKey=JSON.stringify(examples);tryRow.replaceChildren(h('span.pl-try-label',{},'试试'),...examples.map(text=>h('button.pl-try-act',{type:'button',
+    if(JSON.stringify(examples)!==tryKey){tryKey=JSON.stringify(examples);tryRow.replaceChildren(...examples.map(text=>h('button.pl-try-act',{type:'button',
       onclick:()=>{input.value=text;onDraft(text);send.classList.remove('is-empty');input.focus();}},text)));}
     status.textContent=proseText(m.status);
     const n=m.notice;notice.hidden=!n;
@@ -430,10 +437,13 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
       // A way out (giving up the action) is offered quietly, never as the bar's main act.
       noticeButton.classList.toggle('is-quiet',!!n.quiet);
     }
+    // While the table gathers there is nothing to say to the host; once the opening is being written the first words can be.
+    lobby.update(m.lobby||null,{busy:m.busy,writing:m.thinking});
+    if(!host)composer.hidden=!!m.lobby&&!m.composer.closed&&!m.thinking;
     const c=m.composer,offers=c.closed?[]:c.quick||[],key=JSON.stringify([offers,!!m.busy]);
     if(key!==quickKey){
       quickKey=key;quick.hidden=!offers.length;
-      quick.replaceChildren(h('span.pl-quick-label',{},'现在可以'),...offers.map(o=>h('button.pl-quick-act',{type:'button',
+      quick.replaceChildren(...offers.map(o=>h('button.pl-quick-act',{type:'button',
         'aria-disabled':m.busy||!o.available?'true':null,title:o.available?'':o.reason,onclick:()=>{if(!m.busy&&o.available)onQuick(o);}},o.label)));
     }
     form.hidden=!!c.closed;lifecycle.hidden=!c.closed;lifecycleText.textContent=c.closed||'';if(loadSave)loadSave.hidden=!c.over;
@@ -457,11 +467,11 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   }
   const mapless=none=>{noMap=none;sync();};
   const pictured=shown=>{picture=shown;sync();};
-  faces();installHints();
+  installHints();
   windows.layout();
   windows.toggle('map',false);
-  element.addEventListener('dispose',()=>{detail.dispose();windows.dispose();},{once:true});
+  element.addEventListener('dispose',()=>{detail.dispose();windows.dispose();for(const off of cleanups)off();},{once:true});
   // The local pictures were listed after the table was first drawn: the next update draws every face again.
-  const redraw=()=>{partyKey='';turnsKey='';faces();};
-  return {element,units,drama,map,mapSlot,zoomSlot,cardSlot,cardDock,placesSlot,table,input,update,redraw,openMap,mapless,pictured,windows,detail,get isMapless(){return element.classList.contains('is-mapless');},get mapOpen(){return element.classList.contains('is-map-open');}};
+  const redraw=()=>{partyKey='';turnsKey='';};
+  return {element,units,drama,map,mapSlot,get railed(){return element.classList.contains('is-railed');},barRow:()=>parseFloat(globalThis.getComputedStyle?.(element).getPropertyValue('--bar-h'))||0,zoomSlot,cardSlot,cardDock,placesSlot,table,input,update,redraw,openMap,mapless,pictured,windows,detail,get isMapless(){return element.classList.contains('is-mapless');},get mapOpen(){return element.classList.contains('is-map-open');}};
 }

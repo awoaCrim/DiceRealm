@@ -15,7 +15,7 @@ function setup(){
 }
 // The shim keeps h()'s disabled as an attribute; a browser reflects it to the property.
 const disabled=el=>el.disabled||el.getAttribute('disabled')!==null;
-const roll={id:'r',label:'行动检定',description:'门框碎石松动',d20:true,preview:{ability:'strength',skill:'Athletics',testKind:'ability',modifier:5,mode:'normal',hasDc:true,dc:15}};
+const roll={id:'r',label:'行动检定',description:'门框碎石松动',asked:true,d20:true,preview:{ability:'strength',skill:'Athletics',testKind:'ability',modifier:5,mode:'normal',hasDc:true,dc:15}};
 
 test('the roll card asks for consent and closing it is not cancelling',()=>{
   const {host,card,calls}=setup();
@@ -26,10 +26,21 @@ test('the roll card asks for consent and closing it is not cancelling',()=>{
   assert.equal(host.querySelector('.pl-card-title').textContent,'运动检定');assert.doesNotMatch(host.textContent,/行动检定/);
   assert.equal(card.space(),true);assert.deepEqual(calls,['roll'],'Space rolls while consent is open');
   card.show({kind:'roll',roll,ready:false,busy:false,note:'情况已变化'});
-  assert.equal(disabled(host.querySelector('.pl-roll-btn')),true);assert.match(host.textContent,/情况已变化/);
+  assert.equal(disabled(host.querySelector('.pl-throw')),true);assert.match(host.textContent,/情况已变化/);
   assert.equal(card.space(),false,'a stale roll is never rolled by a key');
   host.querySelector('.pl-card-link').dispatchEvent('click');assert.deepEqual(calls,['roll','cancel-roll'],'it can still be cancelled');
   card.hide();assert.equal(card.view,null);assert.equal(calls.length,2,'closing sends nothing');
+});
+
+test('put away, a card waits as a plate until it is pressed or something else is asked',()=>{
+  const {host,card,calls}=setup(),open=()=>!!host.querySelector('.pl-throw');
+  card.show({kind:'roll',roll,ready:true,busy:false,note:''});
+  host.querySelector('.pl-card-close').dispatchEvent('click');
+  assert.equal(open(),false);assert.equal(host.querySelector('.pl-fold').textContent,'运动检定');assert.equal(card.space(),false,'what is out of sight is not thrown');
+  card.show({kind:'roll',roll,ready:true,busy:false,note:''});assert.equal(open(),false,'a refresh leaves it folded');
+  host.querySelector('.pl-fold').dispatchEvent('click');assert.equal(open(),true);
+  card.fold();card.show({kind:'roll',roll:{...roll,id:'next'},ready:true,busy:false,note:''});assert.equal(open(),true);
+  assert.deepEqual(calls,[]);
 });
 
 test('the roll card names each term of the modifier',()=>{
@@ -37,6 +48,24 @@ test('the roll card names each term of the modifier',()=>{
   const parts=[{kind:'ability',value:3},{kind:'proficiency',value:2}];
   card.show({kind:'roll',roll:{...roll,preview:{...roll.preview,parts}},ready:true,busy:false,note:''});
   assert.equal(host.querySelector('.pl-formula').textContent,'d20+3力量+2熟练=+5加值');
+});
+
+test('a death save shows how far it has come, and where the throw took it',()=>{
+  const {host,card,calls}=setup(),death={id:'d',label:'进行死亡豁免',d20:true,available:true,preview:{ability:'',skill:'Death Saving Throw',testKind:'save',modifier:0,mode:'normal',hasDc:true,dc:10}};
+  const lit=()=>host.querySelectorAll('.sheet-pips').map(p=>[...p.children].filter(i=>i.className==='is-on').length);
+  card.show({kind:'roll',roll:death,ready:true,busy:false,note:'',saves:[1,2]});
+  assert.equal(host.querySelector('.pl-card-title').textContent,'死亡豁免');assert.deepEqual(lit(),[1,2]);
+  assert.equal(host.querySelector('.pl-card-link'),null,'there is no way out of it');
+  host.querySelector('.pl-throw').dispatchEvent('click');assert.deepEqual(calls,['roll'],'the die itself is thrown');
+  card.land({rolls:[14],selected:14,modifier:0,total:14,hasDc:true,dc:10,success:true},[2,2]);
+  assert.deepEqual(lit(),[2,2]);assert.equal(host.querySelector('.pl-throw-verdict').textContent,'成功');assert.equal(host.querySelector('.pl-die-face').textContent,'14');
+});
+
+test('a thrown die turns the terms into their sum',()=>{
+  const {host,card}=setup(),parts=[{kind:'ability',value:3},{kind:'proficiency',value:2}];
+  card.show({kind:'roll',roll:{...roll,preview:{...roll.preview,parts}},ready:true,busy:false,note:''});
+  card.land({rolls:[12],selected:12,modifier:5,total:17,hasDc:true,dc:15,success:true});
+  assert.equal(host.querySelector('.pl-formula').textContent,'12+3力量+2熟练=17');
 });
 
 test('a proposal is held for teammates at the table, not for one who has left',()=>{
@@ -82,7 +111,7 @@ test('what the player spends is chosen on the roll card and sent with the roll',
   // A refresh redraws the card; the choice stays with the same roll.
   card.show({kind:'roll',roll:{...roll,aids},ready:true,busy:false,note:''});
   assert.equal(host.querySelectorAll('.pl-aid')[1].getAttribute('aria-pressed'),'true');
-  host.querySelector('.pl-roll-btn').dispatchEvent('click');
+  host.querySelector('.pl-throw').dispatchEvent('click');
   assert.deepEqual(sent,[['heroic']]);
   // A new roll starts with nothing chosen.
   card.show({kind:'roll',roll:{...roll,id:'r2',aids},ready:true,busy:false,note:''});
@@ -91,7 +120,7 @@ test('what the player spends is chosen on the roll card and sent with the roll',
   const help={id:'help:mate',label:'岚音协助 · 优势',onFailure:false},preview={ability:'wisdom',modifier:1,mode:'normal',dc:13,hasDc:true};
   card.show({kind:'roll',roll:{...roll,id:'r3',preview,aids:[help,...aids]},ready:true,busy:false,note:''});
   assert.match(host.querySelector('.pl-formula').textContent,/优势/);
-  host.querySelector('.pl-roll-btn').dispatchEvent('click');assert.deepEqual(sent.at(-1),['help:mate']);
+  host.querySelector('.pl-throw').dispatchEvent('click');assert.deepEqual(sent.at(-1),['help:mate']);
   const chip=host.querySelector('.pl-aid');chip.dispatchEvent({type:'click',currentTarget:chip});
   assert.doesNotMatch(host.querySelector('.pl-formula').textContent,/优势/);
   card.show({kind:'roll',roll:{...roll,id:'r4',preview:{...preview,mode:'disadvantage'},aids:[help]},ready:true,busy:false,note:''});

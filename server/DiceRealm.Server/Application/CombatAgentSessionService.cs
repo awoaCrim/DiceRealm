@@ -3,7 +3,7 @@ using DiceRealm.Server.Infrastructure;
 
 namespace DiceRealm.Server.Application;
 
-public sealed record CombatDelegateArgs(string EncounterId, string Reason, NarrativeContinuityEntry[] Continuity, string? Before = null, bool? Unseen = null, string[]? Asleep = null,
+public sealed record CombatDelegateArgs(string EncounterId, string Reason, NarrativeContinuityEntry[] Continuity, [property: System.Text.Json.Serialization.JsonConverter(typeof(StoryTextConverter))] string? Before = null, bool? Unseen = null, string[]? Asleep = null,
     string[]? Surprised = null, CombatAffliction[]? Afflicted = null);
 // Coordinator-only grants bound to saved associations. A null return identifies ONLY
 // the delegated first input, never arbitrary actor impersonation or a public credential.
@@ -28,8 +28,12 @@ public sealed partial class GameService
     internal Task<CombatAgentSession?> ReadCombatSession(string id, string token, CancellationToken ct, string? sessionId = null, CombatRunAuthority? authority = null) =>
         AccessHarness(id, token, false, c => Task.FromResult(sessionId is null ? CombatAgentSessions.Current(c) : CombatAgentSessions.Require(c, sessionId)), ct, authority);
 
+    // Whether the foes here had shown themselves before the passage that starts the fight: nobody lies in ambush for those they have talked with.
+    private static bool FacedAlready(Campaign c) => ContentRuntime.AvailableEncounter(c) is { } fight &&
+        fight.Enemies.Any(e => !NpcNames.Fallen(c, fight, e) && NpcNames.Piece(c, fight, e) is { } piece && SharedBoard.CanView(c, piece, true));
+
     private (HarnessToolOutcome Outcome, Resolution Resolution) DelegateCombat(Campaign c, string token, string parentRunId,
-        string intentId, string input, CombatDelegateArgs args, string? rulesCatalogVersion, CombatRunAuthority? authority, string[]? playerAnswers)
+        string intentId, string input, CombatDelegateArgs args, bool met, string? rulesCatalogVersion, CombatRunAuthority? authority, string[]? playerAnswers)
     {
         if (!Guid.TryParseExact(parentRunId, "D", out _) || CombatAgentSessions.Current(c) is not null)
             throw new GameException("combat_session_unavailable", "已有战斗主持或委派归属，不能另起一场。", 409);
@@ -43,10 +47,11 @@ public sealed partial class GameService
         string reason = WorldMemories.Text(args.Reason, 1000, multiline: true);
         NarrativeContinuities.Validate(args.Continuity);
         if (args.Continuity is null) throw new GameException("harness_invalid_payload", "需要明确的交接条目；无条目请传空数组。");
-        if (new[] { ("asleep", args.Asleep), ("surprised", args.Surprised), ("afflicted", args.Afflicted?.Select(a => a.Name).ToArray()) }
-                .SelectMany(list => (list.Item2 ?? []).Select(name => (Field: list.Item1, Name: name)))
-                .FirstOrDefault(n => !encounter.Enemies.Any(e => n.Name.Length > 0 && (e.Name.StartsWith(n.Name, StringComparison.Ordinal) || n.Name.StartsWith(e.Name, StringComparison.Ordinal)))) is { Name: not null } stranger)
-            throw new GameException("harness_invalid_payload", $"{stranger.Field} 里的「{stranger.Name}」不在这场遭遇里。在场的是：{string.Join("、", encounter.Enemies.Select(e => e.Name).Distinct())}。");
+        // Whom the host means: a foe by its id or its own name, or a whole kind by the name they share. Kept by id from here on.
+        string[] Foes(string field, string name) => encounter.Enemies.Where(e => name == e.Id || name == NpcNames.Kind(c, e) || name == NpcNames.InstanceName(c, encounter, e))
+            .Select(e => e.Id).ToArray() is { Length: > 0 } ids ? ids : throw new GameException("harness_invalid_payload", $"{field} 里的「{name}」不在这场遭遇里。在场的是：{string.Join("、", encounter.Enemies.Select(e => NpcNames.Kind(c, e)).Distinct())}。");
+        string[]? Named(string field, string[]? names) => names is { Length: > 0 } ? [.. names.SelectMany(n => Foes(field, n)).Distinct(StringComparer.Ordinal)] : null;
+        string[]? asleep = Named("asleep", args.Asleep), surprised = Named("surprised", args.Surprised);
         string credentialHash = authority is null ? JsonFiles.Hash(token) : CombatAgentSessions.Require(c, authority.SessionId).ParentCredentialHash;
         if (authority is not null && (authority.ReturnId is null || authority.RunId != parentRunId))
             throw HarnessJson.Conflict("combat_session_owned");
@@ -72,10 +77,9 @@ public sealed partial class GameService
             ParentCredentialHash = credentialHash, Profile = profile, ToolContractVersion = HarnessTools.CurrentVersion,
             RulesCatalogVersion = rulesCatalogVersion, StartedVersion = c.Version,
             PriorBattleId = existingBattle ? null : c.Combat?.Id, BattleId = existingBattle ? c.Combat!.Id : null,
-            Handoff = new(input, reason, args.Continuity, Math.Max(0, intent.RootSequence - 1), CombatHandoffProgress(c, intent), args.Unseen == true || args.Asleep is { Length: > 0 }, args.Asleep is { Length: > 0 } ? args.Asleep : null,
-                args.Surprised is { Length: > 0 } ? args.Surprised : null,
-                args.Afflicted is { Length: > 0 } ? [.. args.Afflicted.Select(a => CombatAffliction.Kinds.Contains(a.Condition) ? a with { Cause = WorldMemories.Text(a.Cause, 40) }
-                    : throw new GameException("harness_invalid_payload", $"afflicted 的 condition 只能是：{string.Join("、", CombatAffliction.Kinds)}。"))] : null),
+            Handoff = new(input, reason, args.Continuity, Math.Max(0, intent.RootSequence - 1), CombatHandoffProgress(c, intent), args.Unseen == true || asleep is not null, asleep, surprised,
+                args.Afflicted is { Length: > 0 } ? [.. args.Afflicted.SelectMany(a => CombatAffliction.Kinds.Contains(a.Condition) ? Foes("afflicted", a.Name).Select(id => new CombatAffliction(id, a.Condition, WorldMemories.Text(a.Cause, 40)))
+                    : throw new GameException("harness_invalid_payload", $"afflicted 的 condition 只能是：{string.Join("、", CombatAffliction.Kinds)}。"))] : null, met),
             Members = PartyEngine.Characters(c).Select(m => m.Id).ToArray(),
             Inputs = [new(c.ActingActorId, firstId, Guid.NewGuid().ToString(), HarnessJson.Fingerprint(HarnessJson.Element(firstRequest)), said, c.Version)]
         };
@@ -162,7 +166,7 @@ public sealed partial class GameService
                 u.Standard?.TemporaryHitPoints ?? 0,
                 u.Standard?.Conditions ?? [], u.Withdrawn, u.X, u.Y, u.BoardEntityId, u.BoardPosition,
                 u.BoardEntityId is { } entityId &&
-                    c.Board?.Entities.FirstOrDefault(e => e.Id == entityId)?.Appearance.Visibility == "gm" ? "actor" : "public")).ToArray();
+                    c.Board?.Entities.FirstOrDefault(e => e.Id == entityId)?.Appearance.Visibility == "gm" ? "actor" : "public", u.Kind)).ToArray();
             var result = new CombatAgentReturn(Guid.NewGuid().ToString(), battle.Id, battle.Status, c.Version, c.SceneId, c.ElapsedSeconds,
                 new(c.ActingActorId, actor.HitPoints, actor.TemporaryHitPoints, actor.Conditions, actor.Resources, actor.Effects, actor.Concentration),
                 battle.Log.Where(e => e.Audience is null || e.Audience.Contains(c.ActingActorId)).Select(e =>

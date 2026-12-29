@@ -14,7 +14,9 @@ public sealed record HarnessInputRequest(string RequestId, int ExpectedVersion, 
 public sealed record HarnessResumeRequest(string RequestId, int ExpectedVersion, string Text = "");
 // Over: what was waited on is off (a companion stabilised the dying before they rolled); going on only closes the action. Seen, never saved.
 public sealed record HarnessWait(string Kind, string Id, string Question = "",
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Over = false);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Over = false,
+    // Asked of the whole table: anyone's word answers it. Otherwise it waits for the one it was put to.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Table = false);
 public sealed record HarnessRunView(string Id, string Status, int Version, HarnessWait? Wait, string Text, string Error,
     int ModelAttempts, int ToolSteps, bool Replayed = false, string Notice = "", string Input = "", string IntentId = "",
     HarnessRunBinding? Binding = null, HarnessProgressStep[]? Progress = null,
@@ -79,6 +81,12 @@ public sealed record HarnessModelRequest(string System, HarnessChatMessage[] Mes
     // A combat-session frame: the provider uses the combat thinking level.
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Combat { get; init; }
+    // A fight's turn being written down (tell.deeds): the provider uses the report's thinking level.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Report { get; init; }
+    // Nothing is judged in this round, only written: the opening, or what a fight's dice have already settled.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Writing { get; init; }
     // A small errand of the server's own (reading a picture) says how much thought it is worth; otherwise the settings do.
     [System.Text.Json.Serialization.JsonIgnore]
     public string? Thinking { get; init; }
@@ -104,6 +112,9 @@ public sealed record HarnessModelReply(string Text, HarnessToolCall[] ToolCalls,
     public int? ReportedInputTokens { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public HarnessProviderContinuation? ProviderContinuation { get; init; }
+    // Put in by the server (HarnessRunService.Called): no model wrote it, so no provider has a record of its own for it.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ByServer { get; init; }
 }
 public sealed record HarnessModelExchange(HarnessModelReply Reply, HarnessProviderContinuation? Continuation);
 public sealed record HarnessProviderContinuation(string Identity, JsonElement Data)
@@ -141,6 +152,8 @@ public interface IHarnessModel
 {
     bool Enabled { get; }
     IHarnessModel Capture() => this;
+    // The helper model of the settings, for a small piece of writing outside the story; the main one while there is no helper.
+    IHarnessModel Helper() => Capture();
     Task<HarnessModelReply> Complete(HarnessModelRequest request, string campaignId, CancellationToken ct);
 }
 

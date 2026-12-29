@@ -111,8 +111,9 @@ test('one activity entry becomes player line, roll, DM narration, private note a
   box.append(...storyMessages(entry(3,{status:'awaiting_ruling',privateText:'你注意到木板下有绿光。',
     initialResult:{check:{ability:'wisdom',skill:'Perception',rolls:[12],modifier:3,total:15,dc:13,success:true,hasDc:true}}}),{party:{selfActorId:'p1',members:[]}}));
   const text=box.textContent;
-  for(const part of ['xxk','我看看码头','察觉检定','d20 12 + 3 = 15','DC 13','咸湿的风扑面而来。','远处灯塔黑着。','你私下得知','你注意到木板下有绿光。','等待裁定'])
+  for(const part of ['xxk','我看看码头','察觉检定','15','咸湿的风扑面而来。','远处灯塔黑着。','你私下得知','你注意到木板下有绿光。','等待裁定'])
     assert.ok(text.includes(part),part);
+  assert.equal(box.querySelector('.roll-line').dataset.hint,'d20 12 + 3 = 15 对 DC 13','the sum behind a roll is on its label');
   const privateLine=box.querySelector('.msg-private');
   assert.equal(privateLine.querySelector('p').children[0].classList.contains('secret-tag'),true,'the visibility tag opens the private paragraph instead of boxing it');
   assert.ok(text.indexOf('我看看码头')<text.indexOf('察觉检定')&&text.indexOf('察觉检定')<text.indexOf('咸湿的风'),'order follows what happened');
@@ -124,7 +125,7 @@ test('saved host responses, check receipts and authorized private text remain vi
   // Current API supplies exact private parts; legacy convenience fields must not duplicate them.
   const privateParts=[{actorId:'p1',text:ruling.privateText,source:{kind:'ruling',id:'r1',sequence:1,revision:'a'.repeat(64)}}];
   const box=document.createElement('div');box.append(...storyMessages(entry(1,{ruling,privateText:ruling.privateText,privateParts}),{}));
-  assert.match(box.textContent,/主持回应/);assert.match(box.textContent,/主持已回应/);assert.match(box.textContent,/DC 14/);
+  assert.match(box.querySelector('.story-host').textContent,/^主持：/);assert.match(box.textContent,/主持已回应/);assert.match(box.querySelector('.roll-line').dataset.hint,/DC 14/);
   assert.equal(box.querySelectorAll('.msg-private').length,1);assert.equal(box.textContent.split('仅本人获知').length,2);
   const guest=document.createElement('div');guest.append(...storyMessages(entry(2,{ruling:{...ruling,privateText:''}}),{}));
   assert.doesNotMatch(guest.textContent,/仅本人获知/);
@@ -146,10 +147,9 @@ test('check lines read in one line: who, check, authoritative DC, saved dice and
     const part=name=>card.querySelector('.roll-'+name)?.textContent??null;
     assert.equal(part('name'),'xxk');
     assert.equal(part('label'),'敏捷'+(extra.testKind==='save'?'豁免':'检定'));
-    assert.equal(part('dc'),'DC '+(extra.hasDc?extra.dc:'—'));
-    assert.equal(part('math'),'d20 4/18 − 2 = 16','saved dice and modifier only');
+    assert.equal(part('total'),'16');
+    assert.equal(card.querySelector('.roll-line').dataset.hint,'d20 4/18 − 2 = 16'+(extra.hasDc?' 对 DC '+extra.dc:''),'saved dice and modifier only');
     assert.equal(part('result'),extra.hasDc?(extra.success?'成功':'失败'):null,'the stamp is the server verdict against one DC');
-    assert.equal(card.getAttribute('title'),'d20 4/18 −2');
     if(!extra.hasDc){assert.doesNotMatch(card.textContent,/DC 0|失败|待 DM 判定|未指定难度/);assert.match(card.textContent,/敏捷豁免/);}
     assert.equal(card.querySelectorAll('button').length,0);
   }
@@ -157,9 +157,8 @@ test('check lines read in one line: who, check, authoritative DC, saved dice and
 test('automatic failure card never invents a die or a total',()=>{
   const check={ability:'dexterity',testKind:'save',mode:'automatic-failure',hasDc:true,dc:12,total:0,rolls:[],success:false};
   const card=storyMessages(entry(1,{initialResult:{check}}),{}).find(node=>node.classList.contains('msg-roll'));
-  assert.equal(card.querySelector('.roll-math').textContent,'未掷骰');assert.equal(card.querySelector('.roll-result').textContent,'失败');
+  assert.match(card.querySelector('.roll-line').dataset.hint,/^未掷骰/);assert.equal(card.querySelector('.roll-total'),null);assert.equal(card.querySelector('.roll-result').textContent,'失败');
   assert.doesNotMatch(card.textContent,/d20|= 0|掷骰 0/);
-  assert.equal(card.getAttribute('title'),null);
   assert.doesNotMatch(card.getAttribute('aria-label'),/= 0|d20/);
 });
 test('the feed loads the newest window, pages older entries and appends new versions once',async()=>{
@@ -182,14 +181,6 @@ test('the feed loads the newest window, pages older entries and appends new vers
   assert.ok(text().indexOf('第1句')<text().indexOf('第120句'),'oldest first, newest at the bottom');
 });
 
-test('the time column shows each minute once, with the full time on hover',async()=>{
-  const at=(sequence,createdAt)=>entry(sequence,{actionId:'a'+sequence,createdAt});
-  const ctx={snapshot:{party:{isHost:false,members:[]}},read:async()=>({nextAfter:3,hasMore:false,entries:[at(1,'2026-10-05T12:00:05Z'),at(2,'2026-10-05T12:00:40Z'),at(3,'2026-10-05T12:01:00Z')]})};
-  const feed=createStoryFeed(ctx,{isDisposed:()=>false});await feed.loadLatest(3);
-  const clocks=feed.element.querySelectorAll('.msg-time');
-  assert.equal(clocks.filter(n=>n.textContent).length,2,'one clock per minute');
-  assert.ok(clocks.every(n=>n.getAttribute('title')),'every line keeps its exact time on hover');
-});
 test('a version arriving during an activity read is fetched after it settles',async()=>{
   let release;const gate=new Promise(resolve=>{release=resolve;}),reads=[];
   const ctx={snapshot:{party:{isHost:false,members:[]}},read:async(endpoint,p)=>{
