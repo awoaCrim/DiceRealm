@@ -7,7 +7,17 @@ public sealed record CombatEntryPresentation(string CombatId, string Text, strin
 public sealed record CombatUnitMoment(string Id, int X, int Y, int HitPoints, int TemporaryHitPoints,
     string[] Conditions, bool Dead, bool Stable, bool Withdrawn,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] CombatMark[]? Marks = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] CombatMark[]? Marks = null,
+    // A player's own projection only, for a foe: how it looks, and what this record took from it or gave back (told in the record's own words).
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Wound = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? Change = null);
+
+// What anyone at the table sees of a creature's Hit Points: Bloodied is the rules' own mark (half or less), the rest is its looks.
+public static class Wounds
+{
+    public const string Unhurt = "unhurt", Hurt = "hurt", Bloodied = "bloodied", Down = "down";
+    public static string Of(int hitPoints, int maxHitPoints) => hitPoints <= 0 ? Down : hitPoints >= maxHitPoints ? Unhurt : hitPoints * 2 <= maxHitPoints ? Bloodied : Hurt;
+}
 
 internal static class CombatPresentation
 {

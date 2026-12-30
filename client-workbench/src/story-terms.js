@@ -23,9 +23,9 @@ export function storyTerms(s,portrait=()=>null){
   for(const n of s?.world?.npcs||[])if(n?.name)add(n.name,'person',n.summary,[factions.get(n.factionId),places.get(n.sceneId)].filter(Boolean).join(' · '),n);
   for(const f of s?.world?.faces||[])add(f.name,'person','',f.kind,f);
   for(const n of nodes)add(n.title,'place','');
-  for(const q of s?.world?.quests||[])if(q?.title)add(q.title,'thing',q.summary,q.status==='completed'?'任务 · 已完成':'任务');
+  for(const q of s?.world?.quests||[])if(q?.title)add(q.title,'quest',q.summary,q.status==='completed'?'任务 · 已完成':'任务');
   // Someone the host recorded without a name of their own (守卫, 铁匠) is part of the scenery, not someone to remember.
-  for(const m of memory)if(m?.name&&(m.kind!=='npc'||m.named))add(m.name,{npc:'person',place:'place'}[m.kind]||'thing',m.summary);
+  for(const m of memory)if(m?.name&&(m.kind!=='npc'||m.named))add(m.name,{npc:'person',place:'place',quest:'quest'}[m.kind]||'thing',m.summary);
   // What the party came by in the story, or that has magic in it; the plain gear anybody carries is no name.
   for(const item of (s?.party?.members||[]).flatMap(m=>m?.character?.inventory||[]))
     if(item.magic||item.id?.startsWith('story-item:'))add(item.name,'thing',item.magic?.text);

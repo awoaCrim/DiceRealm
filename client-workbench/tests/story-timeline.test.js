@@ -87,8 +87,8 @@ test('what anyone says stands at once, a waiting word can be taken back, and the
 
 test('presentation effects stop on pointer/key, respect reduced motion and release on disposal',()=>{
   const owner=h('div'),node=h('div');owner.append(node);const motion=createPresentationMotion(owner);
-  motion(node);assert.ok(node.classList.contains('presentation-arrive'));owner.dispatchEvent({type:'pointerdown'});assert.equal(node.className,'');
-  motion(node,'slide');owner.dispatchEvent({type:'keydown'});assert.equal(node.className,'');
+  motion(node);assert.ok(node.classList.contains('presentation-arrive'));document.dispatchEvent({type:'pointerdown'});assert.equal(node.className,'');
+  motion(node,'slide');document.dispatchEvent({type:'keydown'});assert.equal(node.className,'');
   document.documentElement={dataset:{reduceMotion:'true'}};motion(node);assert.equal(node.className,'');
   document.documentElement.dataset.reduceMotion='false';motion(node,'change');owner.dispatchEvent({type:'dispose'});assert.equal(node.className,'');
   motion(node);assert.equal(node.className,'');delete document.documentElement;

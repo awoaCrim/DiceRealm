@@ -5,7 +5,8 @@ namespace DiceRealm.Server.Domain;
 // What the players do among themselves with what they carry, settled at once by the server and told in one quiet line: the
 // host is not asked, and its rounds go on. Operation: give (ItemId, Quantity or Cp, To), take (a teammate's shared item,
 // From), share (whether one's own ItemId is for everybody, On), split (every coin of the party, evenly), help (To: stand by a
-// teammate for their next ability check, On).
+// teammate for their next ability check, On), stow (ItemId, Quantity, To: a store that is here), fetch (ItemId: what lies in the
+// store From), carry (whether the store To goes along with the party, On).
 public sealed record PartyHandRequest(string RequestId, string Operation, string? ItemId = null, int Quantity = 1, long Cp = 0, string? To = null, string? From = null, bool On = true);
 // Something a teammate put into the reader's hands, for the word that tells them and the way to give it back.
 public sealed record PartyHanded(int Sequence, string From, string Name,
@@ -73,6 +74,31 @@ public static class PartyHand
                 c.Helps = helps.Count == 0 ? null : helps;
                 return Done(request.On ? $"{name}准备帮{to.Character.Name}一把。" : $"{name}不再协助{to.Character.Name}。", me);
             }
+            case "stow":
+            {
+                var store = Store(c, request.To); if (request.Quantity < 1) throw Refuse("数量至少是 1。");
+                if (Purse.IsCoin(request.ItemId ?? "")) throw Refuse("钱随身带着。");
+                PartyEngine.SetCharacter(c, me, PartyAwards.Without(c.ActingCharacter, new(request.ItemId ?? "", request.Quantity), null, out var item, Refuse));
+                if (item.Magic is not null || item.RulesId is not null || MagicItems.IsInstance(item.Id)) throw Refuse(item.Name + "是单独的一件，自己收着或交给队友。");
+                StorySupplies.PutIn(c, store, new(item.Id.StartsWith("story-item:", StringComparison.Ordinal) ? "" : item.Id, item.Name, request.Quantity, Look: item.Look ?? ""));
+                return Done($"{name}把「{item.Name}」×{request.Quantity} 放进了{store.Name}。", me);
+            }
+            case "fetch":
+            {
+                var store = Store(c, request.From);
+                var supply = StorySupplies.Current(c).FirstOrDefault(s => s.Id == request.ItemId && s.Source.Id == store.Id) ?? throw Refuse("东西已经不在那里了。");
+                if (request.Quantity < 1 || request.Quantity > supply.Remaining) throw Refuse($"只剩 {supply.Remaining} {supply.Unit}。");
+                PartyAwards.Grant(c, new PendingIntent { Id = request.RequestId, ActorId = me, Text = "", RootSequence = c.Version }, new("从" + store.Name + "拿", 0, [new(me, supply.ItemId, supply.Name, request.Quantity, supply.Id, supply.Look)]));
+                return Done($"{name}从{store.Name}拿了「{(supply.ItemId.Length > 0 ? PlayCatalog.ItemName(supply.ItemId) : supply.Name)}」×{request.Quantity}。", me);
+            }
+            case "carry":
+            {
+                var store = Store(c, request.To);
+                if (store.WithParty == request.On) throw Refuse(request.On ? store.Name + "已经跟着队伍了。" : store.Name + "已经留在这里了。");
+                if (request.On && !StoryStores.Moves(store)) throw Refuse(store.Name + "带不走。");
+                StoryStores.Move(c, store, request.On);
+                return Done(request.On ? $"队伍带上了{store.Name}。" : $"{store.Name}留在了这里。", me);
+            }
             default: throw new GameException("invalid_input", "没有这种操作。", 400);
         }
     }
@@ -106,6 +132,11 @@ public static class PartyHand
         return Done($"{before}「{item.Name}」×{quantity}{(after == "" ? "" : " " + after)}。", from, to);
     }
 
+    private static StorePlace Store(Campaign c, string? id)
+    {
+        if (CombatEngine.InCombat(c)) throw Refuse("打完再去拿放东西。");
+        return StoryStores.Here(c, id) ?? throw Refuse("它不在这里。");
+    }
     private static (string Id, Character Character) Teammate(Campaign c, string? id, bool alive = true)
     {
         var found = PartyEngine.Characters(c).FirstOrDefault(p => p.Id == id);

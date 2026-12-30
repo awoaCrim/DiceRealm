@@ -54,6 +54,9 @@ public sealed record ContentScene
     // What kind of place it is (dungeon, town, wild): the music there (SceneMusic). Absent sounds like the open country.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Setting { get; init; }
+    // How many rounds a standoff here may stand still before the host is told to move it on (ScenePressure); 0 never.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Patience { get; init; }
     public bool PreGenerate { get; init; }
     public ContentExit[] Exits { get; init; } = [];
     public ContentAction[] Actions { get; init; } = [];
@@ -151,7 +154,10 @@ public sealed record ContentChapter(string Id, string Title, string[] SceneIds, 
 // Goods the party has the run of in these scenes while Here holds (a cart they escort): so many of each, and no more. An item is
 // the catalogue's by ItemId, or a thing without rules by Name, drawn as Look (ItemLooks).
 public sealed record ContentStockItem(string ItemId, int Quantity, string Unit, string Name = "", string Look = "");
-public sealed record ContentStock(string Id, string Name, string[] SceneIds, ContentCondition Here, ContentStockItem[] Items);
+// Goods of the adventure's own and what they are kept in (StoryStores). Follows: it goes where the party goes until somebody leaves it.
+public sealed record ContentStock(string Id, string Name, string[] SceneIds, ContentCondition Here, ContentStockItem[] Items,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Follows = false);
 public sealed record AdventureDocument
 {
     public int FormatVersion { get; init; } = 1;

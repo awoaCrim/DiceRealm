@@ -178,10 +178,12 @@ internal static class StandardCombatHttpTests
             var response = await h.JoinRoom(player, request);
             Check.Equal(HttpStatusCode.OK, response.StatusCode);
             var guest = await Host.Joined(player, response);
-            // The very board the host saw, but for the die a foe rolled for its place in the order: a player reads the place.
-            var foeRoll = s.Combat.Log.Single(e => e.Kind == "initiative" && e.ActorId == "guardian");
-            s.Combat.Log[s.Combat.Log.IndexOf(foeRoll)] = foeRoll with { Text = "", Check = null };
-            board = JsonSerializer.Serialize(s.Combat); Check.Equal(board, JsonSerializer.Serialize(guest.Snapshot.Combat));
+            // The same fight the host saw, record for record; of the foe only how hurt it looks.
+            var seen = guest.Snapshot.Combat!; Check.Equal(s.Combat.Log.Count, seen.Log.Count); Check.Equal(s.Combat.Id, seen.Id);
+            Check.True(seen.Units.Select(u => (u.Id, u.X, u.Y, u.Withdrawn)).SequenceEqual(s.Combat.Units.Select(u => (u.Id, u.X, u.Y, u.Withdrawn))));
+            Check.True(seen.Units.Single(u => u.Id == "guardian") is { HitPoints: 0, MaxHitPoints: 0, ArmorClass: 0, Speed: 0, InitiativeModifier: 0, Wound: "unhurt" });
+            Check.Equal(12, seen.Units.Single(u => u.Id == "player").HitPoints);
+            board = JsonSerializer.Serialize(seen);
             Check.True(!guest.Snapshot.Combat!.Units.Any(u => u.Id == guest.Snapshot.Party!.SelfActorId));
             guest = await h.ReadGuest(guest);
             Check.True(!guest.Snapshot.AvailableActions.Any(a => a.Kind.StartsWith("combat.", StringComparison.Ordinal)));

@@ -47,11 +47,12 @@ public static class Journeys
             var scene = Adventure.Current(c);
             bool last = i == route.Length - 1;
             var waiting = ContentRuntime.AvailableEncounter(c);
-            if (!last && !first && (waiting is null || c.FacedEncounters.Contains(waiting.Id))) { passed.Add(scene.Title); continue; }
+            if (!last && !first && (waiting is null || c.FacedEncounters.Contains(waiting.Id))) { passed.Add(Revealed.PublicPlace(c, scene.Id)); continue; }
             Face(c);
             string here = Sight(scene, first);
             string via = passed.Count > 0 ? "途经" + string.Join("、", passed) + "。" : "";
-            string stop = last ? "" : "路上要经过" + scene.Title + "，队伍先在这里停下。";
+            // One nobody has a name for yet is only a stop on the way: its title is the host's.
+            string stop = last ? "" : Revealed.PublicPlace(c, scene.Id) is var place && place == Revealed.Unfamiliar ? "队伍在半路停下。" : "路上要经过" + place + "，队伍先在这里停下。";
             return new("resolved", "travel", via + stop + here, null, changes.ToArray());
         }
         throw new InvalidOperationException("A route always ends.");
@@ -60,7 +61,7 @@ public static class Journeys
     // Marched there by captors. The way is theirs: the party stops nowhere on it and it opens no road.
     public static Resolution Led(Campaign c, string target, int seconds)
     {
-        Remains.LeaveBehind(c);
+        Remains.LeaveBehind(c); StoryStores.LeaveBehind(c);
         bool first = Enter(c, target, seconds);
         ActionUnderstanding.WithdrawPartyProposals(c);
         Face(c);

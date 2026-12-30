@@ -109,6 +109,26 @@ internal static class HarnessBoundaryTests
             throw new IOException("simulated child disconnect");
         }
     }
+    // The server went down while the model was answering: the seat's next words are heard, and the lost answer is not asked for again.
+    public static async Task WordsAfterACrashAreHeard()
+    {
+        string root = "", journal = "", at = "";
+        var model = new Model((n, _) =>
+        {
+            if (n > 1) return Text("雨声仍在，门没有动。");
+            at = Directory.EnumerateFiles(Path.Combine(root, "harness"), "*.json", SearchOption.AllDirectories).Single(); journal = File.ReadAllText(at);
+            throw new IOException("gone");
+        });
+        var h = await Host.Start(configure: Configure(model)); root = h.Root; var owner = await Create(h); string id = owner.Snapshot.Id;
+        var lost = await Start(h, owner.Snapshot); lost = await Settled(h, id, lost.Id); Check.Equal("unknown", lost.Status); await h.DisposeAsync();
+        // As it lies on disk when nobody was left to write down how it ended.
+        foreach (string closed in Directory.EnumerateFiles(Path.Combine(root, "harness"), lost.Id + ".json", SearchOption.AllDirectories).ToArray()) File.Delete(closed);
+        File.WriteAllText(at, journal);
+        h = await Host.Start(root, configure: Configure(model)); h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
+        Check.Equal("interrupted", (await Settled(h, id, lost.Id)).Status); int calls = model.Calls;
+        var run = await Start(h, (await h.Get(id))!); run = await Settled(h, id, run.Id); Check.Equal("completed", run.Status);
+        Check.Equal("unknown", (await Settled(h, id, lost.Id)).Status); Check.True(model.Calls > calls); await h.DisposeAsync();
+    }
     public static async Task CommittedReceiptCrashRecovery()
     {
         var model = new Model((i, _) => i == 1 ? Tool("world_record", new NarrativeHarnessArgs("首次叙事。", [new("", "clue", "只保存一次", "原回执", "known", "harbor")])) : Text());

@@ -10,17 +10,22 @@ public sealed record ToldPassage(string CampaignId, string Token, string Timelin
 
 // One desk a room. The packs change under nobody's hands: a passage is read only while the host writes nothing there, and the next
 // round waits a moment for the reading. One that takes longer is dropped, nothing of it is booked, and its passage is read again
-// together with the next.
+// together with the next. So is one that could not be read or booked, by itself after a moment if the room stays quiet: no passage
+// is lost to a crowded table.
 public sealed class ToldPassages
 {
     public TimeSpan Patience { get; init; } = TimeSpan.FromSeconds(8);
-    private const int Longest = 12_000;
+    public TimeSpan Again { get; init; } = TimeSpan.FromSeconds(5);
+    private const int Longest = 12_000, Retries = 5;
     private sealed class Desk
     {
-        public ToldPassage? Kept, Open;
+        // What waits, oldest first: short passages are read together, a long fight's in several.
+        public readonly List<ToldPassage> Kept = [];
+        public ToldPassage? Open;
         public DateTimeOffset OpenedAt;
         public CancellationTokenSource Reading = new();
-        public bool Booking;
+        public bool Booking, Calm;
+        public int Failed;
     }
     private readonly object gate = new();
     private readonly Dictionary<string, Desk> desks = new(StringComparer.Ordinal);
@@ -33,28 +38,36 @@ public sealed class ToldPassages
 
     public void Keep(ToldPassage passage)
     {
-        lock (gate) { var desk = At(passage.CampaignId); desk.Kept = Joined(desk.Kept, passage); }
+        lock (gate)
+        {
+            var kept = At(passage.CampaignId).Kept;
+            // Another story's passages (a save was loaded) are nothing to this one's packs.
+            kept.RemoveAll(p => p.TimelineId != passage.TimelineId);
+            if (kept.Count > 0 && Joined(kept[^1], passage) is { } one) kept[^1] = one; else kept.Add(passage);
+        }
     }
     // Nobody writes in this room now.
     public void Quiet(string campaign)
     {
-        lock (gate)
-        {
-            if (!Attended || !desks.TryGetValue(campaign, out var desk) || desk.Open is not null || desk.Kept is null) return;
-            (desk.Open, desk.Kept, desk.OpenedAt, desk.Booking, desk.Reading) = (desk.Kept, null, DateTimeOffset.UtcNow, false, new());
-            calls.Writer.TryWrite(campaign);
-        }
+        lock (gate) if (desks.TryGetValue(campaign, out var desk)) { desk.Calm = true; desk.Failed = 0; Next(campaign, desk); }
+    }
+    private void Next(string campaign, Desk desk)
+    {
+        if (!Attended || !desk.Calm || desk.Open is not null || desk.Kept.Count == 0) return;
+        (desk.Open, desk.OpenedAt, desk.Booking, desk.Reading) = (desk.Kept[0], DateTimeOffset.UtcNow, false, new());
+        desk.Kept.RemoveAt(0); calls.Writer.TryWrite(campaign);
     }
     // How long the next round has still to wait here. Zero: it goes ahead, and a reading not done by then is given up.
     public TimeSpan Hold(string campaign)
     {
         lock (gate)
         {
-            if (!desks.TryGetValue(campaign, out var desk) || desk.Open is null) return TimeSpan.Zero;
+            if (!desks.TryGetValue(campaign, out var desk)) return TimeSpan.Zero;
+            if (desk.Open is null) { desk.Calm = false; return TimeSpan.Zero; }
             var left = desk.OpenedAt + Patience - DateTimeOffset.UtcNow;
             if (left > TimeSpan.Zero) return left;
             if (desk.Booking) return TimeSpan.FromMilliseconds(100);
-            desk.Reading.Cancel(); desk.Kept = Joined(desk.Open, desk.Kept); desk.Open = null;
+            desk.Reading.Cancel(); Back(desk, desk.Open); desk.Open = null; desk.Calm = false;
             return TimeSpan.Zero;
         }
     }
@@ -67,34 +80,40 @@ public sealed class ToldPassages
     {
         lock (gate) return desks.TryGetValue(passage.CampaignId, out var desk) && ReferenceEquals(desk.Open, passage) && (desk.Booking = true);
     }
-    // again: it could not be read this time.
+    // again: it could not be read or booked this time.
     public void Done(ToldPassage passage, bool booked, bool again = false)
     {
+        bool later = false;
         lock (gate)
         {
             if (!desks.TryGetValue(passage.CampaignId, out var desk) || !ReferenceEquals(desk.Open, passage)) return;
             desk.Open = null; desk.Booking = false;
-            if (again) desk.Kept = Joined(passage, desk.Kept);
+            if (again) { Back(desk, passage); later = ++desk.Failed <= Retries; }
         }
         Checked?.Invoke(passage, booked);
+        if (later) _ = Task.Delay(Again).ContinueWith(_ => Resume(passage.CampaignId), TaskScheduler.Default);
+        else if (!again) Resume(passage.CampaignId);
     }
+    private void Resume(string campaign) { lock (gate) if (desks.TryGetValue(campaign, out var desk)) Next(campaign, desk); }
     // The story that was left has nothing more to check.
     public void Forget(string campaign)
     {
         lock (gate) if (desks.Remove(campaign, out var desk)) desk.Reading.Cancel();
     }
     private Desk At(string campaign) => desks.TryGetValue(campaign, out var desk) ? desk : desks[campaign] = new();
-    private static ToldPassage Joined(ToldPassage? first, ToldPassage? then)
+    private static void Back(Desk desk, ToldPassage passage)
     {
-        if (first is null || then is null || first.TimelineId != then.TimelineId || first.Text.Length + then.Text.Length > Longest) return then ?? first!;
-        return then with { RunIds = [.. first.RunIds, .. then.RunIds], Since = Math.Min(first.Since, then.Since), Text = first.Text + "\n\n" + then.Text };
+        if (desk.Kept.Count > 0 && Joined(passage, desk.Kept[0]) is { } one) desk.Kept[0] = one;
+        else if (desk.Kept.Count == 0 || desk.Kept[0].TimelineId == passage.TimelineId) desk.Kept.Insert(0, passage);
     }
+    private static ToldPassage? Joined(ToldPassage first, ToldPassage then) => first.TimelineId != then.TimelineId || first.Text.Length + then.Text.Length > Longest ? null
+        : then with { RunIds = [.. first.RunIds, .. then.RunIds], Since = Math.Min(first.Since, then.Since), Text = first.Text + "\n\n" + then.Text };
 }
 // Got: into a member's hands to keep. Down: set down or put back. Gone: used up, lost, given away. Gave: into a teammate's hands.
 public sealed record LedgerMove(string Who, string Kind, string Id, string Name, int Quantity, string To, string Look, string Quote);
 public sealed record LedgerPack(string ActorId, string Name, LedgerThing[] Items);
 public sealed record LedgerThing(string Id, string Name, int Quantity);
-public sealed record LedgerPage(LedgerPack[] Party, string[] Booked, StorySupply[] Supplies, int Version = 0);
+public sealed record LedgerPage(LedgerPack[] Party, string[] Booked, StorySupply[] Supplies, int Version = 0, LedgerThing[]? Stores = null);
 // What became of one of them: the event it is on record as, or why it was not booked.
 public sealed record LedgerEntry(LedgerMove Move, int Sequence, string Refused = "");
 // One line of the clerk's own journal (harness/<room>/ledger.jsonl).
@@ -111,11 +130,14 @@ public sealed class LedgerClerk(ToldPassages passages, GameService game, IHarnes
         核对账目：passage 是刚写给全桌看的正文，party 是每位队员此刻身上的东西，booked 是从写这段起已经记好的账，supplies 是这里可以拿的东西和剩下的数量。
         找出正文里明明白白已经发生、账上却还没记的东西易手：
         - got：队员把东西拿到手并且带着（捡起、抽出、收下、买下、搜到）。
-        - down：队员把自己身上的东西放在这里、搁下或放回原处。
+        - down：队员把自己身上的东西放在这里、搁下或放回原处；放进 stores 里的货车、箱子，to 写它的 id。
         - gone：队员身上的东西用完、吃掉、毁掉、丢了、送人或卖掉。
         - gave：队员把自己身上的东西交给另一位队员，to 写他的 actorId。
-        不算的：booked 里已经有的；打算、邀请、还没答应的；只是看见、摸到、指着、用了一下还在身上的；拿着自己本来就有的东西；NPC 之间的事；钱；射出去的箭和战斗里的损耗。
+        钱也算：付出、送出、交罚金是 gone，收到、捡到是 got，交给队友是 gave，id 写 party 里钱币的 id（金币 gold-piece，银币 silver-piece，铜币 copper-piece），quantity 写正文里说明的枚数；正文没写明几枚就不记。
+        不算的：booked 里已经有的（用几种钱币凑出、找开的，按总数对）；打算、邀请、谈价、还没答应的；只是看见、摸到、指着、用了一下还在身上的；拿着自己本来就有的东西；NPC 之间的事。
+        战斗里射出去的箭、喝掉的药水、施法的材料、掉落又捡起的兵器，服务器已经算过，不记；从敌人手里夺来、打完搜走并带着的照记。
         who 写队员的 actorId。东西在 party 或 supplies 里有，id 照抄那里的 id；没有就留空，name 写它的名字，look 从 looks 里挑样子最接近的。quote 从 passage 里一字不差地抄出说明这件事的那半句。
+        quantity 写正文里这个人这样东西一共易手了几件；其中一部分 booked 里已经记过的也照总数写，服务器会减掉。同一件事只写一次：交给队友的只写 gave，不再替收下的人写 got。
         没有漏记就给空数组。只输出 JSON：{"moves":[{"who":"","kind":"got","id":"","name":"","quantity":1,"to":"","look":"","quote":""}]}
         """;
 
@@ -132,7 +154,8 @@ public sealed class LedgerClerk(ToldPassages passages, GameService game, IHarnes
         if (passages.Take(campaign) is not { } open) return;
         var (told, reading) = open; bool booked = false, again = false;
         using var either = CancellationTokenSource.CreateLinkedTokenSource(stop, reading);
-        try { booked = await Check(told, either.Token, () => passages.Claim(told)) > 0; }
+        // Nothing booked because the packs kept changing hands meanwhile: it is read again.
+        try { int found = await Check(told, either.Token, () => passages.Claim(told)); booked = found > 0; again = found < 0; }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
         catch (Exception ex)
         {
@@ -143,7 +166,7 @@ public sealed class LedgerClerk(ToldPassages passages, GameService game, IHarnes
         finally { passages.Done(told, booked, again); }
     }
 
-    // How many bookings were missing. claim: whether the packs may still be written to.
+    // How many bookings were missing; less than none when the packs never held still long enough to say. claim: whether the packs may still be written to.
     public async Task<int> Check(ToldPassage told, CancellationToken stop, Func<bool>? claim = null)
     {
         var asked = model.Capture();
@@ -161,7 +184,7 @@ public sealed class LedgerClerk(ToldPassages passages, GameService game, IHarnes
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop); timeout.CancelAfter(TimeSpan.FromMinutes(3));
                 ModelRequestScope.Current = new(told.CampaignId, told.RunIds[^1], "核对背包");
                 var reply = await asked.Complete(new("你替桌面角色扮演游戏管账，只按要求输出 JSON。",
-                    [new("user", Task + "\n" + HarnessProviderJson.Serialize(new { passage = told.Text, booked = page.Booked, party = page.Party, supplies = page.Supplies, looks = ItemLooks.All }))], [], 4000) { Thinking = "low" },
+                    [new("user", Task + "\n" + HarnessProviderJson.Serialize(new { passage = told.Text, booked = page.Booked, party = page.Party, supplies = page.Supplies, stores = page.Stores, looks = ItemLooks.All }))], [], 4000) { Thinking = "low" },
                     told.CampaignId, timeout.Token);
                 var moves = Read(reply.Text, told.Text, page);
                 if (moves.Length == 0) { Note("clean"); return 0; }
@@ -170,7 +193,7 @@ public sealed class LedgerClerk(ToldPassages passages, GameService game, IHarnes
                 Note("booked", entries);
                 return entries.Count(e => e.Refused == "");
             }
-            Note("moved"); return 0;
+            Note("moved"); return -1;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !stop.IsCancellationRequested) { Note("failed"); throw; }
         catch (OperationCanceledException) { Note("overtaken"); throw; }
@@ -184,8 +207,8 @@ public sealed class LedgerClerk(ToldPassages passages, GameService game, IHarnes
         try { moves = JsonSerializer.Deserialize<Reply>(reply[from..(to + 1)], JsonFiles.Options)?.Moves ?? []; }
         catch (JsonException) { return []; }
         string words = Bare(passage);
-        return [.. moves.Where(m => m is { Kind: "got" or "down" or "gone" or "gave", Quantity: >= 1 and <= 99 } && Bare(m.Quote ?? "") is { Length: >= 4 } quote && words.Contains(quote, StringComparison.Ordinal) &&
-            page.Party.Any(p => p.ActorId == m.Who) && (m.Kind != "gave" || m.To != m.Who && page.Party.Any(p => p.ActorId == m.To)) && !Purse.IsCoin(m.Id ?? "") && (m.Id is { Length: > 0 } || m.Name is { Length: > 0 and <= 60 })).Take(8)];
+        return [.. moves.Where(m => m is { Kind: "got" or "down" or "gone" or "gave", Quantity: >= 1 } && m.Quantity <= (Purse.IsCoin(m.Id ?? "") ? 9999 : 99) && Bare(m.Quote ?? "") is { Length: >= 4 } quote && words.Contains(quote, StringComparison.Ordinal) &&
+            page.Party.Any(p => p.ActorId == m.Who) && (m.Kind != "gave" || m.To != m.Who && page.Party.Any(p => p.ActorId == m.To)) && (m.Kind != "down" || !Purse.IsCoin(m.Id ?? "") && (m.To is not { Length: > 0 } || page.Stores?.Any(s => s.Id == m.To) == true)) && (m.Id is { Length: > 0 } || m.Name is { Length: > 0 and <= 60 })).Take(8)];
     }
     private static string Bare(string text) => string.Concat(text.Where(ch => !char.IsWhiteSpace(ch)));
     private sealed record Reply(LedgerMove[]? Moves);

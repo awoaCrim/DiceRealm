@@ -230,13 +230,18 @@ internal static class HarnessProviderOptionsTests
         config["HarnessAi:Endpoint"] = "openai-chat";
         using var openWire = new Wire((_, _, _) => Task.FromResult(OpenAi())); using var openHttp = new HttpClient(openWire);
         await new OpenAiHarnessModel(openHttp, config, budget).Complete(Request(), Id(), default);
-        using var open = JsonDocument.Parse(openWire.Bodies.Single()); Check.True(!open.RootElement.TryGetProperty("reasoning_effort", out _) && !open.RootElement.TryGetProperty("temperature", out _));
+        using var open = JsonDocument.Parse(openWire.Bodies.Single()); Check.True(!open.RootElement.TryGetProperty("reasoning_effort", out _) && open.RootElement.GetProperty("temperature").GetDouble() == 1);
+        // Without thinking the writing round's own temperature goes along; a model that thinks is only ever sent 1.
+        await new OpenAiHarnessModel(openHttp, config, budget).Complete(Request() with { Writing = true }, Id(), default);
+        using (var loose = JsonDocument.Parse(openWire.Bodies[^1])) Check.Equal(0.9, loose.RootElement.GetProperty("temperature").GetDouble());
+        await new OpenAiHarnessModel(openHttp, config, budget).Complete(Request() with { Writing = true, Thinking = "low" }, Id(), default);
+        using (var thinks = JsonDocument.Parse(openWire.Bodies[^1])) Check.True(!thinks.RootElement.TryGetProperty("temperature", out _));
         foreach (var (key, value) in new[] { ("ThinkingLevel", "invalid"), ("CombatThinkingLevel", "invalid"), ("ReportThinkingLevel", "invalid"), ("IncludeThoughts", "yes"), ("RetryCount", "-1"), ("RetryCount", "11"), ("RetryInitialDelayMilliseconds", "0"), ("RetryInitialDelayMilliseconds", "60001"), ("AttemptTimeoutSeconds", "0"), ("AttemptTimeoutSeconds", "601"), ("StoryTemperature", "2.01"), ("Temperature", "1.005") })
         {
             var invalid = Config(); invalid["HarnessAi:" + key] = value;
             Check.Throws<InvalidOperationException>(() => new GeminiHarnessModel(http, invalid, budget));
         }
-        Check.Equal(7, wire.Calls); Check.Equal(1, openWire.Calls);
+        Check.Equal(7, wire.Calls); Check.Equal(3, openWire.Calls);
     }
     public static async Task DefaultThreeIncreasingRetriesAndDurableBudget()
     {

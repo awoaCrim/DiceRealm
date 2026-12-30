@@ -58,20 +58,26 @@ public sealed partial class StandardCombatEngine
                 ambush.Add((u.Id, $"{u.Name} 隐匿 d20 [{die}] {modifier:+0;-0;+0} = {die + modifier}。",
                     new("dexterity", "Stealth", [die], die, modifier, die + modifier, 0, false, "normal", HasDc: false), ""));
             }
-            var noticed = new List<(CombatUnit Unit, int Passive, string Outcome)>();
+            // What each member would notice with: the passive score, or the check they searched this place with if that was better.
+            var noticed = new List<(CombatUnit Unit, int Passive, int Score, string Outcome, string Shown)>();
             foreach (var u in units.Where(u => u.Team == "party"))
             {
                 int passive = RulesEngine.PassivePerception(PartyEngine.CharacterFor(c, u.Id));
-                bool searched = SearchedHere(c, u.Id), warned = !searched && WarnedHere(c, u.Id), surprised = passive < lowest && !searched && !warned;
+                int? search = SearchedHere(c, u.Id); bool searched = search is not null; int score = Math.Max(passive, search ?? 0);
+                bool warned = !searched && WarnedHere(c, u.Id), surprised = score < lowest && !searched && !warned;
+                var found = hiding.Where(f => score >= f.Total).Select(f => f.Name).ToArray();
                 if (surprised) ambushed.Add(u.Id);
-                noticed.Add((u, passive, !surprised ? hiding.Count > 1 && hiding.All(f => passive >= f.Total) ? "看破了埋伏。" : passive >= lowest ? "发觉了藏着的" + string.Join("、", hiding.Where(f => passive >= f.Total).Select(f => f.Name)) + "。" : searched ? "先前搜索时已有警觉。" : "已得到队友示警。" : "没有察觉埋伏，遭到突袭。"));
+                noticed.Add((u, passive, score, surprised ? "没有察觉埋伏，遭到突袭。" : found.Length > 0 ? hiding.Count > 1 && found.Length == hiding.Count ? "看破了埋伏。" : "发觉了藏着的" + string.Join("、", found) + "。" : searched ? "先前搜索时已有警觉。" : "已得到队友示警。",
+                    surprised ? "没有察觉埋伏，遭到突袭。" : found.Length > 0 ? "察觉了埋伏。" : "早有防备。"));
             }
-            // Whoever nobody noticed stays hidden as the fight begins (XPHB, Hide): it takes its turn all the same.
-            if (!units.Any(u => u.Team == "party" && SearchedHere(c, u.Id)))
-                foreach (var foe in hiding.Where(f => noticed.All(n => n.Passive < f.Total))) lurking[foe.Id] = foe.Total;
+            // Whoever nobody noticed stays hidden as the fight begins (XPHB, Hide): it takes its turn all the same. A search
+            // that found some of them says nothing of those who hid better.
+            foreach (var foe in hiding.Where(f => noticed.All(n => n.Score < f.Total))) lurking[foe.Id] = foe.Total;
             // Those who fared alike share one line: the names of what they noticed are written once.
             foreach (var alike in noticed.GroupBy(n => n.Outcome).Select(g => g.ToArray()))
-                ambush.Add((alike[0].Unit.Id, (alike.Length == 1 ? $"{alike[0].Unit.Name} 被动察觉 {alike[0].Passive}" : string.Join("、", alike.Select(n => $"{n.Unit.Name} {n.Passive}")) + " 被动察觉") + "：" + alike[0].Outcome, null, ""));
+                ambush.Add((alike[0].Unit.Id, (alike.Length == 1 ? $"{alike[0].Unit.Name} 被动察觉 {alike[0].Passive}" : string.Join("、", alike.Select(n => $"{n.Unit.Name} {n.Passive}")) + " 被动察觉") + "：" + alike[0].Outcome, null,
+                    // The table reads who was on guard and who was caught out; scores and the names of those in hiding are the host's.
+                    string.Join("、", alike.Select(n => n.Unit.Name)) + alike[0].Shown));
         }
         // The party springs it after creeping up unseen (a Stealth check here that passed, not given away
         // since): every member's Stealth meets each enemy's passive Perception (XPHB p.370). A member who did
@@ -134,10 +140,11 @@ public sealed partial class StandardCombatEngine
             // A character dying (or stable) outside the fight keeps its death saves in it.
             if (ch.Dying is { } saves) { u.Standard.DeathSuccesses = saves.Successes; u.Standard.DeathFailures = saves.Failures; u.Standard.Stable = saves.Stable; u.Standard.ZeroHitPointUnconscious = true; }
         }
+        c.Pressure = null; // the standoff is over, and is not counted on from where it stood once the fight has ended
         var b = c.Combat = new()
         {
             Id = Guid.NewGuid().ToString(), DefinitionId = definition.Id, Title = definition.Title, Cells = preparation?.Cells ?? definition.Cells,
-            Units = units, ActiveActorId = "", TurnOrder = units.OrderByDescending(u => u.Initiative).Select(u => u.Id).ToArray(), Standard = new(),
+            Units = units, ActiveActorId = "", TurnOrder = units.OrderByDescending(u => u.Initiative).ThenByDescending(u => u.InitiativeModifier).Select(u => u.Id).ToArray(), Standard = new(),
             BoardLayout = preparation?.Layout, Width = preparation?.Layout.Width ?? (open ? BoardCombat.OpenWidth : 7), Height = preparation?.Layout.Height ?? (open ? BoardCombat.OpenHeight : 5)
         };
         Measure(c);
@@ -171,7 +178,8 @@ public sealed partial class StandardCombatEngine
     private static bool Told(Campaign c, ContentEncounter fight, string[]? ids, CombatUnit u) => ids?.Contains(BoardCombat.EnemyProfile(c, fight, u).Id) == true;
     // A Perception check this member made and passed since the party came to this place: the host
     // judged the search, and what it told stays true when the ambush springs.
-    private static bool SearchedHere(Campaign c, string actorId) => HereSince(c).Any(e => e.ActorId == actorId && Spotted(e));
+    // The best of their totals; null when they have not.
+    private static int? SearchedHere(Campaign c, string actorId) => HereSince(c).Where(e => e.ActorId == actorId && Spotted(e)).Max(e => (int?)e.Resolution!.Check!.Total);
     // A teammate who spotted it and then acted again before it sprang had the chance to warn the rest.
     private static bool WarnedHere(Campaign c, string actorId)
     {

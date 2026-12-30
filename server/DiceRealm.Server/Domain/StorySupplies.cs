@@ -6,33 +6,51 @@ namespace DiceRealm.Server.Domain;
 public sealed record StorySupplyProposal(string Id, string ItemId, string Name, int Quantity, string Unit,
     string Permission, StoryItemSource Source);
 public sealed record StorySupply(string Id, string SceneId, string ItemId, string Name, int Quantity, int Claimed,
-    string Unit, string Permission, StoryItemSource Source)
+    string Unit, string Permission, StoryItemSource Source,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] string Look = "")
 {
     public int Remaining => Quantity - Claimed;
 }
 
-// What can be taken here, and how much of it is left: goods the adventure writes down (Stock), what somebody set down (Left) and
-// what the host recorded in the telling. Authored rewards, shops and mechanical effects keep their own owners.
+// What can be taken here, and how much of it is left: what lies in a store that is here (Stock, StoryStores), what somebody set
+// down (Left) and what the host recorded in the telling. Authored rewards, shops and mechanical effects keep their own owners.
 public static class StorySupplies
 {
     public const string Stock = "stock", Left = "left", Here = "here";
     public static StorySupply[] Current(Campaign c) => c.VisitedScenes.Contains(c.SceneId)
-        ? [.. Authored(c), .. (c.StorySupplies ?? []).Where(s => IsCurrent(c, s))] : [];
+        ? [.. Stored(c), .. (c.StorySupplies ?? []).Where(s => IsCurrent(c, s))] : [];
 
-    // The adventure's own goods, less what was taken: only that is on record.
-    private static IEnumerable<StorySupply> Authored(Campaign c) => (c.Adventure?.Stocks ?? []).Where(stock => stock.SceneIds.Contains(c.SceneId) && ContentRuntime.Matches(c, stock.Here)).SelectMany(stock => stock.Items.Select(item =>
+    private static IEnumerable<StorySupply> Stored(Campaign c) => StoryStores.All(c).Where(x => StoryStores.IsHere(c, x.Place, x.Written)).SelectMany(x => In(c, x.Place, x.Written));
+    // What lies in one store: the adventure's own goods as they stand (only what changed is on record), then what was put in.
+    public static StorySupply[] In(Campaign c, StorePlace store, ContentStock? written)
     {
-        string id = Stock + ":" + stock.Id + ":" + (item.ItemId.Length > 0 ? item.ItemId : Key(item.Name));
-        return new StorySupply(id, c.SceneId, item.ItemId, item.Name, item.Quantity, Math.Min(item.Quantity, (c.StorySupplies ?? []).FirstOrDefault(s => s.Id == id)?.Claimed ?? 0),
-            item.Unit, "allowed", new(Stock, stock.Id, stock.Name));
-    }));
+        var goods = (written?.Items ?? []).Select(item =>
+        {
+            string id = StoredId(store.Id, item.ItemId, item.Name); var kept = (c.StorySupplies ?? []).FirstOrDefault(s => s.Id == id); int quantity = kept?.Quantity ?? item.Quantity;
+            return new StorySupply(id, c.SceneId, item.ItemId, item.Name, quantity, Math.Min(quantity, kept?.Claimed ?? 0), item.Unit, "allowed", new(Stock, store.Id, store.Name), item.Look);
+        }).ToArray();
+        return [.. goods, .. (c.StorySupplies ?? []).Where(s => s.Source.Kind == Stock && s.Source.Id == store.Id && goods.All(g => g.Id != s.Id)).Select(s => s with { SceneId = c.SceneId })];
+    }
+    private static string StoredId(string store, string itemId, string name) => Stock + ":" + store + ":" + (itemId.Length > 0 ? itemId : Key(name.Trim()));
+    public static bool Touched(Campaign c, string store) => (c.StorySupplies ?? []).Any(s => s.Source.Kind == Stock && s.Source.Id == store && (s.Claimed > 0 || !Written(c, s)));
+    private static bool Written(Campaign c, StorySupply s) => c.Adventure?.Stocks?.FirstOrDefault(x => x.Id == s.Source.Id)?.Items.Any(i => StoredId(s.Source.Id, i.ItemId, i.Name) == s.Id && i.Quantity == s.Quantity) == true;
     // What a thing out of these goods is drawn as, when whoever books it did not say.
-    public static string Look(Campaign c, StorySupply supply) => c.Adventure?.Stocks?.FirstOrDefault(s => s.Id == supply.Source.Id)?.Items.FirstOrDefault(i => i.Name == supply.Name)?.Look ?? "";
+    public static string Look(Campaign c, StorySupply supply) => supply.Look;
+    // Into a store: what came out of it goes back first. whole: the goods a text says are there, written down once.
+    public static void PutIn(Campaign c, StorePlace store, StoreItem item, bool whole = false)
+    {
+        string itemId = item.ItemId ?? "", name = itemId.Length > 0 ? "" : item.Name?.Trim() ?? ""; ValidateIdentity(itemId, name);
+        string id = StoredId(store.Id, itemId, name); var all = Ledger(c); int at = all.FindIndex(s => s.Id == id);
+        if (whole && at >= 0) throw Invalid("「" + (name.Length > 0 ? name : itemId) + "」已经记在" + store.Name + "里了，还剩多少看 supplies。");
+        if (at < 0) all.Add(new(id, c.SceneId, itemId, name, item.Quantity, 0, item.Unit, "allowed", new(Stock, store.Id, store.Name), ItemLooks.Of(item.Look) ?? ""));
+        else { int back = Math.Min(all[at].Claimed, item.Quantity); all[at] = all[at] with { Claimed = all[at].Claimed - back, Quantity = all[at].Quantity + item.Quantity - back }; }
+        c.StorySupplies = all;
+    }
     private static string Key(string name) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..16];
     // Everything on record, with the adventure's goods as they stand.
     private static List<StorySupply> Ledger(Campaign c)
     {
-        var authored = Authored(c).ToArray();
+        var authored = Stored(c).ToArray();
         return [.. authored, .. (c.StorySupplies ?? []).Where(s => authored.All(a => a.Id != s.Id))];
     }
 

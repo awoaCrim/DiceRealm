@@ -67,7 +67,7 @@ internal static class PlayCombatBrowserFixture
                 return Tool("token_spawn", new { mapId, spawns = new[] { new { id = bram, x = 5.5 / 12, y = 3.5 / 8 } } });
             // After the trap the DM only tells what happened.
             if (trap && trapStep > 0 && !agent.TryGetProperty("narration", out System.Text.Json.JsonElement _))
-                return Tool("world_record", new NarrativeHarnessArgs("石块从门楣上轰然砸落，碎石溅满了堤道。", []));
+                return Tool("world_record", new NarrativeHarnessArgs("石块从门楣上轰然砸落，碎石溅满了堤道。"));
             if (trap && agent.GetProperty("role").GetString() == "exploration" && trapStep++ == 0)
                 return Tool("check_request", new { ability = "dexterity", skill = "", mode = "normal", sourceId = "causeway", quote = document.Scenes.Single(s => s.Id == "causeway").Summary,
                     dc = 12, checkType = "save", reason = "门轴牵动头顶松动的石块，整队都站在落石下。",
@@ -75,17 +75,17 @@ internal static class PlayCombatBrowserFixture
             if (agent.GetProperty("role").GetString() == "exploration")
                 return agent.TryGetProperty("encounterId", out var encounter) && encounter.GetString() is { Length: > 0 } id
                     ? Tool("combat_delegate", new CombatDelegateArgs(id, "Arden向堤道守卫挑战。", []))
-                    : Tool("world_record", new NarrativeHarnessArgs("潮声里没有别的动静。", []));
+                    : Tool("world_record", new NarrativeHarnessArgs("潮声里没有别的动静。"));
             if (agent.TryGetProperty("narration", out var narration))
             {
                 if (narration.GetProperty("pending").GetBoolean())
-                    return Tool("world_record", new NarrativeHarnessArgs(lines[beat++ % lines.Length], []));
+                    return Tool("world_record", new NarrativeHarnessArgs(lines[beat++ % lines.Length]));
             }
             var candidate = frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
                 .FirstOrDefault(c => c.GetProperty("label").GetString() == RuleNames.Label(start));
             return candidate.ValueKind == System.Text.Json.JsonValueKind.Object
                 ? Tool("actions_propose", new { candidateId = candidate.GetProperty("id").GetString() })
-                : Tool("world_record", new NarrativeHarnessArgs(lines[beat++ % lines.Length], []));
+                : Tool("world_record", new NarrativeHarnessArgs(lines[beat++ % lines.Length]));
         });
         await using var h = await Host.Start(dice: dice, configure: Configure(model, extra: b =>
         {

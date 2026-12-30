@@ -91,11 +91,11 @@ public static class AdventureOpenings
     }
     // The table is still gathering: nothing is told and nobody acts until the captain begins, once, for everybody.
     public static bool Needed(Campaign c) => c.Opening is { PublicSequence: 0 };
-    // Who says when to begin: the owner of the room where they play, else whoever sat down first. A seat known to be away
-    // passes it on, so that nobody waits for a closed page.
+    // Who says when to begin: whoever runs the room, where they have a character in it; the others in the order they sat down. A
+    // seat known to be away passes it on, so that nobody waits for a closed page.
     public static string? Captain(Campaign c)
     {
-        var seats = PartyEngine.Characters(c).Select(p => p.Id).ToArray();
+        var seats = PartyEngine.Characters(c).Select(p => p.Id).OrderByDescending(id => id == PartyEngine.HostId).ToArray();
         return seats.FirstOrDefault(id => SeatPresence.Known(c.Id, id) != false) ?? seats.FirstOrDefault();
     }
     // Came to the table after the opening and is in no passage yet: the host brings them in with what they first do.

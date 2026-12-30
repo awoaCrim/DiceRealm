@@ -74,6 +74,8 @@ export function installDom(){
   const document={defaultView:Object.assign(new EventTarget(),{innerWidth:1440,innerHeight:960}),createElement:tag=>{const el=new Element(tag);el.ownerDocument=document;return el;},createTextNode:text=>({nodeType:3,__text:true,textContent:String(text)}),
     createDocumentFragment:()=>{const fragment=new Element('#fragment');fragment.__fragment=true;return fragment;}};
   document.createElementNS=(namespace,tag)=>{const el=document.createElement(tag);el.namespaceURI=namespace;return el;};
+  const heard=new Element('#document');
+  for(const name of ['addEventListener','removeEventListener','dispatchEvent'])document[name]=(...args)=>heard[name](...args);
   document.body=new Element('body');
   document.querySelector=selector=>document.body.querySelector(selector);
   document.querySelectorAll=selector=>document.body.querySelectorAll(selector);

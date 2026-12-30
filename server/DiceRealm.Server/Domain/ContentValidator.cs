@@ -118,6 +118,7 @@ public static class ContentValidator
                     if (encounter.Enemies[j].NpcId is { } npcId && !npcIds.Contains(npcId))
                         Invalid($"scenes[{i}].encounter.enemies[{j}].npcId", "must reference an npc");
 
+        for (var i = 0; i < scenes.Length; i++) if (scenes[i].Patience is < 0 or > 20) Invalid($"scenes[{i}].patience", "must be 0 to 20 rounds");
         for (var i = 0; i < factions.Length; i++)
             ValidateFaction(factions[i], $"factions[{i}]", sceneIds);
 
@@ -126,6 +127,7 @@ public static class ContentValidator
             ValidateText(stock.Name, 60, $"stocks[{i}].name"); ValidateCondition(stock.Here, $"stocks[{i}].here", sceneIds);
             if (stock.Id is not { Length: > 0 and <= 80 } || document.Stocks!.Count(s => s.Id == stock.Id) != 1 || stock.Items is not { Length: >= 1 and <= 40 }) Invalid($"stocks[{i}]", "needs a unique id and 1 to 40 items");
             if (stock.SceneIds is not { Length: >= 1 } || stock.SceneIds.Any(s => !sceneIds.Contains(s))) Invalid($"stocks[{i}].sceneIds", "must reference scenes");
+            if (stock.Kind is { } kind && !StoryStores.Kinds.Contains(kind)) Invalid($"stocks[{i}].kind", "must be one of " + string.Join(", ", StoryStores.Kinds));
             if (stock.Items.Any(x => x is null || x.Quantity is < 1 or > 9999 || x.Unit is not { Length: > 0 and <= 24 } || x.ItemId.Length == 0 == (x.Name.Length == 0) ||
                 x.ItemId.Length > 0 && !StoryInventory.CatalogIds(includeWearables: true).Contains(x.ItemId) || x.Look.Length > 0 && ItemLooks.Of(x.Look) is null)) Invalid($"stocks[{i}].items", "each names one catalogue item, or a thing without rules, with a quantity and a unit");
         }

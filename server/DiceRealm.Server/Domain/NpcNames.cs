@@ -28,6 +28,10 @@ public static class NpcNames
     // A name out of the tables, which anybody without one may be given.
     public static bool FromTables(string name) => Ready.Contains(name);
 
+    // What the adventure and its fights call several alike.
+    public static bool IsKind(Campaign c, string name) => (c.Adventure?.Scenes ?? []).SelectMany(s => s.Encounter?.Enemies ?? []).Concat((c.RuntimeEncounters ?? []).SelectMany(e => e.Definition.Enemies))
+        .Any(e => e.Kind == name || e.Kind is null && e.NpcId is null && e.Name == name);
+
     private static ContentNpc? Person(Campaign c, ContentEnemy e) => e.NpcId is { } id ? c.Adventure?.Npcs.FirstOrDefault(n => n.Id == id) : null;
     // What it is (红标帮恶霸): what the adventure calls several alike. A person is known by name.
     public static string Kind(Campaign c, ContentEnemy e) => Person(c, e) is { } npc ? ContentRuntime.PublicName(c, npc) : e.Kind ?? e.Name;

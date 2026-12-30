@@ -90,6 +90,7 @@ public sealed partial class GameService
         string[] shown = [.. StoryBlocks.Speech(narrative).Select(s => s.Speaker).Concat(seen ?? []).Select(x => Revealed.Meant(c, x)).OfType<string>().Distinct(StringComparer.Ordinal)];
         Revealed.Learn(c, shown.Concat((heard ?? []).Select(x => Revealed.Meant(c, x)).OfType<string>()),
             narrative.Length > 0 || kept is not { Length: > 0 } ? null : [.. kept.SelectMany(m => m.RecipientIds).Distinct(StringComparer.Ordinal)]);
+        if (narrative.Length > 0) Revealed.Called(c, heard ?? []);
         if (narrative.Length > 0) ShowPeople(c, shown);
     }
     // Whoever the story has shown stands on the map: the people and foes of this place that have no piece yet are set down

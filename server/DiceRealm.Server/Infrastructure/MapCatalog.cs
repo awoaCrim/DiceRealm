@@ -100,7 +100,9 @@ public sealed partial class MapCatalog
     private MapAssetView View(SavedMap map, bool host, string currentSceneId = "", MapMarkerTarget[]? markerTargets = null)
     {
         bool valid = map.Status == "ready" && ValidImage(map.ContentHash);
-        return new(map.Id, map.Specification.Title, map.Specification.Kind, map.Specification.Edition, map.Version,
+        // A player reads the map of a place under the name they know the place by.
+        string title = !host && map.AutomaticSceneId is { } at && markerTargets?.FirstOrDefault(t => t.Kind == "scene" && t.TargetId == at) is { } known ? known.Label : map.Specification.Title;
+        return new(map.Id, title, map.Specification.Kind, map.Specification.Edition, map.Version,
             map.Status == "ready" && !valid ? "failed" : map.Status, map.Published,
             map.Specification.Width, map.Specification.Height, map.Width, map.Height, map.Specification.Grid,
             valid ? $"/api/v1/campaigns/{map.CampaignId}/maps/{map.Id}/image" : "", valid ? map.ContentHash : "",

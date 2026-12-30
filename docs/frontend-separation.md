@@ -43,4 +43,4 @@ graph TB
 
 ### 验证入口
 
-[WorkbenchTests](../tests/DiceRealm.Tests/WorkbenchTests.cs) 检查静态文件、内容类型、安全响应头、目录隔离和 API 权限。工作台与玩家页的协议和重试测试位于 [client-workbench](../client-workbench/)；运行方式见其说明。玩家页浏览器巡检见 scripts/qa；界面验收流程见 [验证规范](../.trellis/spec/verification.md)。
+[WorkbenchTests](../tests/DiceRealm.Tests/WorkbenchTests.cs) 检查静态文件、内容类型、安全响应头、目录隔离和 API 权限。工作台与玩家页的协议和重试测试位于 [client-workbench](../client-workbench/)；运行方式见其说明。玩家页的冒烟与实机检查见 [scripts/qa](../scripts/qa/README.md)；界面验收流程见 [验证规范](../.trellis/spec/verification.md)。

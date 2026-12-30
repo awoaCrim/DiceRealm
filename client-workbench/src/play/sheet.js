@@ -52,7 +52,7 @@ function ruleText(rulebook,id,{fallback=()=>[],lead=''}={}){
 }
 
 // portrait: the character's drawn portrait (a node) to head the sheet instead of the class emblem.
-export function playerSheet(character,{elapsedSeconds=0,section='overview',rules=null,view=null,catalog=null,rulebook=null,operations=null,itemActions=null,spellActions=null,loadoutActions=null,portrait=null,hands:pass=null,picked='',onPick=null}={}){
+export function playerSheet(character,{elapsedSeconds=0,section='overview',rules=null,view=null,catalog=null,rulebook=null,operations=null,itemActions=null,spellActions=null,loadoutActions=null,portrait=null,hands:pass=null,picked='',onPick=null,placed='',onPlace=null}={}){
   const ch=character||{},m=ch.buildMechanics,identity=ch.build?.identity;
   const classId=ch.build?.classId||String(ch.className||'').toLowerCase(),speciesId=ch.build?.speciesId||String(ch.species||'').toLowerCase();
   const equipmentOf=id=>catalog?.equipment.find(e=>e.id===id||e.id===({'scholars-pack':'scholar-s-pack','dungeoneers-pack':'dungeoneer-s-pack'})[id]);
@@ -284,12 +284,34 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',rules
   }
   // The bag: one square a thing, empty ones to the end of the page, and beside them the one picked: its numbers, its text and
   // what can be done with it.
+  // Several places to keep things: one's own bag, and whatever the party has besides. A tab for each, a thing dropped on it goes in.
+  function bagTabs(at,go){
+    const list=pass?.stores?.()||[];if(!list.length)return null;
+    const tab=(id,sign,label,hint='')=>h('button.bag-place'+(id===(at?.id||'')?'.is-on':''),{type:'button',role:'tab','aria-selected':String(id===(at?.id||'')),'data-hint':hint||null,onclick:()=>go(id)},glyph(sign),h('span',{},label));
+    return h('div.bag-places',{role:'tablist','aria-label':'放东西的地方'},tab('','bag','背包'),...list.map(s=>{
+      const node=tab(s.id,s.kind,s.name,s.here?'':'在'+s.place);if(!s.here)node.dataset.away='true';
+      if(s.here)dropOn(node,id=>{const item=values(ch.inventory).find(i=>i.id===id);if(item)return item.quantity>1?pop.menuAt(node,pass.forStow(item,s)):pass.stow(item,s);});
+      return node;
+    }),at?h('span.bag-where',{},at.withParty?'跟着队伍':at.here?'':at.place):null,at?pass.carry(at):null);
+  }
+  const stored=store=>store.items.map(item=>{
+    const name=item.itemId?equipmentName(item.itemId,item.name):item.name,thing={id:item.itemId||item.id,name:item.name,look:item.look};
+    return {key:'stored:'+item.id,label:name,art:art('equipment',itemArt(thing),name),count:item.quantity,
+      menu:()=>pass.forStored(store,item),
+      card:()=>[h('header.pop-head',{},art('equipment',itemArt(thing),name),h('p.pop-title',{},name)),h('p.pop-kicker',{},item.quantity+' '+item.unit),item.itemId?ruleText(rulebook,ruleId.equipment(item.itemId),{lead:'drop'}):null].filter(Boolean)};
+  });
   function bagPage(){
-    const rows=[...inventory(),...common()],cells=new Map();
+    const box=h('div.bag-page');
+    const go=id=>{placed=id;onPlace?.(id);draw();};
+    function draw(){const at=(pass?.stores?.()||[]).find(s=>s.id===placed)||null,tabs=bagTabs(at,go);box.replaceChildren(...(tabs?[tabs]:[]),bagOf(at?stored(at):[...inventory(),...common()],at));}
+    draw();return box;
+  }
+  function bagOf(rows,at){
+    const cells=new Map();
     const pane=h('section.bag-pane',{'aria-label':'所选物品'}),grid=h('div.bag-grid',{role:'group','aria-label':'背包'});
     function pick(key){
       const row=rows.find(r=>r.key===key)||rows[0];
-      if(!row){pane.replaceChildren(h('p.sheet-none',{},'背包是空的'));return;}
+      if(!row){pane.replaceChildren(h('p.sheet-none',{},at?'里面是空的':'背包是空的'));return;}
       picked=row.key;
       for(const [id,node] of cells)node.setAttribute('aria-pressed',String(id===row.key));
       const acts=row.menu();
@@ -299,7 +321,7 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',rules
       const node=h('button.bag-cell'+(row.on?'.is-on':''),{type:'button','data-sheet-entry':row.key,'data-hint':row.label,'aria-pressed':'false',
         'aria-label':[row.label,row.count>1?'×'+row.count:'',row.worn,row.shared].filter(Boolean).join('，'),onclick:()=>{pick(row.key);onPick?.(row.key);}},
         row.art,row.count>1?h('b',{'aria-hidden':'true'},String(row.count)):null,row.shared?glyph('people'):null);
-      if(row.item&&pass?.mates().length){
+      if(row.item&&(pass?.mates().length||pass?.near?.().length)){
         node.draggable=true;
         node.addEventListener('dragstart',event=>{pop.hide();event.dataTransfer.setData(DRAG,row.item.id);event.dataTransfer.effectAllowed='move';root.classList.add('is-dragging');});
         node.addEventListener('dragend',()=>root.classList.remove('is-dragging'));

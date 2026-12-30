@@ -68,6 +68,19 @@ test('a thrown die turns the terms into their sum',()=>{
   assert.equal(host.querySelector('.pl-formula').textContent,'12+3力量+2熟练=17');
 });
 
+test('a landed die is read for a while; a pointer that only lies there holds nothing up',t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date']});
+  const {host,card}=setup(),throwOne=()=>{card.show({kind:'roll',roll,ready:true,busy:false,note:''});card.land({rolls:[14],selected:14,modifier:5,total:19,hasDc:true,dc:15,success:true});card.hide();};
+  const el=host.querySelector('.pl-card');el.matches=()=>true;
+  throwOne();assert.equal(card.falling,true);t.mock.timers.tick(1700);assert.deepEqual([card.falling,card.landing],[false,true],'the fight behind it goes on once the die lies still');
+  t.mock.timers.tick(4400);assert.equal(card.landing,false,'the pointer still lies where the die was pressed');
+  // Moved over the card, somebody is reading it.
+  throwOne();t.mock.timers.tick(5000);el.dispatchEvent('pointermove');t.mock.timers.tick(5000);assert.equal(card.landing,true);t.mock.timers.tick(1100);assert.equal(card.landing,false);
+  // Something else waits to be decided; or the player presses on.
+  throwOne();card.hurry();t.mock.timers.tick(2500);assert.equal(card.landing,false);
+  throwOne();document.dispatchEvent('pointerdown');assert.equal(card.landing,true,'not while it falls');t.mock.timers.tick(1700);document.dispatchEvent('pointerdown');assert.equal(card.landing,false);
+});
+
 test('a proposal is held for teammates at the table, not for one who has left',()=>{
   const host=document.createElement('div'),calls=[],gone=new Set();
   const card=createCard(host,{onAnswer:yes=>calls.push(yes),onCancelIntent(){}});

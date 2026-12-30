@@ -10,7 +10,7 @@
 | Domain 规则 | 固定骰子/时钟的结果与边界断言 | 影响保存/权限时补真实 HTTP、重启 |
 | 命令、事务、迁移 | 临时数据目录的 HTTP、重放、并发、失败回滚 | 公共快照/协议改变时检查两个网页 |
 | 网页逻辑（工作台、玩家页） | 相关 `node:test` | DOM、布局、焦点、网络恢复需真实浏览器 |
-| 玩家页视觉与流程 | `scripts/qa/play-tour.mjs` 浏览器巡检 | 输入法等真实输入需人工确认 |
+| 玩家页视觉与流程 | `npm run smoke`（主要流程还走得通），再到真实 Chrome 里看改动的画面，见 `scripts/qa/README.md` | 输入法等真实输入需人工确认 |
 
 ## 已有命令
 
@@ -36,7 +36,9 @@ node --test client-workbench/tests/activity.test.js
 
 Harness必须同时验证真实Node/Pi/MCP与fake故障注入；不能只把本地函数命名为MCP后报告通过。涉及schema转发要覆盖对象键重排、值/数组改变拒绝、前后空白prompt、同批停止与恢复重建。
 
-玩家页的整体验收在真实服务、假模型或已授权真实模型的可游玩环境中连续操作，检查整页视觉层级、可读性、动作可发现性、反馈时机与实际游戏节奏；用独立数据目录，不用内存 DTO 或静态页面拼图替代。浏览器巡检方法见 scripts/qa/README.md。截图只保留能判断真实问题的关键状态并实际查看；截图数量和接口成功都不能证明界面好用。
+动了玩家页的进房、开团、投掷、背包、看板、开战或它们用到的接口，提交前跑一次 `npm run smoke`（约 25 秒）。它只回答「还走不走得通」，不替代看画面；这些流程的入口或叫法改了，同一次改动里更新脚本。
+
+玩家页的整体验收在真实服务、假模型或已授权真实模型的可游玩环境中连续操作，检查整页视觉层级、可读性、动作可发现性、反馈时机与实际游戏节奏；用独立数据目录，不用内存 DTO 或静态页面拼图替代。做法见 [scripts/qa/README.md](../../scripts/qa/README.md)。截图只保留能判断真实问题的关键状态并实际查看；截图数量和接口成功都不能证明界面好用。
 
 主持工作台按 PC 桌面验证布局、键鼠、窗口缩放和阅读放大，不将 H5／手机适配或手机视口截图列为必需验收。额外做过的窄视口观察只保留为历史观察，不改变产品范围。
 
@@ -62,5 +64,5 @@ JSON 安全断言检查解析后的字段集合，不在整串 JSON 中排除 `d
 ## 参考入口
 
 - [服务端测试 runner](../../tests/DiceRealm.Tests/Program.cs)、[测试 Host/替身](../../tests/DiceRealm.Tests/Support.cs)
-- [网页清单](../../client-workbench/package.json)、[网页测试](../../client-workbench/tests/)、[浏览器巡检](../../scripts/qa/play-tour.mjs)
+- [网页清单](../../client-workbench/package.json)、[网页测试](../../client-workbench/tests/)、[玩家页实机检查](../../scripts/qa/README.md)
 

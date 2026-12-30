@@ -76,6 +76,9 @@ public sealed record BoardTokenView(string Id, string Label, string Name, string
     public string? Size { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Surrendered { get; init; }
+    // Whoever is not of the party, on a player's page: how they look (Wounds); their numbers are left out.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Wound { get; init; }
     // The adventure's person this piece stands for.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? NpcId { get; init; }

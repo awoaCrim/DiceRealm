@@ -13,8 +13,7 @@ import {danger} from './model.js';
 
 // Unity sent these without a review step; everything else shows its price first. A death save and
 // the final missile cast only open the server's own consent card, which states the cost.
-const DIRECT=new Set(['combat.move','combat.attack','combat.dodge','combat.dash','combat.disengage','combat.end_turn','combat.ready',
-  'combat.death_save','combat.missile_cast']);
+const DIRECT=new Set(['combat.move','combat.attack','combat.end_turn','combat.death_save','combat.missile_cast']);
 // What has a card or a place of its own to be confirmed in.
 const ASKED=new Set(['combat.attack','combat.cast','combat.end_turn','combat.death_save','combat.missile_cast','combat.react']);
 const NAMES={'combat.attack':'攻击','combat.cast':'施法','combat.dodge':'闪避','combat.dash':'疾走','combat.disengage':'撤离',
@@ -134,8 +133,8 @@ export function groupPick(group){
   if(!group||group.kind==='combat.cast'||group.kind==='combat.missile_cast'||aims.has('')||!aims.size)return null;
   return {kind:group.kind,label:group.name,pick:true,aim:true,whole:true,available:group.options.some(o=>o.available),options:group.options};
 }
-// What one does by oneself (Dodge, Dash) is aimed too, at one's own piece: the button only takes it up, and a press on the
-// piece does it, as with an attack (user 2026-12-29). Ending the turn asks in its own way, and a death save is thrown.
+// What one does by oneself (Dodge, Dash) is aimed too, at one's own piece: the button only takes it up, and a second press, on
+// the button or on the piece, does it (user 2026-12-29). Ending the turn asks in its own way, and a death save is thrown.
 export function selfPick(group,self){
   const [option]=group?.options.length===1&&!group.spell&&!ASKED.has(group.kind)?group.options:[];
   return option?.available&&!option.aim&&!option.area?{kind:group.kind,label:group.name,pick:true,aim:true,whole:true,own:true,available:true,options:[{...option,aim:self,aims:[self]}]}:null;
@@ -211,7 +210,7 @@ export const EDGES={advantage:'优势',disadvantage:'劣势'};
 export const edgeText=o=>o?.edgeWhy?(EDGES[o.edge]?EDGES[o.edge]+'：':'')+o.edgeWhy:EDGES[o?.edge]||'';
 // The edge every one of these open attacks would be made with, '' when they differ.
 export function sharedEdge(options){
-  const open=(options||[]).filter(o=>o.available&&o.hitChance!=null),edge=open[0]?.edge||'';
+  const open=(options||[]).filter(o=>o.available&&o.hitWhy),edge=open[0]?.edge||'';
   return open.every(o=>o.edge===edge)?edge:'';
 }
 // Which part of the turn a group is paid with.

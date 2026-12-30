@@ -29,4 +29,4 @@
 
 - Trellis 入口 → 项目约定、[开发规范](../.trellis/spec/index.md)、[验证规范](../.trellis/spec/verification.md)。
 - 界面视觉读[视觉规范 v3](../.trellis/spec/frontend/visual-v3.md)，再按职责读 [工作台规范](../.trellis/spec/frontend/workbench.md) / [使用者流程](../.trellis/spec/frontend/user-experience.md)。
-- 玩家页浏览器巡检：scripts/qa。
+- 玩家页冒烟与实机检查：[scripts/qa](../scripts/qa/README.md)。

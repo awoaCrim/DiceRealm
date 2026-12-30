@@ -132,8 +132,6 @@ public static class ActionUnderstanding
     public static ActionOrigin? ProjectOrigin(Campaign c, ActionOrigin? origin, Resolution? result)
     {
         origin = CombatVisibility.ProjectOrigin(c, origin, result);
-        if (origin is { SceneId.Length: > 0 } && c.PlaceNames is not null && !PartyEngine.IsHost(c) && c.Adventure?.Scenes.Any(s => s.Id == origin.SceneId) == true)
-            origin = origin with { SceneTitle = Revealed.Place(c, origin.SceneId) };
         var intent = c.PendingIntents.FirstOrDefault(i => i.Id == result?.IntentId);
         return origin is not null && intent is { PrivateRoot: true } && intent.ActorId != c.ActingActorId
             ? origin with { Input = "", Label = "", Clarifications = null } : origin;

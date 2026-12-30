@@ -170,6 +170,26 @@ internal static class HarnessExecutionProtocolTests
         Check.Equal(ropes + 1, state.Character!.Inventory.Where(i => i.Id == "rope").Sum(i => i.Quantity));
         Check.Equal(1, state.Events.Count(e => e.Narrative == "你把绳子收进背包。"));
     }
+    // What a run leaves out when it is saved must not be asked for when it is opened again, or the room is locked for good: the first
+    // word said where a foe with a name of its own stood did that. Every record a run holds is looked at, not only the one that failed.
+    public static Task WhatIsSavedOpensAgain()
+    {
+        var seen = new HashSet<Type>(); var wrong = new List<string>(); var next = new Queue<Type>([typeof(HarnessRun)]); HarnessJson.Options.MakeReadOnly(true);
+        while (next.TryDequeue(out var type))
+        {
+            if (!seen.Add(type) || type.IsPrimitive || type == typeof(string) || type == typeof(JsonElement)) continue;
+            var info = HarnessJson.Options.GetTypeInfo(type);
+            if (info.ElementType is { } element) next.Enqueue(element);
+            foreach (var p in info.Properties)
+            {
+                next.Enqueue(Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType);
+                if (p.IsRequired && p.ShouldSerialize is not null) wrong.Add(type.Name + "." + p.Name);
+            }
+        }
+        Check.True(seen.Contains(typeof(HarnessNamed)) && seen.Contains(typeof(HarnessExecutionFrame))); Check.Equal("", string.Join(", ", wrong));
+        var named = new HarnessNames([new("耶米克"), new("洛克什", "地精")], new()); var back = HarnessJson.Read<HarnessNames>(HarnessJson.Element(named));
+        Check.True(back.Here!.SequenceEqual(named.Here!)); return Task.CompletedTask;
+    }
     // A passage that has somebody come away with a thing is kept only once the thing is on their sheet.
     // The cart holds what the adventure says it holds: taking a thing takes it from there, putting it back returns it, and what a
     // telling left out is found by a second reader and booked in one quiet line.
@@ -239,6 +259,33 @@ internal static class HarnessExecutionProtocolTests
             Check.True(c.Events.TakeLast(2).All(e => e.Kind == PartyHand.Kind && e.Narrative == "" && e.Origin!.Changes.Length == 1 && e.Text.EndsWith('。') && !e.Text.Contains('；')), "one line for each thing"); return true;
         }, write: false);
         Check.True(!(await h.Get(id))!.Events.Any(e => e.Narrative.Contains("金杯")));
+        // Read once more, alone or joined with the next passage, by a clerk that reports it all again: nothing is booked twice.
+        var again = new ToldPassage(id, owner.AccessToken, line, [run], since, told);
+        async Task<string> Packs() => await With(c => string.Join(",", PartyEngine.CharacterFor(c, PartyEngine.HostId).Inventory.OrderBy(i => i.Id).Select(i => i.Id + i.Quantity)) + "|" + Purse.Held(PartyEngine.CharacterFor(c, PartyEngine.HostId)) + "|" + string.Join(",", StorySupplies.Current(c).Select(s => s.Id + s.Remaining)), write: false);
+        string packs = await Packs(); Check.Equal(0, await clerk.Check(again, default)); Check.Equal(packs, await Packs());
+        Check.Equal(0, await clerk.Check(again with { RunIds = [run, Id()] }, default)); Check.Equal(packs, await Packs());
+
+        // Coin and spoils: the host booked part of it while telling it, the clerk names the whole, and the rest is booked, once.
+        string spoils = "阿登从死者的钱袋里倒出十二枚金币，又收起三把弯刀，付给船夫五枚银币。"; string second = Id(); int from = await With(c => c.Version, write: false);
+        await With(c =>
+        {
+            void Book(Action act) { var before = ActivityRecords.Capture(c); act(); c.Version++; c.Events.Add(new(Id(), c.Version, "party.award", "", "", "system", DateTimeOffset.UtcNow, null, Origin: new("", "", "party.award", "", "", c.SceneId, "", ActivityRecords.Changes(before, c), 0, 0))); }
+            Book(() => PartyAwards.Grant(c, Step(20), new("钱袋", 0, [new(PartyEngine.HostId, "gold-piece", "", 12)])));
+            Book(() => PartyAwards.Grant(c, Step(21), new("弯刀", 0, [new(PartyEngine.HostId, "scimitar", "", 1)])));
+            return true;
+        });
+        long held = await With(c => Purse.Held(PartyEngine.CharacterFor(c, PartyEngine.HostId)), write: false);
+        object Move(string kind, string item, string name, int quantity, string quote) => new { who = PartyEngine.HostId, kind, id = item, name, quantity, to = "", look = "", quote };
+        var purse = new LedgerClerk(new(), game, new Model((_, _) => new(HarnessJson.Serialize(new { moves = new[] {
+            Move("got", "gold-piece", "金币", 12, "从死者的钱袋里倒出十二枚金币"), Move("got", "scimitar", "弯刀", 3, "又收起三把弯刀"), Move("gone", "silver-piece", "银币", 5, "付给船夫五枚银币") } }), [], 1, 1)),
+            journal, Microsoft.Extensions.Logging.Abstractions.NullLogger<LedgerClerk>.Instance);
+        var haul = new ToldPassage(id, owner.AccessToken, line, [second], from, spoils);
+        Check.Equal(2, await purse.Check(haul, default));
+        await With(c => { Check.Equal((3, held - 50), (Held(c, "scimitar"), Purse.Held(PartyEngine.CharacterFor(c, PartyEngine.HostId)))); return true; }, write: false);
+        packs = await Packs(); Check.Equal(0, await purse.Check(haul, default)); Check.Equal(0, await purse.Check(haul with { RunIds = [second, Id()] }, default)); Check.Equal(packs, await Packs());
+        // Hundreds of lines later the bookings are still found.
+        await With(c => { for (int i = 0; i < 260; i++) { c.Version++; c.Events.Add(new(Id(), c.Version, "story", "", "", "system", DateTimeOffset.UtcNow, null)); } return true; });
+        Check.Equal(0, await purse.Check(haul, default)); Check.Equal(packs, await Packs());
     }
     // What somebody says while the last passage is still being checked against the packs waits for that, but not for long, and a
     // reading the round did not wait for books nothing: its passage is read again with the next.

@@ -76,7 +76,10 @@ public sealed record HarnessExecutionFrame(string Kind, int Contract, int Versio
     string? Next = null,
     // What the foes here are called, and names free for whoever comes in.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    HarnessNames? Names = null)
+    HarnessNames? Names = null,
+    // Where the party keeps what it does not carry (StoryStores); what lies in those that are here is in Supplies.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    HarnessStore[]? Stores = null)
 {
     // Same-gate sources/catalog for preparation only. The final selection above is persisted.
     [System.Text.Json.Serialization.JsonIgnore]
@@ -85,6 +88,12 @@ public sealed record HarnessExecutionFrame(string Kind, int Contract, int Versio
     // replace it with a complete valid selection or fail before generation.
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HistoryPreparationRequired { get; init; }
+}
+
+public sealed record HarnessStore(string Id, string Name, bool WithParty, bool Here, string At)
+{
+    public static HarnessStore[]? Capture(Campaign c) => StoryStores.All(c).Select(x => new HarnessStore(x.Place.Id, x.Place.Name, x.Place.WithParty, StoryStores.IsHere(c, x.Place, x.Written),
+        x.Place.WithParty ? c.SceneId : x.Place.SceneId.Length > 0 ? x.Place.SceneId : string.Join("、", x.Written!.SceneIds))).ToArray() is { Length: > 0 } stores ? stores : null;
 }
 
 // Only the current visited scene's public presentation, never source text or image prompts.
@@ -176,11 +185,16 @@ public static class HarnessExecutionProtocol
         Validate(frame, frame.Version);
         var allowed = request.Tools.Where(t => frame.AvailableTools.Contains(t.Name, StringComparer.Ordinal)).Select(t => HarnessAgentContexts.Present(t, frame.Agent?.Role == "combat")).ToArray();
         bool showsMap = HarnessToolShelf.ShowsMap(frame, request.Messages);
-        // A place without a name yet is named with the passage that shows it; one that has a name keeps it.
+        // A place without a name yet is named with the passage that shows it; one named by its looks takes its real name once the story tells it.
         void Named(JsonObject schema)
         {
             if (schema["properties"]?["placeName"] is null) return;
-            if (frame.PlaceName != Revealed.Unfamiliar) { schema["properties"]!.AsObject().Remove("placeName"); return; }
+            if (frame.PlaceName is null) { schema["properties"]!.AsObject().Remove("placeName"); return; }
+            if (frame.PlaceName != Revealed.Unfamiliar)
+            {
+                schema["properties"]!["placeName"]!["description"] = $"这里现在叫「{frame.PlaceName}」，是照样子起的。这段正文让玩家知道了它真正叫什么（有人说出、牌子上写着），才写真名，地图和记录跟着改；其余时候不写。";
+                return;
+            }
             var required = schema["required"] as JsonArray ?? []; required.Add("placeName"); schema["required"] = required;
         }
         var tools = HarnessToolShelf.Show(allowed, frame, request.Messages).Select(t =>
@@ -276,7 +290,7 @@ public static class HarnessExecutionProtocol
 
     // What the host does to the party's own purse, packs and bonds, a fact it puts on record and a way it opens happen as asked or
     // are refused: the passage that tells it may come in the same reply.
-    public static bool Sure(string tool) => tool is "party_award" or "party_pay" or "party_gear" or "party_condition" or "party_taken" or "encounter_settle" or
+    public static bool Sure(string tool) => tool is "party_award" or "party_pay" or "party_gear" or "party_condition" or "party_taken" or "party_store" or "handout_give" or "encounter_settle" or
         "story_advance" or "world_route_set" or "token_spawn" or "token_move" or "token_update" or "token_remove";
 
     public static HarnessToolOutcome RefreshRequired(int version) => new(version, new(HarnessJson.Serialize(new

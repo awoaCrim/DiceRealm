@@ -5,6 +5,7 @@
   "type": "module",
   "description": "独立浏览器 DM/队伍工作台（同源静态托管于父级 /workbench/，API /api/v1 为权威）",
   "scripts": {
+    "smoke": "node ../scripts/qa/smoke.mjs",
     "test": "node --test"
   }
 }

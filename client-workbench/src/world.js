@@ -34,12 +34,12 @@ function peopleRecords(snapshot,said,face){
 
 // Shown inside a titled window (the player's journal, the host's world record), so it has no page head.
 // ctx.face(person): the picture of somebody the adventure knows, or null.
-export function renderWorld(mount,ctx){
+export function renderWorld(mount,ctx,kind='quest'){
   let disposed=false;
   mount.addEventListener('dispose',()=>{disposed=true;},{once:true});
   const lead=(kind,query)=>{
     const said=(...texts)=>!query||texts.some(text=>String(text||'').includes(query));
     return kind==='quest'?questRecords(ctx.snapshot,said):kind==='npc'?peopleRecords(ctx.snapshot,said,ctx.face||(()=>null)):{};
   };
-  mount.append(worldMemoryCard(ctx,()=>disposed,{dialogs:createDialogHost(mount),selectedKind:'quest',lead}));
+  mount.append(worldMemoryCard(ctx,()=>disposed,{dialogs:createDialogHost(mount),selectedKind:kind,lead}));
 }

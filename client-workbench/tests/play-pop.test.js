@@ -30,6 +30,11 @@ test('every thing has a picture or a sign, never a letter',async()=>{
 });
 test('only the words of somebody who speaks are coloured as speech',()=>{
   const said=text=>storyParagraphs(text).flatMap(n=>n.querySelectorAll('.story-dialogue')).map(n=>n.textContent);
+  // Straight marks are quotes too; words never closed end with their paragraph and turn nothing after them.
+  assert.deepEqual(said('〔巴克〕"不打？"他问，"那走吧。"'),['"不打？"','"那走吧。"']);
+  assert.deepEqual(said('〔巴克〕他压低声音，“别回头\n〔巴克〕他又走了两步，“现在跑。”'),['“别回头','“现在跑。”']);
+  assert.deepEqual(said('〔巴克〕一块 6" 的木板，他说：“拿着。”'),['“拿着。”']);
+  assert.deepEqual(said('〔巴克〕他锯下 6" 长的一截。'),[]);
   assert.deepEqual(said('他们发现了“大宝贝”，便先走一步。'),[]);
   assert.deepEqual(said('〔巴克〕巴克头也没抬，“不打？”'),['“不打？”']);
   assert.deepEqual(said('〔主持〕那过个“察觉”。'),[]);

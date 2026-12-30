@@ -812,7 +812,9 @@ export async function renderStory(mount,ctx){
   const mapPane=createMapPane(screen.mapSlot,{read:ctx.read,placesSlot:screen.placesSlot,zoomSlot:screen.zoomSlot,table:screen.table,onMove:none,onTarget:none,onPick:none,onTravel:travelTo,members:()=>ctx.snapshot.party?.members||[],people:()=>[...ctx.snapshot.world?.npcs||[],...ctx.snapshot.world?.faces||[]],
     onMapless:screen.mapless,onArea:screen.units.area,onFaces:()=>renderTable()});
   function showReport(){openReport({open:view=>screen.detail.open({...view,id:'report'})},ctx.read,ctx.snapshot);}
-  function openWorld(){screen.detail.open({id:'world',title:'世界',render:({body})=>renderWorld(body,Object.create(ctx,{face:{value:mapPane.person}}))});}
+  let library=null;
+  function openWorld(){screen.detail.open({id:'world',title:'世界',render:({body})=>renderWorld(body,Object.create(ctx,{face:{value:mapPane.person},maps:{value:()=>library?.maps||[]},
+    note:{value:async payload=>{await ctx.submit('party/notes',{requestId:newUuid(),...payload});}}}))});}
   function openMap(open=!screen.mapOpen){if(open&&screen.isMapless)return;screen.openMap(open);mapPane.reframe();}
   function renderTable(){
     if(isDisposed())return;
@@ -842,7 +844,7 @@ export async function renderStory(mount,ctx){
     mapPane.combat(combatView(ctx.snapshot));mapPane.travel(new Map(routes),ctx.snapshot.map);mapPane.sky(ctx.snapshot.scene);
     if(ctx.snapshot.version!==mapsVersion){
       mapsVersion=ctx.snapshot.version;
-      Promise.resolve(ctx.read('maps')).then(library=>{if(!isDisposed())void mapPane.update(library);}).catch(()=>{});
+      Promise.resolve(ctx.read('maps')).then(value=>{library=value;if(!isDisposed())void mapPane.update(library);}).catch(()=>{});
     }
   }
   mount.addEventListener('dispose',()=>mapPane.dispose(),{once:true});void loadArt().then(()=>{if(!isDisposed()){mapPane.redraw();screen.redraw();renderTable();}});

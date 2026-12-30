@@ -32,6 +32,7 @@ public static class HarnessToolShelf
         ("party_condition", "队员被捆住、蒙眼、下药，或脱身"),
         ("party_gear", "队员的兵器被缴走或拿回来"),
         ("party_taken", "敌人押着被俘的全队转移"),
+        ("party_store", "货车、驮骡、营地、箱子：带走、留下、新得来，或把一整批货点清"),
         ("map_request", "生成一张地图"),
         ("map_select", "换当前地图"),
         ("token_read", "一个棋子的详情"),
@@ -64,6 +65,7 @@ public static class HarnessToolShelf
     private static bool Called(string tool, HarnessExecutionFrame frame) => tool switch
     {
         "combat_history_read" or "party_condition" => frame.Agent?.AfterCombat is not null || Guided(tool, frame),
+        "party_store" => frame.Stores is not null || Guided(tool, frame),
         "spell_record" => frame.Self?.SpellRoutes is { Length: > 0 },
         _ => Guided(tool, frame)
     };

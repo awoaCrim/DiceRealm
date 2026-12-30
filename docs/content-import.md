@@ -62,9 +62,9 @@ JSON 文件采用 UTF-8。单次请求最大 1 MiB，包括请求包裹字段；
 | `startSceneId` | 引用起始场景，不能指向不存在的节点 |
 | `sourceText` | 你提供的背景或原始剧本文本，最多 200000 字符，保存来源，不自动进入普通游玩模型上下文 |
 | `chapters` | 剧本正文，按章给 AI 主持，见下方「剧本正文」 |
-| `scenes` | 场景节点、出口、行动、条件、可选遭遇 |
+| `scenes` | 场景节点、出口、行动、条件、可选遭遇。可选 `patience`（0–20）：对峙或施压连续几轮没进展就提醒主持推一步，不写是 3，写 0 从不催，见[场面压力](harness-runtime.md) |
 | `items` | 自定义物品的 ID 和显示名称；不会创建未实现的装备数值规则 |
-| `stocks` | 可选，某处摆着的东西和件数：`id`、`name`、`sceneIds`（在哪些场景够得着）、`here`（条件，不写就一直在）、`items[]`（`itemId` 或自起的 `name`，`quantity`，可选 `unit` 和图样 `look`）。拿一件少一件，拿完就没有；整车整箱的货写在这里，不写数量的东西主持只能当 `loot` 临场给 |
+| `stocks` | 可选，某处摆着的东西和件数：`id`、`name`、`sceneIds`（在哪些场景够得着）、`here`（条件，不写就一直在）、`items[]`（`itemId` 或自起的 `name`，`quantity`，可选 `unit` 和图样 `look`）。拿一件少一件，拿完就没有；整车整箱的货写在这里，不写数量的东西主持只能当 `loot` 临场给。玩家自己也能往里放东西的，加 `kind`（`wagon` 货车、`animal` 驮兽、`camp` 营地、`chest` 箱子、`cache` 藏物处）；会跟着队伍走的（货车、驮兽、箱子）再写 `follows:true` |
 | `quests`、`npcs`、`factions`、`branches` | 任务、人物、关系与分支的条件化展示；NPC 可写 `appearance`（年龄、身形、面容、发型、衣着），用于自动画头像，`shortNames` 写大家平时怎么简称他（刚铎）；`experience[].about` 列出这条经验的理由提到的人物、地点和遭遇 id，玩家都知道了才看得到理由 |
 | `encounter.enemies[]` | 敌人。只写 `name` 时它是「是什么」（红标帮恶霸），房间里由服务端起名，几个一样的写同一个 `name`，不加甲乙和编号；有自己名字的写 `name` 加 `kind`（撕裂者，狼）。可选 `nameStyle`（common、guttural、lyrical、monosyllabic、sinister、whimsical）和 `appearance`（长相，用于头像） |
 | `initialKnowledge` | 可选非机械人物/任务/地点/线索，含 public/host/arrival 公开策略；见 [准备协议](input-preparation.md) |

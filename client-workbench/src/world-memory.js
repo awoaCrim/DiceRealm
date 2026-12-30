@@ -7,6 +7,7 @@ import {glyph} from './glyphs.js';
 import {newUuid} from './api.js';
 import {draftKey,readDraftObject,writeDraft,clearDraft} from './drafts.js';
 import {sceneLabel} from './tasking.js';
+import {tableBoard,clueButton} from './table-notes.js';
 
 export const worldKindOrder=['quest','npc','place','clue','deed'];
 export const worldKindLabels={npc:'人物',quest:'任务',place:'地点',clue:'线索',deed:'事迹'};
@@ -131,7 +132,7 @@ function recordRow(ctx,record,host,isDisposed,currentRecord,dialogs){
   const known=record.kind==='npc'&&[...ctx.snapshot.world?.npcs||[],...ctx.snapshot.world?.faces||[]].find(f=>f.name===record.name),face=known?ctx.face?.(known):null;
   return h('article.world-record'+(face?'.has-face':''),{},face?h('span.world-record-face',{'aria-hidden':'true'},face):null,
     h('header.world-record-head',{},
-      h('h4.world-record-name',{},record.name||'（未命名信息）'),
+      h('h4.world-record-name',{},record.name||'（未命名信息）'),ctx.note&&!record.hidden&&record.visibility!=='host'?clueButton(ctx,record):null,
       h('div.world-record-labels',{},record.status==='resolved'?h('span.world-record-status',{},statusLabel(record.status)):null,
         record.hidden||record.visibility==='host'?h('span.world-record-visibility',{},'仅主持可见'):
           record.visibility==='arrival'&&host?h('span.world-record-visibility',{},'到达指定地点后公开'):null)),
@@ -154,19 +155,22 @@ export function worldMemoryCard(ctx,isDisposed=()=>false,{dialogs=null,selectedK
   const initial=(ctx.snapshot?.worldMemory||[]).filter(visible),total=ctx.snapshot?.worldMemoryPaging?.total??initial.length;
   const partial=total>initial.length;
   let entries=[],ahead=0,offset=0,next=null,busy=false,generation=0,remote=false,retired=false;
-  let activeQuery=queryText,activeKind=worldKindOrder.includes(selectedKind)?selectedKind:'npc';
+  // The board everybody at the table writes on is a page of its own among the kinds of record.
+  const kinds=ctx.note&&dialogs?[...worldKindOrder,'board']:worldKindOrder,labels={...worldKindLabels,board:'看板'},signs={...kindSigns,board:'note'};
+  let board=null;
+  let activeQuery=queryText,activeKind=kinds.includes(selectedKind)?selectedKind:'npc';
   const changedContext=()=>retired||isDisposed()||ctx.snapshot?.id!==campaign||ctx.scope!==scope||!!ctx.snapshot?.party?.isHost!==host;
   const expired=()=>changedContext()||ctx.snapshot?.version!==version;
   const id='world-memory-'+newUuid();
   const body=h('div.world-results',{id,role:'tabpanel',tabindex:0}),status=h('p.world-result-status',{role:'status'});
   const query=h('input',{type:'search',value:queryText,maxLength:120,'aria-label':'搜索记录'});
-  const tabs=worldKindOrder.map((kind,index)=>h('button.rail-tab',{id:id+'-'+kind,type:'button',role:'tab','aria-controls':id,
+  const tabs=kinds.map((kind,index)=>h('button.rail-tab',{id:id+'-'+kind,type:'button',role:'tab','aria-controls':id,
     onclick:()=>selectKind(kind),onkeydown:event=>{
       if(event.isComposing||event.keyCode===229)return;
-      const count=worldKindOrder.length,target=['ArrowRight','ArrowDown'].includes(event.key)?(index+1)%count:['ArrowLeft','ArrowUp'].includes(event.key)?(index+count-1)%count:event.key==='Home'?0:event.key==='End'?count-1:null;
+      const count=kinds.length,target=['ArrowRight','ArrowDown'].includes(event.key)?(index+1)%count:['ArrowLeft','ArrowUp'].includes(event.key)?(index+count-1)%count:event.key==='Home'?0:event.key==='End'?count-1:null;
       if(target===null)return;
-      event.preventDefault();tabs[target].focus();selectKind(worldKindOrder[target]);
-    }},glyph(kindSigns[kind]),h('span',{},worldKindLabels[kind])));
+      event.preventDefault();tabs[target].focus();selectKind(kinds[target]);
+    }},glyph(signs[kind]),h('span',{},labels[kind])));
   const previous=h('button.btn.btn-ghost',{type:'button'},'上一页'),following=h('button.btn.btn-ghost',{type:'button'},'下一页');
   query.id=id+'-query';
   // A page for each kind, on the rail. Search runs as you type; new progress reloads by itself.
@@ -179,11 +183,11 @@ export function worldMemoryCard(ctx,isDisposed=()=>false,{dialogs=null,selectedK
     previous.disabled=busy||offset===0;following.disabled=busy||next===null;
     paging.hidden=offset===0&&next===null;
     // What one look takes in needs no search.
-    controls.hidden=!activeQuery&&paging.hidden&&ahead+entries.length<=GLANCE&&document.activeElement!==query;
+    controls.hidden=!activeQuery&&paging.hidden&&(board?(ctx.snapshot.notes||[]).length:ahead+entries.length)<=GLANCE&&document.activeElement!==query;
     body.setAttribute('aria-busy',String(busy));
     body.setAttribute('aria-labelledby',id+'-'+activeKind);
     tabs.forEach((tab,index)=>{
-      const selected=worldKindOrder[index]===activeKind;
+      const selected=kinds[index]===activeKind;
       tab.classList.toggle('active',selected);tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;
     });
   }
@@ -218,13 +222,22 @@ export function worldMemoryCard(ctx,isDisposed=()=>false,{dialogs=null,selectedK
     }
     ctx.refresh?.().catch(error=>{if(!isDisposed())ctx.report?.(error);});
   }
+  function showBoard(){
+    generation++;busy=false;entries=[];ahead=offset=0;next=null;status.textContent='';activeQuery=query.value;
+    board??=tableBoard(ctx,{dialogs,isDisposed:()=>changedContext()});
+    board.draw(activeQuery);body.replaceChildren(board.element);buttons();
+  }
+  root.addEventListener('dispose',()=>board?.dispose(),{once:true});
   function selectKind(kind){
     if(changedContext()||kind===activeKind)return;
     activeKind=kind;
+    if(kind==='board')return showBoard();
+    board?.dispose();board=null;
     if(expired())return renew();
     void load(0,true);
   }
   async function load(start,newSearch=false){
+    if(activeKind==='board')return showBoard();
     if(expired()&&!changedContext())return renew();
     if(expired()||busy&&!newSearch)return;
     if(newSearch)activeQuery=query.value;
@@ -245,6 +258,6 @@ export function worldMemoryCard(ctx,isDisposed=()=>false,{dialogs=null,selectedK
   query.addEventListener('input',()=>{clearTimeout(typing);typing=setTimeout(()=>{if(!busy)void load(0,true);},250);});
   query.addEventListener('keydown',event=>{if(!busy&&event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();void load(0,true);}});
   previous.addEventListener('click',()=>load(Math.max(0,offset-32)));following.addEventListener('click',()=>{if(next!==null)void load(next);});
-  if(ctx.read&&(partial||queryText))void load(0,true);else localPage(0);
+  if(activeKind==='board')showBoard();else if(ctx.read&&(partial||queryText))void load(0,true);else localPage(0);
   return root;
 }

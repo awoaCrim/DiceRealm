@@ -36,7 +36,7 @@ public sealed partial class GameService
     private static CampaignRecap BuildRecap(Campaign c)
     {
         var world = StoryEngine.Snapshot(c);
-        return new(c.Id, c.Name, c.Version, c.Chapter, c.Archived, Adventure.Current(c).Title, c.ElapsedMinutes,
+        return new(c.Id, c.Name, c.Version, c.Chapter, c.Archived, PartyEngine.IsHost(c) ? Adventure.Current(c).Title : Revealed.Place(c, c.SceneId), c.ElapsedMinutes,
             PartyEngine.Snapshot(c).Members.Where(p => !p.Revoked).Select(p => p.Character.Name + " · " + p.Character.ClassName + " " + p.Character.Level +
                 " · HP " + p.Character.HitPoints + "/" + p.Character.MaxHitPoints).ToArray(),
             world.Quests.Select(q => q.Title + " [" + q.Status + "] · " + string.Join("；", q.Objectives.Select(o =>

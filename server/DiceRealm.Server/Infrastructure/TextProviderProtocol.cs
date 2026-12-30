@@ -56,6 +56,7 @@ internal sealed class TextProviderProtocol
             var openAi = new Dictionary<string, object> { ["model"] = Model, ["messages"] = messages };
             if (jsonOutput) openAi["response_format"] = new { type = "json_object" };
             if (thinking != "off") openAi["reasoning_effort"] = thinking;
+            if (settings.OpenAiTemperature(false, thinking) is { } temperature) openAi["temperature"] = temperature;
             body = openAi;
         }
         var request = new HttpRequestMessage(HttpMethod.Post, settings.Resolve(IsGemini ? "gemini" : "openai-chat"));

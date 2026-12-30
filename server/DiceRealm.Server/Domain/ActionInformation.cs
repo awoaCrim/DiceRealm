@@ -29,7 +29,7 @@ public static class ActionInformation
                 target=Revealed.Place(c,a.Target);range="";
                 var legs=Journeys.Route(c,a.Target)!;
                 cost="约 "+Time(Journeys.Seconds(legs));
-                note=legs.Length>1?"经"+string.Join("、",legs[..^1].Select(l=>Revealed.Place(c,l.Target)))+"，"+Together+Stops:Together+"。";break;
+                note=legs.Length>1?"经"+string.Join("、",legs[..^1].Select(l=>Revealed.Shown(c,l.Target)).Distinct())+"，"+Together+Stops:Together+"。";break;
             case "combat.start":target=ContentRuntime.AvailableEncounter(c) is { } fight?Revealed.Awaited(c,fight)?Revealed.Unseen:Revealed.Fight(c,fight,ahead:true):"当前遭遇";cost="全队各自确认后掷先攻";note="真刀真枪的战斗：可能倒地，甚至死亡。";break;
             case "equipment.equip":target=ch.Inventory.FirstOrDefault(i=>i.Id==a.Target)?.Name??a.Target;range="战斗外";note="收起原来的武器，换上这一把。";break;
             case "rest.short":

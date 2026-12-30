@@ -41,7 +41,7 @@
   --warn:#E9A04C;
   --rain:rgba(200,214,235,.2);--fog:rgba(230,230,225,.16);
   /* 剧情里的名字：人物、地点、物品与线索。 */
-  --term-person:#E3BE7C;--term-place:#9CC3D6;--term-thing:#C4B2E0;
+  --term-person:#E3BE7C;--term-place:#9CC3D6;--term-thing:#C4B2E0;--term-quest:#E59A8B;
   /* 说出口的话：灰绿，字重一级（components.css）。再淡就和正文分不开。 */
   --said:#93C08C;
   --ok:#8FB49B;

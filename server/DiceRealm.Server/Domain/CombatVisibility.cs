@@ -23,11 +23,53 @@ public static class CombatVisibility
     private static bool Lurking(Campaign c, CombatEntry e) =>
         e.Kind == "stealth" && e.ActorId != PartyEngine.HostId && c.PartyMembers.All(m => m.Id != e.ActorId);
 
+    // A player's page: neither the host's view nor the public record the AI host is given.
+    private static bool PlayersView(Campaign c, bool publicOnly) => !publicOnly && !PartyEngine.IsHost(c);
+    private static bool Foe(Campaign c, string unitId) => c.Combat?.Units.FirstOrDefault(u => u.Id == unitId) is { } unit ? unit.Team == "enemy"
+        : unitId.Length > 0 && unitId != PartyEngine.HostId && c.PartyMembers.All(m => m.Id != unitId);
+
     public static CombatEntry[] ProjectLog(Campaign c, IEnumerable<CombatEntry> entries, bool publicOnly = false) =>
+        ProjectLog(c, entries, publicOnly, null);
+    private static CombatEntry[] ProjectLog(Campaign c, IEnumerable<CombatEntry> entries, bool publicOnly, Dictionary<(int, string), int>? changes) =>
         entries.Where(e => CanRead(c, e, publicOnly) && (publicOnly || HostView(c, publicOnly) || !Lurking(c, e)))
-            .Select(e => Copy(!publicOnly && !HostView(c, publicOnly) && FoeInitiative(c, e) ? e with { Text = "", Check = null } : e, HostView(c, publicOnly))).ToArray();
+            .Select(e => Copy(PlayersView(c, publicOnly) ? Told(c, e, changes) : e, HostView(c, publicOnly))).ToArray();
+
+    // A record as the players read it: the words written for the table (the full text carries a foe's Hit Points and Armor
+    // Class), and of a foe how it looks instead of its numbers.
+    private static CombatEntry Told(Campaign c, CombatEntry e, Dictionary<(int, string), int>? changes)
+    {
+        if (FoeInitiative(c, e)) e = e with { Text = "", Check = null };
+        if (e.Presentation is not { } shown) return e;
+        var live = shown.CombatId == c.Combat?.Id ? c.Combat.Units : [];
+        return e with
+        {
+            Text = shown.Text,
+            Attack = e.Attack is { } attack && shown.Units.Any(u => u.Id != e.ActorId && Foe(c, u.Id)) ? attack with { ArmorClass = 0 } : e.Attack,
+            Presentation = shown with
+            {
+                Units = shown.Units.Select(u => !Foe(c, u.Id) ? u : u with
+                {
+                    HitPoints = 0, TemporaryHitPoints = 0,
+                    Wound = u.Dead || u.HitPoints <= 0 ? Wounds.Down : live.FirstOrDefault(x => x.Id == u.Id) is { } unit ? Wounds.Of(u.HitPoints, unit.MaxHitPoints) : null,
+                    Change = changes?.TryGetValue((e.Sequence, u.Id), out int change) == true ? change : null
+                }).ToArray()
+            }
+        };
+    }
+    // What each record did to each foe's Hit Points: the damage a blow dealt is said aloud at the table, what is left is not.
+    private static Dictionary<(int, string), int> Changes(Campaign c, CombatState b)
+    {
+        var changes = new Dictionary<(int, string), int>(); var last = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var e in b.Log)
+            foreach (var u in (e.Presentation?.Units ?? []).Where(u => Foe(c, u.Id)))
+            {
+                if (last.TryGetValue(u.Id, out int before) && before != u.HitPoints) changes[(e.Sequence, u.Id)] = u.HitPoints - before;
+                last[u.Id] = u.HitPoints;
+            }
+        return changes;
+    }
     // Where a foe stands in the order is on show; the die it rolled for it is not the players' to read.
-    private static bool FoeInitiative(Campaign c, CombatEntry e) => e.Kind == "initiative" && e.ActorId != PartyEngine.HostId && c.PartyMembers.All(m => m.Id != e.ActorId);
+    private static bool FoeInitiative(Campaign c, CombatEntry e) => e.Kind == "initiative" && Foe(c, e.ActorId);
 
     public static Resolution ForViewer(Campaign c, Resolution result, bool publicOnly = false)
     {
@@ -36,8 +78,9 @@ public static class CombatVisibility
         return result with
         {
             // Old nonlethal combat.start has its own instructional summary. Keep it when
-            // nothing was withheld, but never retain a summary containing a private entry.
-            Summary = entries.Length == result.CombatLog.Length ? result.Summary : string.Join("\n", entries.Select(e => e.Text)),
+            // nothing was withheld, but never retain a summary copied from entries that read otherwise here.
+            Summary = entries.Length == result.CombatLog.Length && !(PlayersView(c, publicOnly) && result.Summary == string.Join("\n", result.CombatLog.Select(e => e.Text)))
+                ? result.Summary : string.Join("\n", entries.Select(e => e.Text).Where(t => t.Length > 0)),
             CombatLog = entries
         };
     }
@@ -50,6 +93,9 @@ public static class CombatVisibility
     public static ActionOrigin? ProjectOrigin(Campaign c, ActionOrigin? origin, Resolution? result, bool publicOnly = false)
     {
         if (origin is null || HostView(c, publicOnly)) return origin;
+        // The record is kept under the adventure's own title; a page reads the name its players know.
+        if (origin.SceneId.Length > 0 && PlayersView(c, publicOnly) && c.PlaceNames is not null && c.Adventure?.Scenes.Any(s => s.Id == origin.SceneId) == true)
+            origin = origin with { SceneTitle = Revealed.Shown(c, origin.SceneId) };
         // Only what names somebody unseen is withheld: that they moved in the same step says nothing about this action.
         bool hiddenTarget = c.Combat?.Units.Any(u => !CanView(c, u, publicOnly) &&
             (origin.Target.Contains(u.Id, StringComparison.Ordinal) || origin.Label.Contains(u.Name, StringComparison.Ordinal))) == true;
@@ -75,8 +121,8 @@ public static class CombatVisibility
             ActiveActorId = hidden.Contains(b.ActiveActorId) ? "" : b.ActiveActorId,
             TurnOrder = b.TurnOrder.Where(id => !hidden.Contains(id)).ToArray(),
             Cells = b.Cells.Select(cell => cell with { }).ToArray(),
-            Units = b.Units.Where(u => !hidden.Contains(u.Id)).Select(u => Marked(c, u, u.Team != "party" ? Armed(c, Copy(u, hidden)) : Reaching(c, Copy(u, hidden)), hidden)).ToArray(),
-            Log = ProjectLog(c, b.Log, publicOnly).ToList(),
+            Units = b.Units.Where(u => !hidden.Contains(u.Id)).Select(u => Marked(c, u, u.Team != "party" ? Armed(c, u.Team == "enemy" && PlayersView(c, publicOnly) ? Seen(Copy(u, hidden)) : Copy(u, hidden)) : Reaching(c, Copy(u, hidden)), hidden)).ToArray(),
+            Log = ProjectLog(c, b.Log, publicOnly, PlayersView(c, publicOnly) ? Changes(c, b) : null).ToList(),
             LogSequence = b.LogSequence,
             RecoveryRestRequired = b.RecoveryRestRequired,
             DroppedWeaponId = b.DroppedWeaponId,
@@ -90,6 +136,15 @@ public static class CombatVisibility
                 Zones = standard.Zones.Select(z => z with { Cells = z.Cells.Select(xy => xy.ToArray()).ToArray() }).ToArray()
             } : null
         };
+    }
+
+    // A foe on a player's page: where it stands, how it looks and its place in the order, none of its numbers.
+    private static CombatUnit Seen(CombatUnit u)
+    {
+        u.Wound = u.Standard?.Dead == true ? Wounds.Down : Wounds.Of(u.HitPoints, u.MaxHitPoints);
+        u.HitPoints = u.MaxHitPoints = u.ArmorClass = u.Speed = u.MovementRemaining = u.InitiativeRoll = u.InitiativeModifier = 0;
+        if (u.Standard is { } body) { body.TemporaryHitPoints = 0; body.Holds = []; body.Turn = null; }
+        return u;
     }
 
     private static StandardCombatWait? ProjectWait(StandardCombatWait? wait, HashSet<string> hidden)

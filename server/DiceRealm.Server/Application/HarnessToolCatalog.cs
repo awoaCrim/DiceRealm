@@ -264,7 +264,7 @@ internal static class HarnessToolCatalog
                 },
                 "named": {
                   "type": "boolean",
-                  "description": "kind=npc 时必填 true：name 是他自己的名字（修达、黑蜘蛛，或从 names.spare 挑的），他是铁匠还是守卫写在 summary。没有名字的先起名再记。"
+                  "description": "kind=npc 时必填 true：name 是他自己的名字：剧本或玩家说出过的，或从 names.spare 挑的（自己另编的不收），他是铁匠还是守卫写在 summary。没有名字的先起名再记。"
                 },
                 "unseen": {
                   "type": "boolean",
@@ -282,13 +282,17 @@ internal static class HarnessToolCatalog
           "heard": {
             "type": "array",
             "maxItems": 12,
-            "description": "公开正文里说出了名字的剧本人物和地点（谁讲起的都算）：人物写全名或 id，地点写 id。玩家的页面从此用这个名字称呼它；没说出名字的不要写，否则就是泄底。",
+            "description": "公开正文里说出了名字的剧本人物和地点（谁讲起的都算）：人物写全名或 id，地点写剧本标题。玩家的页面从此用这个名字称呼它，原先照样子起的叫法跟着换掉；没说出名字的不要写，否则就是泄底。",
             "items": { "type": "string", "maxLength": 80 }
           },
           "placeName": {
             "type": "string",
             "maxLength": 16,
             "description": "玩家还不知道这个地方叫什么，屏幕上写着「陌生的地方」。起一个站在这里一眼就叫得出的名字（「林间弯道」「积水的石室」），以后地图和记录都用它。剧本标题里的埋伏、陷阱、主人身份不写进去。"
+          },
+          "pressure": {
+            "enum": ["held", "moved"],
+            "description": "眼前有人在逼队伍、等答复，或正在靠近（对峙、盘问、追赶、巡逻将至、火把将尽）时写：held 写完这一轮还僵在原处，moved 局面往前走了一步。没有这种压力（安全的地方、闲聊、赶路、查看）就不写。"
           },
           "mood": {
             "enum": [
@@ -926,12 +930,58 @@ internal static class HarnessToolCatalog
               "properties": {
                 "itemId": { "type": "string", "minLength": 1, "maxLength": 160 },
                 "quantity": { "type": "integer", "minimum": 1, "maximum": 9999 },
-                "to": { "type": "string", "maxLength": 80, "description": "交给队友写他的 actorId；放在脚边、搁下或放回原处写 here，之后还能从 supplies 里拿回来；用掉、卖掉的留空。" }
+                "to": { "type": "string", "maxLength": 80, "description": "交给队友写他的 actorId；放在脚边、搁下或放回原处写 here，放进货车、箱子写 stores 里它的 id，之后还能从 supplies 里拿回来；用掉、卖掉的留空。" }
               }
             }
           }
         },
         "required": ["actorId", "reason"]
+      }
+    },
+    {
+      "name": "party_store",
+      "description": "队伍放东西的地方：货车、驮骡、营地、旅馆的箱子、藏赃点（execution_state 的 stores）。store 写已有的 id：with=true 带着走，false 留在这里（货车进不去的林间小径、洞口、楼上，先留下再进去）；gone=true 卖掉、丢了或连东西一起交出去了。新得来的不写 store，写 name 和 kind。items 只用来点清：正文或委托书写着整批的货（一车面粉、一箱药），而 supplies 里还没有，第一次有人去拿之前把整批记下，数目照原文，没写数目就按常理定死一个，之后只从里面扣。拿出来用 party_award（from 写 supplies 的 id），放进去用 party_pay（spent.to 写 store 的 id）。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "store": { "type": "string", "maxLength": 80 },
+          "name": { "type": "string", "maxLength": 24 },
+          "kind": { "enum": ["wagon", "animal", "camp", "chest", "cache"] },
+          "with": { "type": "boolean" },
+          "gone": { "type": "boolean" },
+          "items": {
+            "type": "array",
+            "maxItems": 24,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "quantity", "unit"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+                "quantity": { "type": "integer", "minimum": 1, "maximum": 9999 },
+                "unit": { "type": "string", "minLength": 1, "maxLength": 24 }
+              }
+            }
+          },
+          "reason": { "type": "string", "minLength": 1, "maxLength": 300 }
+        },
+        "required": ["reason"]
+      }
+    },
+    {
+      "name": "handout_give",
+      "description": "队员拿到能读能看的东西（信、告示、名单、契约、地图）时，把上面的原文交进他们的手记，随时能翻。title 是它叫什么；text 是纸上的字，剧本有原文就照抄，只有大意就写成它本来的样子，不加旁白。to 只写先看到的人的 actorId，全桌都看得到就不写。mapId 是随它交出的地图。纸本身归谁，另用 party_award 记。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "text": { "type": "string", "maxLength": 4000 },
+          "to": { "type": "array", "maxItems": 6, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
+          "mapId": { "type": "string", "maxLength": 80 }
+        },
+        "required": ["title", "text"]
       }
     },
     {
@@ -1849,7 +1899,7 @@ internal static class HarnessToolCatalog
           "heard": {
             "type": "array",
             "maxItems": 12,
-            "description": "公开正文里说出了名字的剧本人物和地点（谁讲起的都算）：写全名或 id。玩家的页面从此用这个名字称呼它；没说出名字的不要写，否则就是泄底。",
+            "description": "公开正文里说出了名字的剧本人物和地点（谁讲起的都算）：人物写全名或 id，地点写剧本标题。玩家的页面从此用这个名字称呼它；没说出名字的不要写，否则就是泄底。",
             "items": { "type": "string", "maxLength": 80 }
           },
           "placeName": {

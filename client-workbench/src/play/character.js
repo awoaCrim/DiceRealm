@@ -28,7 +28,7 @@ export function choiceRequest(operation,key,count,options,values){
 
 export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,busy,status,send,onClose,portrait=()=>null,hands=null}){
   // The thing picked in the bag, kept while the window is drawn again.
-  let picked='';
+  let picked='',placed='';
   let open=null,view=null,loading=false,error='',rules=null,rulesKey='',rulesStatus='',drafts=new Map(),growth=null;
 
   function show(section='overview'){
@@ -77,7 +77,7 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
     const earned=growth?.view?growth.view.maximumLevel>growth.view.level:section==='growth';
     const s=snapshot(),tabs=[...(view?.restChoices?.length?[['recovery','恢复']]:[]),...(earned?[['growth','成长',true]]:[])];
     const sheet=playerSheet(s.character,{elapsedSeconds:s.elapsedSeconds,section,rules,view,catalog:catalog(),rulebook,
-      operations:{tabs,render:panel,lock:()=>view&&(!view.enabled?view.reason||'当前不能操作角色。':view.actionBlock)||''},picked,onPick:key=>{picked=key;},itemActions,spellActions,loadoutActions,portrait:portrait()?.cloneNode(true)||null,hands});
+      operations:{tabs,render:panel,lock:()=>view&&(!view.enabled?view.reason||'当前不能操作角色。':view.actionBlock)||''},picked,onPick:key=>{picked=key;},placed,onPlace:id=>{placed=id;},itemActions,spellActions,loadoutActions,portrait:portrait()?.cloneNode(true)||null,hands});
     // The character's name and numbers head the window, where its title would be.
     open.head.replaceChildren(sheet.querySelector('.sheet-head'));
     body.replaceChildren(sheet);

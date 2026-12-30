@@ -46,6 +46,9 @@ const lifted=(mode,use)=>!use.some(id=>id==='luck'||id.startsWith('help:'))?mode
 // A teammate standing by costs the roller nothing: their help is on unless it would change nothing or the player keeps it.
 const offered=roll=>new Set((roll.aids||[]).filter(a=>!a.off&&a.id.startsWith('help:')&&roll.preview?.mode!=='advantage').map(a=>a.id));
 
+// How long a thrown die is left lying, and when another decision waits behind it.
+// FALLING: the die itself; the fight behind the card goes on once it lies still.
+const LANDED=6000,LANDED_NEXT=2400,FALLING=1600;
 export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onAnswer,onSelect,onAction,onShow=()=>{},onHide=()=>{},anchor=()=>null}){
   // aids: what the player chose to spend on the open roll (Luck Point, Heroic Inspiration, a Bardic die...), by roll.
   let view=null,aids={roll:'',chosen:new Set()};
@@ -181,7 +184,8 @@ export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onA
   let folded='';
   const asks=v=>[v.kind,v.roll?.id||v.intent?.id||v.ask?.intentId||v.key||''].join(':');
   function fold(){
-    if(!view||landing)return;
+    if(landing)return landing.over();
+    if(!view)return;
     if(light(view)){hide();return;}
     folded=asks(view);draw();settle();
   }
@@ -207,10 +211,12 @@ export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onA
     card.style.marginLeft=Math.round(Math.max(0,Math.min(at.left+at.width/2-dock.left-card.offsetWidth/2,dock.width-card.offsetWidth)))+'px';
   }
   let unwatch=null;
-  // landing: a thrown die stays on the card showing how it fell for a moment; a show or hide asked
-  // meanwhile (the next roll, the wait ending) happens when it is over, the last one asked winning.
+  // landing: a thrown die stays on the card showing how it fell until it has been read: a press anywhere, Space or Esc puts it away,
+  // or a few seconds. A pointer moving over it is somebody reading and has it stay as long again; one that merely lies where the
+  // die was pressed is not. A show or hide asked meanwhile (the next roll, the wait ending) happens then, the last
+  // one asked winning; something else to decide does not wait as long.
   let landing=null,throwing='';
-  function show(next){if(landing){landing.next=next;return;}view=next;if(folded!==asks(next))folded='';card.hidden=false;draw();unwatch?.();unwatch=light(view)?pressAway(node=>card.contains(node)||!!node.closest?.('.pl-combat'),hide):null;onShow();settle();}
+  function show(next){if(landing){landing.next=next;landing.soon();return;}view=next;if(folded!==asks(next))folded='';card.hidden=false;draw();unwatch?.();unwatch=light(view)?pressAway(node=>card.contains(node)||!!node.closest?.('.pl-combat'),hide):null;onShow();settle();}
   function hide(){if(landing){landing.next=null;return;}const was=view;view=null;folded='';card.hidden=true;unwatch?.();unwatch=null;if(was)onHide(was);}
   // The roll's result on the die: its face, the sum in place of the terms, whether it passed under it. `saves`: the death saves after it.
   function land(check,saves=null){
@@ -230,18 +236,23 @@ export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onA
     const {parts,ability,modifier}=view.roll.preview||{},terms=parts?.length?parts:modifier?[{value:modifier}]:[];
     const sum=terms.length&&face+terms.reduce((all,p)=>all+p.value,0)===check.total?formula({face:String(face),parts,ability,modifier,total:h('span.pl-term.is-total',{},h('b',{},String(check.total)))})
       :check.total===face?null:h('p.pl-card-result',{},'合计 '+check.total);
-    const against=check.hasDc&&!text.querySelector('.pl-card-dc')?h('p.pl-card-dc',{},h('span',{},check.testKind==='attack'?'对 AC':'难度'),h('b',{},String(check.dc))):null;
+    const against=check.hasDc&&check.dc>0&&!text.querySelector('.pl-card-dc')?h('p.pl-card-dc',{},h('span',{},check.testKind==='attack'?'对 AC':'难度'),h('b',{},String(check.dc))):null;
     text.querySelector('.pl-formula')?.remove();text.append(...[against,sum].filter(Boolean));
-    landing={next:undefined};
-    setTimeout(()=>{const {next}=landing;landing=null;delete card.dataset.result;next?show(next):hide();},1600);
+    const at=Date.now();let timer=0,due=at+LANDED;
+    const stay=()=>{if(!landing?.hurried)due=Date.now()+LANDED;},away=event=>{if(Date.now()-at>=FALLING&&!card.contains(event.target))over();};
+    const over=()=>{clearTimeout(timer);card.removeEventListener('click',over);card.removeEventListener('pointermove',stay);document.removeEventListener('pointerdown',away,true);const {next}=landing;landing=null;delete card.dataset.result;next?show(next):hide();};
+    const wait=()=>{timer=setTimeout(()=>Date.now()<due?wait():over(),Math.max(0,due-Date.now()));};
+    landing={next:undefined,at,over,soon:()=>{landing.hurried=true;clearTimeout(timer);due=Math.min(due,at+LANDED_NEXT);wait();}};
+    card.addEventListener('click',over);card.addEventListener('pointermove',stay);document.addEventListener('pointerdown',away,true);wait();
   }
   // Space rolls when consent is open (visual-v3 §5).
   function space(){
-    if(!view||landing||folded)return false;
+    if(landing){landing.over();return true;}
+    if(!view||folded)return false;
     if(view.kind==='roll'&&view.ready&&!view.busy){rollWithAids();return true;}
     return false;
   }
   // Where the card opens: the story window, or (in a fight) above the action bar.
   function mount(next){if(card.parentNode!==next)next.append(card);if(view)settle();}
-  return {show,hide,fold,land,space,mount,get view(){return view;},get folded(){return !!folded;},get landing(){return !!landing;}};
+  return {show,hide,fold,land,space,mount,get view(){return view;},get folded(){return !!folded;},get landing(){return !!landing;},get falling(){return !!landing&&Date.now()-landing.at<FALLING;},hurry:()=>landing?.soon()};
 }

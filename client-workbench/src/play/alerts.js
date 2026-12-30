@@ -37,6 +37,9 @@ export function news(before,after){
   // What the world will remember the party for (world memory, kind "deed").
   const known=new Set((before.worldMemory||[]).map(m=>m.id));
   for(const m of after.worldMemory||[])if(m.kind==='deed'&&!m.hidden&&m.visibility!=='host'&&!known.has(m.id))out.push({sign:'star',title:'世界会记得',text:m.name,tone:'good',to:'journal'});
+  // A letter or a map handed over: the board has it.
+  const kept=new Set((before.notes||[]).map(n=>n.id));
+  for(const n of after.notes||[])if(n.kind==='handout'&&!kept.has(n.id))out.push({sign:n.mapId?'map':'letter',title:'收进手记',text:n.title,tone:'good',to:'board'});
   // Put into one's hands by a teammate: said where it can be looked at and given back.
   for(const x of handedSince(before,after)){
     const from=(after.party?.members||[]).find(m=>m.id===x.from)?.character?.name||'队友';

@@ -150,7 +150,11 @@ public sealed record CampaignSnapshot(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RollAid[]? RollAids = null,
     // What teammates put into this seat's hands lately, and who stands by whom for the next ability check (PartyHand).
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PartyHanded[]? Handed = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PartyHelp[]? Helps = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PartyHelp[]? Helps = null,
+    // What the party keeps outside its packs, and the board everybody at the table writes on.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StoreView[]? Stores = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TableNoteView[]? Notes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TakenNoteView[]? NotesTaken = null);
 public sealed record CreateCampaignRequest(string Name, string CharacterName = "", string TemplateId = CharacterEngine.Fighter, AdventureDocument? Adventure = null, PromptBundle? Prompts = null, bool StartImmediately = false, CharacterCreationChoices? Creation = null, CharacterBuild? Build = null);
 public sealed record CreatedCampaign(string AccessToken, CampaignSnapshot Snapshot);
 public sealed record ActionRequest(
@@ -237,6 +241,8 @@ public sealed class Campaign
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? RemainsAt { get; set; }
     public CombatState? Combat { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Difficulty { get; set; }
+    // The room keeps the chance to hit to itself: a player aims without the percentage (Advantage and Disadvantage still show).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool HidesOdds { get; set; }
     // Written encounters as this party meets them (EncounterFit), kept from the moment they are laid out.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<ContentEncounter>? FittedEncounters { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<RuntimeEncounter>? RuntimeEncounters { get; set; }
@@ -275,6 +281,10 @@ public sealed class Campaign
     public List<PendingRoll> PendingRolls { get; init; } = [];
     public List<PendingIntent> PendingIntents { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<StorySupply>? StorySupplies { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<StorePlace>? Stores { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<TableNote>? Notes { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<TakenNote>? NotesTaken { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ScenePressure? Pressure { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public HarnessSceneNarrationState? HarnessSceneNarration { get; set; }
     public List<WorldMemoryEntry> WorldMemory { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? WorldMemoryStorageVersion { get; set; }

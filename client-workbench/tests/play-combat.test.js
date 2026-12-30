@@ -35,7 +35,7 @@ test('combat choices come from the whitelist and keep the server reason when clo
   // Attack first, end turn last; the exploration start never shows in a fight.
   assert.deepEqual(view.groups.map(g=>g.kind),['combat.attack','combat.dodge','combat.cast','combat.dash','combat.end_turn']);
   const by=kind=>view.groups.find(g=>g.kind===kind);
-  assert.deepEqual([by('combat.dodge').direct,by('combat.cast').direct,by('combat.attack').direct,by('combat.end_turn').direct],[true,false,false,true]);
+  assert.deepEqual([by('combat.dodge').direct,by('combat.cast').direct,by('combat.attack').direct,by('combat.end_turn').direct],[false,false,false,true]);
   assert.deepEqual([by('combat.dash').available,by('combat.dash').reason],[false,'本回合动作已用完']);
   assert.equal(by('combat.cast').name,'施法');
   // Listed but not whitelisted is closed, even without a reason.

@@ -43,10 +43,17 @@ export function createHands({snapshot,send,portrait}){
     return [n,...list.map(x=>button(label(x),()=>{const quantity=n?Math.min(read(n),item.quantity):1;if(quantity)run(x,quantity);}))];
   }
   const givable=item=>!(item.equipped&&item.quantity===1);
-  return {mates,give,
+  // What the party keeps outside its packs: a wagon, a camp, a chest (server: Domain/StoryStores.cs). Not while they fight.
+  const stores=()=>snapshot().stores||[],calm=()=>free()&&snapshot().combat?.status!=='active',near=()=>calm()?stores().filter(s=>s.here):[];
+  const stow=(item,store,quantity=1)=>send({operation:'stow',itemId:item.id,quantity,to:store.id});
+  return {mates,give,stores,near,stow,
+    forStow:(item,store)=>some(item,[store],s=>'放进'+s.name,(s,n)=>stow(item,s,n)),
+    forStored:(store,item)=>near().some(s=>s.id===store.id)?some(item,[store],()=>'拿走',(s,quantity)=>send({operation:'fetch',itemId:item.id,quantity,from:s.id})):[],
+    carry:store=>near().some(s=>s.id===store.id)&&(store.moves||store.withParty)?button(store.withParty?'留在这里':'带上',()=>send({operation:'carry',to:store.id,on:!store.withParty})):null,
     forItem(item){
       if(!free()||!givable(item))return [];
-      return [...some(item,mates(),m=>'交给'+m.name,(m,n)=>give(item,m.id,n)),
+      const whom=[...mates().map(m=>[m.name,n=>give(item,m.id,n),'交给']),...(item.magic?[]:near()).map(s=>[s.name,n=>stow(item,s,n),'放进'])];
+      return [...some(item,whom,([name,,word])=>word+name,([,go],n)=>go(n)),
         matesOf(snapshot()).length&&!item.equipped?button(item.shared?'收回自用':'放进共用',()=>send({operation:'share',itemId:item.id,on:!item.shared})):null].filter(Boolean);
     },
     forDrop:(item,mate)=>some(item,[mate],m=>'交给'+m.name,(m,n)=>give(item,m.id,n)),

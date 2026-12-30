@@ -103,7 +103,7 @@ public sealed partial class GameService
         bool contextAlreadyRead = false, string[]? offeredMemoryIds = null, string? rulesCatalogVersion = null, BoardMapView? suppliedBoardMap = null,
         string? executionRunId = null, string? combatSessionId = null, CombatRunAuthority? authority = null, bool opening = false, string[]? playerAnswers = null, int? toldThrough = null, bool handedOver = false, TableVoice[]? voices = null, bool late = false, string[]? willing = null)
     {
-        bool write = request.Name is "combat_yield" or "combat_condition" or "combat_truce" or "combat_return" or "opening_commit" or "combat_delegate" or "encounter_prepare" or "encounter_engage" or "check_request" or "actions_propose" or "world_record" or "narrative_commit" or "world_route_set" or "story_advance" or "party_rest" or "party_award" or "encounter_settle" or "party_pay" or "party_condition" or "party_gear" or "party_taken" or "spell_record" or "item_enhance" or "token_spawn" or "token_move" or "token_update" or "token_remove" or "map_select";
+        bool write = request.Name is "combat_yield" or "combat_condition" or "combat_truce" or "combat_return" or "opening_commit" or "combat_delegate" or "encounter_prepare" or "encounter_engage" or "check_request" or "actions_propose" or "world_record" or "narrative_commit" or "world_route_set" or "story_advance" or "party_rest" or "party_award" or "encounter_settle" or "party_pay" or "party_condition" or "party_gear" or "party_taken" or "party_store" or "handout_give" or "spell_record" or "item_enhance" or "token_spawn" or "token_move" or "token_update" or "token_remove" or "map_select";
         bool refreshOnly = !contextAlreadyRead && HarnessExecutionProtocol.RequiresFrame(request.Name);
         return AccessHarness(id, token, write && !refreshOnly, async c =>
         {
@@ -412,7 +412,7 @@ public sealed partial class GameService
                 ActionUnderstanding.Complete(c, resolution, intent.ResultOrigin);
                 result = ToolOutcome(c, new { version = c.Version, resolution });
             }
-            else if (request.Name is "party_condition" or "party_gear" or "party_taken")
+            else if (request.Name is "party_condition" or "party_gear" or "party_taken" or "party_store" or "handout_give")
             {
                 ContextualRolls.RequireNoPending(c);
                 if (ActionUnderstanding.Current(c) is not null) throw HarnessJson.Conflict("intent_pending");
@@ -423,11 +423,13 @@ public sealed partial class GameService
                     done = request.Name switch
                     {
                         "party_condition" => PartyConditions.Set(c, HarnessJson.Read<PartyConditionRequest>(request.Arguments)),
+                        "party_store" => StockStore(c, HarnessJson.Read<PartyStoreRequest>(request.Arguments), CatalogId),
+                        "handout_give" => HandOut(c, HarnessJson.Read<HandoutHarnessArgs>(request.Arguments)),
                         "party_gear" => PartyGear.Set(c, HarnessJson.Read<PartyGearRequest>(request.Arguments), RuleNames.Text),
                         _ => TakeParty(c, HarnessJson.Read<HarnessPartyTakenArgs>(request.Arguments))
                     };
                 }
-                catch (GameException error) when (error.Code is "invalid_party_condition" or "invalid_party_gear" or "invalid_party_taken")
+                catch (GameException error) when (error.Code is "invalid_party_condition" or "invalid_party_gear" or "invalid_party_taken" or "invalid_party_store" or "invalid_story_items" or "table_note_refused" or "map_not_found")
                 { return HarnessExecutionProtocol.ArgumentsRejected(c.Version, request.Name, error.Code, error.Message); }
                 var (intent, root) = HarnessRoot(c, runId, input);
                 resolution = done with { IntentId = runId };
@@ -680,7 +682,7 @@ public sealed partial class GameService
                     privateMessages: args.Talk == true && privateMessages is not { Length: > 0 } ? null : privateMessages);
                 if (supplies is { Count: > 0 }) c.StorySupplies = supplies;
                 c.HarnessSceneNarration = new(c.SceneId, c.Version);
-                if (!combatAgent) { Show(c, narrative, args.Seen, args.Heard, privateMessages); Revealed.Name(c, args.PlaceName); SceneMusic.Feel(c, args.Mood); }
+                if (!combatAgent) { Show(c, narrative, args.Seen, args.Heard, privateMessages); Revealed.Name(c, args.PlaceName); SceneMusic.Feel(c, args.Mood); if (args.Complete != false && args.Talk != true) ScenePressure.Note(c, args.Pressure, ScenePressure.Settled(intent)); }
                 if (args.Continuity is not null) intent.Continuity = NarrativeContinuities.Merge(intent.Continuity, args.Continuity);
                 if (grants is { Length: > 0 })
                     intent.StoryAcquisitions = (intent.StoryAcquisitions ?? []).Concat(grants)
@@ -847,6 +849,8 @@ public sealed record NarrativeHarnessArgs([property: System.Text.Json.Serializat
     // The words were for a teammate: they stand by themselves, and nobody else has anything to say to them.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Talk = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? PlaceName = null,
+    // Whether somebody presses the party here, and whether this round moved it on (ScenePressure).
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Pressure = null,
     // How the scene feels now, for the music (SceneMusic).
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Mood = null)
 {
@@ -854,9 +858,10 @@ public sealed record NarrativeHarnessArgs([property: System.Text.Json.Serializat
     // host is told the true name, and the story is where it must not appear before the adventure lets it out.
     public NarrativeHarnessArgs Disguised(Domain.Campaign c)
     {
+        // So is a place whose title nobody has heard, unless this very passage tells it (heard) or gives the place that name.
         var hidden = ContentRuntime.World(c).Npcs.Where(n => n.SceneId == c.SceneId && n.KnownAs is not null).ToArray();
-        if (hidden.Length == 0) return this;
-        string Told(string text) => hidden.Aggregate(text, (t, n) => t?.Replace(n.Name, n.KnownAs, StringComparison.Ordinal)!);
+        var veil = Revealed.Veil(c, [.. Heard ?? [], .. PlaceName is { } given ? new[] { given } : []]);
+        string Told(string text) => veil(hidden.Aggregate(text, (t, n) => t?.Replace(n.Name, n.KnownAs, StringComparison.Ordinal)!));
         return this with
         {
             Narrative = Told(Narrative), Private = Private is null ? null : Told(Private), Paragraphs = Paragraphs?.Select(Told).ToArray(),

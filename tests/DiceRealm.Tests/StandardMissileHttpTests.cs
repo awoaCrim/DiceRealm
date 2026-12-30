@@ -51,7 +51,10 @@ internal static class StandardMissileHttpTests
             var raced = await Task.WhenAll(requests.Select(r => h.Send(id, r)));
             Check.Equal(1, raced.Count(r => r.IsSuccessStatusCode)); Check.Equal(1, raced.Count(r => r.StatusCode == HttpStatusCode.Conflict));
             int winner = Array.FindIndex(raced, r => r.IsSuccessStatusCode); var response = (await raced[winner].Content.ReadFromJsonAsync<ActionResponse>())!; s = response.Snapshot;
-            Check.Equal(4, dice.Count); Check.Equal(hp, s.Character.Required().HitPoints); Check.Equal(46, s.Combat!.Units.Single(u => u.Id == "guardian").HitPoints);
+            Check.Equal(4, dice.Count); Check.Equal(hp, s.Character.Required().HitPoints);
+            // The guest reads how hurt it looks, the host's seat its hit points.
+            Check.True(s.Combat!.Units.Single(u => u.Id == "guardian") is { HitPoints: 0, ArmorClass: 0, Wound: "hurt" });
+            Auth(h, owner.AccessToken); Check.Equal(46, (await h.Get(id))!.Combat!.Units.Single(u => u.Id == "guardian").HitPoints); Auth(h, guest.AccessToken);
             Check.Equal(2, s.Combat.Log.Count(e => e.Kind == "missile_blocked")); Check.Equal(1, s.Combat.Log.Count(e => e.Kind == "missile_damage"));
             Check.Equal(1, CharacterEngine.Value(s.Character, "Spell Slots (1st)")); Check.True(s.Combat.Standard!.Wait is null);
             await h.DisposeAsync(); h = await Host.Start(root, dice: dice); Auth(h, guest.AccessToken);

@@ -199,6 +199,7 @@ dialog.pl-detail:focus{outline:none}
 .pl-token-signs{position:absolute;right:calc(-4px*var(--inv,1));top:22%;display:grid;gap:calc(2px*var(--inv,1))}
 .pl-token-signs .glyph{display:grid;place-items:center;box-sizing:border-box;width:calc(20px*var(--inv,1));height:calc(20px*var(--inv,1));padding:calc(3px*var(--inv,1));border-radius:50%;background:var(--ink);color:var(--sign)}
 .pl-token-signs .glyph svg{width:100%;height:100%}
+.pl-token-signs>b{display:grid;place-items:center;height:calc(20px*var(--inv,1));padding:0 calc(3px*var(--inv,1));border-radius:calc(10px*var(--inv,1));background:var(--ink);color:var(--text);font:600 calc(12px*var(--inv,1))/1 var(--ui)}
 .pl-token-signs .glyph.is-boon{color:var(--accent-hover)}
 .pl-token-signs .glyph.is-bane{color:var(--danger)}
 
@@ -395,8 +396,8 @@ button.pl-chip:is(:hover,:focus){color:var(--accent);outline:none}
 .pl-banner.is-on{animation:pl-banner 1.7s var(--ease) forwards}
 @keyframes pl-banner{0%{opacity:0;letter-spacing:.6em}20%{opacity:1;letter-spacing:var(--track-3)}75%{opacity:1}100%{opacity:0}}
 /* 先攻条：战斗时沿地图顶部一排头像，当前行动者放大、金环；敌方暗红环。 */
-.pl-turns{position:absolute;top:16px;left:50%;z-index:6;display:flex;align-items:flex-end;gap:var(--s-1);margin:0;padding:var(--s-2) var(--s-3);
-  list-style:none;transform:translateX(-50%);overflow-x:auto;scrollbar-width:none}
+.pl-turns{position:absolute;top:16px;left:50%;z-index:6;display:flex;align-items:safe flex-end;gap:var(--s-1);margin:0;padding:var(--s-2) var(--s-3);
+  list-style:none;transform:translateX(-50%);overflow:auto hidden;overscroll-behavior:contain;scrollbar-width:none}
 /* 战斗页（用户 2026-12-29 给的版式）：左边一条细栏，中间棋盘铺到窗边，右边一列剧情；先攻条、行动栏、缩放都浮在棋盘上，不套框。 */
 .is-railed :is(.pl-win[data-win=map],.pl-win[data-win=story],.pl-win[data-win=party],.pl-win[data-win=events],.pl-win[data-win=host]){border:0;border-image:none;border-radius:0;box-shadow:none}
 .is-railed .pl-win:not([data-win=map]){border-left:1px solid var(--edge-quiet);max-height:none!important;height:100%!important}
@@ -425,11 +426,11 @@ button.pl-chip:is(:hover,:focus){color:var(--accent);outline:none}
 /* 在等谁：棋盘左上角一枚小签。 */
 .is-railed .pl-who{position:absolute;left:80px;top:16px;max-width:240px;flex-wrap:wrap;column-gap:var(--s-3);padding:0 var(--s-3);border-radius:var(--cut-2);corner-shape:bevel;background:var(--hud-glass)}
 .is-railed .pl-who[hidden]{display:none}
-.is-fighting .pl-turns{align-items:center;gap:var(--s-2);box-sizing:border-box;padding:var(--s-3) var(--s-4);background:var(--hud-glass)}
+.is-fighting .pl-turns{align-items:safe center;gap:var(--s-2);box-sizing:border-box;padding:var(--s-3) var(--s-4);background:var(--hud-glass)}
 .is-fighting .pl-turn{gap:var(--s-1);width:48px}
 .is-fighting .pl-turn-face{width:48px;height:48px}
 .is-fighting .pl-turn-hp{width:44px}
-.is-fighting .pl-turn-name{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.is-fighting .pl-turn-name{position:absolute;top:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .is-fighting .is-many .pl-turn,.is-fighting .is-many .pl-turn-face{width:40px}
 .is-fighting .is-many .pl-turn-face{height:40px}
 .is-fighting .is-many .pl-turn-hp{width:36px}
@@ -1071,6 +1072,7 @@ body:has(dialog[open]) .pl-tip{visibility:hidden}
 @media (prefers-reduced-motion:reduce){.pl-mate-cursor{transition:none}.pl-ping i{animation:none;transform:scale(.6)}.pl-ping i+i{transform:scale(1)}}
 .msg-tell{display:inline-flex;align-items:center;gap:var(--s-1);height:28px;padding:0 var(--s-2) 0 var(--s-1);border:0;border-radius:var(--cut-2);background:none;color:var(--text-3);font-size:var(--fs-sm);cursor:pointer;opacity:0;transition:opacity .16s var(--ease)}
 .msg:is(:hover,:focus-within) .msg-tell{opacity:1}
+@media (hover:none){.msg-tell{opacity:1}}
 .msg-tell:hover,.msg-tell:focus-visible{color:var(--accent);outline:none}
 /* 天然 20 / 天然 1：全桌闪一下，写出是谁掷的。 */
 .pl-fate{position:absolute;inset:0;z-index:12;display:grid;place-content:center;justify-items:center;gap:var(--s-1);color:var(--accent);pointer-events:none;opacity:0}

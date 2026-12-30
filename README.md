@@ -18,7 +18,7 @@
 | `content/` | 内置的战斗主持提示词 |
 | `schemas/` | 剧本、地图、提示词等 JSON 格式 |
 | `tests/` | 服务端规则与 HTTP 集成测试；也为浏览器巡检提供测试房间 |
-| `scripts/qa/play-tour.mjs` | 玩家页浏览器巡检（无头 Chrome） |
+| `scripts/qa/` | 玩家页的自动冒烟，和在浏览器里检查的做法 |
 | `docs/` | 协议与使用说明 |
 
 ## 运行
@@ -51,15 +51,7 @@ cd client-workbench && npm test                             # 网页逻辑（nod
 npm --prefix agent-host test
 ```
 
-玩家页巡检：先让测试项目起一个测试房间，再用无头 Chrome 走一遍，截图和控制台错误写到输出目录。`CHROME` 指向 Chrome 或 Chromium 可执行文件；测试房间在出现 `<状态文件>.stop` 时退出。
-
-```bash
-dotnet run --project tests/DiceRealm.Tests -- --play-browser /tmp/tour.json &
-CHROME=/path/to/chrome node scripts/qa/play-tour.mjs /tmp/tour.json /tmp/tour-out
-touch /tmp/tour.json.stop
-```
-
-战斗巡检用 `--play-combat-browser`（可加 `wizard`、`caster`、`party`），巡检脚本加对应的 `--combat`、`--wizard`、`--caster`、`--party`；`--play-browser` 配 `--join` 走新玩家加入。
+改了玩家页先跑冒烟：`cd client-workbench && npm run smoke`（要装有 Chrome，约 25 秒，不调用真实模型）。画面仍要在浏览器里看：测试项目能起一间不调用真实模型的测试房间，做法见[玩家页实机检查](scripts/qa/README.md)。
 
 ## 许可与内容
 

@@ -25,16 +25,18 @@ public static partial class SharedBoard
         return new(c.Version, c.SceneId, new(map.Id, map.Title, map.Version, map.ContentHash, map.ImageUrl, map.Width, map.Height, map.Grid) { Purpose = map.Purpose },
             entities.Select(e =>
             {
-                var stats = Statistics(c, e); var p = PlacementOn(e, map.Id)!;
+                var stats = Statistics(c, e); var p = PlacementOn(e, map.Id)!; bool veiled = Veiled(c, e, publicOnly);
                 return new BoardTokenView(e.Id, e.Id[..8], e.Appearance.Name, e.Kind, About(c, e), BoardArt.Icon(e),
-                    p.X, p.Y, p.OnMap, CanControl(c, e), e.Appearance.Visibility, stats?.HitPoints, stats?.MaxHitPoints,
-                    stats?.Conditions ?? [], p.Path, e.ActorId) { NpcId = e.Source.Kind == "npc" ? e.Source.Id : e.Source.Kind == "enemy" ? ContentRuntime.FindEncounter(c, e.Source.EncounterId)?.Enemies.FirstOrDefault(x => x.Id == e.Source.Id)?.NpcId : null, Surrendered = stats?.Surrendered, Size = stats?.Size ?? (e.Source.Kind == "enemy" ? ContentRuntime.FindEncounter(c, e.Source.EncounterId)?.Enemies.FirstOrDefault(x => x.Id == e.Source.Id) is { } sized ? StandardMonsters.Size(sized) : null : null) };
+                    p.X, p.Y, p.OnMap, CanControl(c, e), e.Appearance.Visibility, veiled ? null : stats?.HitPoints, veiled ? null : stats?.MaxHitPoints,
+                    stats?.Conditions ?? [], p.Path, e.ActorId) { NpcId = e.Source.Kind == "npc" ? e.Source.Id : e.Source.Kind == "enemy" ? ContentRuntime.FindEncounter(c, e.Source.EncounterId)?.Enemies.FirstOrDefault(x => x.Id == e.Source.Id)?.NpcId : null, Surrendered = stats?.Surrendered, Wound = veiled && stats is { HitPoints: { } hp, MaxHitPoints: { } max } ? Wounds.Of(hp, max) : null, Size = stats?.Size ?? (e.Source.Kind == "enemy" ? ContentRuntime.FindEncounter(c, e.Source.EncounterId)?.Enemies.FirstOrDefault(x => x.Id == e.Source.Id) is { } sized ? StandardMonsters.Size(sized) : null : null) };
             }).ToArray(),
             [], // Legacy response field; operation history is no longer recorded or exposed.
             (c.Board?.Moves ?? []).Where(m => m.Status == "pending" && m.Origin.MapId == map.Id && m.Destination.MapId == map.Id &&
                 ids.Contains(m.EntityId) && (m.ActorId == c.ActingActorId || PartyEngine.IsHost(c)))
                 .Select(m => new BoardMoveView(m.Id, m.EntityId, m.Destination.X, m.Destination.Y, m.Destination.Path, m.RulingId)).ToArray());
     }
+    // On a player's page the numbers of whoever is not of the party stay with the host.
+    private static bool Veiled(Campaign c, BoardEntity e, bool publicOnly) => !publicOnly && !PartyEngine.IsHost(c) && e.ActorId.Length == 0;
     // A foe's piece goes by the foe's own name; what it is stands beside it.
     private static string About(Campaign c, BoardEntity e) => e.Appearance.Summary.Length > 0 || e.Source.Kind != "enemy" ? e.Appearance.Summary
         : ContentRuntime.FindEncounter(c, e.Source.EncounterId)?.Enemies.FirstOrDefault(x => x.Id == e.Source.Id) is { } foe && NpcNames.Kind(c, foe) is var kind && kind != e.Appearance.Name ? kind : "";
@@ -53,8 +55,10 @@ public static partial class SharedBoard
         Character? character = entity.ActorId.Length > 0
             ? PartyEngine.Snapshot(c).Members.Single(p => p.Id == entity.ActorId).Character : entity.Character;
         if ((publicOnly || !PartyEngine.IsHost(c)) && character is not null) character = character with { Build = null, Creation = null };
+        var stats = Statistics(c, entity);
+        if (Veiled(c, entity, publicOnly)) (stats, character) = (stats is null ? null : new(Conditions: stats.Conditions, Size: stats.Size) { Surrendered = stats.Surrendered }, null);
         return new(c.Version, entity.Id, entity.Appearance.Name, entity.Kind, About(c, entity), BoardArt.Icon(entity),
-            entity.ActorId, entity.FactionId, CanControl(c, entity), Statistics(c, entity),
+            entity.ActorId, entity.FactionId, CanControl(c, entity), stats,
             !publicOnly && PartyEngine.IsHost(c) ? entity.Source : null, character);
     }
     public static BoardEntity Find(Campaign c, string id) => c.Board?.Entities.FirstOrDefault(e => e.Id == id) ?? throw Missing();

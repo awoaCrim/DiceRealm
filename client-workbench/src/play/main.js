@@ -7,6 +7,7 @@ import {createPendingStore} from '../pending.js';
 import {createFightColumn,createStoryFeed,isEventMessage} from '../story.js';
 import {createDialogHost} from '../workspace-dialog.js';
 import {renderWorld} from '../world.js';
+import {same} from '../same.js';
 import {createCharacterWindow} from './character.js';
 import {openReport,fightBest} from './report.js';
 import {createScreen} from './screen.js';
@@ -145,12 +146,12 @@ function play(connection,pending,first){
   const fighting=()=>snapshot?.combat?.status==='active';
   // The map lies in its own window; opened big (M) that window has the whole screen.
   // A battle is framed above the action bar whether or not it is one's turn: hidden, its last height holds.
-  const map=createMapPane(screen.mapSlot,{read:ctx.read,placesSlot:screen.placesSlot,zoomSlot:screen.zoomSlot,table:screen.table,onSay:say,members:()=>snapshot?.party?.members||[],people:()=>[...snapshot?.world?.npcs||[],...snapshot?.world?.faces||[]],onArea:screen.units.area,onFaces:()=>render(),onNatural:(face,id)=>{const u=snapshot.combat?.units?.find(x=>x.id===id);screen.drama(face,nameUnits(snapshot.combat?.units).get(id)?.name||who(id),u?.team==='enemy');},onCue:shimmer,onPing:at=>signal({kind:'ping',...at}),onHand:hand=>live.tell(hand),names:id=>names([id]),onPlaying:(on,active,through,units,round)=>{replaying=on;replayActive=active||null;replayRound=on?round||0:0;ctx.replayThrough=on?through:null;replayUnits=on?units:null;render();feed.refreshShared();},hold:()=>card.landing,onMapless:screen.mapless,// The bar's room stays kept for it while others act: the field does not jump from turn to turn.
+  const map=createMapPane(screen.mapSlot,{read:ctx.read,placesSlot:screen.placesSlot,zoomSlot:screen.zoomSlot,table:screen.table,onSay:say,members:()=>snapshot?.party?.members||[],people:()=>[...snapshot?.world?.npcs||[],...snapshot?.world?.faces||[]],onArea:screen.units.area,onFaces:()=>render(),onNatural:(face,id)=>{const u=snapshot.combat?.units?.find(x=>x.id===id);screen.drama(face,nameUnits(snapshot.combat?.units).get(id)?.name||who(id),u?.team==='enemy');},onCue:shimmer,onPing:at=>signal({kind:'ping',...at}),onHand:hand=>live.tell(hand),names:id=>names([id]),onPlaying:(on,active,through,units,round)=>{replaying=on;replayActive=active||null;replayRound=on?round||0:0;ctx.replayThrough=on?through:null;replayUnits=on?units:null;render();feed.refreshShared();},hold:()=>card.falling,onMapless:screen.mapless,// The bar's room stays kept for it while others act: the field does not jump from turn to turn.
     inset:()=>screen.mapOpen||screen.railed?(bar.element.hidden?screen.mapOpen?0:screen.barRow():bar.element.offsetHeight+24):bar.element.hidden?screen.barRow():0,onMove:option=>act(option),onTarget:(id,options)=>targeting==='missile'?allocate(options[0]):!targeting&&!picking?takeUp():aim(options,picking?.aim?picking.label:'选择攻击方式'),onPick:pickCentre});
   const live=createLive({campaignId:connection.campaignId,accessToken:connection.accessToken,onHand:(id,hand)=>map.mate(id,hand)});
   // A first game's guide: what to type, the map, and a fight's attack and end of turn.
   const tips=createTips(storage,{onDone:()=>render()});screen.element.append(tips.element);
-  const alerts=createAlerts({onOpen:to=>to.startsWith('report:')?report(to.slice(7)):to==='journal'?openJournal():to==='items'?character.show('items'):to==='character'?character.show('overview'):screen.windows.toggle('events',true),onBack:payload=>void hand(payload)});
+  const alerts=createAlerts({onOpen:to=>to.startsWith('report:')?report(to.slice(7)):to==='journal'?openJournal():to==='board'?openJournal('board'):to==='items'?character.show('items'):to==='character'?character.show('overview'):screen.windows.toggle('events',true),onBack:payload=>void hand(payload)});
   screen.element.append(alerts.element);
   root.replaceChildren(screen.element);
   screen.input.value=storage.getItem(draftKey)||'';
@@ -166,6 +167,12 @@ function play(connection,pending,first){
       catch(error){if(error.unconfirmed&&again)continue;if(alive)alerts.show([{sign:'gift',title:error.message,tone:'bad'}]);break;}
     }
     await refreshing;if(alive)await refresh().catch(()=>{});
+  }
+  // The table's own board (table-notes.js). A refusal is the board's to show.
+  const watching=new Set();
+  async function note(payload){
+    try{await api.request('party/notes',connection,{requestId:newUuid(),...payload},{timelineId:timeline()});}
+    finally{await refreshing;if(alive)await refresh().catch(()=>{});}
   }
   async function tellMate(source,to){
     try{await api.request('story-tell',connection,{requestId:newUuid(),source,to},{timelineId:timeline()});}
@@ -256,7 +263,7 @@ function play(connection,pending,first){
     drawWords();
     feed.setTelling({actionId:session?.actionId&&turn.blocksInput(session.phase)?session.actionId:'',actors:othersActing});
     screen.update({
-      lobby:lobbyModel(snapshot),book:bookModel(snapshot),chapter:{...chapterModel(shown),...(opening?{place:snapshot.opening.adventure||snapshot.name||''}:{}),telling:!!(session?.actionId&&turn.blocksInput(session.phase))||othersActing.length>0,...(replayRound&&shown.combat?.status==='active'?{round:replayRound}:{})},party:partyModel(shown).map(m=>replaying&&shown.combat?.status==='active'?{...m,current:m.id===replayActive}:m).map(m=>spoken.has(m.id)?{...m,said:spoken.get(m.id).text}:m),goals:opening?[]:goalsModel(snapshot),
+      lobby:lobbyModel(snapshot),begins:turn.canStartOpening(t),book:bookModel(snapshot),chapter:{...chapterModel(shown),...(opening?{place:snapshot.opening.adventure||snapshot.name||''}:{}),telling:!!(session?.actionId&&turn.blocksInput(session.phase))||othersActing.length>0,...(replayRound&&shown.combat?.status==='active'?{round:replayRound}:{})},party:partyModel(shown).map(m=>replaying&&shown.combat?.status==='active'?{...m,current:m.id===replayActive}:m).map(m=>spoken.has(m.id)?{...m,said:spoken.get(m.id).text}:m),goals:opening?[]:goalsModel(snapshot),
       thinking:sending||entering||['working','stopping'].includes(session?.phase)||joined(),who:seatsModel(seats,{self:me(),names:id=>names([id]),words,telling:hostTelling}),writing:writing.length?(names(writing)||'队友')+'正在输入':'',loading:!feedLoaded,stage:sending?'understand':session?.stage||'',
       // Until the seat's first own action: three things it could say, when it could say them now.
       examples:!tips.seen('acted')&&!opening&&!out&&turn.canSend(t)&&!sending&&!record&&session?.phase!=='needsAnswer'?examplesModel(snapshot):[],
@@ -284,7 +291,7 @@ function play(connection,pending,first){
     for(const o of picking?.aim?picking.options:[])for(const id of o.aims)aimed.set(id,[...(aimed.get(id)||[]),o]);
     // What reaches only oneself is confirmed at one's own piece, a spell as much as Dodge.
     const own=aimed?.size===1&&aimed.has(me());
-    const aiming=own?{hint:'点自己的棋子，确认「'+picking.label+'」 · Esc 取消',verb:picking.label,name:picking.label,own:true,targets:aimed,foes:false}
+    const aiming=own?{hint:'再点一次「'+picking.label+'」 · Esc 取消',verb:picking.label,name:picking.label,own:true,targets:aimed,foes:false}
       :aimed?{hint:'选择「'+(picking.name||picking.label)+'」的目标 · Esc 取消',verb:picking.whole?picking.label:'施放',name:picking.name||picking.label,targets:aimed,foes:false}
       :targeting==='attack'?{hint:'选择攻击目标 · Esc 取消',verb:'攻击',strike:true,targets:view.attacks,foes:true}
       :targeting==='missile'?{hint:(wait?.why||'')+' 点击目标分配一枚 · Esc 回到卡片',verb:'分配一枚飞弹',targets:missiles,foes:false}:null;
@@ -305,7 +312,7 @@ function play(connection,pending,first){
     tips.update(card.view||document.querySelector('dialog[open]')?[]:[
       ['say',screen.input.closest('.pl-composer'),'在这里写下你的角色想做什么，就像对主持说话，按回车发送。','start'],
       ['map',screen.isMapless||!screen.windows.state('map').open||snapshot.combat?.status==='active'?null:screen.map,'这是地图：拖动平移，滚轮缩放，悬停地点看介绍。想去哪里，在输入框里说。'],
-      ['attack',bar.element.querySelector('.pl-slot[aria-label="攻击"]'),'轮到你了：先点一个行动，再点目标；闪避、疾走这类点自己。够不着时先在地图上点一格走过去。'],
+      ['attack',bar.element.querySelector('.pl-slot[aria-label="攻击"]'),'轮到你了：先点一个行动，再点目标；闪避、疾走这类再点一次。够不着时先在地图上点一格走过去。'],
       // Only once the action is spent, when ending the turn is what is left to do.
       ['end',snapshot.combat?.status==='active'&&!unusedTurn(combatView(snapshot)).length?bar.element.querySelector('.pl-act.is-end:not([aria-disabled="true"])'):null,'这一回合做完了，点「结束回合」交给下一位。']]);
   }
@@ -324,10 +331,10 @@ function play(connection,pending,first){
       h('div.pl-seen-text',{},...memberLines(seen).slice(1))))});
   }
   // The seat's quests, people, places and clues: the workbench world record, read-only for a player.
-  function openJournal(){
-    const world={get snapshot(){return snapshot;},face:map.person,read:ctx.read,scope:pending.scope,hasPending:()=>!!pendingRecord(),
+  function openJournal(kind='quest'){
+    const world={get snapshot(){return snapshot;},maps:()=>library?.maps||[],note:payload=>note(payload),watch:tell=>{watching.add(tell);return ()=>watching.delete(tell);},face:map.person,read:ctx.read,scope:pending.scope,hasPending:()=>!!pendingRecord(),
       refresh:()=>refresh(),report:error=>{status=error.message;render();}};
-    read('journal').open({title:'手记',render:({body})=>renderWorld(body,world)});
+    read('journal').open({title:'手记',render:({body})=>renderWorld(body,world,kind)});
   }
 
   // GET only. A same-version snapshot can still carry newer action progress, so actions are always re-read.
@@ -340,7 +347,7 @@ function play(connection,pending,first){
         const value=await api.request('snapshot',connection);
         if(!alive)return;
         offline=false;
-        if(JSON.stringify(value)!==JSON.stringify(snapshot))apply(value);
+        if(!same(value,snapshot))apply(value);
         await readAdventure(await adventure);
         readMaps(await maps);
         afterRead();
@@ -359,7 +366,7 @@ function play(connection,pending,first){
       feed=newFeed();old.replaceWith(feed.element);oldEvents.replaceWith(feed.events);feed.mounted();session=null;fightColumn.reset();
       void feed.loadLatest(snapshot.version,{live:false});
     }else{feed.pictured();void feed.loadLatest(snapshot.version);}
-    render();
+    render();for(const tell of watching)tell();
   }
   async function readAdventure(read){
     const generation=++readGeneration,current=()=>alive&&generation===readGeneration;
@@ -478,6 +485,8 @@ function play(connection,pending,first){
   function syncCard(){
     card.mount(fighting()?screen.cardDock:screen.cardSlot);
     const view=card.view,roll=snapshot.pendingRoll,intent=snapshot.pendingIntent,wait=respondModel(snapshot);
+    // Something else to decide does not wait until the die has been read at leisure.
+    if(card.landing&&(roll&&roll.id!==view?.roll?.id||intent||wait||openAsk()))card.hurry();
     if(view?.kind==='roll')roll?.id===view.roll.id?card.show(rollCard()):card.hide();
     else if(view?.kind==='intent')intent?.id===view.intent.id?card.show(intentCard()):card.hide();
     else if(view?.kind==='ask')openAsk()?.intentId===view.ask.intentId?card.show(askCard()):card.hide();
@@ -631,12 +640,14 @@ function play(connection,pending,first){
   // A foe pressed before anything was taken up: the attack is, and the next press on it strikes.
   function takeUp(){tips.done('attack');card.hide();targeting='attack';render();}
   function pickGroup(group){
-    const again=picking?.whole&&picking.kind===group.kind;picking=null;
+    const again=picking?.whole&&picking.kind===group.kind,own=again&&picking.own;picking=null;
     if(card.view?.anchor===group.name)return card.hide();
     if(group.kind==='combat.attack'){tips.done('attack');targeting=targeting==='attack'?null:'attack';render();}
     // Ending the turn with an action or bonus action still usable asks once.
     else if(group.kind==='combat.end_turn'&&unusedTurn(combatView(snapshot)).length)
       card.show({kind:'actions',title:group.name,anchor:group.name,ask:'还有'+unusedTurn(combatView(snapshot)).join('和')+'没用',options:[{...group.options[0],label:'结束回合',details:null}],busy:sending||!!pendingRecord(),version:snapshot.version});
+    // What one does by oneself is confirmed where the hand already is: the same button (or its key) again, or one's own piece.
+    else if(own&&selfPick(group,me()))act(group.options[0]);
     else if(wholePick(group)){targeting=null;card.hide();picking=again?null:wholePick(group);render();}
     else if(group.direct)act(group.options[0]);
     else{

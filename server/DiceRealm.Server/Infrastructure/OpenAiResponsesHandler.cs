@@ -56,6 +56,7 @@ public sealed class OpenAiResponsesHandler : DelegatingHandler
             // The Responses API checks schemas strictly unless told not to; the tools' schemas have optional fields.
             body["tools"] = new JsonArray(tools.Select(t => { var f = t!["function"]!.DeepClone().AsObject(); f["type"] = "function"; f["strict"] = false; return (JsonNode)f; }).ToArray());
         if (chat["reasoning_effort"] is { } effort) body["reasoning"] = new JsonObject { ["effort"] = (string)effort! };
+        if (chat["temperature"] is { } temperature) body["temperature"] = (double)temperature!;
         if (chat["max_tokens"] is { } most) body["max_output_tokens"] = (int)most!;
         if (chat["response_format"] is { } format) body["text"] = new JsonObject { ["format"] = format.DeepClone() };
         return body;

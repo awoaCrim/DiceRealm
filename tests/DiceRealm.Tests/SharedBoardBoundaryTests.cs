@@ -61,7 +61,8 @@ internal static class SharedBoardBoundaryTests
         var guest = await HarnessBoundaryTests.Guest(h, owner with { Snapshot = settled.Snapshot });
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
         detail = (await h.Http.GetFromJsonAsync<BoardTokenDetail>($"/api/v1/campaigns/{id}/board/tokens/{npcId}"))!;
-        Check.True(detail.Character is not null && detail.Character.Build is null && detail.Source is null);
+        // Somebody else's numbers are the host's: a player reads who it is and what state it is in.
+        Check.True(detail.Character is null && detail.Source is null && detail.Statistics is null or { HitPoints: null, ArmorClass: null, Abilities: null, Inventory: null }, HarnessJson.Serialize(detail));
         Check.True(!detail.CanControl); Check.Equal(0, dice.Count);
 
         // The dead walk nowhere, but the host may tell that a companion drags them along.

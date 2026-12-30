@@ -23,6 +23,8 @@ internal sealed class HarnessProviderSettings(IConfiguration configuration)
     // The host telling the story takes a looser hand than a fight or an errand of the server's own.
     private readonly double story = RuntimeSettings.Temperature(configuration, true), everyday = RuntimeSettings.Temperature(configuration, false);
     public double Temperature(bool writing) => writing ? story : everyday;
+    // On the OpenAI protocols a model that thinks takes its own temperature, 1, and refuses a request with another.
+    public double? OpenAiTemperature(bool writing, string thinking) => Temperature(writing) is var set && (thinking == "off" || set == 1) ? set : null;
     public bool IncludeThoughts { get; } = RuntimeSettings.Read(configuration, "HarnessAi:IncludeThoughts") == 1;
     public int RetryCount { get; } = RuntimeSettings.Read(configuration, "HarnessAi:RetryCount");
     public int RetryInitialDelayMilliseconds { get; } = RuntimeSettings.Read(configuration, "HarnessAi:RetryInitialDelayMilliseconds");

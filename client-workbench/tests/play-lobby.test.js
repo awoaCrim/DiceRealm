@@ -24,8 +24,21 @@ test('the lobby shows the brief as written and one button; while the opening is 
   const model=lobbyModel(table('b',[seat('a','铁锋'),seat('b','阿瓜')],{brief:[{label:'报酬',text:'每人 10 金币'}]}));
   lobby.update(model);assert.match(lobby.element.textContent,/报酬每人 10 金币/);
   lobby.element.querySelector('.pl-lobby-act').dispatchEvent('click');assert.deepEqual(did,[true]);
+  // Getting ready is open at any time; beginning only when it can be done.
+  lobby.update(model,{open:false});assert.ok(!lobby.element.querySelector('.pl-lobby-act').disabled);
+  lobby.update(lobbyModel(table('a',[seat('a','铁锋'),seat('b','阿瓜')])),{open:false});assert.ok(lobby.element.querySelector('.pl-lobby-act').disabled);
   lobby.update(model,{writing:true});assert.equal(lobby.element.querySelector('.pl-lobby-act'),null);
   lobby.update(null);assert.equal(lobby.element.hidden,true);
+});
+
+test('beginning without somebody names them first, and the next press goes on without them',()=>{
+  const did=[],lobby=createLobby({onBegin:()=>did.push('begin'),onReady:on=>did.push(on)}),act=()=>lobby.element.querySelector('.pl-lobby-act');
+  const both=[seat('a','铁锋'),seat('b','阿瓜'),seat('c','露露',{online:false})];
+  lobby.update(lobbyModel(table('a',both)));act().dispatchEvent('click');assert.deepEqual(did,[]);assert.equal(act().textContent,'不等阿瓜、露露，开始');
+  // Somebody got ready meanwhile: who is left is said anew.
+  lobby.update(lobbyModel(table('a',both,{ready:['b']})));assert.equal(act().textContent,'开始跑团');
+  act().dispatchEvent('click');assert.equal(act().textContent,'不等露露，开始');act().dispatchEvent('click');assert.deepEqual(did,['begin']);
+  const all=[seat('a','铁锋'),seat('b','阿瓜')];lobby.update(lobbyModel(table('a',all,{ready:['b']})));act().dispatchEvent('click');assert.deepEqual(did,['begin','begin']);
 });
 
 test('how hurt someone is has no word: unhurt is no mark, and what the rules turn on wears a sign',()=>{

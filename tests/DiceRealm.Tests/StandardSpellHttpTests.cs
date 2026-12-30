@@ -22,7 +22,7 @@ internal static class StandardSpellHttpTests
         });
     public static async Task AreaForeignWaitAndRestart()
     {
-        var dice = new SequenceDice(20, 19, 1, 6, 1, 1); var h = await Host.Start(dice: dice);
+        var dice = new SequenceDice(20, 15, 1, 6, 1, 1); var h = await Host.Start(dice: dice);
         try
         {
             var build = StandardAreaTests.ThunderCaster().Build!;
@@ -47,7 +47,7 @@ internal static class StandardSpellHttpTests
             string root = h.Root; await h.DisposeAsync(); h = await Host.Start(root, dice: dice); Auth(h, owner.AccessToken);
             Check.Equal(HttpStatusCode.Conflict, (await h.Send(id, roll)).StatusCode);
             Auth(h, guest.AccessToken); var resolved = await Post<ActionResponse>(h, id, "actions", roll); s = resolved.Snapshot;
-            Check.Equal(6, dice.Count); Check.Equal(hp - 6, s.Character.Required().HitPoints); Check.Equal(44, s.Combat!.Units.Single(u => u.Id == "guardian").HitPoints);
+            Check.Equal(6, dice.Count); Check.Equal(hp - 6, s.Character.Required().HitPoints); Check.Equal("hurt", s.Combat!.Units.Single(u => u.Id == "guardian").Wound);
             Check.True(s.Combat.Standard!.Wait is null); Check.Equal("player", s.Combat.ActiveActorId);
             await h.DisposeAsync(); h = await Host.Start(root, dice: dice); Auth(h, guest.AccessToken);
             var replay = await Post<ActionResponse>(h, id, "actions", roll); Check.True(replay.Replayed);
@@ -59,7 +59,7 @@ internal static class StandardSpellHttpTests
     {
         foreach (bool concentration in new[] { false, true })
         {
-            var dice = new SequenceDice(concentration ? [20, 19, 1, 11, 2, 10] : [20, 19, 1, 11]);
+            var dice = new SequenceDice(concentration ? [20, 15, 1, 11, 2, 10] : [20, 15, 1, 11]);
             var h = await Host.Start(dice: dice);
             try
             {

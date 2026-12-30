@@ -84,7 +84,7 @@ export function createPop(host){
   const tools=h('div.pop-tools',{},h('button.pop-tool',{type:'button','aria-label':'固定',title:'固定',onclick:()=>{tools.remove();pinned(card);hideCard();}},icon('thumbtack')));
   const menu=h('div.pop-menu',{popover:'manual',role:'menu'});
   host.append(card,menu);
-  let timer=0,over=null,held=false,kept=false;
+  let timer=0,over=null,held=false,kept=false,again=null;
   const isShown=()=>!!card.matches?.(':popover-open');
 
   // side: 'beside' its target (right, else left), 'under' it, or 'over' it.
@@ -130,6 +130,7 @@ export function createPop(host){
         const width=slim?0:store();card.style.width=width?width+'px':'';card.classList.toggle('is-slim',slim);
         side=at;clear=off;card.replaceChildren(...nodes,tools);open(card);settle(target,side);
         if(shown!==api)shown?.away();shown=api;
+        again=()=>{const fresh=[build()].flat().filter(Boolean);if(!fresh.length)hideCard();else if(!held)card.replaceChildren(...fresh,tools);};
         doc.addEventListener?.('pointermove',orphan,{passive:true});
         // Only a card cut short by its height fades out at the bottom.
         card.classList.toggle('is-clipped',card.scrollHeight>card.clientHeight+1);
@@ -140,6 +141,20 @@ export function createPop(host){
     // Of a target within a target, the inner one speaks.
     target.addEventListener('pointermove',event=>{if(event.popTold)return;event.popTold=true;if(over!==target&&pointed())show();});target.addEventListener('pointerleave',leave);
     target.addEventListener('focus',show);target.addEventListener('blur',leave);
+    // A finger held on something that is pressed for something else opens its card and keeps it, to be read and scrolled; the
+    // press itself is then no choice.
+    if(!tap)target.addEventListener('pointerdown',event=>{
+      if(event.pointerType!=='touch'||event.popHeld||menus.has(target))return;
+      event.popHeld=true;const from=[event.clientX,event.clientY];
+      const wait=setTimeout(()=>{end();show(event,0);if(!isShown())return;keep();
+        const eat=click=>{click.preventDefault();click.stopPropagation();};
+        doc.addEventListener('click',eat,true);doc.addEventListener('contextmenu',eat,true);
+        doc.addEventListener('pointerup',()=>setTimeout(()=>{doc.removeEventListener('click',eat,true);doc.removeEventListener('contextmenu',eat,true);}),{capture:true,once:true});
+      },450);
+      const move=e=>{if(Math.hypot(e.clientX-from[0],e.clientY-from[1])>10)end();};
+      const end=()=>{clearTimeout(wait);doc.removeEventListener('pointermove',move,true);doc.removeEventListener('pointerup',end,true);doc.removeEventListener('pointercancel',end,true);};
+      doc.addEventListener('pointermove',move,true);doc.addEventListener('pointerup',end,true);doc.addEventListener('pointercancel',end,true);
+    });
     if(tap)target.addEventListener('click',event=>{
       if(!touching())return;
       if(tap==='first'&&over===target&&kept){hideCard();return;}
@@ -176,5 +191,5 @@ export function createPop(host){
 
   // A menu under a target that something else opened (an item dropped there).
   function menuAt(target,nodes){const box=target.getBoundingClientRect();hideCard();closeMenu();menu.replaceChildren(...nodes);open(menu);place(menu,box.left,box.bottom+4);watch();menu.querySelector('input,button')?.focus({preventScroll:true});}
-  return {hover,menu:contextMenu,menuAt,hide:()=>{hideCard();closeMenu();}};
+  return {hover,menu:contextMenu,menuAt,refresh:()=>{if(isShown()&&over?.isConnected)again?.();},hide:()=>{hideCard();closeMenu();}};
 }

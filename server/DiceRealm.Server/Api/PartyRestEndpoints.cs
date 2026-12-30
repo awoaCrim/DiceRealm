@@ -24,6 +24,11 @@ public static class PartyRestEndpoints
             string credential = token(context);
             return await game.HandOver(id, credential, await ContentEndpoints.Read<PartyHandRequest>(context, 2048), context.RequestAborted);
         });
+        api.MapPost("/campaigns/{id}/party/notes", async (string id, HttpContext context, GameService game) =>
+        {
+            string credential = token(context);
+            return await game.WriteNote(id, credential, await ContentEndpoints.Read<TableNoteRequest>(context, 32768), context.RequestAborted);
+        });
         api.MapPost("/campaigns/{id}/party/signal", async (string id, HttpContext context, GameService game) =>
         {
             string credential = token(context);

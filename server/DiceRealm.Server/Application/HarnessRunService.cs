@@ -207,9 +207,13 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
                 return View(spoken, auth.Version, true);
             }
             RequireEnabled(auth);
-            // Work of this seat's own that broke off is taken up or let go first.
-            if (runs.ListActive(campaign, auth.ActorId).Any(r => r is { Status: "running", CancelRequested: false, CombatCommand: null } && !active.ContainsKey(Key(campaign, auth.ActorId, r.Id))))
-                throw HarnessJson.Conflict("harness_run_pending");
+            // Work of this seat's own that broke off is taken up first. One that broke off while the model was answering (the server went
+            // down under it) cannot be: it ends here as any lost answer does, and the new words go on from what had been done.
+            foreach (var broken in runs.ListActive(campaign, auth.ActorId).Where(r => r is { Status: "running", CancelRequested: false, CombatCommand: null } && !active.ContainsKey(Key(campaign, auth.ActorId, r.Id))))
+            {
+                if (!broken.Steps.Any(s => s.Kind == "model" && s.Status != "done")) throw HarnessJson.Conflict("harness_run_pending");
+                broken.Status = "unknown"; broken.Error = "harness_model_unknown"; broken.ExecutionStartedAt = null; runs.Save(broken);
+            }
             if (!opening) return await Say(campaign, token, auth, request, fingerprint, ct);
             // It is begun once: a second press, from another page too, is shown the one being written.
             if (runs.ListActive(campaign, auth.ActorId).FirstOrDefault(r => r is { Opening: true, Status: "running", CancelRequested: false }) is { } begun) return View(begun, true);
@@ -385,8 +389,8 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
                 try
                 {
                     active.Remove(key); entry.Cancellation.Dispose();
-                    // A fight's own ledger is the engine's; every other passage is read once more against the packs.
-                    if (run is { Status: "completed", Opening: false, CombatSessionId: null, Text.Length: > 0 }) told.Keep(new(run.CampaignId, token, run.TimelineId ?? "", [run.Id], run.Version, run.Text));
+                    // Every passage is read once more against the packs, a fight's when the fight is over.
+                    if (run is { Status: "completed", Text.Length: > 0 }) told.Keep(new(run.CampaignId, token, run.TimelineId ?? "", [run.Id], run.Version, run.Text));
                     if (!CampaignExecuting(run.CampaignId) && run is { Status: not "delegated", CombatSessionId: null }) told.Quiet(run.CampaignId);
                 }
                 finally { scheduling.Release(); }

@@ -52,6 +52,9 @@ public sealed class CombatUnit
     public BoardCombatPosition? BoardPosition { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StandardCombatUnit? Standard { get; set; }
+    // A player's own projection only: how badly a foe looks hurt (Wounds). Where it is set, the foe's numbers are left out (0).
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Wound { get; set; }
     // Read projections only: how far a party member's ready weapon strikes, for the map's reach overlay.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public WeaponReach? Strike { get; set; }

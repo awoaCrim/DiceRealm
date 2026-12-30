@@ -24,6 +24,10 @@ export function health(hp,max,own=false){
   return own&&hp*4<=max?'重伤':hp*2<=max?'浴血':'轻伤';
 }
 
+// How a unit of the fight stands. A foe on a player's page has no numbers, only what anyone sees of it (server: Wounds).
+const LOOKS={unhurt:'完好',hurt:'轻伤',bloodied:'浴血',down:'倒地'};
+export const unitHealth=u=>u.wound?LOOKS[u.wound]||'伤势未明':health(u.hitPoints,u.maxHitPoints,u.team!=='enemy');
+
 // The colour of a bar: steady, half or less (orange), a quarter or less (red).
 export const danger=share=>share<=.25?'grave':share<=.5?'hurt':'';
 export function bookModel(s){
@@ -100,7 +104,7 @@ export const spells=u=>(u.marks||[]).filter(m=>!STANCES.has(m.id));
 const held=(chips,u)=>[...spells(u).filter(m=>!chips.some(c=>c.kind==='buff'&&(c.spell===m.id||c.tag===ruleName(m.label))))
   .map(m=>({kind:'buff',tag:ruleName(m.label),text:ruleName(m.label),facts:'正在生效',spell:m.id})),...chips];
 function combatant(u,combat,self,ch,named,exact){
-  const st=u.standard||{},mine=u.id===self,wound=st.dead?'死亡':u.withdrawn?'已离场':st.yielded?'投降':health(u.hitPoints,u.maxHitPoints,u.team!=='enemy');
+  const st=u.standard||{},mine=u.id===self,wound=st.dead?'死亡':u.withdrawn?'已离场':st.yielded?'投降':unitHealth(u);
   const initiative=Number.isFinite(u.initiative)?['先攻',String(u.initiative)]:null;
   const saving=st.zeroHitPointUnconscious&&!st.dead&&!st.stable;
   return {wound:WOUND[wound]||'',signs:RULED.has(wound)?[wound]:[],id:u.id,self:mine,classId:ch?slug(ch.className):'',speciesId:ch?slug(ch.species):'',current:u.id===combat.activeActorId,foe:u.team==='enemy',name:named.name,kind:named.kind,mark:named.mark,gone:['死亡','已离场'].includes(wound),weapon:u.team==='enemy'?u.weapon||'':'',portrait:!!u.portrait,

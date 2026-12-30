@@ -36,14 +36,14 @@ export function newUuid(cryptoObj=globalThis.crypto) {
   if (!cryptoObj?.randomUUID) throw new Error('浏览器不支持安全请求编号。');
   return cryptoObj.randomUUID();
 }
-export const versioned = new Set(['actions/propose','content/library/activate','initial-adventure','room-config','difficulty','party/rest','party/travel','character-command','character/advancement/apply','characters/advancement/award','seats/revoke','rulings/respond','rulings/story','characters/adjust','archive','world/correct','adventure/correct','intents/respond','rolls/respond']);
+export const versioned = new Set(['actions/propose','content/library/activate','initial-adventure','room-config','difficulty','odds','party/rest','party/travel','character-command','character/advancement/apply','characters/advancement/award','seats/revoke','rulings/respond','rulings/story','characters/adjust','archive','world/correct','adventure/correct','intents/respond','rolls/respond']);
 export const mapMutations = new Set(['maps-publish','maps-select']);
 // Control receipts survive a load/restart; retry them with the original timeline, never a new id.
 export const saveMutations = new Set(['adventure-save','adventure-save-load','adventure-save-delete','adventure-restart']);
 // 正常产品边界：中立业务端点，不出现执行内核或工作区概念。
 export const adventureMutations = new Set(['adventure-writing','adventure-ready','adventure-act','adventure-opening','adventure-continue','adventure-stop']);
 // Writes an authorized seat may perform without host rights. Everything else stays host-only.
-export const seatMutations = new Set(['story-share','story-tell','party/hand','party/signal','actions/propose','character-command','character/advancement/apply','intents/respond','intents/answer','rolls/respond','adventure-writing','adventure-ready','adventure-act','adventure-opening','adventure-continue','adventure-stop']);
+export const seatMutations = new Set(['story-share','story-tell','party/hand','party/notes','party/signal','actions/propose','character-command','character/advancement/apply','intents/respond','intents/answer','rolls/respond','adventure-writing','adventure-ready','adventure-act','adventure-opening','adventure-continue','adventure-stop']);
 const readonlyPosts=new Set(['build-evaluate','build-persona','room-check','character/advancement/preview','characters/adjust-preview','rulings/story-preview']);
 const adventureReads = new Set(['adventure','adventure-progress','adventure-step','adventure-session']);
 const reads=new Set(['build-catalog','dm-overview','portrait-image','scene-art','npc-portrait','combat-overview','board-token','map-board','adventure-saves','content/library','room','model-requests','model-request','party-rest-options','character/sheet','character-references','world/memory','character/advancement','snapshot','content','maps','map','map-image','activity','activity-entry','rulings/story-options','changes',...adventureReads]);
@@ -55,7 +55,7 @@ export function storyFacts(facts) {
   if(list.length>maximumStoryFacts)throw new Error('每次最多选择 '+maximumStoryFacts+' 个事实。');
   return list;
 }
-const mutations=new Set([...saveMutations,...versioned,...mapMutations,...adventureMutations,'story-share','story-tell','party/hand','party/signal','party/skip','room-join','character-portrait','intents/answer']);
+const mutations=new Set([...saveMutations,...versioned,...mapMutations,...adventureMutations,'story-share','story-tell','party/hand','party/notes','party/signal','party/skip','room-join','character-portrait','intents/answer']);
 const sendMethods=list=>(Array.isArray(list)?list:[]).map(m=>({id:String(m?.id??''),description:String(m?.description??''),content:String(m?.content??'')}));
 // 来源可带可选 partId：同一事件/裁定下的多个精确私人片段各自独立；旧记录缺省视为同一片段。
 export const validPrivateSource=s=>['event','ruling'].includes(s?.kind)&&typeof s.id==='string'&&s.id.length>0&&s.id.length<=80&&Number.isInteger(s.sequence)&&s.sequence>=(s.kind==='event'?1:0)&&/^[a-f0-9]{64}$/i.test(s.revision)&&(s.partId==null||typeof s.partId==='string'&&s.partId.length<=80);
@@ -87,10 +87,12 @@ export function prepare(endpoint,p={}) {
     case 'initial-adventure': return {...common,adventure:p.adventure,prompt:String(p.prompt??''),methods:sendMethods(p.methods)};
     case 'room-config': return {...common,enabled:p.enabled===true,password:String(p.password??'')};
     case 'difficulty': return {...common,difficulty:p.difficulty};
+    case 'odds': return {...common,odds:p.odds===true};
     case 'party/rest': return {...common,kind:p.kind};
     case 'party/travel': return {...common,target:String(p.target??'')};
     case 'party/skip': return {requestId:p.requestId,actorId:p.actorId};
     case 'party/hand': return {requestId:p.requestId,operation:p.operation,itemId:p.itemId??null,quantity:p.quantity??1,cp:p.cp??0,to:p.to??null,from:p.from??null,on:p.on!==false};
+    case 'party/notes': return {requestId:p.requestId,operation:p.operation,noteId:p.noteId??null,revision:p.revision??0,title:p.title??null,text:p.text??null,on:p.on!==false,memoryId:p.memoryId??null,mapId:p.mapId||null,to:p.to?.length?p.to:null};
     case 'party/signal': return p.kind==='ping'?{kind:'ping',mapId:p.mapId,x:p.x,y:p.y,word:p.word}:{kind:'word',word:p.word};
     // The seat's own character operations (docs/character-play.md): equip, loadout, wear, attunement, unpack, execute, prepare, rest-choice.
     case 'character-command': return {...common,operation:p.operation,key:p.key,value:p.value??1,mode:'normal',choices:[...(p.choices||[])]};
@@ -382,6 +384,7 @@ function validResponse(endpoint,data) {
   if(endpoint==='story-tell')return typeof data?.snapshot?.id==='string'&&data.resolution?.kind==='story.share';
   if(endpoint==='party/skip')return typeof data?.snapshot?.id==='string'&&typeof data.resolution?.kind==='string';
   if(endpoint==='party/hand')return typeof data?.snapshot?.id==='string'&&Number.isInteger(data.snapshot.version)&&data.resolution?.kind==='party.hand';
+  if(endpoint==='party/notes')return typeof data?.snapshot?.id==='string'&&Number.isInteger(data.snapshot.version)&&data.resolution?.kind==='party.note';
   if(endpoint==='party/signal')return typeof data?.id==='string'&&typeof data.kind==='string';
   if(endpoint==='party-rest-options')return validPartyRest(data);
   if(endpoint==='party/rest')return typeof data?.snapshot?.id==='string'&&Number.isInteger(data.snapshot.version)&&typeof data.replayed==='boolean'

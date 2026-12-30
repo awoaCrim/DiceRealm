@@ -59,6 +59,7 @@ export const armBadge=unit=>unit.team==='enemy'&&unit.weapon&&hasArt('equipment'
 // How full a token's bar is: a party member's own hit points; a foe's only as far as the words the table
 // is told (完好, 轻伤, 浴血).
 export function barShare(unit){
+  if(unit.wound)return {unhurt:1,hurt:.75,bloodied:.5,down:0}[unit.wound]??null;
   const hp=unit.hitPoints,max=unit.maxHitPoints;
   if(!Number.isFinite(hp)||!(max>0))return null;
   if(hp<=0)return 0;

@@ -438,7 +438,7 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
       noticeButton.classList.toggle('is-quiet',!!n.quiet);
     }
     // While the table gathers there is nothing to say to the host; once the opening is being written the first words can be.
-    lobby.update(m.lobby||null,{busy:m.busy,writing:m.thinking});
+    lobby.update(m.lobby||null,{busy:m.busy,writing:m.thinking,open:m.begins});
     if(!host)composer.hidden=!!m.lobby&&!m.composer.closed&&!m.thinking;
     const c=m.composer,offers=c.closed?[]:c.quick||[],key=JSON.stringify([offers,!!m.busy]);
     if(key!==quickKey){

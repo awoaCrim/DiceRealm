@@ -109,7 +109,7 @@ public sealed partial class StandardCombatEngine
     // The chance to hit the page shows on pointing at a target, from the same setup and AC the roll will use:
     // d20 + modifier against AC, a natural 20 always hits and a natural 1 always misses.
     public static ActionChoice[] WithOdds(Campaign c, ActionChoice[] choices) => !IsStandard(c) || c.Combat is not { Status: "active" } b || b.Units.All(u => u.Id != c.ActingActorId) ? choices
-        : choices.Select(a => HitChance(c, Unit(c, c.ActingActorId), a) is { } odds ? a with { HitChance = odds.Percent, HitWhy = odds.Why, Damage = odds.Damage ?? a.Damage, Edge = odds.Mode == "normal" ? null : odds.Mode, EdgeWhy = odds.EdgeWhy } : a).ToArray();
+        : choices.Select(a => HitChance(c, Unit(c, c.ActingActorId), a) is { } odds ? a with { HitChance = c.HidesOdds && !PartyEngine.IsHost(c) ? null : odds.Percent, HitWhy = odds.Why, Damage = odds.Damage ?? a.Damage, Edge = odds.Mode == "normal" ? null : odds.Mode, EdgeWhy = odds.EdgeWhy } : a).ToArray();
     private static (int Percent, string Why, string? Damage, string Mode, string? EdgeWhy)? HitChance(Campaign c, CombatUnit p, ActionChoice a)
     {
         if (a.Details?.UnavailableReason is { Length: > 0 }) return null;

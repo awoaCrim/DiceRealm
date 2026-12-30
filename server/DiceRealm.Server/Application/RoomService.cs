@@ -11,11 +11,18 @@ public sealed partial class GameService
     public Task<RoomView> GetRoom(string id, string token, CancellationToken ct) => store.Access(id, token, false, c =>
     {
         PartyEngine.RequireHost(c);
-        return Task.FromResult(new RoomView(c.Room?.Number ?? "", c.Room?.Enabled ?? false, c.Version, Difficulty.Of(c)));
+        return Task.FromResult(new RoomView(c.Room?.Number ?? "", c.Room?.Enabled ?? false, c.Version, Difficulty.Of(c), !c.HidesOdds));
     }, ct);
 
     public Task<ActionResponse> SetDifficulty(string id, string token, SetDifficultyRequest request, CancellationToken ct) =>
         HostCommand(id, token, request.RequestId, request.ExpectedVersion, "party.difficulty", request, c => Difficulty.Set(c, request.Difficulty), ct, hostOnly: true);
+
+    public Task<ActionResponse> SetOdds(string id, string token, SetOddsRequest request, CancellationToken ct) =>
+        HostCommand(id, token, request.RequestId, request.ExpectedVersion, "party.odds", request, c =>
+        {
+            c.HidesOdds = !request.Odds;
+            return new("resolved", "party.odds", request.Odds ? "瞄准时显示命中率。" : "瞄准时不再显示命中率。", null, []);
+        }, ct, hostOnly: true);
 
     public Task<ActionResponse> ConfigureRoom(string id, string token, ConfigureRoomRequest request, CancellationToken ct)
     {

@@ -83,6 +83,7 @@ public sealed partial class GameService
                 Fight = ActionUnderstanding.Candidates(c, true, intentId).Any(x => x.Action?.Kind == "combat.start" && context.Intent.Candidates.Any(o => o.Id == x.Id))
                     ? ContentRuntime.AvailableEncounter(c) is { Hidden: true } ? "ambush" : "open" : null,
                 Names = combatAgent ? null : HarnessNames.Capture(c, opening),
+                Stores = combatAgent || opening ? null : HarnessStore.Capture(c),
                 Deeds = combatAgent || opening ? null : WorldMemories.Deeds(c),
                 NamelessWays = combatAgent || opening || c.PlaceNames is null ? null : ActionUnderstanding.Candidates(c, true, intentId)
                     .Where(x => x.Action is { Kind: "travel" } way && Revealed.Nameless(c, way.Target) && context.Intent.Candidates.Any(o => o.Id == x.Id)).Select(x => x.Id).ToArray() is { Length: > 0 } nameless ? nameless : null,
@@ -131,6 +132,7 @@ public sealed partial class GameService
             c.PlaceNames is not null && Revealed.PublicPlace(c, c.SceneId) == Revealed.Unfamiliar ? HarnessRuleBook.NamelessRule : "",
             AdventureOpenings.Newcomers(c) is { Length: > 0 } newcomers ? HarnessRuleBook.Newcomers(string.Join("、", newcomers)) : "",
             LeftBehind(c, intentId),
+            ScenePressure.Due(c) is { } rounds ? HarnessRuleBook.PressureRule(rounds) : "",
             HarnessRuleBook.VoiceRule
         }.Where(part => part.Length > 0));
     }

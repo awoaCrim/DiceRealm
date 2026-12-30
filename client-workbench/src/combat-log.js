@@ -57,7 +57,7 @@ export function combatRollFacts(entry,{includeCheck=true,nameFor=id=>id}={}){
     const mode=modes[attack.mode]||attack.mode;
     facts.push(['攻击投掷',[
       mode,'d20 '+dice(attack.rolls),Number.isFinite(attack.selected)?'取 '+attack.selected:'',
-      '修正 '+signed(attack.modifier),'总值 '+number(attack.total),'目标 AC '+number(attack.armorClass)
+      '修正 '+signed(attack.modifier),'总值 '+number(attack.total),attack.armorClass>0?'目标 AC '+number(attack.armorClass):''
     ].filter(Boolean).join(' · ')]);
     facts.push(['攻击结果',attack.critical===true?'重击':attack.hit===true?'命中':attack.graze===true?'擦伤':attack.hit===false?'未命中':'未记录']);
     if(attack.damageRolls?.length)facts.push(['伤害骰',dice(attack.damageRolls)]);
@@ -118,7 +118,7 @@ export function battleRollLine(entry,{nameFor=id=>id,die=()=>null}={}){
     const extras=attack.extras||[],mixed=extras.some(e=>e.damageType!==type);
     const hurt=Number.isFinite(attack.damage)&&attack.damage>0,harm=hurt?'伤害 '+(used.length?used.join(' + '):'')+(used.length&&attack.damageModifier?(attack.damageModifier>0?' + ':' − ')+Math.abs(attack.damageModifier):'')+
       (mixed&&type?' '+ruleName(type):'')+extras.map(e=>' + '+e.name+' '+e.damage+(mixed?' '+ruleName(e.damageType):'')).join('')+(used.length?' = ':'')+attack.damage+(type&&!mixed?' '+ruleName(type):''):'';
-    const thrown=math(attack.rolls,attack.selected,attack.modifier-(attack.bonusRolls||[]).reduce((a,b)=>a+b,0),attack.total,attack.bonusRolls||[])+' 对 AC '+number(attack.armorClass);
+    const thrown=math(attack.rolls,attack.selected,attack.modifier-(attack.bonusRolls||[]).reduce((a,b)=>a+b,0),attack.total,attack.bonusRolls||[])+(attack.armorClass>0?' 对 AC '+number(attack.armorClass):'');
     const node=line(attack.hit||attack.critical?'success':attack.graze?'neutral':'failure',[why(attack),thrown,harm].filter(Boolean).join(' · '),[glyph('sword','攻击'),target?h('span.roll-target',{'data-unit':target.id},nameFor(target.id)):null],
       edge(attack),total(attack.total),h('span.roll-result',{},verdict),hurt?h('span.roll-harm',{},wordGlyph(mixed||!type?'':ruleName(type))||glyph('blood','伤害'),h('b',{},String(attack.damage))):null);
     node.dataset.attack=attack.critical?'critical':attack.hit?'hit':attack.graze?'graze':'miss';

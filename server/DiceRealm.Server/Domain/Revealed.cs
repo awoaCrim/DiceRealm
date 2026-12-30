@@ -84,13 +84,38 @@ public static class Revealed
     public static string PublicPlace(Campaign c, string id) => c.PlaceNames?.GetValueOrDefault(id) ?? (Known(c, id) ? Adventure.PlaceName(c, id) : Unfamiliar);
     private static bool Known(Campaign c, string id) => c.PlaceNames is null || !c.VisitedScenes.Contains(id) && id != c.SceneId || WorldRoutes.PublicPlace(c, id) ||
         Ways(c).Any(w => w.Exit.Target == id && Signed(w.Exit)) || Heard(c, id);
-    // The host names the place the party stands in, or the one it is about to set out for.
+    // What a player's page calls a place, been there or not: the title of one nobody has named or been told of stays with the host.
+    public static string Shown(Campaign c, string id) => Nameless(c, id) ? Unfamiliar : Place(c, id);
+    // The host names the place the party stands in, or the one it is about to set out for. A name made up from its looks gives
+    // way to a better one: the records that went by the old name follow.
     public static void Name(Campaign c, string? name, string? id = null)
     {
         id ??= c.SceneId;
-        if (string.IsNullOrWhiteSpace(name) || c.PlaceNames is null || c.PlaceNames.ContainsKey(id)) return;
+        if (string.IsNullOrWhiteSpace(name) || c.PlaceNames is null) return;
         name = name.Trim().Trim('「', '」', '。');
-        if (name.Length is > 0 and <= 16 && !name.Any(char.IsControl)) c.PlaceNames[id] = name;
+        string? old = c.PlaceNames.GetValueOrDefault(id);
+        if (name == old || name.Length is 0 or > 24 || name.Any(char.IsControl)) return;
+        c.PlaceNames[id] = name;
+        if (old is null) return;
+        var index = WorldMemoryIndex.For(c);
+        foreach (var record in WorldMemories.Read(c, [old], "place", limit: WorldMemories.SnapshotLimit, scenes: [id]).Entries.Where(e => e.Name == old && !index.NameExists("place", name, e.Id)))
+            index.Upsert(record with { Name = name, Revision = record.Revision + 1, UpdatedSequence = c.Version });
+    }
+    // The story said what a place is really called: whoever told it wrote the adventure's own title, and the made-up name goes.
+    public static void Called(Campaign c, string[] said)
+    {
+        foreach (var place in (c.Adventure?.Scenes ?? []).Where(s => c.PlaceNames?.ContainsKey(s.Id) == true && said.Any(x => x.Trim() == s.Title))) Name(c, place.Title, place.Id);
+    }
+    // Titles of the adventure that nobody at the table has read or heard, and what the players call the place instead.
+    private static bool Untold(Campaign c, string id) => c.PlaceNames is not null && Shown(c, id) != Adventure.PlaceName(c, id);
+    // The host works from the titles, and one slips out now and then: in what the players read, the place goes by the name they
+    // know. As a record's whole name any title is one; in running text only a title so long that it is no ordinary word (后门, 矿道).
+    private const int Unmistakable = 6;
+    public static Func<string, string> Veil(Campaign c, string[] said)
+    {
+        var titles = (c.Adventure?.Scenes ?? []).Where(s => !said.Any(x => x.Trim() == s.Id || x.Trim() == s.Title) && Untold(c, s.Id)).Select(s => (s.Title, Shown: Shown(c, s.Id))).OrderByDescending(t => t.Title.Length).ToArray();
+        return titles.Length == 0 ? text => text : text => text is null ? text! : titles.FirstOrDefault(t => t.Title == text.Trim()) is { Title: not null } whole ? whole.Shown
+            : titles.Where(t => t.Title.Length >= Unmistakable).Aggregate(text, (all, t) => all.Replace(t.Title, t.Shown, StringComparison.Ordinal));
     }
 
     // What a way leads to can be told from here when it stands in sight, as the houses along a street do, or when the way opened

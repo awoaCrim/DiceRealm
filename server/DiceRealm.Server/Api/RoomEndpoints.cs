@@ -50,6 +50,8 @@ internal static class RoomEndpoints
             await game.ConfigureRoom(id, token(context), await ContentEndpoints.Read<ConfigureRoomRequest>(context, 4096, requireConstructorParameters: true), context.RequestAborted));
         api.MapPost("/campaigns/{id}/difficulty", async (string id, HttpContext context, GameService game) =>
             await game.SetDifficulty(id, token(context), await ContentEndpoints.Read<SetDifficultyRequest>(context, 1024, requireConstructorParameters: true), context.RequestAborted));
+        api.MapPost("/campaigns/{id}/odds", async (string id, HttpContext context, GameService game) =>
+            await game.SetOdds(id, token(context), await ContentEndpoints.Read<SetOddsRequest>(context, 1024, requireConstructorParameters: true), context.RequestAborted));
         api.MapPost("/rules/entries", async (HttpContext context, GameService game) =>
         {
             var request = await ContentEndpoints.Read<RuleEntriesRequest>(context, 16384);

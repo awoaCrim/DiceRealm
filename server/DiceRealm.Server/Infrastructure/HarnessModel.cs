@@ -54,6 +54,7 @@ public sealed class OpenAiHarnessModel(HttpClient http, IConfiguration configura
         };
         if (request.MaxTokens > 0) payload["max_tokens"] = request.MaxTokens;
         if (settings.ThinkingLevel(request) is not "off" and var effort) payload["reasoning_effort"] = effort;
+        if (settings.OpenAiTemperature(request.Writing, settings.ThinkingLevel(request)) is { } temperature) payload["temperature"] = temperature;
         string body = HarnessProviderJson.Serialize(payload);
         HarnessProviderJson.Bound(body, imageBase64Bytes, request.ContextPolicy);
         using (var preflight = new HttpRequestMessage(HttpMethod.Post, uri)) settings.Authenticate(preflight);

@@ -15,8 +15,8 @@ namespace DiceRealm.Tests;
 // consent, roll and continue path, not free-language judgment.
 // The host creates a harness campaign, opens the room, and approves a guest who joined with a full
 // build. The guest's private seat connection is written to the state file; "<state>.stop" ends it.
-// The room stays open: the state file also carries its number, password and the host token, so a
-// browser tour can join a second player through the page's builder and approve it as the host would.
+// The room stays open: the state file also carries its number, password and the host token, the guest's own sign-in and
+// that of an account with no seat yet, so a browser can come in by the front door (scripts/qa/smoke.mjs).
 internal static class PlayBrowserFixture
 {
     // opening: the adventure declares an entry, so each seat's page sends its own opening first.
@@ -43,17 +43,21 @@ internal static class PlayBrowserFixture
             b.Configuration["Harness:AgentHostPath"] = HarnessPiTests.Entry();
             b.Services.AddSingleton<IHarnessRuntime, PiHarnessRuntime>();
         }));
-        var owner = await Create(h, opening ? NarrativeCheckTests.Document with { Opening = new("harbor", ["harbor"]) } : NarrativeCheckTests.Document);
+        var document = NarrativeCheckTests.Document with { Stocks = [new("cart", "货车", ["harbor"], new(), [new("shovel", 3, "把"), new("", 2, "袋", "面粉", "sack")], "wagon", true)] };
+        var owner = await Create(h, opening ? document with { Opening = new("harbor", ["harbor"]) } : document);
         string id = owner.Snapshot.Id;
         var room = (await h.Http.GetFromJsonAsync<RoomView>($"/api/v1/campaigns/{id}/room"))!;
         const string password = "fixture-play-password";
         await Ok(h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/room", new ConfigureRoomRequest(Guid.NewGuid().ToString(), room.Version, true, password)));
         string number = (await h.Http.GetFromJsonAsync<RoomView>($"/api/v1/campaigns/{id}/room"))!.RoomNumber;
-        string player = h.Player("milo");
+        string player = h.Player("milo"); h.Player("newcomer");
         var guest = await Host.Joined(player, await Ok(h.JoinRoom(player,
             new JoinRoomRequest(number, password, Guid.NewGuid().ToString(), FullCreationTests.Named("米洛")))));
+        // The owner's seat has long gone quiet: the guest is the table's captain and can begin at once.
+        if (opening) SeatPresence.Clock = new Later();
         string baseUrl = h.Http.BaseAddress!.GetLeftPart(UriPartial.Authority);
-        JsonFiles.Write(statePath, new { baseUrl, campaignId = id, accessToken = guest.AccessToken, roomNumber = number, password, hostToken = owner.AccessToken, dataPath = h.Root,
+        JsonFiles.Write(statePath, new { baseUrl, campaignId = id, accessToken = guest.AccessToken, roomNumber = number, password, hostToken = owner.AccessToken,
+            players = new[] { "milo", "newcomer" }, playerPassword = "player-fixture-password", dataPath = h.Root,
             processId = Environment.ProcessId, fixture = "play-real-pi-fake-model" });
         Console.WriteLine("Play fixture ready: " + baseUrl + "/play/ (guest seat in the state file; fake model, no paid provider).");
         while (!File.Exists(statePath + ".stop"))
@@ -62,6 +66,7 @@ internal static class PlayBrowserFixture
             await Task.Delay(500);
         }
     }
+    private sealed class Later : TimeProvider { public override DateTimeOffset GetUtcNow() => System.GetUtcNow() + SeatPresence.Window + TimeSpan.FromSeconds(1); }
     private static async Task<HttpResponseMessage> Ok(Task<HttpResponseMessage> request)
     {
         var response = await request;

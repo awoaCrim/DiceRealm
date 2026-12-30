@@ -24,8 +24,11 @@ export async function renderRoomSettings(mount,ctx){
   const invite=h('div.room-invite');
   // Fights already laid out keep their foes; the next ones follow the new choice.
   const difficulty=h('div.room-difficulty');
+  const set=(endpoint,payload)=>void command(endpoint,payload,'已保存').then(()=>{if(current())void ctx.read('room').then(room=>{metadata=room;draw();controls();});});
   function drawDifficulty(){
-    difficulty.replaceChildren(difficultyChoice(metadata.difficulty,value=>{void command('difficulty',{difficulty:value},'已保存').then(()=>{if(current())void ctx.read('room').then(room=>{metadata=room;draw();controls();});});}));
+    difficulty.replaceChildren(difficultyChoice(metadata.difficulty,value=>set('difficulty',{difficulty:value})),
+      // Off, a player aims by the look of things: an enemy's Armor Class cannot be worked back from the percentage.
+      h('label.check',{},h('input',{type:'checkbox',checked:metadata.odds!==false,onchange:event=>set('odds',{odds:event.currentTarget.checked})}),h('span',{},'瞄准时显示命中率')));
   }
   // Revoking frees the seat; the character's record stays. The first click arms, the second sends.
   const revokeButton=member=>{

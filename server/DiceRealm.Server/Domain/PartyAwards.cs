@@ -79,7 +79,7 @@ public static class PartyAwards
         if (dead && (cost > 0 || items.Length > 0 || spent.Any(s => s.To is not { Length: > 0 })))
             throw Unpaid("他已经死了：只能把他身上的东西交给活着的队友，spent 每一件都写 to，钱写 gold-piece。");
         var character = PartyEngine.CharacterFor(c, request.ActorId);
-        var gone = new List<string>(); var down = new List<Item>(); var handed = new List<(string To, Item Item)>();
+        var gone = new List<string>(); var down = new List<(Item Item, StorePlace? Store)>(); var handed = new List<(string To, Item Item)>();
         var money = new List<(string To, long Cp)>();
         foreach (var use in spent)
         {
@@ -91,11 +91,12 @@ public static class PartyAwards
                 character = Purse.Spend(character, worth); money.Add((use.To, worth)); continue;
             }
             character = Without(character, use, shown, out var item, worn: dead);
-            if (use.To == StorySupplies.Here)
+            var store = StoryStores.Here(c, use.To);
+            if (use.To == StorySupplies.Here || store is not null)
             {
                 // Magic and worn things are somebody's own: they stay with the party.
                 if (item.Magic is not null || item.RulesId is not null || MagicItems.IsInstance(item.Id)) throw Unpaid(item.Name + "是单独的一件，放在外面就认不回来了：交给一位队友。");
-                down.Add(item with { Quantity = use.Quantity }); continue;
+                down.Add((item with { Quantity = use.Quantity }, store)); continue;
             }
             if (use.To is not { Length: > 0 }) { gone.Add(Named(item.Name, use.Quantity)); continue; }
             if (use.To == request.ActorId || !PartyEngine.Characters(c).Any(p => p.Id == use.To) || GameLifecycle.Dead(c, use.To)) throw Unpaid("to 只写收下东西的活着的队友。");
@@ -113,13 +114,17 @@ public static class PartyAwards
         catch { PartyEngine.SetCharacter(c, request.ActorId, before); throw; }
         character = character with { Inventory = stocked };
         PartyEngine.SetCharacter(c, request.ActorId, cost > 0 ? Purse.Spend(character, cost) : character);
-        foreach (var item in down) StorySupplies.SetDown(c, item.Id.StartsWith("story-item:", StringComparison.Ordinal) ? "" : item.Id, item.Name, item.Quantity);
+        foreach (var (item, store) in down)
+        {
+            string id = item.Id.StartsWith("story-item:", StringComparison.Ordinal) ? "" : item.Id;
+            if (store is null) StorySupplies.SetDown(c, id, item.Name, item.Quantity); else StorySupplies.PutIn(c, store, new(id, item.Name, item.Quantity, Look: item.Look ?? ""));
+        }
         foreach (var (to, item) in handed) Receive(c, to, item);
         foreach (var (to, cp) in money) PartyEngine.SetCharacter(c, to, Purse.Receive(PartyEngine.CharacterFor(c, to), cp));
         string bought = items.Length == 0 ? "" : "买到" + string.Join("、", items.Select(i =>
             Named(i.ItemId is { Length: > 0 } ? WearableCatalog.ById(i.ItemId)?.Name ?? PlayCatalog.ItemName(i.ItemId) : i.Name.Trim(), i.Quantity)));
         string[] parts = [cost > 0 ? "付出 " + Purse.Money(cost) : "", bought, gone.Count > 0 ? "用掉" + string.Join("、", gone) : "",
-            down.Count > 0 ? "放下" + string.Join("、", down.Select(i => Named(i.Name, i.Quantity))) : "",
+            .. down.GroupBy(d => d.Store).Select(g => "把" + string.Join("、", g.Select(d => Named(d.Item.Name, d.Item.Quantity))) + (g.Key is null ? "放在了这里" : "放进" + g.Key.Name)),
             .. handed.GroupBy(h => h.To).Select(g => "把" + string.Join("、", g.Select(h => Named(h.Item.Name, h.Item.Quantity))) + "交给" + PartyEngine.CharacterFor(c, g.Key).Name),
             .. money.Select(m => "把 " + Purse.Money(m.Cp) + " 交给" + PartyEngine.CharacterFor(c, m.To).Name)];
         return new("resolved", "party.pay", character.Name + string.Join("，", parts.Where(p => p.Length > 0)) + "。", null,
