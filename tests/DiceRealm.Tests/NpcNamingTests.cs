@@ -183,6 +183,10 @@ internal static class NpcNamingTests
         var restored = JsonSerializer.Deserialize<Campaign>(Json(c), JsonFiles.Options)!; restored.Character = restored.Character.Required() with { Name = first };
         Check.Equal(first, NpcNames.InstanceName(restored, encounter, encounter.Enemies[0]));
         string settled = Json(c); NpcNames.Settle(c); Check.Equal(settled, Json(c));
+        // A name out of the adventure is one it lists, not two characters that stand somewhere in its text.
+        c.Adventure = c.Adventure! with { Chapters = [new("ch", "一", [c.SceneId], "塞尔·登德拉尔的铺子空着，门上挂着铁锁。")], People = ["塞尔·登德拉尔", "塞尔"] }; ContentValidator.Validate(c.Adventure);
+        Check.True(GameService.Proper(c, "塞尔") && GameService.Proper(c, "塞尔·登德拉尔") && !GameService.Proper(c, "铺子") && !GameService.Proper(c, "门") && !GameService.Proper(c, "德拉") && !GameService.Proper(c, "堤道守卫"));
+        c.PendingIntents.Add(new() { Id = "named", ActorId = "player", Text = "以后就叫你小黑。" }); Check.True(GameService.Proper(c, "小黑") && !GameService.Proper(c, "你")); c.PendingIntents.Clear();
         // Whoever fell in an earlier fight is neither announced nor counted for the next.
         c = TestContent.Campaign("causeway"); var three = Document().Scenes.Single(s => s.Id == "causeway").Encounter!;
         three = three with { Enemies = [.. Enumerable.Range(0, 3).Select(i => three.Enemies[0] with { Id = "g" + i, X = 3 + i })] };

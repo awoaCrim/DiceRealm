@@ -283,9 +283,22 @@ internal static class HarnessExecutionProtocolTests
         Check.Equal(2, await purse.Check(haul, default));
         await With(c => { Check.Equal((3, held - 50), (Held(c, "scimitar"), Purse.Held(PartyEngine.CharacterFor(c, PartyEngine.HostId)))); return true; }, write: false);
         packs = await Packs(); Check.Equal(0, await purse.Check(haul, default)); Check.Equal(0, await purse.Check(haul with { RunIds = [second, Id()] }, default)); Check.Equal(packs, await Packs());
+        // A giving that could not be booked stands in nobody's way: what the other end says it got is booked. One that was, counts for both.
+        await With(c => { c.PartyMembers.Add(new() { Id = "guest", TokenHash = "fixture", Character = PlayResources.Ensure(CharacterEngine.Create("Lyra", CharacterEngine.Wizard)) }); return true; });
+        LedgerMove Of(string who, string kind, string name, int n, string to = "") => new(who, kind, "", name, n, to, "", "原文里的半句话");
+        int now = await With(c => c.Version, write: false); var bells = new ToldPassage(id, owner.AccessToken, line, [Id()], now, "铜铃");
+        var entries = (await game.BookPassage(bells, [Of(PartyEngine.HostId, "got", "铜铃", 1), Of("guest", "gave", "铜铃", 1, PartyEngine.HostId)], now, default))!;
+        Check.Equal("gave:invalid_party_payment,got:", string.Join(",", entries.Select(e => e.Move.Kind + ":" + e.Refused))); await With(c => { Check.Equal(1, Held(c, "铜铃")); return true; }, write: false);
+        now = await With(c => c.Version, write: false); bells = bells with { RunIds = [Id()], Since = now };
+        entries = (await game.BookPassage(bells, [Of("guest", "got", "铜铃", 1), Of(PartyEngine.HostId, "gave", "铜铃", 1, "guest")], now, default))!;
+        Check.Equal("gave:,got:booked", string.Join(",", entries.Select(e => e.Move.Kind + ":" + e.Refused))); await With(c => { Check.Equal((0, 1), (Held(c, "铜铃"), PartyEngine.CharacterFor(c, "guest").Inventory.Single(i => i.Name == "铜铃").Quantity)); return true; }, write: false);
+        packs = await Packs();
         // Hundreds of lines later the bookings are still found.
         await With(c => { for (int i = 0; i < 260; i++) { c.Version++; c.Events.Add(new(Id(), c.Version, "story", "", "", "system", DateTimeOffset.UtcNow, null)); } return true; });
         Check.Equal(0, await purse.Check(haul, default)); Check.Equal(packs, await Packs());
+        // And packs that changed hands so long ago that the event is no longer at hand have changed all the same.
+        await With(c => { Check.True(c.Events[0].Sequence > now + 2, "the change is out of the events at hand"); return true; }, write: false);
+        Check.True(await game.BookPassage(bells with { RunIds = [Id()] }, [Of(PartyEngine.HostId, "got", "纸条", 1)], now, default) is null);
     }
     // What somebody says while the last passage is still being checked against the packs waits for that, but not for long, and a
     // reading the round did not wait for books nothing: its passage is read again with the next.

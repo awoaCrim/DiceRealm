@@ -69,7 +69,7 @@ public static class CombatGeometry
     // The living creatures whose space this is, other than the one asking. The party is told of nobody who lies in wait: that
     // space looks free, costs what free ground costs, and whoever steps on it is stopped there (StandardCombatEngine.Blunder).
     public static IEnumerable<CombatUnit> Occupants(CombatState b, CombatUnit u, int x, int y) =>
-        b.Units.Where(z => z.Id != u.Id && !z.Withdrawn && z.Standard?.Dead != true && z.X == x && z.Y == y && (u.Team == "enemy" || !StandardCombatEngine.Lurks(z)));
+        b.Units.Where(z => z.Id != u.Id && !z.Withdrawn && z.Standard?.Dead != true && z.X == x && z.Y == y && (u.Team == "enemy" || !StandardCombatEngine.LurksFrom(z, u.Id)));
     // Antilife Shell: a step across its edge, for one it doesn't admit.
     private static bool Shut(CombatState b, CombatUnit u, int x, int y) => b.Standard?.Zones.Any(z => z.Admits is { } admits && !admits.Contains(u.Id) &&
         z.Cells.Any(xy => xy[0] == x && xy[1] == y) != z.Cells.Any(xy => xy[0] == u.X && xy[1] == u.Y)) == true;

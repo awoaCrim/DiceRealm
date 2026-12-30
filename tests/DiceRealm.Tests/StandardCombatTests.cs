@@ -215,21 +215,37 @@ internal static class StandardCombatTests
         Check.Equal(10, E(c).InitiativeRoll); Check.True(c.Combat!.Log.All(l => !l.Text.Contains("毫无防备")));
         log = string.Join("\n", c.Combat!.Log.Select(l => l.Text));
         Check.True(log.Contains("发觉了藏着的" + c.Combat!.Units.First(u => u.Team == "enemy").Name) && !log.Contains("惊讶"), log);
-        // A search the host judged a success here keeps its word when the ambush springs.
-        c = Ambush();
-        c.Events.Add(new(Guid.NewGuid().ToString(), 1, "check", "", "", "engine", DateTimeOffset.UtcNow,
-            new("resolved", "check", "", new("wisdom", "Perception", [18], 18, 0, 18, 15, true, "normal"), []), "player"));
-        new CombatEngine(new SequenceDice(10, 10, 20)).Resolve(c, "combat.start", "");
-        Check.Equal(10, P(c).InitiativeRoll);
-        Check.True(string.Join("\n", c.Combat!.Log.Select(l => l.Text)).Contains("先前搜索时已有警觉"));
-        // A teammate who spotted it and spoke again before it sprang warned the rest; one who kept still did not.
-        GameEvent Seen(int at, string actor, bool spotted) => new(Guid.NewGuid().ToString(), at, "check", "", "", "engine", DateTimeOffset.UtcNow,
-            spotted ? new("resolved", "check", "", new("wisdom", "Perception", [18], 18, 0, 18, 15, true, "normal"), []) : null, actor);
+        // A search here counts by its total against how well they hid; one that only passed what the host asked of it guards nobody.
+        GameEvent Seen(int at, string actor, bool spotted, int total = 25) => new(Guid.NewGuid().ToString(), at, "check", "", "", "engine", DateTimeOffset.UtcNow,
+            spotted ? new("resolved", "check", "", new("wisdom", "Perception", [18], 18, total - 18, total, 15, true, "normal"), []) : null, actor);
+        c = Ambush(); c.Events.Add(Seen(1, "player", true)); new CombatEngine(new SequenceDice(10, 10, 20)).Resolve(c, "combat.start", "");
+        Check.True(P(c).InitiativeRoll == 10 && !StandardCombatEngine.Lurks(E(c)));
+        c = Ambush(); c.Events.Add(Seen(1, "player", true, 18)); new CombatEngine(new SequenceDice(10, 10, 20, 15, 3)).Resolve(c, "combat.start", "");
+        Check.Equal(3, P(c).InitiativeRoll);
+        // What one of them noticed is that one's: a teammate who did not has no such foe on the page, among the targets or in the records,
+        // is caught unawares and struck unseen, until whoever noticed it has a turn and points it out.
+        c = Ambush(); c.PartyMembers.Add(new() { Id = "friend0", TokenHash = "test-only", Character = PlayResources.Ensure(CharacterEngine.Create("Bram", CharacterEngine.Fighter)) });
+        c.Events.Add(Seen(1, "player", true)); var pair = new CombatEngine(new SequenceDice(2, 10, 1, 20, 15, 14)); pair.Resolve(c, "combat.start", "");
+        (CombatState Page, bool Aimed) As(string seat) { c.ActingActorId = seat; var page = CombatVisibility.Project(c)!; bool aimed = Adventure.Choices(c).Any(a => a.Target == "guardian"); c.ActingActorId = "player"; return (page, aimed); }
+        // The host's seat is the one that noticed here, and a host reads everything: who sees what is asked of the engine as well.
+        Check.True(StandardCombatEngine.LurksFrom(E(c), "friend0") && !StandardCombatEngine.LurksFrom(E(c), "player") && c.Combat!.ActiveActorId == "friend0", c.Combat!.ActiveActorId);
+        StandardCombatEngine.ValidateState(c); var back = JsonSerializer.Deserialize<Campaign>(JsonSerializer.Serialize(c, JsonFiles.Options), JsonFiles.Options)!; Check.Equal("player", StandardCombatEngine.FoundBy(E(back)).Single());
+        var unaware = As("friend0"); Check.True(unaware.Page.Units.All(u => u.Team == "party") && !unaware.Aimed && unaware.Page.Log.All(l => l.ActorId != "guardian" && !l.Text.Contains(E(c).Name)), string.Join("\n", unaware.Page.Log.Select(l => l.Text)));
+        Check.True(CombatVisibility.Project(c, publicOnly: true)!.Units.All(u => u.Team == "party")); Check.True(c.Combat.Log.Single(l => l.Kind == "stealth").Audience!.SequenceEqual(["player"]));
+        c.ActingActorId = "friend0"; pair.Resolve(c, "combat.end_turn", ""); c.ActingActorId = "player";
+        Check.True(c.Combat.ActiveActorId == "player" && !StandardCombatEngine.Lurks(E(c)) && As("friend0").Page.Units.Any(u => u.Id == "guardian"), c.Combat.ActiveActorId);
+        // None of a foe's numbers on a player's page: not its death saves, nor the full text of a record that has no words for the table.
+        E(c).Standard!.DeathFailures = 2; c.Combat.Log.Add(new(++c.Combat.LogSequence, 1, "attack", "player", "攻击 vs AC 17，剩 3 HP", new([12], 12, 5, 17, 17, "normal", true, false, [4], [], [4], 3, 7, false)));
+        var bare = As("friend0").Page; Check.True(bare.Log[^1] is { Text: "", Attack: null } && bare.Units.Single(u => u.Id == "guardian").Standard!.DeathFailures == 0);
+        // A teammate who spotted it and spoke again before it sprang warned the rest; one who kept still did not, nor one whose search it beat.
         c = Ambush(); c.Events.Add(Seen(1, "ally", true)); c.Events.Add(Seen(2, "ally", false));
         new CombatEngine(new SequenceDice(10, 10, 20)).Resolve(c, "combat.start", "");
         Check.Equal(10, P(c).InitiativeRoll);
         Check.True(string.Join("\n", c.Combat!.Log.Select(l => l.Text)).Contains("已得到队友示警"));
         c = Ambush(); c.Events.Add(Seen(1, "ally", true));
+        new CombatEngine(new SequenceDice(10, 10, 20, 15, 3)).Resolve(c, "combat.start", "");
+        Check.Equal(3, P(c).InitiativeRoll);
+        c = Ambush(); c.Events.Add(Seen(1, "ally", true, 18)); c.Events.Add(Seen(2, "ally", false));
         new CombatEngine(new SequenceDice(10, 10, 20, 15, 3)).Resolve(c, "combat.start", "");
         Check.Equal(3, P(c).InitiativeRoll);
         // Those the party has stood and talked with lie in no ambush: no Stealth is rolled, nobody is caught unawares.

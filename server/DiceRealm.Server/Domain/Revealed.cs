@@ -80,12 +80,11 @@ public static class Revealed
     public const string Unfamiliar = "陌生的地方";
     public static string Place(Campaign c, string id) => c.PlaceNames?.GetValueOrDefault(id) is { } named ? named
         : PartyEngine.IsHost(c) ? Adventure.ForScene(c, id).Title : Known(c, id) ? Adventure.PlaceName(c, id) : Unfamiliar;
+    // On the engine's own list of ways, which the host picks from: a player's copy of it goes through Ways, Intent and Ask below.
+    public static string Way(Campaign c, string id) => c.PlaceNames?.GetValueOrDefault(id) ?? Adventure.PlaceName(c, id);
     // The same for whoever reads it (a save's name); a place nobody has named yet, for the host to name.
     public static string PublicPlace(Campaign c, string id) => c.PlaceNames?.GetValueOrDefault(id) ?? (Known(c, id) ? Adventure.PlaceName(c, id) : Unfamiliar);
-    private static bool Known(Campaign c, string id) => c.PlaceNames is null || !c.VisitedScenes.Contains(id) && id != c.SceneId || WorldRoutes.PublicPlace(c, id) ||
-        Ways(c).Any(w => w.Exit.Target == id && Signed(w.Exit)) || Heard(c, id);
-    // What a player's page calls a place, been there or not: the title of one nobody has named or been told of stays with the host.
-    public static string Shown(Campaign c, string id) => Nameless(c, id) ? Unfamiliar : Place(c, id);
+    private static bool Known(Campaign c, string id) => c.PlaceNames is null || WorldRoutes.PublicPlace(c, id) || Ways(c).Any(w => w.Exit.Target == id && Signed(w.Exit)) || Heard(c, id);
     // The host names the place the party stands in, or the one it is about to set out for. A name made up from its looks gives
     // way to a better one: the records that went by the old name follow.
     public static void Name(Campaign c, string? name, string? id = null)
@@ -107,15 +106,14 @@ public static class Revealed
         foreach (var place in (c.Adventure?.Scenes ?? []).Where(s => c.PlaceNames?.ContainsKey(s.Id) == true && said.Any(x => x.Trim() == s.Title))) Name(c, place.Title, place.Id);
     }
     // Titles of the adventure that nobody at the table has read or heard, and what the players call the place instead.
-    private static bool Untold(Campaign c, string id) => c.PlaceNames is not null && Shown(c, id) != Adventure.PlaceName(c, id);
+    public static bool Untold(Campaign c, string id) => c.PlaceNames is not null && PublicPlace(c, id) != Adventure.PlaceName(c, id);
     // The host works from the titles, and one slips out now and then: in what the players read, the place goes by the name they
-    // know. As a record's whole name any title is one; in running text only a title so long that it is no ordinary word (后门, 矿道).
-    private const int Unmistakable = 6;
+    // know. As a record's whole name any title is one; in running text those the adventure says give the place away.
     public static Func<string, string> Veil(Campaign c, string[] said)
     {
-        var titles = (c.Adventure?.Scenes ?? []).Where(s => !said.Any(x => x.Trim() == s.Id || x.Trim() == s.Title) && Untold(c, s.Id)).Select(s => (s.Title, Shown: Shown(c, s.Id))).OrderByDescending(t => t.Title.Length).ToArray();
+        var titles = (c.Adventure?.Scenes ?? []).Where(s => !said.Any(x => x.Trim() == s.Id || x.Trim() == s.Title) && Untold(c, s.Id)).Select(s => (s.Title, s.TellingTitle, Shown: PublicPlace(c, s.Id))).OrderByDescending(t => t.Title.Length).ToArray();
         return titles.Length == 0 ? text => text : text => text is null ? text! : titles.FirstOrDefault(t => t.Title == text.Trim()) is { Title: not null } whole ? whole.Shown
-            : titles.Where(t => t.Title.Length >= Unmistakable).Aggregate(text, (all, t) => all.Replace(t.Title, t.Shown, StringComparison.Ordinal));
+            : titles.Where(t => t.TellingTitle).Aggregate(text, (all, t) => all.Replace(t.Title, t.Shown, StringComparison.Ordinal));
     }
 
     // What a way leads to can be told from here when it stands in sight, as the houses along a street do, or when the way opened
@@ -125,8 +123,7 @@ public static class Revealed
     private static bool Signed(ContentExit way) => way.Seconds > StepsAway && (way.Seconds <= InSight || way.When.All.Length + way.When.Any.Length > 0);
     private static (string From, ContentExit Exit)[] Ways(Campaign c) => c.VisitedScenes.Prepend(c.SceneId).Distinct(StringComparer.Ordinal)
         .SelectMany(from => WorldRoutes.Exits(c, from).Select(e => (from, e))).ToArray();
-    public static bool Nameless(Campaign c, string id) => c.PlaceNames is not null && !c.PlaceNames.ContainsKey(id) && !c.VisitedScenes.Contains(id) && id != c.SceneId &&
-        !WorldRoutes.PublicPlace(c, id) && Ways(c).Where(w => w.Exit.Target == id).All(w => !Signed(w.Exit)) && !Heard(c, id);
+    public static bool Nameless(Campaign c, string id) => c.PlaceNames?.ContainsKey(id) == false && !c.VisitedScenes.Contains(id) && id != c.SceneId && !Known(c, id);
     private const string Beyond = "beyond:";
     private static Dictionary<string, string> Unnamed(Campaign c)
     {

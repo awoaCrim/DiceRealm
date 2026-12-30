@@ -60,7 +60,7 @@ public sealed partial class StandardCombatEngine
                 h.Conditions.All(x => Rules.Conditions.Contains(x) && state.Conditions!.Contains(x)) &&
                 h.Ends is "" or "target-turn-end" or "target-turn-start" or "source-turn-start" or "source-turn-end" or "repeat" or "repeat-start" or "repeat-source-start" or "target-turn-end-save" or "repeat-unseen" or "repeat-three" or "spell" && h.Since >= 0 && h.Since <= b.Standard.TurnSerial &&
                 h.Passed is >= 0 and < 3 && h.Failed is >= 0 and < 3 && (h.Ends is "repeat" or "repeat-start" or "target-turn-end-save" or "repeat-unseen" or "repeat-three" ? Rules.AbilityNames.Contains(h.Ability) && h.Dc is >= 5 and <= 30 : true) &&
-                h.EscapeDc is 0 or >= 5 and <= 30 && h.RoundsLeft is >= 0 and <= 14400 && (h.TurnDamage is null or { Length: <= 2 }) && h.TurnDamageAt is "" or "start" or "end" or "source" or "failed") &&
+                (h.Found is null || h.Action == HideAction && h.Found.Length > 0 && h.Found.All(id => b.Units.Any(a => a.Id == id && !Npc(a)))) && h.EscapeDc is 0 or >= 5 and <= 30 && h.RoundsLeft is >= 0 and <= 14400 && (h.TurnDamage is null or { Length: <= 2 }) && h.TurnDamageAt is "" or "start" or "end" or "source" or "failed") &&
                 state.Spent is { Length: <= 8 } && state.Used is { Length: <= 40 } && state.ActionImmunities is { Length: <= 40 } &&
                 (state.Spent.Length + state.Used.Length == 0 || Npc(u) && BoardCombat.EnemyProfile(c, u).Stats is { } own &&
                     state.Spent.All(n => own.SaveActions.Any(a => a.Name == n && a.Recharge > 0)) &&

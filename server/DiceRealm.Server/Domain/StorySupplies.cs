@@ -54,11 +54,15 @@ public static class StorySupplies
         return [.. authored, .. (c.StorySupplies ?? []).Where(s => authored.All(a => a.Id != s.Id))];
     }
 
-    // Where a thing being taken comes from: the goods named by id, or the only ones here of that very kind, so that nothing is taken twice over.
+    // Where a thing being taken comes from: the goods named by id, or the only ones here of that very kind, so that nothing is taken
+    // twice over. Of several, those that lie here come before those in a store, which has a name to be asked by.
     public static StorySupply? Source(Campaign c, string? from, string itemId, string name)
     {
         var here = Current(c);
-        return here.FirstOrDefault(s => s.Id == from) ?? here.Where(s => s.ItemId == itemId && (itemId != "" || s.Name == name.Trim())).SingleOrDefaultSafe();
+        if (here.FirstOrDefault(s => s.Id == from) is { } named) return named;
+        var alike = here.Where(s => s.ItemId == itemId && (itemId != "" || s.Name == name.Trim())).ToArray();
+        if (alike.Any(s => s.Remaining > 0)) alike = [.. alike.Where(s => s.Remaining > 0)];
+        return alike.Where(s => Lies(c, s)).SingleOrDefaultSafe() ?? alike.SingleOrDefaultSafe();
     }
     public static void Claim(Campaign c, StorySupply supply, int quantity)
     {
@@ -66,13 +70,16 @@ public static class StorySupplies
         if (at < 0 || quantity > all[at].Remaining) throw Invalid("剩下的不够。");
         all[at] = all[at] with { Claimed = Math.Max(0, all[at].Claimed + quantity) }; c.StorySupplies = all;
     }
-    // Set down here, or put back where it came from: whoever wants it later takes it from there.
-    public static void SetDown(Campaign c, string itemId, string name, int quantity)
+    // In the open here, not in a wagon, a chest or a camp: goods of the place that the adventure keeps in nothing, and what was set down.
+    private static bool Lies(Campaign c, StorySupply s) => s.Source.Kind != Stock || c.Adventure?.Stocks?.Any(x => x.Id == s.Source.Id && x.Kind is null && !x.Follows) == true;
+    // Set down here, among the goods it came from where those lie here. Into a store it goes only by the store's own name (PutIn): what
+    // somebody leaves at their feet is not back on the wagon.
+    public static void SetDown(Campaign c, string itemId, string name, int quantity, string unit = "件", string look = "")
     {
-        if (Source(c, null, itemId, name) is { Claimed: var claimed } known && claimed >= quantity) { Claim(c, known, -quantity); return; }
+        if (Current(c).FirstOrDefault(s => s.ItemId == itemId && (itemId != "" || s.Name == name.Trim()) && s.Claimed >= quantity && Lies(c, s)) is { } known) { Claim(c, known, -quantity); return; }
         string id = Left + ":" + c.SceneId + ":" + (itemId.Length > 0 ? itemId : Key(name.Trim())); var all = Ledger(c); int at = all.FindIndex(s => s.Id == id);
         if (at >= 0) all[at] = all[at] with { Quantity = all[at].Quantity + quantity };
-        else all.Add(new(id, c.SceneId, itemId, itemId.Length > 0 ? "" : name.Trim(), quantity, 0, "件", "allowed", new(Left, c.SceneId, "队员放在这里的")));
+        else all.Add(new(id, c.SceneId, itemId, itemId.Length > 0 ? "" : name.Trim(), quantity, 0, unit, "allowed", new(Left, c.SceneId, "队员放在这里的"), ItemLooks.Of(look) ?? ""));
         c.StorySupplies = all;
     }
 

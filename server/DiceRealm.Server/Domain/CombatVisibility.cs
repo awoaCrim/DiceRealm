@@ -9,7 +9,7 @@ public static class CombatVisibility
     private static bool CanView(Campaign c, CombatUnit unit, bool publicOnly)
     {
         if (HostView(c, publicOnly)) return true;
-        if (StandardCombatEngine.Lurks(unit)) return false;
+        if (publicOnly ? StandardCombatEngine.Lurks(unit) : StandardCombatEngine.LurksFrom(unit, c.ActingActorId)) return false;
         if (unit.Team != "enemy" || unit.BoardEntityId is null) return true;
         var entity = c.Board?.Entities.FirstOrDefault(e => e.Id == unit.BoardEntityId);
         return entity is not null && SharedBoard.CanView(c, entity, publicOnly);
@@ -39,7 +39,8 @@ public static class CombatVisibility
     private static CombatEntry Told(Campaign c, CombatEntry e, Dictionary<(int, string), int>? changes)
     {
         if (FoeInitiative(c, e)) e = e with { Text = "", Check = null };
-        if (e.Presentation is not { } shown) return e;
+        // Written without words for the table: of what it says in full nothing is known to be theirs to read.
+        if (e.Presentation is not { } shown) return e with { Text = "", Attack = null, Spell = null, Check = Foe(c, e.ActorId) ? null : e.Check };
         var live = shown.CombatId == c.Combat?.Id ? c.Combat.Units : [];
         return e with
         {
@@ -95,7 +96,10 @@ public static class CombatVisibility
         if (origin is null || HostView(c, publicOnly)) return origin;
         // The record is kept under the adventure's own title; a page reads the name its players know.
         if (origin.SceneId.Length > 0 && PlayersView(c, publicOnly) && c.PlaceNames is not null && c.Adventure?.Scenes.Any(s => s.Id == origin.SceneId) == true)
-            origin = origin with { SceneTitle = Revealed.Shown(c, origin.SceneId) };
+            origin = origin with { SceneTitle = Revealed.PublicPlace(c, origin.SceneId) };
+        // So does the way that led somewhere.
+        if (PlayersView(c, publicOnly) && c.Adventure?.Scenes.FirstOrDefault(s => s.Id == origin.Target) is { } to && Revealed.Untold(c, to.Id))
+            origin = origin with { Label = origin.Label.Replace(Adventure.PlaceName(c, to.Id), Revealed.PublicPlace(c, to.Id), StringComparison.Ordinal) };
         // Only what names somebody unseen is withheld: that they moved in the same step says nothing about this action.
         bool hiddenTarget = c.Combat?.Units.Any(u => !CanView(c, u, publicOnly) &&
             (origin.Target.Contains(u.Id, StringComparison.Ordinal) || origin.Label.Contains(u.Name, StringComparison.Ordinal))) == true;
@@ -143,7 +147,11 @@ public static class CombatVisibility
     {
         u.Wound = u.Standard?.Dead == true ? Wounds.Down : Wounds.Of(u.HitPoints, u.MaxHitPoints);
         u.HitPoints = u.MaxHitPoints = u.ArmorClass = u.Speed = u.MovementRemaining = u.InitiativeRoll = u.InitiativeModifier = 0;
-        if (u.Standard is { } body) { body.TemporaryHitPoints = 0; body.Holds = []; body.Turn = null; }
+        if (u.Standard is { } body)
+        {
+            body.TemporaryHitPoints = body.DeathSuccesses = body.DeathFailures = body.AttacksRemaining = body.DashesThisTurn = body.SlotSpentTurn = 0;
+            body.Holds = []; body.Turn = null;
+        }
         return u;
     }
 

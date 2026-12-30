@@ -18,8 +18,12 @@ public sealed record ScenePressure(string SceneId, int Rounds, [property: System
         c.Pressure = said is not (Held or Moved) ? open is { Unsaid: false } && !settled ? open with { Unsaid = true } : null
             : said == Moved && settled ? null : new(c.SceneId, (open?.Rounds ?? 0) + 1);
     }
-    // What came of it. Reading a paper out and noticing something in passing change nothing between the two sides.
-    public static bool Settled(PendingIntent intent) => (intent.HarnessSteps ?? []).Any(s => s.Result.Status == "resolved" && s.Result.Kind is not ("party.handout" or "check.passive"));
+    // What came of it: only what changes how the two sides stand. Everything else on record (goods taken up, stowed or counted, a paper
+    // handed out, a thing noticed in passing, a map picked) leaves them as they were, and a kind of record added later does too until it is named here.
+    public static bool Settled(PendingIntent intent) => (intent.HarnessSteps ?? []).Any(s => s.Result.Status == "resolved" && (s.Result.Kind is
+        "check.resolve" or "travel" or "world.route" or "story.advance" or "encounter.settled" or "party.gear" or "party.condition" or "character.execute" or "spell.record" ||
+        s.Result.Kind == "party.pay" && s.Result.Changes.Contains(PartyAwards.Parted) ||
+        s.Result.Kind.StartsWith("party.rest.", StringComparison.Ordinal) || ContentRuntime.IsContentKind(s.Result.Kind)));
     // How long it has stood still, once that is long enough to say so; null before that, and where the adventure lets it stand.
     public static int? Due(Campaign c)
     {

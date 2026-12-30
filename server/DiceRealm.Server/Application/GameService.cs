@@ -343,7 +343,7 @@ public sealed partial class GameService(
     private FaceView[]? Faces(Campaign campaign)
     {
         var met = campaign.Events.TakeLast(HeardEvents).Where(e => !e.HostOnly && e.ReviewActorId.Length == 0).SelectMany(e => StoryBlocks.Speech(e.Narrative)).Select(s => s.Speaker)
-            .Concat((campaign.Board?.Entities ?? []).Where(e => e.ActorId.Length == 0 && e.Appearance.Visibility == "player" && campaign.Combat?.Units.Any(u => u.BoardEntityId == e.Id && StandardCombatEngine.Lurks(u)) != true).Select(e => e.Appearance.Name)).ToHashSet(StringComparer.Ordinal);
+            .Concat((campaign.Board?.Entities ?? []).Where(e => e.ActorId.Length == 0 && e.Appearance.Visibility == "player" && campaign.Combat?.Units.Any(u => u.BoardEntityId == e.Id && StandardCombatEngine.LurksFrom(u, campaign.ActingActorId)) != true).Select(e => e.Appearance.Name)).ToHashSet(StringComparer.Ordinal);
         // Only fights somebody was met of have given names.
         var faces = Encounters(campaign).Where(e => campaign.GivenNames?.Any(g => g.EncounterId == e.Id) == true || e.Enemies.Any(foe => foe.Kind is not null))
             .SelectMany(e => e.Enemies.Where(foe => foe.NpcId is null).Select(foe => (Name: NpcNames.InstanceName(campaign, e, foe), Foe: foe, In: e)))

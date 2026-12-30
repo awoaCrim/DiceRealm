@@ -940,7 +940,7 @@ internal static class HarnessToolCatalog
     },
     {
       "name": "party_store",
-      "description": "队伍放东西的地方：货车、驮骡、营地、旅馆的箱子、藏赃点（execution_state 的 stores）。store 写已有的 id：with=true 带着走，false 留在这里（货车进不去的林间小径、洞口、楼上，先留下再进去）；gone=true 卖掉、丢了或连东西一起交出去了。新得来的不写 store，写 name 和 kind。items 只用来点清：正文或委托书写着整批的货（一车面粉、一箱药），而 supplies 里还没有，第一次有人去拿之前把整批记下，数目照原文，没写数目就按常理定死一个，之后只从里面扣。拿出来用 party_award（from 写 supplies 的 id），放进去用 party_pay（spent.to 写 store 的 id）。",
+      "description": "队伍放东西的地方：货车、驮骡、营地、旅馆的箱子、藏赃点（execution_state 的 stores）。store 写已有的 id：with=true 带着走，false 留在这里（货车进不去的林间小径、洞口、楼上，先留下再进去）；gone=true 卖掉、丢了或交出去了，里面还有东西就写 goods：gone 跟着一起没了，here 卸下来留在这里。新得来的不写 store，写 name 和 kind。items 只用来点清：正文或委托书写着整批的货（一车面粉、一箱药），而 supplies 里还没有，第一次有人去拿之前把整批记下，数目照原文，没写数目就按常理定死一个，之后只从里面扣。拿出来用 party_award（from 写 supplies 的 id），放进去用 party_pay（spent.to 写 store 的 id）。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -950,6 +950,7 @@ internal static class HarnessToolCatalog
           "kind": { "enum": ["wagon", "animal", "camp", "chest", "cache"] },
           "with": { "type": "boolean" },
           "gone": { "type": "boolean" },
+          "goods": { "enum": ["gone", "here"] },
           "items": {
             "type": "array",
             "maxItems": 24,
@@ -978,7 +979,7 @@ internal static class HarnessToolCatalog
         "properties": {
           "title": { "type": "string", "minLength": 1, "maxLength": 60 },
           "text": { "type": "string", "maxLength": 4000 },
-          "to": { "type": "array", "maxItems": 6, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
+          "to": { "type": "array", "minItems": 1, "maxItems": 6, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
           "mapId": { "type": "string", "maxLength": 80 }
         },
         "required": ["title", "text"]

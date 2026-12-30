@@ -50,14 +50,16 @@ internal static class PlayBrowserFixture
         const string password = "fixture-play-password";
         await Ok(h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/room", new ConfigureRoomRequest(Guid.NewGuid().ToString(), room.Version, true, password)));
         string number = (await h.Http.GetFromJsonAsync<RoomView>($"/api/v1/campaigns/{id}/room"))!.RoomNumber;
-        string player = h.Player("milo"); h.Player("newcomer");
+        string player = h.Player("milo"), second = h.Player("nora"); h.Player("newcomer");
         var guest = await Host.Joined(player, await Ok(h.JoinRoom(player,
             new JoinRoomRequest(number, password, Guid.NewGuid().ToString(), FullCreationTests.Named("米洛")))));
+        // A third at the table: what is for one of them alone has somebody it must not reach.
+        var other = await Host.Joined(second, await Ok(h.JoinRoom(second, new JoinRoomRequest(number, password, Guid.NewGuid().ToString(), FullCreationTests.Named("诺拉")))));
         // The owner's seat has long gone quiet: the guest is the table's captain and can begin at once.
         if (opening) SeatPresence.Clock = new Later();
         string baseUrl = h.Http.BaseAddress!.GetLeftPart(UriPartial.Authority);
-        JsonFiles.Write(statePath, new { baseUrl, campaignId = id, accessToken = guest.AccessToken, roomNumber = number, password, hostToken = owner.AccessToken,
-            players = new[] { "milo", "newcomer" }, playerPassword = "player-fixture-password", dataPath = h.Root,
+        JsonFiles.Write(statePath, new { baseUrl, campaignId = id, accessToken = guest.AccessToken, roomNumber = number, password, hostToken = owner.AccessToken, secondToken = other.AccessToken,
+            players = new[] { "milo", "nora", "newcomer" }, playerPassword = "player-fixture-password", dataPath = h.Root,
             processId = Environment.ProcessId, fixture = "play-real-pi-fake-model" });
         Console.WriteLine("Play fixture ready: " + baseUrl + "/play/ (guest seat in the state file; fake model, no paid provider).");
         while (!File.Exists(statePath + ".stop"))

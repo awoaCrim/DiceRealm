@@ -4,7 +4,7 @@ namespace DiceRealm.Server.Domain;
 
 // The board of the party's journal, the players' own page: what they write there (note), a record of the story they keep in
 // sight (clue, MemoryId), and what somebody was handed to read or look at (handout: a letter, a map). The host's rounds are not
-// told of the players' notes; they are talk among themselves. To: whom alone a handout was shown; null once it is everybody's.
+// told of the players' notes; they are talk among themselves. To: whom alone a handout was shown; null once it is everybody's, never empty.
 public sealed record TableNote(string Id, string Kind, string Title, string Text, string AuthorId, string Author, DateTimeOffset At, int Revision = 1,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Pinned = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? To = null,
@@ -114,7 +114,9 @@ public static class TableNotes
     {
         title = title?.Trim() ?? ""; text = text?.Trim() ?? "";
         if (title.Length is < 1 or > LongestTitle || title.Any(char.IsControl) || text.Length > LongestText || Broken(text) || text.Length == 0 && mapId is null) throw Refuse($"写上名称（{LongestTitle} 字内）和原文（{LongestText} 字内），或者附一张地图。");
-        var members = PartyEngine.Characters(c).Select(p => p.Id).ToArray(); to = to is { Length: > 0 } ? [.. to.Distinct(StringComparer.Ordinal)] : null;
+        var members = PartyEngine.Characters(c).Select(p => p.Id).ToArray(); // Nobody named is no word for everybody: that is said by leaving it out.
+        if (to is { Length: 0 }) throw Refuse("没有写交给谁：至少写一个人；全桌都给就不写 to。");
+        to = to is null ? null : [.. to.Distinct(StringComparer.Ordinal)];
         if (to?.Any(a => !members.Contains(a)) == true) throw Refuse("只能交给队伍里的人。");
         var note = new TableNote(Guid.NewGuid().ToString(), Handout, title, text, PartyEngine.HostId, "", DateTimeOffset.UtcNow, To: to?.Length == members.Length ? null : to, MapId: mapId);
         // The same letter handed over once more is the letter they have.

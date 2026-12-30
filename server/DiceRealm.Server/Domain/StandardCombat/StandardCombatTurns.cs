@@ -47,7 +47,7 @@ public sealed partial class StandardCombatEngine
         // An authored ambush springs: each hidden enemy's Stealth against each member's passive Perception
         // (XPHB p.372). One who noticed none is surprised: Disadvantage on Initiative, no surprise round.
         var ambush = new List<(string Actor, string Text, DiceCheck? Check, string Shown)>();
-        var ambushed = new HashSet<string>(); var hiding = new List<(string Id, string Name, int Total)>(); var lurking = new Dictionary<string, int>();
+        var ambushed = new HashSet<string>(); var hiding = new List<(string Id, string Name, int Total)>(); var lurking = new Dictionary<string, (int Total, string[] Found)>();
         if (runtime is null && definition.Hidden && !again && CombatAgentSessions.Current(c)?.Handoff.Met != true && units.Any(u => u.Team == "party"))
         {
             int lowest = int.MaxValue;
@@ -63,16 +63,15 @@ public sealed partial class StandardCombatEngine
             foreach (var u in units.Where(u => u.Team == "party"))
             {
                 int passive = RulesEngine.PassivePerception(PartyEngine.CharacterFor(c, u.Id));
-                int? search = SearchedHere(c, u.Id); bool searched = search is not null; int score = Math.Max(passive, search ?? 0);
-                bool warned = !searched && WarnedHere(c, u.Id), surprised = score < lowest && !searched && !warned;
+                int score = Math.Max(passive, SearchedHere(c, u.Id) ?? 0); bool surprised = score < lowest && !WarnedHere(c, u.Id, lowest);
                 var found = hiding.Where(f => score >= f.Total).Select(f => f.Name).ToArray();
                 if (surprised) ambushed.Add(u.Id);
-                noticed.Add((u, passive, score, surprised ? "没有察觉埋伏，遭到突袭。" : found.Length > 0 ? hiding.Count > 1 && found.Length == hiding.Count ? "看破了埋伏。" : "发觉了藏着的" + string.Join("、", found) + "。" : searched ? "先前搜索时已有警觉。" : "已得到队友示警。",
+                noticed.Add((u, passive, score, surprised ? "没有察觉埋伏，遭到突袭。" : found.Length > 0 ? hiding.Count > 1 && found.Length == hiding.Count ? "看破了埋伏。" : "发觉了藏着的" + string.Join("、", found) + "。" : "已得到队友示警。",
                     surprised ? "没有察觉埋伏，遭到突袭。" : found.Length > 0 ? "察觉了埋伏。" : "早有防备。"));
             }
-            // Whoever nobody noticed stays hidden as the fight begins (XPHB, Hide): it takes its turn all the same. A search
-            // that found some of them says nothing of those who hid better.
-            foreach (var foe in hiding.Where(f => noticed.All(n => n.Score < f.Total))) lurking[foe.Id] = foe.Total;
+            // From whoever did not notice it a foe stays hidden as the fight begins (XPHB, Hide): it takes its turn all the same. A
+            // search that found some of them says nothing of those who hid better.
+            foreach (var foe in hiding.Where(f => noticed.Any(n => n.Score < f.Total))) lurking[foe.Id] = (foe.Total, [.. noticed.Where(n => n.Score >= foe.Total).Select(n => n.Unit.Id)]);
             // Those who fared alike share one line: the names of what they noticed are written once.
             foreach (var alike in noticed.GroupBy(n => n.Outcome).Select(g => g.ToArray()))
                 ambush.Add((alike[0].Unit.Id, (alike.Length == 1 ? $"{alike[0].Unit.Name} 被动察觉 {alike[0].Passive}" : string.Join("、", alike.Select(n => $"{n.Unit.Name} {n.Passive}")) + " 被动察觉") + "：" + alike[0].Outcome, null,
@@ -151,8 +150,8 @@ public sealed partial class StandardCombatEngine
         var session = CombatAgentSessions.Current(c);
         bool narrated = session is not null;
         c.StandardCombatFlow = new() { NarratedThrough = narrated ? 0 : null };
-        foreach (var (id, total) in lurking)
-            AddHold(c, Unit(c, id), new(id, HideAction, "埋伏", [], "", 0, Dc: Math.Clamp(total, 5, 30), Mods: Rules.NoMods with { Invisible = true, Breaks = true }));
+        foreach (var (id, (total, found)) in lurking)
+            AddHold(c, Unit(c, id), new(id, HideAction, "埋伏", [], "", 0, Dc: Math.Clamp(total, 5, 30), Mods: Rules.NoMods with { Invisible = true, Breaks = true }, Found: found.Length == 0 ? null : found));
         foreach (var (actor, text, check, shown) in ambush) Add(c, check is null ? "perception" : "stealth", actor, text, check: check, displayText: shown);
         foreach (var u in units)
         {
@@ -176,15 +175,14 @@ public sealed partial class StandardCombatEngine
     }
     private const string SleepAction = "Asleep", AfflictedAction = "Afflicted/";
     private static bool Told(Campaign c, ContentEncounter fight, string[]? ids, CombatUnit u) => ids?.Contains(BoardCombat.EnemyProfile(c, fight, u).Id) == true;
-    // A Perception check this member made and passed since the party came to this place: the host
-    // judged the search, and what it told stays true when the ambush springs.
-    // The best of their totals; null when they have not.
+    // The best total of the Perception checks this member made and passed since the party came to this place; null when there is
+    // none. It counts against how well each foe hid, as the passive score does: one passed over something else guards nobody.
     private static int? SearchedHere(Campaign c, string actorId) => HereSince(c).Where(e => e.ActorId == actorId && Spotted(e)).Max(e => (int?)e.Resolution!.Check!.Total);
-    // A teammate who spotted it and then acted again before it sprang had the chance to warn the rest.
-    private static bool WarnedHere(Campaign c, string actorId)
+    // A teammate whose search beat one of those hiding and who then acted again before it sprang had the chance to warn the rest.
+    private static bool WarnedHere(Campaign c, string actorId, int lowest)
     {
         var here = HereSince(c).Reverse().ToArray();
-        return here.Select((e, i) => (e, i)).Any(x => x.e.ActorId != actorId && Spotted(x.e) && here.Skip(x.i + 1).Any(later => later.ActorId == x.e.ActorId));
+        return here.Select((e, i) => (e, i)).Any(x => x.e.ActorId != actorId && Spotted(x.e) && x.e.Resolution!.Check!.Total >= lowest && here.Skip(x.i + 1).Any(later => later.ActorId == x.e.ActorId));
     }
     // The party's Stealth checks here, newest per member, while still unseen: a failed one, words with
     // someone (a social check) or a fight here since gives them away. None when nobody crept, unless the host says that
@@ -229,7 +227,7 @@ public sealed partial class StandardCombatEngine
         Body(u).ActionSurgeUsed = false; Body(u).AttacksRemaining = 0; Body(u).DashesThisTurn = 0;
         Body(u).WeaponSwitched = false; Body(u).BeamsRemaining = 0; Body(u).BeamSource = null; Body(u).BeamStruck = null; Body(u).Leap = null;
         Add(c, "turn", u.Id, $"第{b.Round}轮 · {u.Name}的回合。", displayText: $"第{b.Round}轮，轮到{u.Name}行动。");
-        HoldsTurnStart(c, u);
+        PointOut(c, u); HoldsTurnStart(c, u);
         u.MovementRemaining = Speed(c, u); // what held it may have let go just now
         ZonesTurnStart(c, u);
         if (!Npc(u) && Dying(u))

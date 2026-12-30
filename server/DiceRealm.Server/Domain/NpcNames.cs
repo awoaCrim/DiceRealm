@@ -71,6 +71,7 @@ public static class NpcNames
     public static HashSet<string> Taken(Campaign c) =>
     [
         .. (c.Adventure?.Npcs ?? []).SelectMany(n => n.Name.Split('·').Append(n.Name).Append(n.Alias ?? "").Concat(n.ShortNames ?? [])),
+        .. c.Adventure?.People ?? [],
         .. (c.Adventure?.Scenes ?? []).SelectMany(s => s.Encounter?.Enemies ?? []).Where(e => e.Kind is not null).Select(e => e.Name),
         .. (c.RuntimeEncounters ?? []).SelectMany(e => e.Definition.Enemies).Select(e => e.Name),
         .. (c.GivenNames ?? []).Select(g => g.Name),

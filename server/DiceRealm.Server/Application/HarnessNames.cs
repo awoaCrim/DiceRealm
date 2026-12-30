@@ -35,13 +35,12 @@ public sealed partial class GameService
     // A record written again under the name it has; one that may not be written at all is refused as such (WorldMemories.Plan).
     private static bool Kept(Campaign c, WorldMemoryProposal p) => p.Id is { Length: > 0 } &&
         (WorldMemories.Find(c, p.Id) is not { } record || !WorldMemories.IsPublic(c, record) || record.Name == p.Name.Trim());
-    // That a name is one is not the model's word alone: it comes from the tables, or the adventure or a player wrote it. What the
-    // adventure calls a kind of foe is nobody's name, wherever it stands.
-    private static bool Proper(Campaign c, string name) => name.Length > 0 && (NpcNames.FromTables(name) || !NpcNames.IsKind(c, name) && (
-        (c.Adventure?.Chapters ?? []).Any(p => p.Text.Contains(name, StringComparison.Ordinal)) ||
-        (c.Adventure?.Scenes ?? []).Any(s => s.Summary.Contains(name, StringComparison.Ordinal) || s.Arrival.Contains(name, StringComparison.Ordinal)) ||
-        (c.Adventure?.Npcs ?? []).Any(n => n.Summary.Contains(name, StringComparison.Ordinal)) ||
-        c.PendingIntents.Any(i => i.Text.Contains(name, StringComparison.Ordinal))));
+    // That a name is one is not the model's word alone: it comes from the tables, the adventure lists it among its people, or a player
+    // gave it. Its running text proves nothing: any two characters stand in it somewhere. What the adventure calls a kind of foe is
+    // nobody's name.
+    // TODO: a player's words are searched the same way, for want of a field that says whom they christened; one character is never enough.
+    public static bool Proper(Campaign c, string name) => NpcNames.FromTables(name) || !NpcNames.IsKind(c, name) &&
+        (c.Adventure?.People?.Contains(name) == true || name.Length > 1 && c.PendingIntents.Any(i => i.Text.Contains(name, StringComparison.Ordinal)));
     private static GameException Nameless(Campaign c, string said) => new("harness_invalid_payload",
         $"「{said}」没有正式名字，什么也没有保存。出场的人都要有名字：在场的有{string.Join("、", NpcNames.Foes(c).Select(f => f.Name + (f.Kind == f.Name ? "" : "（" + f.Kind + "）")).Concat(ContentRuntime.World(c).Npcs.Where(n => n.SceneId == c.SceneId).Select(n => n.PublicName)).DefaultIfEmpty("（没有别人）"))}；" +
         $"新来的人从这里挑：{string.Join("；", NpcNames.Spare(c).Select(s => s.Key + "：" + string.Join("、", s.Value)))}。他是干什么的写进 memory 的 summary（named=true）。");

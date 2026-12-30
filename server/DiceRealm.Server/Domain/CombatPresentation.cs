@@ -29,7 +29,11 @@ internal static class CombatPresentation
         string[]? audience = null;
         foreach (string id in involved)
         {
-            if (Lurks(c, id)) return [];
+            if (c.Combat!.Units.FirstOrDefault(u => u.Id == id) is { } hiding && StandardCombatEngine.Lurks(hiding))
+            {
+                var found = StandardCombatEngine.FoundBy(hiding);
+                audience = audience is null ? found : audience.Intersect(found).ToArray();
+            }
             var entity = Entity(c, id);
             if (entity?.Appearance.Visibility != "gm") continue;
             var known = EncounterConcealment.Find(c, entity.Id)?.KnownActors ?? [];
@@ -45,7 +49,7 @@ internal static class CombatPresentation
         var entity = active is null ? null : Entity(c, active.Id);
         // An unrelated hidden turn must not leak through an otherwise public damage/save.
         // Decide once here, never from the viewer's later knowledge of that combatant.
-        bool showActive = active is not null && (!StandardCombatEngine.Lurks(active) || involved.Contains(active.Id)) && (entity is null || entity.Appearance.Visibility != "gm" || involved.Contains(active.Id) ||
+        bool showActive = active is not null && (!StandardCombatEngine.Lurks(active) || involved.Contains(active.Id) || audience is not null && audience.All(id => !StandardCombatEngine.LurksFrom(active, id))) && (entity is null || entity.Appearance.Visibility != "gm" || involved.Contains(active.Id) ||
             audience is not null && audience.All(id => (EncounterConcealment.Find(c, entity.Id)?.KnownActors ?? []).Contains(id)));
         var units = involved.Select(id => b.Units.FirstOrDefault(u => u.Id == id)).OfType<CombatUnit>().Select(u =>
         {

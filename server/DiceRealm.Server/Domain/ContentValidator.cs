@@ -61,6 +61,8 @@ public static class ContentValidator
             if (!questIds.Add(quests[i].Id)) Invalid(path, "must be unique");
         }
 
+        if (document.People is { } people && (people.Length > 200 || people.Any(p => string.IsNullOrWhiteSpace(p) || p.Trim() != p || p.Length > 40 || p.Any(char.IsControl)) || people.Distinct(StringComparer.Ordinal).Count() != people.Length))
+            Invalid("people", "must hold at most 200 different names of at most 40 characters");
         var npcIds = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < npcs.Length; i++)
         {

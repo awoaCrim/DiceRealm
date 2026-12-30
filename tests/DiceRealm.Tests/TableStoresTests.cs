@@ -54,6 +54,12 @@ internal static class TableStoresTests
         PartyHand.Settle(c, Hand("stow", "shovel", 3, to: Wagon)); Check.Equal(had, Mine("shovel")); Check.Equal(3, Left(c, "shovel"));
         PartyAwards.Grant(c, new PendingIntent { Id = Guid.NewGuid().ToString(), ActorId = me, Text = "" }, new("买来的", 0, [new(me, "rope", "", 3)]));
         int ropes = Mine("rope"); PartyHand.Settle(c, Hand("stow", "rope", 2, to: Wagon)); Check.Equal(2, Left(c, "rope")); Check.Equal(ropes - 2, Mine("rope"));
+        // Set down with no store named, a thing lies at their feet and stays there, whatever the wagon that goes along has lent.
+        PartyHand.Settle(c, Hand("fetch", shovel, 2, from: Wagon)); PartyAwards.Pay(c, new PendingIntent { Id = Guid.NewGuid().ToString(), ActorId = me, Text = "" }, new(me, "搁在路边", Spent: [new("shovel", 1, StorySupplies.Here)]));
+        Check.Equal((had + 1, 2), (Mine("shovel"), Left(c, "shovel"))); string scene = c.SceneId; c.SceneId = "causeway"; Check.Equal(1, Left(c, "shovel")); c.SceneId = scene;
+        // Taken up again without a word of where from, it is the one lying there.
+        PartyAwards.Grant(c, new PendingIntent { Id = Guid.NewGuid().ToString(), ActorId = me, Text = "" }, new("捡起来", 0, [new(me, "shovel", "", 1)])); Check.Equal(1, Left(c, "shovel")); Check.Equal(1, StoryStores.View(c)!.Single().Items.Single(i => i.ItemId == "shovel").Quantity);
+        PartyHand.Settle(c, Hand("stow", "shovel", 2, to: Wagon));
         // The host's pay tool lays things in it by its id.
         PartyAwards.Pay(c, new PendingIntent { Id = Guid.NewGuid().ToString(), ActorId = me, Text = "" }, new(me, "放进货车", Spent: [new("rope", 1, Wagon)])); Check.Equal(3, Left(c, "rope"));
         Refused("party_hand_refused", () => PartyHand.Settle(c, Hand("stow", "gold-piece", 1, to: Wagon)));
@@ -68,7 +74,12 @@ internal static class TableStoresTests
         string id = c.Stores!.Single().Id; Check.Equal(6, Left(c, "腌肉")); Check.Equal(2, Left(c, "shovel"));
         Refused("invalid_story_items", () => StoryStores.Set(c, new("再点一遍", id, Items: [new("", "腌肉", 6, "桶")]))); Check.Equal(6, Left(c, "腌肉"));
         Refused("invalid_party_store", () => StoryStores.Set(c, new("又一辆", Name: "货车", Kind: "wagon")));
-        StoryStores.Set(c, new("交了货", id, Gone: true)); Check.Equal(0, Left(c, "腌肉")); Check.True(StoryStores.View(c) is null);
+        // It does not go with goods in it that nobody mentioned: they go too, or are unloaded here.
+        Refused("invalid_party_store", () => StoryStores.Set(c, new("交了货", id, Gone: true))); Check.Equal(6, Left(c, "腌肉")); var all = c.StorySupplies!.ToList(); var where = c.Stores;
+        var handed = StoryStores.Set(c, new("连货一起交了", id, Gone: true, Goods: "gone")); Check.True(handed.Summary.Contains("腌肉 6 桶") && handed.Summary.Contains("没了"), handed.Summary);
+        Check.Equal(0, Left(c, "腌肉")); Check.True(StoryStores.View(c) is null && c.StorySupplies!.Count == 0);
+        (c.StorySupplies, c.Stores) = (all, where); StoryStores.Set(c, new("车轴断了，货卸在路边", id, Gone: true, Goods: "here")); Check.True(StoryStores.View(c) is null);
+        Check.Equal((6, 2, "桶"), (Left(c, "腌肉"), Left(c, "shovel"), StorySupplies.Current(c).Single(s => s.Name == "腌肉").Unit));
         // The adventure's own that nobody has touched is not the page's to give away.
         c = Party(Cart(follows: false)); Check.True(StoryStores.View(c) is null); PartyHand.Settle(c, Hand("fetch", "stock:" + Wagon + ":shovel", from: Wagon)); Check.True(StoryStores.View(c) is not null);
         return Task.CompletedTask;
@@ -85,6 +96,8 @@ internal static class TableStoresTests
         Refused("table_note_refused", () => TableNotes.Settle(c, Note("write", note.Id, note.Revision, "攻门", "旧的一份")));
         Check.Equal("先熄灯，再撞门", TableNotes.View(c)!.Single().Text);
         Refused("forbidden", () => TableNotes.Settle(c, Note("give", title: "信", text: "x")));
+        // A letter with nobody ticked goes to nobody, least of all to everybody.
+        c.ActingActorId = host; Refused("table_note_refused", () => TableNotes.Settle(c, Note("give", title: "密信", text: "只给你看", to: []))); Check.Equal(1, c.Notes!.Count); c.ActingActorId = "guest";
         // Taken off by a slip, it goes back as it was, whoever does it; once.
         TableNotes.Settle(c, Note("remove", note.Id)); Check.True(TableNotes.View(c) is null); c.ActingActorId = host;
         Check.True(TableNotes.Taken(c)!.Single() is { By: "Lyra", Title: "攻门", Text: "先熄灯，再撞门" }); TableNotes.Settle(c, Note("restore", note.Id));
@@ -125,11 +138,18 @@ internal static class TableStoresTests
         Say("held"); Say(null, true); Check.True(c.Pressure is null);
         PendingIntent Did(params (string Kind, string Status)[] steps) => new() { Id = "i", ActorId = "a", Text = "", HarnessSteps = [.. steps.Select((s, i) => new HarnessActionStep(i, new(s.Status, s.Kind, "", null, []), null))] };
         Check.True(ScenePressure.Settled(Did(("check.resolve", "resolved"))) && !ScenePressure.Settled(Did()) && !ScenePressure.Settled(Did(("party.handout", "resolved"), ("check.passive", "resolved"), ("check.request", "awaiting_roll"))));
+        // Nor does moving goods about, whatever tool books it; what was paid or given away for good does.
+        Check.True(!ScenePressure.Settled(Did(("party.award", "resolved"), ("party.store", "resolved"), ("party.pay", "resolved"), ("map.select", "resolved"), ("combat.return", "resolved"))) && ScenePressure.Settled(Did(("travel", "resolved"))));
+        PendingIntent Paid(PartyPaymentRequest request) { var paid = new PendingIntent { Id = Guid.NewGuid().ToString(), ActorId = "player", Text = "" }; paid.HarnessSteps = [new(1, PartyAwards.Pay(c, paid, request), null)]; return paid; }
+        PartyAwards.Grant(c, new PendingIntent { Id = Guid.NewGuid().ToString(), ActorId = c.ActingActorId, Text = "" }, new("买来的", 0, [new(c.ActingActorId, "rope", "", 2), new(c.ActingActorId, "gold-piece", "", 5)]));
+        Check.True(!ScenePressure.Settled(Paid(new(c.ActingActorId, "放下绳子", Spent: [new("rope", 1, StorySupplies.Here)]))) && !ScenePressure.Settled(Paid(new(c.ActingActorId, "递给她", Spent: [new("rope", 1, "guest")]))));
+        Check.True(ScenePressure.Settled(Paid(new(c.ActingActorId, "交过路费", Gp: 1))));
         // A fight ends the standoff for good: nothing is counted on from it when the fight is over.
         var fight = StandardCombatTests.Campaign(); for (int i = 0; i < 3; i++) ScenePressure.Note(fight, "held", false);
         Check.Equal(3, ScenePressure.Due(fight)); new CombatEngine(new SequenceDice(20, 1)).Resolve(fight, "combat.start", ""); Check.True(fight.Pressure is null);
         // Another place: a new count.
-        for (int i = 0; i < 3; i++) Say("held"); c.SceneId = "causeway"; Check.True(ScenePressure.Due(c) is null); Say("held"); Check.Equal(1, c.Pressure!.Rounds);
+        for (int i = 0; i < 3; i++) Say("held"); Journeys.Led(c, "causeway", 60); Check.True(c.Pressure is null); Journeys.Led(c, "harbor", 60); Check.True(ScenePressure.Due(c) is null);
+        Journeys.Led(c, "causeway", 60); Say("held"); Check.Equal(1, c.Pressure!.Rounds);
         // The adventure's own patience, and none at all where the party is safe.
         void Here(int? patience, bool safe) => c.Adventure = c.Adventure! with { Scenes = [.. c.Adventure.Scenes.Select(s => s.Id == c.SceneId ? s with { SafeRest = safe, Patience = patience } : s)] };
         Here(1, false); Check.Equal(1, ScenePressure.Due(c)); for (int i = 0; i < 9; i++) Say("held");
@@ -139,12 +159,18 @@ internal static class TableStoresTests
     public static Task UnseenPlacesKeepTheirTitles()
     {
         var c = Party(); c.PlaceNames = new() { ["harbor"] = "陌生的岔路" }; string title = c.Adventure!.Scenes.Single(s => s.Id == "harbor").Title;
-        Check.Equal("陌生的岔路", Revealed.Shown(c, "harbor")); Revealed.Name(c, title, "harbor"); Check.Equal(title, Revealed.Shown(c, "harbor"));
+        Check.Equal("陌生的岔路", Revealed.Place(c, "harbor")); Revealed.Name(c, title, "harbor"); Check.Equal(title, Revealed.Place(c, "harbor"));
         string far = c.Adventure.Scenes.Single(s => s.Id == "causeway").Title;
         c.VisitedScenes.Remove("causeway"); c.PlaceNames.Remove("causeway"); Check.True(Revealed.Veil(c, [])(far) != far, far);
         Check.Equal(far, Revealed.Veil(c, [far])(far));
+        // Not been there is not known of: the page has no title for it. In running text a title goes, however short, when the
+        // adventure says that it gives the place away.
+        Check.Equal(Revealed.Unfamiliar, Revealed.PublicPlace(c, "causeway"));
+        void Call(string name, bool telling) => c.Adventure = c.Adventure! with { Scenes = [.. c.Adventure.Scenes.Select(s => s.Id == "causeway" ? s with { Title = name, TellingTitle = telling } : s)] };
+        Call("龙塔", true); Check.Equal("他们说起陌生的地方。", Revealed.Veil(c, [])("他们说起龙塔。"));
+        Call("后门", false); Check.Equal("他从后门溜了。", Revealed.Veil(c, [])("他从后门溜了。")); Check.Equal(Revealed.Unfamiliar, Revealed.Veil(c, [])("后门")); Call(far, false);
         // Heard by its title, it goes by it from then on.
-        Revealed.Learn(c, ["causeway"]); Check.Equal(far, Revealed.Veil(c, [])(far)); Check.Equal(far, Revealed.Shown(c, "causeway"));
+        Revealed.Learn(c, ["causeway"]); Check.Equal(far, Revealed.Veil(c, [])(far)); Check.Equal(far, Revealed.Place(c, "causeway"));
         return Task.CompletedTask;
     }
 }

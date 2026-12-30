@@ -34,7 +34,8 @@ export function tableBoard(ctx,{dialogs,isDisposed=()=>false}){
     pictures.get(mapId)?.then(url=>{node.src=url;node.hidden=false;}).catch(()=>{});
     return node;
   }
-  function form(title,rows,send,word){
+  // ready: whether it can go out as it is filled in now.
+  function form(title,rows,send,word,ready=()=>true){
     dialogs.open({title,wide:false,render:({body,close})=>{
       const wrong=h('p.error-box',{role:'alert',hidden:true}),go=h('button.btn.btn-primary',{type:'submit'},word);
       const node=h('form.board-form',{onsubmit:async event=>{
@@ -42,6 +43,7 @@ export function tableBoard(ctx,{dialogs,isDisposed=()=>false}){
         const done=await send();if(done===true)return close();
         go.disabled=false;wrong.textContent=done.message;wrong.hidden=false;
       }},...rows,wrong,h('div.btn-row',{},go));
+      const check=()=>{go.disabled=!ready();};node.addEventListener('change',check);check();
       body.append(node);
     }});
   }
@@ -53,10 +55,11 @@ export function tableBoard(ctx,{dialogs,isDisposed=()=>false}){
     const maps=sendable(ctx.maps?.()),members=(ctx.snapshot.party?.members||[]).filter(m=>m?.role==='player'&&!m.revoked&&m.character);
     const title=h('input',{type:'text',required:true,maxLength:LONGEST.title}),text=h('textarea',{rows:8,maxLength:LONGEST.text});
     const map=h('select',{},h('option',{value:''},'不附地图'),...maps.map(m=>h('option',{value:m.id},m.title)));
-    const whom=members.map(m=>[m.id,h('input',{type:'checkbox',checked:true})]);
+    // Everybody ticked is the whole table and goes without names; with nobody ticked there is nobody to send it to.
+    const whom=members.map(m=>[m.id,h('input',{type:'checkbox',checked:true})]),picked=()=>whom.filter(([,box])=>box.checked).map(([id])=>id);
     form('发一份',[field('名称',title),field('原文',text),maps.length?field('地图',map):null,
       members.length>1?h('div.f',{role:'group','aria-label':'交给'},h('span',{},'交给'),h('div.board-whom',{},...members.map((m,i)=>h('label.check',{},whom[i][1],h('span',{},m.character.name))))):null].filter(Boolean),
-      ()=>send({operation:'give',title:title.value,text:text.value,mapId:map.value||null,to:whom.filter(([,box])=>box.checked).map(([id])=>id)}),'发出');
+      ()=>send({operation:'give',title:title.value,text:text.value,mapId:map.value||null,...(picked().length<whom.length?{to:picked()}:{})}),'发出',()=>!whom.length||picked().length>0);
   }
   function read(note){
     dialogs.open({title:note.title||NAMES[note.kind],wide:!!note.mapId,render:({body})=>body.append(h('div.board-read',{'data-kind':note.kind},note.mapId?picture(note.mapId):null,note.text?h('p',{},note.text):null))});

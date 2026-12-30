@@ -46,7 +46,7 @@ public static class Adventure
         if (CombatEngine.Restricted(c)) return CombatEngine.Choices(c).Where(a => PartyEngine.Allowed(c, a)).ToArray();
         var result = new List<ActionChoice> { new("observe", "", "观察场景") };
         foreach (var (target, _) in Journeys.Routes(c))
-            result.Add(new("travel", target, "前往" + Revealed.Place(c, target)));
+            result.Add(new("travel", target, "前往" + Revealed.Way(c, target)));
         result.AddRange(ContentRuntime.Choices(c));
         result.AddRange(Revivals.Choices(c));
         result.AddRange(CombatEngine.Choices(c));

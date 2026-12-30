@@ -529,9 +529,9 @@ public sealed partial class GameService
                 if (selected.Action is { Kind: "travel" } way && Revealed.Nameless(c, way.Target))
                 {
                     // The table reads the name it was just given, not the one the candidate was listed under.
-                    string written = Revealed.Place(c, way.Target);
+                    string written = Revealed.Way(c, way.Target);
                     Revealed.Name(c, args.PlaceName, way.Target);
-                    string named = Revealed.Place(c, way.Target);
+                    string named = Revealed.Way(c, way.Target);
                     selected = selected with { Label = selected.Label.Replace(written, named, StringComparison.Ordinal),
                         Details = selected.Details with { TargetLabel = selected.Details.TargetLabel.Replace(written, named, StringComparison.Ordinal) } };
                 }

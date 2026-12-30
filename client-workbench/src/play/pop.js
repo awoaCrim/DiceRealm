@@ -182,14 +182,14 @@ export function createPop(host){
   // A choice closes the menu, unless it led to another.
   menu.addEventListener('click',event=>{const was=menu.firstChild;if(event.target.closest?.('button'))setTimeout(()=>{if(menu.firstChild===was)closeMenu();});},{capture:true});
   const isOpen=()=>!!menu.matches?.(':popover-open');
-  let unwatch=null;
-  function closeMenu(){close(menu);if(!unwatch)return;unwatch();unwatch=null;document.removeEventListener('keydown',escape,true);}
+  let unwatch=null,closed=null;
+  function closeMenu(){close(menu);const over=closed;closed=null;over?.();if(!unwatch)return;unwatch();unwatch=null;document.removeEventListener('keydown',escape,true);}
   // Esc closes the menu only, not the window under it.
   function escape(event){if(event.key==='Escape'&&isOpen()){event.preventDefault();event.stopPropagation();closeMenu();}}
   // A press outside the menu (any button) closes it; the press that opened it has already happened.
   const watch=()=>{unwatch?.();unwatch=pressAway(node=>menu.contains(node),closeMenu);document.addEventListener('keydown',escape,true);};
 
-  // A menu under a target that something else opened (an item dropped there).
-  function menuAt(target,nodes){const box=target.getBoundingClientRect();hideCard();closeMenu();menu.replaceChildren(...nodes);open(menu);place(menu,box.left,box.bottom+4);watch();menu.querySelector('input,button')?.focus({preventScroll:true});}
+  // A menu under a target that something else opened (an item dropped there). done: it is closed, by a choice or without one.
+  function menuAt(target,nodes,done=null){const box=target.getBoundingClientRect();hideCard();closeMenu();closed=done;menu.replaceChildren(...nodes);open(menu);place(menu,box.left,box.bottom+4);watch();menu.querySelector('input,button')?.focus({preventScroll:true});}
   return {hover,menu:contextMenu,menuAt,refresh:()=>{if(isShown()&&over?.isConnected)again?.();},hide:()=>{hideCard();closeMenu();}};
 }

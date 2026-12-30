@@ -100,7 +100,9 @@ public sealed record StandardHold(string SourceId, string Action, string Label, 
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Command = null,
     // "repeat-three": the saves passed and failed so far.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int Passed = 0,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int Failed = 0);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int Failed = 0,
+    // Hiding: the party's members who know all the same where it is; to them it is as plain as anybody.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? Found = null);
 // Reckless lasts to the start of the own next turn; SteadyAim and Rooted to the end of the own turn;
 // Sneak is once per turn (anyone's); the rest belong to the own turn.
 // Run: feet moved in one straight direction (RunDx, RunDy) up to now, for a charge.

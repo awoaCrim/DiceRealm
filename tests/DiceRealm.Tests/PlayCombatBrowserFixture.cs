@@ -34,6 +34,9 @@ internal static class PlayCombatBrowserFixture
         // Trap: "我推开门" springs a falling-stone trap on the whole party (DEX DC 12, setback 1d10, half on a save):
         // Arden fails (5) and takes 6; Bram saves (15) and takes half of 8.
         bool trap = scenario == "trap"; if (trap) scenario = "party"; int trapStep = 0;
+        // Ambush: the guard lies in wait for the party and hides too well for anybody (20s), and is the last to act: until it strikes or
+        // is walked into, nothing on Bram's page may tell of it.
+        bool ambush = scenario == "ambush"; if (ambush) scenario = "party";
         bool wizard = scenario == "wizard", party = scenario == "party", caster = scenario == "caster" || party;
         // Fighter: initiative 20 vs 1; Arden hits (15) for 4+5 (Savage Attacker 3+3); the guard hits back
         // (18) so Second Wind opens next round. Wizard: initiative, three missiles (d4 2 each), the guard
@@ -43,7 +46,7 @@ internal static class PlayCombatBrowserFixture
         // (3), the guard fails DEX (3). Party: initiative Arden 20, Bram 19, guard 1; Arden's Acid Splash (4)
         // catches Bram and the guard, both fail DEX (5, 3); Bram hits (15) for 4+5 (Savage Attacker 3+3).
         // Later dice stay mid-range for their size.
-        ScriptedDice? dice = randomDice ? null : dying ? new ScriptedDice(12, 1, 14, 15, 2) : firstAid ? new ScriptedDice(15) : trap ? new ScriptedDice(5, 6, 15, 8) : wizard ? new ScriptedDice(20, 1, 2, 2, 2, 10, 2, 10, 20) : party ? new ScriptedDice(20, 19, 1, 4, 5, 3, 15, 4, 5, 3, 3)
+        ScriptedDice? dice = randomDice ? null : dying ? new ScriptedDice(12, 1, 14, 15, 2) : firstAid ? new ScriptedDice(15) : trap ? new ScriptedDice(5, 6, 15, 8) : ambush ? new ScriptedDice([.. Enumerable.Repeat(20, 16)]) : wizard ? new ScriptedDice(20, 1, 2, 2, 2, 10, 2, 10, 20) : party ? new ScriptedDice(20, 19, 1, 4, 5, 3, 15, 4, 5, 3, 3)
             : caster ? new ScriptedDice(20, 1, 18, 1, 2, 15, 4, 5, 3, 3) : new ScriptedDice(20, 1, 15, 4, 5, 3, 3, 18);
         int beat = 0;
         string[] lines = ["Arden压低重心，雨水顺着剑脊滑落。", "守卫的长戟擦过石栏，火星溅进潮湿的空气。", "两人在湿滑的堤道上交换位置，谁都没有退。"];
@@ -54,7 +57,9 @@ internal static class PlayCombatBrowserFixture
             { Encounter = s.Encounter with { Enemies = s.Encounter.Enemies.Select(e => e with { SavingThrows = StandardAreaTests.Saves(0) }).ToArray() } }).ToArray() };
         // A guest can only be invited at a safe place: the party starts in the harbour and walks over.
         if (party) document = document with { StartSceneId = "harbor" };
-        string start = document.Scenes.Single(s => s.Id == "causeway").Encounter!.StartLabel;
+        if (ambush) document = document with { Scenes = [.. document.Scenes.Select(s => s.Encounter is null ? s : s with
+            { Encounter = s.Encounter with { Hidden = true, Enemies = [.. s.Encounter.Enemies.Select(e => e with { InitiativeModifier = -5 })] } })] };
+        string start = ambush ? "开战" : document.Scenes.Single(s => s.Id == "causeway").Encounter!.StartLabel;
         string mapId = "", bram = "";
         var model = new Model((_, request) =>
         {
@@ -132,7 +137,7 @@ internal static class PlayCombatBrowserFixture
         string encounter = document.Scenes.Single(s => s.Id == "causeway").Encounter!.Id;
         await SharedBoardTests.BoardPost<BoardCommandResponse>(h, campaign, "board/commands", new BoardCommandRequest(Id(), (await h.Get(campaign))!.Version, map.Id, "spawn", Spawns:
             [new("", "creature", new("player", "player"), new("Arden"), 3.5 / 12, 4.5 / 8, "player"),
-             new("", "creature", new("enemy", "guardian", encounter), new("堤道守卫"), 6.5 / 12, 3.5 / 8)]));
+             .. ambush ? Array.Empty<BoardSpawn>() : [new("", "creature", new("enemy", "guardian", encounter), new("堤道守卫"), 6.5 / 12, 3.5 / 8)]]));
         mapId = map.Id; bram = guest?.Snapshot.Party!.SelfActorId ?? "";
         if (dying || firstAid)
             await h.App.Services.GetRequiredService<CampaignStore>().Access(campaign, owner.AccessToken, true, c =>

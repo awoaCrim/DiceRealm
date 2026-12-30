@@ -6,7 +6,7 @@ public static partial class SharedBoard
     {
         if (entity.ActorId.Length > 0 && !PartyEngine.Characters(c).Any(p => p.Id == entity.ActorId && p.Character.Id == entity.CharacterId)) return false;
         if (!publicOnly && PartyEngine.IsHost(c)) return true;
-        if (c.Combat is { Status: "active" } fight && fight.Units.Any(u => u.BoardEntityId == entity.Id && StandardCombatEngine.Lurks(u))) return false;
+        if (c.Combat is { Status: "active" } fight && fight.Units.Any(u => u.BoardEntityId == entity.Id && (publicOnly ? StandardCombatEngine.Lurks(u) : StandardCombatEngine.LurksFrom(u, c.ActingActorId)))) return false;
         if (entity.Appearance.Visibility != "player" && !EncounterConcealment.PresentedTo(c, entity.Id, c.ActingActorId)) return false;
         return entity.Source.Kind != "npc" || ContentRuntime.World(c).Npcs.Any(n => n.Id == entity.Source.Id);
     }

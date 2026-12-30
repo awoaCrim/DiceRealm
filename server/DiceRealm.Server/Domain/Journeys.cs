@@ -73,6 +73,7 @@ public static class Journeys
         CharacterEngine.Advance(c, seconds);
         bool first = !c.VisitedScenes.Contains(target);
         c.SceneId = target;
+        c.Pressure = null; // whoever stood in their way stands there still, but the wait begins anew
         c.HarnessSceneNarration = null;
         // A teammate's share of a hazard not rolled yet stays behind with the place: it could no longer be rolled,
         // and it would keep their seat from acting.

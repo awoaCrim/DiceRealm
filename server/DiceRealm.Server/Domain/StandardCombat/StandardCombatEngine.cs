@@ -36,7 +36,7 @@ public sealed partial class StandardCombatEngine(IDice dice)
     }
     private static void Dash(Campaign c, CombatUnit u) { u.MovementRemaining += Speed(c, u); Body(u).DashesThisTurn++; }
     // An Invisible creature is not seen (stat blocks here carry no Truesight or Blindsight).
-    private static bool Sees(Campaign c, CombatUnit a, CombatUnit z) => KnownTarget(c, a, z) && !Body(a).Conditions.Contains("Blinded") && (z.Standard?.Conditions.Contains("Invisible") != true && z.Standard?.Holds.Any(h => h.Mods?.Invisible == true) != true || a.Standard?.Holds.Any(h => h.Mods?.SeesInvisible == true) == true) && !Obscured(c, a, z) &&
+    private static bool Sees(Campaign c, CombatUnit a, CombatUnit z) => KnownTarget(c, a, z) && !Body(a).Conditions.Contains("Blinded") && (z.Standard?.Conditions.Contains("Invisible") != true && z.Standard?.Holds.Any(h => h.Mods?.Invisible == true && h.Found?.Contains(a.Id) != true) != true || a.Standard?.Holds.Any(h => h.Mods?.SeesInvisible == true) == true) && !Obscured(c, a, z) &&
         !EncounterConcealment.IsHidden(c, z.BoardEntityId ?? z.Id) && CombatGeometry.Cover(Board(c), a, z) != 99;
     // Attacking or casting ends a potion's invisibility (MagicItems.Reveal), on the sheet and on the board.
     private static void Reveal(Campaign c, CombatUnit u)
@@ -48,10 +48,10 @@ public sealed partial class StandardCombatEngine(IDice dice)
         Body(u).Conditions = Body(u).Conditions.Where(x => shown.Conditions.Contains(x) || !ch.Conditions.Contains(x)).ToArray();
         Add(c, "combat.reveal", u.Id, u.Name + "的隐形结束。", displayText: u.Name + "现出身形。");
     }
-    private static bool KnownTarget(Campaign c, CombatUnit observer, CombatUnit target) => !Enemy(observer) && Lurks(target) ? Senses(c, observer, target) : target.Team != "enemy" || target.BoardEntityId is null ||
+    private static bool KnownTarget(Campaign c, CombatUnit observer, CombatUnit target) => !Enemy(observer) && LurksFrom(target, observer.Id) ? Senses(c, observer, target) : target.Team != "enemy" || target.BoardEntityId is null ||
         c.Board!.Entities.Single(e => e.Id == target.BoardEntityId).Appearance.Visibility == "player" || EncounterConcealment.KnownTo(c, target.BoardEntityId, observer.Id) || Senses(c, observer, target);
     // Candidate labels are player-facing. Keep mechanical sight/knowledge unchanged.
-    private static bool PresentedTarget(Campaign c, CombatUnit observer, CombatUnit target) => !Enemy(observer) && Lurks(target) ? Senses(c, observer, target) : target.Team != "enemy" || target.BoardEntityId is null ||
+    private static bool PresentedTarget(Campaign c, CombatUnit observer, CombatUnit target) => !Enemy(observer) && LurksFrom(target, observer.Id) ? Senses(c, observer, target) : target.Team != "enemy" || target.BoardEntityId is null ||
         c.Board!.Entities.Single(e => e.Id == target.BoardEntityId).Appearance.Visibility == "player" || EncounterConcealment.PresentedTo(c, target.BoardEntityId, observer.Id) || Senses(c, observer, target);
     // A fight can break out over somebody already down: they come into it with their death saves, as long as anyone is on their feet.
     public static bool CanStart(Campaign c)

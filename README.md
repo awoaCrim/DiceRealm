@@ -51,7 +51,7 @@ cd client-workbench && npm test                             # 网页逻辑（nod
 npm --prefix agent-host test
 ```
 
-改了玩家页先跑冒烟：`cd client-workbench && npm run smoke`（要装有 Chrome，约 25 秒，不调用真实模型）。画面仍要在浏览器里看：测试项目能起一间不调用真实模型的测试房间，做法见[玩家页实机检查](scripts/qa/README.md)。
+改了玩家页先跑冒烟：`cd client-workbench && npm run smoke`（要装有 Chrome，约 1 分钟，不调用真实模型）。画面仍要在浏览器里看：测试项目能起一间不调用真实模型的测试房间，做法见[玩家页实机检查](scripts/qa/README.md)。
 
 ## 许可与内容
 

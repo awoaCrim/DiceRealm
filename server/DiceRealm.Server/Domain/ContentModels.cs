@@ -35,6 +35,10 @@ public sealed record ContentScene
 {
     public string Id { get; init; } = "";
     public string Title { get; init; } = "";
+    // The title gives the place away (龙之塔, 克拉格的洞穴): nothing the players read has it before they know the place (Revealed.Veil).
+    // Without it the title may be a word anybody says of any house (后门, 储藏室), or one people speak of, and running text keeps it.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TellingTitle { get; init; }
     public string Summary { get; init; } = "";
     public string Arrival { get; init; } = "";
     public string ImagePrompt { get; init; } = "";
@@ -195,6 +199,9 @@ public sealed record AdventureDocument
     public ContentItem[] Items { get; init; } = [];
     public ContentQuest[] Quests { get; init; } = [];
     public ContentNpc[] Npcs { get; init; } = [];
+    // Whom its text names besides these: the dead, the absent, a name on a door. Each as it is written, and each short form.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? People { get; init; }
     public ContentFaction[] Factions { get; init; } = [];
     public ContentBranch[] Branches { get; init; } = [];
 }

@@ -15,7 +15,7 @@ public static class MapMarkers
         var quests = world.Quests.ToDictionary(q => q.Id);
         var result = new List<MapMarkerTarget>();
         // A player's map names a place as their other pages do.
-        string Titled(string id, string title) => PartyEngine.IsHost(c) || c.PlaceNames is null ? title : Revealed.Shown(c, id);
+        string Titled(string id, string title) => PartyEngine.IsHost(c) || c.PlaceNames is null ? title : Revealed.PublicPlace(c, id);
         foreach (var scene in c.Adventure!.Scenes)
         {
             nodes.TryGetValue(scene.Id, out var node);

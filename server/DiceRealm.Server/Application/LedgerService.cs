@@ -14,8 +14,13 @@ public sealed partial class GameService
     private List<GameEvent> Written(Campaign c, ToldPassage told)
     {
         var found = c.Events.Where(e => e.Sequence <= told.Since && told.RunIds.Contains(e.Resolution?.IntentId)).ToList();
-        for (int after = told.Since; store.ReadEvents(c, after, 200) is { Length: > 0 } page; after = page[^1].Sequence) found.AddRange(page);
+        found.AddRange(Since(c, told.Since));
         return found;
+    }
+    private IEnumerable<GameEvent> Since(Campaign c, int sequence)
+    {
+        for (int after = sequence; store.ReadEvents(c, after, 200) is { Length: > 0 } page; after = page[^1].Sequence)
+            foreach (var e in page) yield return e;
     }
 
     // What is on record already is taken off what the clerk reports, by count and not by the clerk's word: a passage read twice, or
@@ -48,19 +53,23 @@ public sealed partial class GameService
     }
 
     // Null: the packs are not as they were read (read).
-    internal Task<LedgerEntry[]?> BookPassage(ToldPassage told, LedgerMove[] moves, int read, CancellationToken ct) => store.Access(told.CampaignId, told.Token, true, c =>
+    public Task<LedgerEntry[]?> BookPassage(ToldPassage told, LedgerMove[] moves, int read, CancellationToken ct) => store.Access(told.CampaignId, told.Token, true, c =>
     {
         RequireActive(c);
-        if (c.Events.Any(e => e.Sequence > read && e.Origin?.Changes.Any(x => x.Operation == "inventory") == true)) return System.Threading.Tasks.Task.FromResult<LedgerEntry[]?>(null);
+        if (Since(c, read).Any(e => e.Origin?.Changes.Any(x => x.Operation == "inventory") == true)) return System.Threading.Tasks.Task.FromResult<LedgerEntry[]?>(null);
         var entries = new List<LedgerEntry>(); string runId = told.RunIds[^1]; var tally = new LedgerTally(Written(c, told));
         string Kept(LedgerMove m, string id) => StorySupplies.Current(c).FirstOrDefault(s => s.Id == id) is { } supply ? supply.ItemId is { Length: > 0 } known ? known : "" : id;
         string Called(LedgerMove m) => StorySupplies.Current(c).FirstOrDefault(s => s.Id == m.Id)?.Name ?? PartyEngine.CharacterFor(c, m.Who).Inventory.FirstOrDefault(i => i.Id == m.Id)?.Name ?? m.Name;
-        // One thing handed over is told from both ends now and then: what one gives, the other does not get once more.
-        foreach (var m in moves.Where(m => m.Kind == "gave")) tally.Add(m.To, HarnessContextReads.IdOf(m.Id, m.Name, null, c.Adventure?.Items), RuleNames.Text(Called(m)), m.Quantity * (Purse.IsCoin(m.Id) ? Purse.Worth(m.Id) : 1));
-        for (int n = 0; n < moves.Length; n++)
+        string Item(LedgerMove m) => HarnessContextReads.IdOf(m.Id, m.Name, null, c.Adventure?.Items);
+        // One thing handed over is told from both ends now and then: what one gives, the other does not get once more. So the giving is
+        // settled first, and only what did change hands counts for the taker; a giving that could not be booked stands in nobody's way.
+        bool SameThing(LedgerMove a, LedgerMove b) => Kept(a, Item(a)) is { Length: > 0 } known && known == Kept(b, Item(b)) || RuleNames.Text(Called(a)) == RuleNames.Text(Called(b));
+        var order = Enumerable.Range(0, moves.Length).OrderBy(n => moves[n].Kind != "got" ? n
+            : Enumerable.Range(n, moves.Length - n).Where(i => moves[i].Kind == "gave" && moves[i].To == moves[n].Who && SameThing(moves[i], moves[n])).DefaultIfEmpty(n).Max()).ThenBy(n => moves[n].Kind == "got").ToArray();
+        foreach (int n in order)
         {
-            var move = moves[n]; string item = HarnessContextReads.IdOf(move.Id, move.Name, null, c.Adventure?.Items);
-            int missing = tally.Missing(move.Who, Kept(move, item), RuleNames.Text(Called(move)), move.Kind == "got", move.Quantity);
+            var move = moves[n]; string item = Item(move), called = RuleNames.Text(Called(move));
+            int missing = tally.Missing(move.Who, Kept(move, item), called, move.Kind == "got", move.Quantity);
             if (missing == 0) { entries.Add(new(move, 0, "booked")); continue; }
             move = move with { Quantity = missing };
             var intent = new PendingIntent { Id = $"{runId}:ledger:{n}", ActorId = move.Who, Text = "", RootSequence = c.Version };
@@ -78,6 +87,7 @@ public sealed partial class GameService
             catch (GameException refused) { entries.Add(new(move, 0, refused.Code)); continue; }
             var changes = ActivityRecords.Changes(before, c);
             if (changes.Length == 0) { entries.Add(new(move, 0, "unchanged")); continue; }
+            if (move.Kind == "gave") tally.Add(move.To, item, called, move.Quantity * (Purse.IsCoin(item) ? Purse.Worth(item) : 1));
             // Each thing that changed hands is a line of its own, as the page shows one fact to a line.
             var scene = Adventure.Current(c); c.Version++; entries.Add(new(move, c.Version));
             var resolution = new Resolution("resolved", PartyHand.Kind, summary[..(summary.IndexOf('。') + 1)], null, [.. changes.Select(x => "inventory:" + x.ActorId).Distinct()], Receipt: new(runId, move.Quote));

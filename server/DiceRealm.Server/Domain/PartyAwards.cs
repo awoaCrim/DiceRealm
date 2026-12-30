@@ -15,6 +15,8 @@ public sealed record PartyPaymentRequest(string ActorId, string Reason, int Gp =
 public static class PartyAwards
 {
     public const string Loot = "loot";
+    // Among a payment's changes: something left the party for good. What only changed hands or places within it says nothing of the kind.
+    public const string Parted = "parted";
     public static Resolution Grant(Campaign c, PendingIntent intent, PartyAwardRequest request)
     {
         string reason = request.Reason?.Trim() ?? "";
@@ -117,7 +119,7 @@ public static class PartyAwards
         foreach (var (item, store) in down)
         {
             string id = item.Id.StartsWith("story-item:", StringComparison.Ordinal) ? "" : item.Id;
-            if (store is null) StorySupplies.SetDown(c, id, item.Name, item.Quantity); else StorySupplies.PutIn(c, store, new(id, item.Name, item.Quantity, Look: item.Look ?? ""));
+            if (store is null) StorySupplies.SetDown(c, id, item.Name, item.Quantity, look: item.Look ?? ""); else StorySupplies.PutIn(c, store, new(id, item.Name, item.Quantity, Look: item.Look ?? ""));
         }
         foreach (var (to, item) in handed) Receive(c, to, item);
         foreach (var (to, cp) in money) PartyEngine.SetCharacter(c, to, Purse.Receive(PartyEngine.CharacterFor(c, to), cp));
@@ -128,7 +130,7 @@ public static class PartyAwards
             .. handed.GroupBy(h => h.To).Select(g => "把" + string.Join("、", g.Select(h => Named(h.Item.Name, h.Item.Quantity))) + "交给" + PartyEngine.CharacterFor(c, g.Key).Name),
             .. money.Select(m => "把 " + Purse.Money(m.Cp) + " 交给" + PartyEngine.CharacterFor(c, m.To).Name)];
         return new("resolved", "party.pay", character.Name + string.Join("，", parts.Where(p => p.Length > 0)) + "。", null,
-            [.. handed.Select(h => h.To).Concat(money.Select(m => m.To)).Prepend(request.ActorId).Distinct().Select(id => "inventory:" + id)]);
+            [.. handed.Select(h => h.To).Concat(money.Select(m => m.To)).Prepend(request.ActorId).Distinct().Select(id => "inventory:" + id), .. cost > 0 || gone.Count > 0 ? [Parted] : Array.Empty<string>()]);
     }
 
     private static string Named(string name, int quantity) => $"「{name}」×{quantity}";

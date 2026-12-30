@@ -8,8 +8,17 @@ public sealed partial class StandardCombatEngine
 {
     public const string HideAction = "hide", GrappleAction = "grapple";
     private static StandardHold? HiddenBy(CombatUnit u) => Body(u).Holds.FirstOrDefault(h => h.Action == HideAction);
-    // An enemy nobody of the party has found: not on their board, in their turn order, among their targets or in their records.
+    // An enemy somebody of the party has not found yet. For them it is not on the board, in the turn order, among their targets or in
+    // their records (LurksFrom); whoever did notice it points it out as their own turn comes, and then it hides from nobody.
     public static bool Lurks(CombatUnit u) => Npc(u) && Enemy(u) && u.Standard?.Holds.Any(h => h.Action == HideAction) == true;
+    public static bool LurksFrom(CombatUnit u, string actorId) => Lurks(u) && !FoundBy(u).Contains(actorId, StringComparer.Ordinal);
+    public static string[] FoundBy(CombatUnit u) => u.Standard?.Holds.FirstOrDefault(h => h.Action == HideAction)?.Found ?? [];
+    private static void PointOut(Campaign c, CombatUnit u)
+    {
+        if (Npc(u) || !Able(u)) return;
+        foreach (var foe in Board(c).Units.Where(z => Lurks(z) && !LurksFrom(z, u.Id)).ToArray())
+            EndHold(c, foe, HiddenBy(foe)!, $"{u.Name}指出了{foe.Name}藏身的地方，隐匿结束。", $"{u.Name}指出了{foe.Name}藏身的地方。");
+    }
     // It shows itself by striking or casting (what it gains by striking unseen is reckoned first), by being hurt, by stepping into
     // a clear view, or when one of the party comes beside it.
     private static void Emerge(Campaign c, CombatUnit u, string how)
@@ -31,7 +40,7 @@ public sealed partial class StandardCombatEngine
     // A step onto the very space of somebody lying in wait: they are found, and the step is not taken.
     private static bool Blunder(Campaign c, CombatUnit mover, int x, int y)
     {
-        if (Enemy(mover) || Board(c).Units.FirstOrDefault(z => Lurks(z) && Standing(z) && z.X == x && z.Y == y) is not { } foe) return false;
+        if (Enemy(mover) || Board(c).Units.FirstOrDefault(z => LurksFrom(z, mover.Id) && Standing(z) && z.X == x && z.Y == y) is not { } foe) return false;
         Find(c, mover, foe);
         return true;
     }

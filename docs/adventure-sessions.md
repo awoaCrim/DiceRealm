@@ -57,7 +57,7 @@ quick与text并存为400 `invalid_story_text`；未配置辅助模型/离线试�
 | 方法与路径（战役前缀） | 合同 |
 |---|---|
 | `POST /party/hand` | `{requestId,operation,itemId?,quantity?,cp?,to?,from?,on?}`，operation 为 `give`（给队友）、`take`（拿共用的）、`share`（设为共用）、`split`（平分金币）、`help`（协助：队友下一次检定有优势）；`stow`（放进 `to` 这个储物点）、`fetch`（从 `from` 拿）、`carry`（`on` 带上或留在这里），这三种战斗中不能做。其余在战斗中只能在自己的回合、且对方在触及范围内。时间线记一条 `party.hand` |
-| `POST /party/notes` | `{requestId,operation,noteId?,revision?,title?,text?,on?,memoryId?,mapId?,to?}`，手记的「看板」。`write` 写或改一条（带 `revision`，别人先改过就 409），`remove` 拿掉（快照的 `notesTaken` 留最近 30 条，带谁拿的、什么时候），`restore` 放回去（谁都能放；主持发的信件只有主持能放），`pin`，`clue` 把一条手记钉上来，`show` 把只有自己看过的信给大家看，`give` 只有主持能发（`to` 不写就是全桌）。不进时间线，也不发给 AI 主持；主持用 `handout_give` 发信件和地图 |
+| `POST /party/notes` | `{requestId,operation,noteId?,revision?,title?,text?,on?,memoryId?,mapId?,to?}`，手记的「看板」。`write` 写或改一条（带 `revision`，别人先改过就 409），`remove` 拿掉（快照的 `notesTaken` 留最近 30 条，带谁拿的、什么时候），`restore` 放回去（谁都能放；主持发的信件只有主持能放），`pin`，`clue` 把一条手记钉上来，`show` 把只有自己看过的信给大家看，`give` 只有主持能发（`to` 不写就是全桌，写了就至少一个人，空的会被拒绝）。不进时间线，也不发给 AI 主持；主持用 `handout_give` 发信件和地图 |
 | `POST /party/signal` | 手势 `wait/agree/hold/first`，或地图标记 `look/danger` 带位置。只在内存，6 秒消失 |
 | `POST /party/skip` | 主持跳过正在等的人：代他结束回合、代掷、替他同意全队提议或取消等他选的那一步；没有在等他时 409 `nothing_to_skip` |
 | `POST /accounts/player-session` | 管理员从玩家页登录时换一个只能入座的会话；主持会话本身不能入座 |

@@ -84,7 +84,8 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       // Its spells stand as one sign for what helps it and one for what hinders it; the card names them.
       .concat(unit.standard?.dead?[]:[true,false].map(boon=>spells(unit).some(m=>m.boon===boon)?glyph('spark','',boon?'is-boon':'is-bane'):null)).filter(Boolean);
     // Three have room beside the piece; of more, two and how many others there are.
-    if(signs.length>3)signs.splice(2,signs.length,h('b',{},'+'+(signs.length-2)));
+    // Pointed at, it shows them all: one that can be struck has no card to read them on (user 2026-12-29).
+    if(signs.length>3){for(const sign of signs.slice(2))sign.classList.add('is-more');signs.push(h('b',{},'+'+(signs.length-2)));}
     return [h('i',{'data-face':face?.kind||null},face?face.node:icon('user')),signs.length?h('b.pl-token-signs',{'aria-hidden':'true'},...signs):null,
       // Its name stands over it while it acts, or while it is pointed at elsewhere: in the turn order, the events, the story.
       h('b.pl-token-name',{'aria-hidden':'true'},String(unit.name??'').trim()),face?.kind==='weapon'?null:armBadge(unit),edge?h('b.pl-token-edge',{'data-edge':edge,'aria-hidden':'true'}):null,bar?h('b.pl-token-hp',{},bar):null];
@@ -401,13 +402,11 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     }
     // The view goes along with the turn: whoever acts now is in sight.
     if(followed!==combat.activeActorId){followed=combat.activeActorId;bring(followed);}
-    const key=JSON.stringify([f,combat.width,combat.height,combat.cells,combat.standard?.zones,combat.activeActorId,
-      (combat.units||[]).map(u=>[u.id,u.x,u.y,u.team,u.name,u.withdrawn,u.standard?.dead,u.standard?.zeroHitPointUnconscious,u.hitPoints,u.maxHitPoints,u.wound,u.weapon,u.strike]),
-      [...view.moves.values()].map(m=>[m.target,m.available,m.details?.cost,m.details?.note]),
-      targeting&&[targeting.hint,[...targeting.targets].map(([id,list])=>[id,list.map(o=>[o.available,o.hitChance])])],
-      (view.groups||[]).flatMap(g=>g.options).filter(o=>o.aim).map(o=>[o.target,o.edge,o.hitChance]),
-      [...view.attacks].map(([id,list])=>[id,list.map(o=>[o.available,o.reason,o.edge,o.edgeWhy,o.hitChance])]),
-      view.self,busy,going,picking?.options.map(o=>[o.target,o.available,o.area])]);
+    // Units and options whole: a list of the fields that matter is out of date with the next thing a piece shows.
+    const key=JSON.stringify([f,combat.width,combat.height,combat.cellFeet,combat.cells,combat.standard?.zones,combat.activeActorId,combat.units,
+      [...view.moves],[...view.attacks],(view.groups||[]).flatMap(g=>g.options).filter(o=>o.aim),
+      targeting&&[targeting.hint,targeting.verb,targeting.name,targeting.own,targeting.foes,[...targeting.targets]],
+      view.self,view.mine,busy,going,picking?.options]);
     if(key===drawn)return;
     drawn=key;
     grid.style.left=f.left+'px';grid.style.top=f.top+'px';grid.style.width=w+'px';grid.style.height=hgt+'px';
@@ -789,23 +788,33 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   }
   // Two fingers on it: their distance zooms a step at a time, as the wheel does, and the point between them is dragged along.
   const touches=new Map();let pinch=null;
-  const onCard=event=>!!event.target?.closest?.('.pop-card,.pop-menu'),span=()=>{const [a,b]=[...touches.values()];return {far:Math.hypot(a.x-b.x,a.y-b.y),x:(a.x+b.x)/2,y:(a.y+b.y)/2};};
+  // Two fingers on one spot are a pixel apart: their distance is divided by.
+  const onCard=event=>!!event.target?.closest?.('.pop-card,.pop-menu'),span=()=>{const [a,b]=[...touches.values()];return {far:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)),x:(a.x+b.x)/2,y:(a.y+b.y)/2};};
+  // A finger came or went: the first two that are down hold the map from where they are now, and the last one left goes on dragging it.
+  function regrip(){
+    clearTimeout(pointing);pinch=touches.size>1?span():null;
+    const [last]=touches;press=pinch||!last?null:{id:last[0],startX:last[1].x,startY:last[1].y,fromX:x,fromY:y,dragging:true};
+    slot.classList.toggle('is-dragging',!!press);
+  }
   slot.addEventListener('pointerdown',event=>{
     if(onCard(event))return;
     if(event.pointerType==='touch'){
+      // The first finger down: one whose lifting was never told is not there any more.
+      if(event.isPrimary){touches.clear();pinch=null;}
       touches.set(event.pointerId,{x:event.clientX,y:event.clientY});
-      if(touches.size===2){clearTimeout(pointing);press=null;moved=true;framing=null;pinch=span();return;}
+      if(touches.size>1){moved=true;framing=null;regrip();return;}
     }
     if(event.button!==0||image.hidden&&grid.hidden||!overMap(event))return;
     press={id:event.pointerId,startX:event.clientX,startY:event.clientY,fromX:x,fromY:y,dragging:false};moved=false;
     // Held still, the press points: everyone sees the place flash (Roll20 and Foundry do the same). A finger has no right button,
     // so holding it asks what to say.
     const finger=event.pointerType==='touch';
-    clearTimeout(pointing);if(onPing)pointing=setTimeout(()=>{if(press&&!press.dragging){moved=true;if(finger)offer(press.startX,press.startY);else point(press.startX,press.startY,'look');}},450);
+    // What a held finger rests on may have a card of its own to open (pop.js): then that is what it asks for.
+    clearTimeout(pointing);if(onPing&&!(finger&&event.popHeld))pointing=setTimeout(()=>{if(press&&!press.dragging){moved=true;if(finger)offer(press.startX,press.startY);else point(press.startX,press.startY,'look');}},450);
   });
   slot.addEventListener('pointermove',event=>{
     if(touches.has(event.pointerId))touches.set(event.pointerId,{x:event.clientX,y:event.clientY});
-    if(pinch&&touches.size===2){
+    if(pinch){
       const now=span(),box=slot.getBoundingClientRect(),turned=now.far/pinch.far;
       x+=now.x-pinch.x;y+=now.y-pinch.y;pinch={...now,far:pinch.far};
       if(turned>1.25||turned<.8){zoomBy(turned>1?1:-1,now.x-box.left,now.y-box.top);pinch.far=now.far;}
@@ -817,8 +826,9 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     if(!press.dragging){press.dragging=true;moved=true;framing=null;slot.setPointerCapture(event.pointerId);slot.classList.add('is-dragging');}
     x=press.fromX+dx;y=press.fromY+dy;place();
   });
-  const release=event=>{clearTimeout(pointing);touches.delete(event.pointerId);if(touches.size<2)pinch=null;if(press?.id===event.pointerId){press=null;slot.classList.remove('is-dragging');}};
-  slot.addEventListener('pointerup',release);slot.addEventListener('pointercancel',release);
+  const release=event=>{clearTimeout(pointing);if(touches.delete(event.pointerId)&&pinch)regrip();else if(press?.id===event.pointerId){press=null;slot.classList.remove('is-dragging');}};
+  // Heard by the document: what a finger was put down on may be gone when it is lifted, or it is lifted beside the map.
+  for(const type of ['pointerup','pointercancel'])document.addEventListener(type,release,true);
   slot.addEventListener('click',event=>{if(moved){moved=false;event.stopPropagation();event.preventDefault();}},true);
   slot.addEventListener('contextmenu',event=>{
     if(!onPing||onCard(event)||image.hidden&&grid.hidden||!overMap(event))return;
@@ -828,8 +838,8 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   function offer(px,py){
     const spot=h('i.pl-sign-spot');
     const box=layer.getBoundingClientRect();spot.style.left=(px-box.left)/scale+'px';spot.style.top=(py-box.top)/scale+'px';
-    signLayer.querySelector('.pl-sign-spot')?.remove();signLayer.append(spot);
-    pop.menuAt(spot,[['look','看这里'],['danger','小心']].map(([word,label])=>h('button.btn.btn-sm',{type:'button',onclick:()=>{spot.remove();point(px,py,word);}},label)));
+    signLayer.append(spot);
+    pop.menuAt(spot,[['look','看这里'],['danger','小心']].map(([word,label])=>h('button.btn.btn-sm',{type:'button',onclick:()=>point(px,py,word)},label)),()=>spot.remove());
   }
   // A place on the drawn map as shares of it: the same place on every screen, whatever its zoom.
   const plate=()=>view?view.layout?.mapId||view.combat?.id||'':currentSceneMap(library)?.id||'';
@@ -900,5 +910,5 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     (slot.closest?.('.pl-map')||slot).style.setProperty?.('--sky',light?.color||'transparent');
     weatherLayer.dataset.weather=scene?.weather==='rain'||scene?.weather==='fog'?scene.weather:'';
   }
-  return {update:setLibrary,sky,combat:setCombat,unseen,travel:setTravel,reframe,redraw,face,portrait,person:faces.person,ping,said,mate,centreOn,dispose:()=>{clear('');faces.dispose();}};
+  return {update:setLibrary,sky,combat:setCombat,unseen,travel:setTravel,reframe,redraw,face,portrait,person:faces.person,ping,said,mate,centreOn,dispose:()=>{for(const type of ['pointerup','pointercancel'])document.removeEventListener(type,release,true);clear('');faces.dispose();}};
 }
