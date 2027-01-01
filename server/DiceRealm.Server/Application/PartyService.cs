@@ -21,11 +21,11 @@ public sealed partial class GameService
 
     private Task<ActionResponse> HostCommand<T>(string id, string token, string requestId, int version, string kind, T request,
         Func<Campaign, Resolution> execute, CancellationToken ct, bool allowArchived = false, string reviewActorId = "", bool hostOnly = false,
-        Func<Campaign, string>? authorizedFingerprint = null)
+        Func<Campaign, string>? authorizedFingerprint = null, Func<Campaign, Task>? before = null)
     {
         RequestId(requestId);
         if (version < 1) throw new GameException("invalid_input", "需要 expectedVersion。", 400);
-        return store.Access(id, token, true, c =>
+        return store.Access(id, token, true, async c =>
         {
             PartyEngine.RequireHost(c);
             string fingerprint = authorizedFingerprint?.Invoke(c) ?? JsonFiles.Hash(kind + ":" + JsonSerializer.Serialize(request, JsonFiles.Options));
@@ -33,15 +33,16 @@ public sealed partial class GameService
             if (receipt is not null)
             {
                 if (receipt.Fingerprint != fingerprint) throw new GameException("idempotency_conflict", "请求 ID 已用于另一份请求。", 409);
-                return Task.FromResult(new ActionResponse(Snapshot(c), receipt.Resolution, true));
+                return new ActionResponse(Snapshot(c), receipt.Resolution, true);
             }
             if (c.Version != version) throw new GameException("stale_version", "状态已更新，请刷新后重新选择。", 409);
             if (!allowArchived) RequireActive(c);
+            if (before is not null) await before(c);
             var resolution = ExperienceAwards.Settle(c, execute(c));
             c.Version++;
             c.Events.Add(new(Guid.NewGuid().ToString(), c.Version, resolution.Kind, resolution.Summary, "", "system", DateTimeOffset.UtcNow, resolution, c.ActingActorId, ReviewActorId: reviewActorId, HostOnly: hostOnly));
             c.Receipts.Add(new(requestId, fingerprint, resolution, c.ActingActorId));
-            return Task.FromResult(new ActionResponse(Snapshot(c), resolution, false));
+            return new ActionResponse(Snapshot(c), resolution, false);
         }, ct);
     }
     private static void RequestId(string value)

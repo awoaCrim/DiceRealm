@@ -33,6 +33,12 @@ public static class SeatPresence
     public static bool? Known(string campaign, string actor) =>
         Online(campaign, actor) ? true : !Seen.ContainsKey(campaign + ":" + actor) && Clock.GetUtcNow() - Started < Window ? null : false;
 
+    // Somebody who has the room's number and password and is still making a character: their page asks again while it is open.
+    private const string Maker = ":making:";
+    public static void Making(string campaign, string user) => Saw(campaign, Maker + user);
+    public static void Made(string campaign, string user) { if (Seen.TryGetValue(campaign + ":" + Maker + user, out var seat)) lock (seat) seat.At = default; }
+    public static int Makers(string campaign) => Seen.Count(s => s.Key.StartsWith(campaign + ":" + Maker, StringComparison.Ordinal) && Clock.GetUtcNow() - s.Value.At < Window);
+
     private static async Task Watch(string campaign, string actor, Seat seat)
     {
         while (true)

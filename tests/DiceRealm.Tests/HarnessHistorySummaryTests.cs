@@ -129,6 +129,20 @@ internal static class HarnessHistorySummaryTests
         { Calls++; throw new Exception("A few summaries stand on their own."); }
     }
 
+    // What does not fit goes without its oldest exchanges, at once; nothing waits for a summary, and what this round needs stays.
+    public static Task TooLongAHistoryGoesShorterAtOnce()
+    {
+        HarnessHistoryFragment Told(int n) => Fragment("old-" + n, n, "第" + n + "天，众人沿河走。");
+        HarnessHistoryFragment[] sources = [.. Enumerable.Range(1, 8).Select(Told), Fragment("last", 9, "渡口到了。")];
+        var whole = HarnessHistoryContexts.Build(9, "actor-a", new("", "exploration", sources, []), "上船", []);
+        Check.True(!HarnessHistoryContexts.Shortened(whole) && whole.Audiences[0].Raw.Length == 9);
+        var shorter = HarnessHistoryContexts.Shorter(whole)!; HarnessHistoryContexts.Validate(shorter, 9, "actor-a", "exploration");
+        Check.True(HarnessHistoryContexts.Shortened(shorter)); Check.Equal("5,6,7,8,9", string.Join(",", shorter.Audiences[0].Raw.Select(s => s.Version)));
+        int steps = 0; HarnessHistoryContext last = shorter; while (HarnessHistoryContexts.Shorter(last) is { } next) { last = next; steps++; }
+        Check.True(steps == 3 && last.Audiences[0].Raw.Single().Version == 9 && last.Notice == shorter.Notice);
+        return Task.CompletedTask;
+    }
+
     public static async Task PublishedBriefPrecedesTransport()
     {
         var model = new Model((n, request) =>

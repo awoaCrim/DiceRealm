@@ -71,9 +71,7 @@ public static class TableNotes
                 var (at, note) = Find(c, request.NoteId);
                 // What was handed over stays in their hands; the board only lets go of what the players put there.
                 if (note.Kind == Handout && !PartyEngine.IsHost(c)) throw Refuse("交到手里的东西一直留着。");
-                notes.RemoveAt(at); var taken = c.NotesTaken ??= []; taken.Add(new(note, Writer(c), DateTimeOffset.UtcNow));
-                if (taken.Count > MostTaken) taken.RemoveAt(0);
-                return Done("拿掉了一条。");
+                TakeOff(c, at); return Done("拿掉了一条。");
             }
             case "restore":
             {
@@ -93,9 +91,11 @@ public static class TableNotes
             case "clue":
             {
                 int at = notes.FindIndex(n => n.MemoryId == request.MemoryId);
-                if (!request.On) { if (at >= 0) notes.RemoveAt(at); return Done("取下来了。"); }
+                if (!request.On) { if (at >= 0) TakeOff(c, at); return Done("取下来了。"); }
                 if (request.MemoryId is not { Length: > 0 } || WorldMemories.Find(c, request.MemoryId) is not { } record || !WorldMemories.IsPublic(c, record)) throw Refuse("找不到这条记录。");
-                if (at < 0) Add(c, new(Guid.NewGuid().ToString(), Clue, record.Name, "", c.ActingActorId, Writer(c), DateTimeOffset.UtcNow, Pinned: true, MemoryId: record.Id));
+                // Taken down before, it is the same one again.
+                if (at < 0 && c.NotesTaken?.FindLast(t => t.Note.MemoryId == record.Id) is { } before) { Add(c, before.Note); c.NotesTaken.Remove(before); if (c.NotesTaken.Count == 0) c.NotesTaken = null; }
+                else if (at < 0) Add(c, new(Guid.NewGuid().ToString(), Clue, record.Name, "", c.ActingActorId, Writer(c), DateTimeOffset.UtcNow, Pinned: true, MemoryId: record.Id));
                 return Done("钉住了。");
             }
             case "show":
@@ -125,6 +125,11 @@ public static class TableNotes
         Add(c, note); return note;
     }
 
+    private static void TakeOff(Campaign c, int at)
+    {
+        var note = c.Notes![at]; c.Notes.RemoveAt(at); var taken = c.NotesTaken ??= []; taken.Add(new(note, Writer(c), DateTimeOffset.UtcNow));
+        if (taken.Count > MostTaken) taken.RemoveAt(0);
+    }
     private static void Add(Campaign c, TableNote note)
     {
         if (c.Notes!.Count >= Most) throw Refuse("手记写满了，先拿掉几条。");

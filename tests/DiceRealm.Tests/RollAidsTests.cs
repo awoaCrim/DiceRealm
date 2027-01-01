@@ -82,7 +82,7 @@ internal static class RollAidsTests
         Check.True(!NaturalActions.Choices(c).Any(a => a.Effect == "inspire" && a.TargetId == ""), "never to oneself");
         long start = c.ElapsedSeconds;
         var done = new CharacterPlayEngine(new RulesEngine(new StandardMarkTests.Script())).Resolve(c, new(Guid.NewGuid().ToString(), c.Version, "execute", give.Key));
-        Check.True(done.Summary.Contains("Bram获得一颗 d6 诗人激励骰"), done.Summary);
+        Check.True(done.Summary.Contains("Bram获得一颗 d6 吟游激励骰"), done.Summary);
         Check.Equal(uses - 1, CharacterEngine.Value(c.Character!, "Bardic Inspiration"));
         var bram = c.PartyMembers[0].Character!;
         Check.True(RollAids.HeldDie(c, bram) is { } die && die.ExpiresAtSeconds == start + 3600, "Bram holds the die for an hour");

@@ -76,7 +76,7 @@ async function browser(){
       // Named exactly so, before those that only have the words in their name.
       const named=(n,whole)=>[n.getAttribute('aria-label')||'',n.textContent.trim()].some(word=>whole?word===text:word.includes(text)),all=[...document.querySelectorAll(selector)];
       for(const n of new Set([...all.filter(n=>named(n,true)),...all.filter(n=>named(n,false))])){
-        if(n.disabled||n.getAttribute('aria-disabled')==='true')continue;
+        if(n.disabled||n.getAttribute('aria-disabled')==='true'||n.closest('[aria-busy=true]'))continue;
         n.scrollIntoView({block:'nearest',inline:'nearest'});const b=n.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2,top=document.elementFromPoint(x,y);
         if(b.width&&b.height&&top&&(n.contains(top)||top.closest('label')?.contains(n)))return {x,y};
       }
@@ -127,11 +127,22 @@ const table=[
     await tips(page);await page.type('.pl-input','我踏上湿滑的石阶');await page.press('.pl-send');
     await page.press('.pl-throw','',60000);await page.sees('body','踏稳湿滑的石阶',60000);await page.sees('body','卡着半截锈蚀的钥匙');
   }],
+  ['正文里拿走的东西补记上','story',async page=>{
+    // Told and not booked: the clerk reads the passage afterwards, and the pack has it without anybody asking.
+    const pack=()=>page.run(async()=>{const {accessToken}=JSON.parse(localStorage['dicerealm.play.account.v1']),{campaignId}=JSON.parse(localStorage['dicerealm.play.room.v1']);
+      return (await (await fetch('/api/v1/campaigns/'+campaignId,{headers:{Authorization:'Bearer '+accessToken}})).json()).character.inventory;});
+    const rope=()=>wait('湿缆绳进了背包',async()=>(await pack()).find(i=>i.name==='湿缆绳'),30000);
+    if((await rope()).quantity!==1)throw new Error('记了不止一次');
+    await sleep(1500);if((await rope()).quantity!==1)throw new Error('又记了一次');
+  }],
   ['背包和货车','story',async page=>{
     await tips(page);await page.press('button','角色');await page.press('button','背包');await page.press('.bag-place','货车');
     const counts=()=>page.run(()=>document.querySelector('dialog[open]').innerText);
     await page.press('.bag-cell,.inv-cell,[data-item]','');await page.press('button','拿走');
     await wait('铲子少了一把',async()=>/(^|\n)2(\n|$)/.test(await counts()));
+    // And back again: it goes where it came from, counted as before.
+    await page.press('.bag-place','背包');await page.press('[data-sheet-entry="item:shovel"]');await page.press('button','放进货车');
+    await page.press('.bag-place','货车');await wait('铲子又是三把',async()=>/(^|\n)3(\n|$)/.test(await counts()));
   }],
   ['看板','story',async page=>{
     await page.press('button','手记');await page.press('button','看板');await page.press('button','写一条');
@@ -162,6 +173,25 @@ const table=[
     await milo.type('.board-form textarea','先点灯。');await milo.press('.board-form button','保存');await milo.sees('.board-form .error-box','刚被别人改过');
     await milo.key('Escape','Escape',27);await milo.sees('.board-note','再绕桥');
     for(const p of [milo,page]){await p.key('Escape','Escape',27);await p.gone('dialog[open]');}
+  }],
+  ['队友有动静时升级的选择还在','host',async(page,state,on)=>{
+    const milo=await on('story');
+    // Whatever happens at the table is a newer state of the room, and must not cost a player what is half chosen.
+    const award=(name,kind,value)=>page.run(async(name,kind,value)=>{
+      const {accessToken}=JSON.parse(localStorage['dicerealm.play.account.v1']),{campaignId}=JSON.parse(localStorage['dicerealm.play.room.v1']),at='/api/v1/campaigns/'+campaignId,headers={Authorization:'Bearer '+accessToken,'Content-Type':'application/json'};
+      const room=await (await fetch(at,{headers})).json(),actorId=room.party.members.find(m=>m.character.name===name).id;
+      const r=await fetch(at+'/characters/advancement/award',{method:'POST',headers,body:JSON.stringify({requestId:crypto.randomUUID(),expectedVersion:room.version,actorId,kind,value,rationale:'冒烟'})});
+      if(!r.ok)throw new Error(await r.text());
+    },name,kind,value);
+    await award('米洛','milestone',2);
+    await milo.press('button','角色');await milo.press('dialog[open] button','成长');await milo.sees('dialog[open]','1 → 2 级');
+    const picked=()=>milo.run(()=>[...document.querySelectorAll('.pco-option[aria-pressed=true]:not(:disabled)')].map(n=>n.textContent).join());
+    for(const choice of ['野蛮人','战斧','匕首']){
+      await milo.press('.pco-option[aria-pressed=false]',choice);await wait('选上'+choice,async()=>(await picked()).includes(choice));
+      await award('诺拉','experience',1);await sleep(600);if(!(await picked()).includes(choice))throw new Error('选好的没了：'+choice+' → '+await picked());
+    }
+    await milo.press('.pco-commit button','确认升到 2 级',15000);await page.sees('body','升到 2 级（野蛮人）');await milo.sees('.sheet-head','野蛮人 1 级');await milo.sees('.sheet-entry .sheet-pill','新');await milo.shot(join(shots,'升级后.png'));
+    await milo.key('Escape','Escape',27);await milo.gone('dialog[open]');
   }],
   ['新玩家凭房号进到建卡','newcomer',async(page,state)=>{
     await signIn(page,state,'newcomer');await page.press('button','加入房间');

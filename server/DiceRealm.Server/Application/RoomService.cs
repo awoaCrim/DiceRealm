@@ -61,6 +61,7 @@ public sealed partial class GameService
         {
             if (c.ActingActorId.Length > 0) return Task.FromResult(new RoomCheck(c.Id));
             RequireSeat(c);
+            SeatPresence.Making(c.Id, user.Id);
             return Task.FromResult(new RoomCheck(null));
         }, ct, write: false);
     }
@@ -68,9 +69,9 @@ public sealed partial class GameService
     {
         RequireActive(c);
         // Why a seat cannot be taken now, in the words of the table, and what to do next.
-        int seats = c.HostOnlySeat ? 4 : 3, taken = c.PartyMembers.Count(m => !m.Revoked);
-        if (taken >= seats)
-            throw new GameException("party_unavailable", $"房间已满（{taken}/{seats}）。请房主腾出一个席位，或换一个房间。", 409);
+        int taken = c.PartyMembers.Count(m => !m.Revoked) + (c.HostOnlySeat ? 0 : 1);
+        if (taken >= PartyEngine.Seats)
+            throw new GameException("party_unavailable", $"房间已满（{taken}/{PartyEngine.Seats}）。请房主腾出一个席位，或换一个房间。", 409);
         if (CombatEngine.InCombat(c))
             throw new GameException("party_unavailable", "队伍正在战斗。等这场战斗结束后再加入，到时直接再点一次加入。", 409);
         if (!PartyEngine.Ready(c))
@@ -115,6 +116,7 @@ public sealed partial class GameService
             c.Events.Add(new(Guid.NewGuid().ToString(), c.Version, resolution.Kind, resolution.Summary, "", "system", DateTimeOffset.UtcNow, resolution, member.Id));
             return Task.FromResult(new JoinedRoom(Snapshot(c)));
         }, ct);
+        SeatPresence.Made(joined.Snapshot.Id, user.Id);
         // Whoever has just come in is at the table before their page reads it.
         if (joined.Snapshot.Party?.SelfActorId is { } seated) SeatPresence.Saw(joined.Snapshot.Id, seated);
         return new(request.Portrait ? await FinishPortraitRegistration(joined.Snapshot, portrait, accountToken) : joined.Snapshot);

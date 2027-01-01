@@ -215,9 +215,9 @@ public sealed partial class StandardCombatEngine
             check = check with { Total = check.Total - cut, Success = check.Total - cut >= dc, BonusRolls = [.. check.BonusRolls ?? [], -cut] };
         }
         check = Aided(c, p, check);
-        if (!check.Success) EndConcentration(c, p);
         Add(c, "concentration_save", p.Id, $"{p.Name}专注CON豁免：{RollText(check)} vs DC{dc}，" + (check.Success ? "保持专注。" : "专注结束。"), check: check,
             displayText: p.Name + "进行专注豁免，" + (check.Success ? "保持了专注。" : "失去专注。"));
+        if (!check.Success) EndConcentration(c, p); // the die is read before what it cost
         c.StandardCombatFlow.Steps.RemoveAt(0); Board(c).Standard!.Wait = null;
     }
 }

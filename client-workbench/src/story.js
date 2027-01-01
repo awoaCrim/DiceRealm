@@ -51,6 +51,7 @@ const OTHERS_WAITING={awaiting_clarification:'补充说明',awaiting_confirmatio
 function waitingLabel(entry,snapshot){
   const self=snapshot?.party?.selfActorId,other=OTHERS_WAITING[entry.status];
   if(other&&self&&(entry.actorId===self||!snapshot.party.isHost))return '';
+  if(entry.status==='cancelled'&&entry.actorId)return [entry.initialResult,...(entry.steps||[]).map(s=>s.result)].findLast(r=>r?.status==='cancelled')?.outcome||actorLabel(snapshot,entry.actorId)+'放弃了这次行动';
   return other&&entry.actorId&&self?'等待'+actorLabel(snapshot,entry.actorId)+other
     :activityStatusLabels[entry.status]||entry.status;
 }
@@ -66,8 +67,8 @@ function rollCard(check,name){
   const parts=recordedCheckParts(check),dice=recordedCheckDice(check);
   const outcome=parts.verdict==='成功'?'success':parts.verdict==='失败'?'failure':'neutral';
   return h('div.msg.msg-roll',{'data-outcome':outcome,...natural(check,name),'aria-label':name+' · '+rollText(check)},
-    h('p.roll-line.msg-c',{'data-hint':parts.math+(parts.dc!=='—'?' 对 DC '+parts.dc:'')},dieMark(),h('span.roll-name',{},name),h('span.roll-label',{},parts.label),edgeMark(check),
-      parts.automatic?null:h('b.roll-total',{},String(check.total)),parts.verdict?h('span.roll-result',{},parts.verdict):null));
+    h('p.roll-line.msg-c',{'data-hint':parts.math+(parts.dc!=='—'?' 对 DC '+parts.dc:'')},dieMark(),h('span.roll-name',{},name),h('span.roll-label',{},parts.label),
+      h('span.roll-end',{},edgeMark(check),parts.automatic?null:h('b.roll-total',{},String(check.total)),parts.verdict?h('span.roll-result',{},parts.verdict):null)));
 }
 
 // Direct equipment controls stay in activity/audit data, not in the story feed.
@@ -102,6 +103,7 @@ function walkFeet(entry){
   return !entry.origin?.input&&entry.initialResult?.kind==='combat.move'
     ?(entry.initialResult.combatLog||[]).filter(e=>e.kind==='combat.move'&&e.actorId===entry.actorId).reduce((sum,e)=>sum+(e.feet||0),0):0;
 }
+const CASTS=new Set(['combat.cast','combat.missile_cast','character.execute']);
 export function storyMessages(entry,snapshot,progress=[],openCharacter,progressMessage=storyProgressMessage,sharePrivate,{seen=new Set(),acknowledged=new Set(),sharing=false,host=!!snapshot?.party?.isHost,player=false,shownThrough=null,speakers=[],terms=[],onTerm,tell=null,telling=false,walkedBefore=0}={}){
   if(equipmentControl(entry))return [];
   // A clicked choice given up before its roll never happened; the player page leaves no trace of it.
@@ -115,7 +117,9 @@ export function storyMessages(entry,snapshot,progress=[],openCharacter,progressM
   const sheetWork=!entry.origin?.input&&entry.initialResult?.kind==='growth.apply';
   // A check the host asked a party member for is told by its roll; nobody said or chose anything.
   const askedOf=!entry.origin?.input&&entry.origin?.requestedKind==='check.party';
-  const said=entry.continuationOf>0||plain||sheetWork||askedOf||entry.kind==='party.hand'?null:walked?'移动 '+walked+' 尺':entry.origin?.input||shownLabel(entry.origin?.label);
+  const said=entry.continuationOf>0||plain||sheetWork||askedOf||entry.kind==='party.hand'?null:walked?'移动 '+walked+' 尺'
+    // Where a spell comes from (向导 · 魔法初学者) is on its card, not in the story.
+    :entry.origin?.input||(CASTS.has(entry.kind)?shownLabel(entry.origin?.label).replace(/（[^（）]*）$/,''):shownLabel(entry.origin?.label));
   if(said){
     const available=!!openCharacter&&!!memberFor(snapshot,entry.actorId),portraitKey=String(entry.sequence);
     const lineOf=(actorId,name,available,act,...words)=>{
@@ -148,13 +152,12 @@ export function storyMessages(entry,snapshot,progress=[],openCharacter,progressM
   // folds every engine record under the entry, its one place for the audit wording.
   let struck=false;
   // A death save or first aid outside a fight: after its roll, what it did (the count, stable, dead).
-  // A teammate's share of a hazard has no DM narration: its outcome is told the same way.
-  const told=entry.initialResult,standing=told?.status==='resolved'&&(told.kind==='character.death_save'||told.kind==='check.resolve'&&!told.intentId&&told.changes?.length>0)
-    ?String(told.summary||'').trim():'';
+  // What a hazard did to whoever failed its save is told the same way (outcome).
+  const told=entry.initialResult,standing=told?.status==='resolved'&&told.kind==='character.death_save'?String(told.summary||'').trim():'';
   for(const item of results){
     // shownThrough: while the map plays this fight back, a record waits until the board reaches it.
     if(Number.isFinite(shownThrough)&&item.entry&&snapshot?.combat&&item.entry.presentation?.combatId===snapshot.combat.id&&item.entry.sequence>shownThrough)continue;
-    if(item.type==='check'){messages.push(rollCard(item.check,name));if(standing)messages.push(h('p.msg-system.msg-result',{},playerText(standing)));continue;}
+    if(item.type==='check'){messages.push(rollCard(item.check,name));const did=item.outcome||standing;if(did)messages.push(brief(did,'result'));continue;}
     const nameFor=id=>(snapshot.combat&&item.entry.presentation?.combatId===snapshot.combat.id?nameUnits(snapshot.combat.units).get(id)?.name:'')
       ||memberFor(snapshot,id)?.character.name||item.entry.presentation?.units?.find(u=>u.id===id)?.name||'敌人';
     const card=()=>combatEntryCard(item.entry,{host,includeCheck:item.includeCheck,compact:true,nameFor});
@@ -171,12 +174,13 @@ export function storyMessages(entry,snapshot,progress=[],openCharacter,progressM
     // A record without dice is one line of the fight, not an engine card.
     const told=combatEntryText(item.entry);
     if(told&&!narrated&&(!player||!combatRollFacts(item.entry).length)){messages.push(h('p.msg-system.msg-fight',{'data-combat-sequence':String(item.entry.sequence),'data-unit':item.entry.actorId||null},told));continue;}
-    // A player reads the narration that tells a record without dice; the record itself is the host's.
-    if(player&&!narrated)messages.push(card());
+    // A player reads the narration that tells a record without dice; the record itself is the host's. One with neither
+    // words nor dice only moves the board on (a mark leaving who it was on): the map shows it.
+    if(player&&!narrated&&(told||combatRollFacts(item.entry).length))messages.push(card());
   }
   // What the DM had the server record (a spell from a scroll, arms taken, hands bound) comes before the telling of it.
   const recorded=[...steps.map(s=>s.result),entry.initialResult].filter(r=>r?.status==='resolved'&&RECORDED.has(r.kind)).map(r=>String(r.summary||'').trim());
-  for(const text of new Set(recorded))if(text)messages.push(h('p.msg-system.msg-result',{},playerText(text)));
+  for(const text of new Set(recorded))if(text)messages.push(player?brief(text,'result'):h('p.msg-system.msg-result',{},playerText(text)));
   if(entry.narrative&&!duplicatesCombatNarrative(entry))messages.push(h('div.msg.msg-dm.msg-narrative',{},h('div.msg-c',{},...paragraphs(entry.narrative,{terms,onTerm}))));
   // A result the server only summarised (a rest, a hit die, an award): its summary, when no check,
   // battle line or narration tells it already.
@@ -233,14 +237,14 @@ export function storyMessages(entry,snapshot,progress=[],openCharacter,progressM
     const available=recipient&&validPrivateSource(part.source)&&!!sharePrivate;
     // 只有旧全文公开算“已公开”；转述只发布所说文字，不封锁本条来源。
     const shared=part.shared===true||(!!key&&acknowledged.has(key))||frozenShares.some(s=>!s.publication&&samePrivateSource(s.source,part.source));
-    const share=shared&&recipient?h('div.msg-share-row',{},iconButton('已公开','✓',{disabled:true}))
+    const share=shared&&recipient?(player?null:h('div.msg-share-row',{},iconButton('已公开','✓',{disabled:true})))
       :recipient&&tell&&validPrivateSource(part.source)?tell(part)
       :available?h('div.msg-share-row',{},
         iconButton('快速转述','↗',{'data-quick-share-source':key,disabled:!!sharing||snapshot?.archived||!!actionBlockReason(snapshot),title:actionBlockReason(snapshot)||'快速转述：生成后发给队伍',onclick:()=>{if(!sharing&&!snapshot?.archived&&!actionBlockReason(snapshot))sharePrivate(part,true);}}),
         iconButton('手写转述','✎',{'data-share-source':key,disabled:!!sharing||snapshot?.archived||!!actionBlockReason(snapshot),title:actionBlockReason(snapshot)||'手写转述',onclick:()=>{if(!sharing&&!snapshot?.archived&&!actionBlockReason(snapshot))sharePrivate(part);}}))
       :null;
     // Its reader is told it is theirs alone to know; the host's view names whom it went to.
-    const label=recipient?'你私下得知':part.source?.partId?'指定玩家可见':'仅 '+actorLabel(snapshot,part.actorId)+' 可见';
+    const label=recipient?(player&&shared?'你告诉了全队':'你私下得知'):part.source?.partId?'指定玩家可见':'仅 '+actorLabel(snapshot,part.actorId)+' 可见';
     messages.push(h('div.msg.msg-private',{},h('div.msg-c',{},...paragraphs(part.text,{lead:tag(label,'secret-tag'),terms,onTerm}),share)));
   }
   const correction=correctionNotice(entry.correction);if(correction)messages.push(correction);
@@ -312,25 +316,21 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
   // input comes or goes), not only when messages arrive. Only the reader's own scrolling unpins: the
   // browser also scrolls on its own (clamping, scroll anchoring) right after the column shrinks, and
   // judging that by the new geometry once left the newest line half under the input.
-  let pinned=true,readerAt=-Infinity;
-  for(const event of ['wheel','pointerdown','keydown','touchmove'])list.addEventListener(event,()=>{touched=true;readerAt=performance.now();},{passive:true});
-  // The top edge fades only once there is something scrolled away above it; the first line reads in full.
-  // The events keep to their newest line while the reader does, also when the window around them changes size.
-  let eventsPinned=true,eventsGrow=null;
-  if(eventList){
-    // Only a reader who scrolls back up leaves the newest line; rows that grow and a window that shrinks do not take it away.
-    let last=0;
-    eventList.addEventListener('scroll',()=>{
-      if(eventList.scrollHeight-eventList.scrollTop-eventList.clientHeight<48)eventsPinned=true;else if(eventList.scrollTop<last)eventsPinned=false;
-      last=eventList.scrollTop;},{passive:true});
-    if(typeof ResizeObserver==='function')eventsGrow=new ResizeObserver(()=>{if(eventsPinned&&!isDisposed())eventList.scrollTop=eventList.scrollHeight;});
+  function newestLine(feed,read=()=>{}){
+    const at={end:true};let readerAt=-Infinity;
+    for(const event of ['wheel','pointerdown','keydown','touchmove'])feed.addEventListener(event,()=>{read();readerAt=performance.now();},{passive:true});
+    feed.addEventListener('scroll',()=>{
+      if(feed.scrollHeight-feed.scrollTop-feed.clientHeight<48)at.end=true;
+      else if(performance.now()-readerAt<1000)at.end=false;
+      // The top edge fades only once there is something scrolled away above it; the first line reads in full.
+      feed.classList.toggle('is-scrolled',feed.scrollTop>4);
+    },{passive:true});
+    return at;
   }
-  for(const feed of [list,eventList].filter(Boolean))feed.addEventListener('scroll',()=>feed.classList.toggle('is-scrolled',feed.scrollTop>4),{passive:true});
-  list.addEventListener('scroll',()=>{
-    if(list.scrollHeight-list.scrollTop-list.clientHeight<48)pinned=true;
-    else if(performance.now()-readerAt<1000)pinned=false;
-  },{passive:true});
-  if(typeof ResizeObserver==='function')new ResizeObserver(()=>{if(pinned&&!isDisposed())follow();}).observe(list);
+  const reading=newestLine(list,()=>{touched=true;}),eventReading=eventList?newestLine(eventList):null;
+  // The events are followed row by row: a line that grows, or a window hidden and shown again, moves the end too.
+  const eventsGrow=eventList&&typeof ResizeObserver==='function'?new ResizeObserver(()=>{if(eventReading.end&&!isDisposed())eventList.scrollTop=eventList.scrollHeight;}):null;
+  if(typeof ResizeObserver==='function')new ResizeObserver(()=>{if(reading.end&&!isDisposed())follow();}).observe(list);
   // The player page reveals new narration, public and private, character by character (story-reveal.js); the host's
   // workbench shows it whole. A reader at the newest line follows the line being revealed rather than
   // the bottom of the still-blank rest, and lands at the bottom when it is done.
@@ -398,7 +398,7 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
     if(oldestAfter===null)live=false; // still reading the page's first window: old story is no news
     // The reader's place as of their last scroll: the column may have just shrunk (a bar appeared above
     // the input in the same tick) before the resize observer moved the view back down.
-    const atBottom=pinned||list.scrollHeight-list.scrollTop-list.clientHeight<48;
+    const atBottom=reading.end||list.scrollHeight-list.scrollTop-list.clientHeight<48;
     const top=list.scrollTop,height=list.scrollHeight,edge=list.getBoundingClientRect?.().top;
     const anchor=[...list.children].find(node=>node.getBoundingClientRect?.().bottom>edge);
     const anchorKey=anchor?.dataset.message,anchorTop=anchor?.getBoundingClientRect().top;
@@ -412,12 +412,14 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
         h('span.msg-fight-name',{},fight.title),h('span.msg-fight-status',{'data-status':fight.status},fightStatus(fight))))});
     }
     // 公共正文可以为空；有私人补充时仍要交付，且不画空壳或秘密提示。
-    if(opening&&(opening.publicText||opening.privateParts?.length)){
+    // Each stands in its place once the story has been read back that far: pinned over a later page it read as if nothing lay between.
+    const reached=at=>oldestAfter===null||at>oldestAfter;
+    if(opening&&reached(opening.publicSequence)&&(opening.publicText||opening.privateParts?.length)){
       const key='opening:'+opening.publicSequence;
       rows.push({order:opening.publicSequence,key,node:h('div.msg-group',{'data-message':key},...storyMessages({sequence:key,narrative:opening.publicText,privateParts:opening.privateParts||[]},ctx.snapshot,[],openCharacter,progressMessage,sharePrivate,privateOptions))});
     }
     // A player who entered after the shared opening, in their own public line.
-    for(const arrival of fightView?[]:opening?.arrivals||[]){
+    for(const arrival of fightView?[]:(opening?.arrivals||[]).filter(a=>reached(a.sequence))){
       const key='arrival:'+arrival.sequence;
       rows.push({order:arrival.sequence,key,node:h('div.msg-group',{'data-message':key},...storyMessages({sequence:key,narrative:arrival.text},ctx.snapshot,[],openCharacter,progressMessage,sharePrivate,privateOptions))});
     }
@@ -450,9 +452,19 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
         messages.splice(0,messages.length,...messages.filter(node=>!isEventMessage(node)));
       }
       // An entry of the other view takes its run's steps with it.
-      if(fights.length&&entry!==lead&&(fightOf(fights,entry.sequence)?.id||null)!==fightView)continue;
+      const fight=fightOf(fights,entry.sequence);
+      // What was said to end a fight stays in the story under the fight's line: the bargain is what comes next.
+      if(fights.length&&entry!==lead&&(fight?.id||null)!==fightView&&(fightView||!(entry.sequence>=fight?.talk)))continue;
       if(!messages.length&&walkedOn.has(ordered[i+1]?.sequence))continue;
-      rows.push({order:entry.sequence,key,node:h('div.msg-group',{'data-message':key,'data-sequence':String(entry.sequence)},
+      // Words that waited (a yes from the others, a roll) while somebody else's were answered: the words stand where they were said,
+      // what came of them after what was told in between.
+      const later=entry.toldAt>0&&ordered.some(e=>e.sequence>entry.sequence&&e.sequence<entry.toldAt&&e.actionId!==entry.actionId&&e.narrative?.trim());
+      if(later){
+        const said=messages.filter(node=>node.classList.contains('msg-player'));messages.splice(0,messages.length,...messages.filter(node=>!said.includes(node)));
+        if(said.length)rows.push({order:entry.sequence,key,node:h('div.msg-group',{'data-message':key},...said)});
+      }
+      const place=later?key+':told':key;
+      rows.push({order:later?entry.toldAt:entry.sequence,key:place,node:h('div.msg-group',{'data-message':place,'data-sequence':String(entry.sequence)},
         ...messages,
         dm()&&openStory&&entry.ruling?.status==='resolved'&&!entry.ruling.story&&(['narrative','board_move','effects'].includes(entry.ruling.outcome)||entry.ruling.outcome==='check'&&entry.ruling.effectsRequestId)
           ?h('button.btn.btn-ghost.btn-sm.msg-extra',{type:'button',onclick:()=>openStory(entry.ruling)},'追加剧情变化'):null,
@@ -466,7 +478,8 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
     words.filter(w=>!onRecord(w)&&(w.gone==null||w.gone>newestThrough)).forEach((w,i)=>{
       const key='word:'+w.id,[bubble]=storyMessages({sequence:key,actorId:w.actorId,origin:{input:w.text}},ctx.snapshot,[],openCharacter,undefined,undefined,{player,speakers:privateOptions.speakers});
       spoken.add(saidText(bubble));
-      const mark=w.state==='turn'?h('span.msg-word-state',{},'留到自己回合'):w.state==='waiting'?h('span.msg-word-state',{title:'等主持','aria-label':'等主持'},icon('hourglass')):null;
+      // The table reads it at once; only the host's answer waits for the speaker's turn, which concerns the speaker alone.
+      const mark=w.state==='turn'?w.own&&h('span.msg-word-state',{},'队友已听见，轮到你时主持再接'):w.state==='waiting'?h('span.msg-word-state',{title:'等主持','aria-label':'等主持'},icon('hourglass')):null;
       if(mark)bubble.append(mark);
       if(mark&&w.own&&onTakeBack)bubble.append(h('button.msg-word-back',{type:'button','aria-label':'收回',title:'收回',onclick:()=>onTakeBack(w)},icon('x')));
       rows.push({order:Infinity,shareSequence:i,key,node:h('div.msg-group',{'data-message':key},bubble)});
@@ -481,10 +494,12 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
       const going=['running','waiting','cancelling'].includes(run.status);
       rows.push({order:(run.version||newestThrough)+(going?0.6:0.5),key,node:h('div.msg-group.run-row',{'data-message':key},...input,progressMessage(run))});
     }
-    for(const share of fightView?[]:ctx.snapshot.sharedStories||[]){
+    for(const share of fightView?[]:(ctx.snapshot.sharedStories||[]).filter(s=>reached(s.atVersion))){
       const key='shared:'+share.sequence,retelling=share.publication==='retelling';
+      // Whoever passed their own news on as it stands reads it where they got it.
+      if(player&&!retelling&&privateOptions.seen.has(privateSourceKey(share.source))&&share.actorId===ctx.snapshot.party?.selfActorId)continue;
       rows.push({order:share.atVersion+.25,shareSequence:share.sequence,key,node:h('div.msg-group',{'data-message':key},h('div.msg.msg-dm.msg-shared',{},
-        h('div.msg-c',{},...paragraphs(share.text,{lead:tag(share.actorName+(retelling?' · 转述给队伍':' · 公开私人信息'))}))))});
+        h('div.msg-c',{},...paragraphs(share.text,{lead:tag(share.actorName+(player?'告诉大家':retelling?' · 转述给队伍':' · 公开私人信息'))}))))});
     }
     // An event with no visible messages must not leave an empty divider in the reading column.
     for(let i=rows.length-1;i>=0;i--)if(!rows[i].node.children.length)rows.splice(i,1);
@@ -504,7 +519,7 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
     }
     list.replaceChildren(...rows.map(row=>row.node));
     if(eventList){
-      const end=eventsPinned;
+      const end=eventReading.end;
       eventList.replaceChildren(...eventRows.map(row=>row.node));
       for(const line of eventList.querySelectorAll('.msg-brief'))if(line.fullText&&pop)pop.hover(line,()=>h('p',{},playerText(line.fullText)));
       eventsGrow?.disconnect();for(const node of [eventList,...eventList.children])eventsGrow?.observe(node);
@@ -570,6 +585,12 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
     await loadWindow(Math.max(0,oldestAfter-WINDOW),oldestAfter);oldestAfter=Math.max(0,oldestAfter-WINDOW);
     if(isDisposed())return;activityError='';draw({prepend:true});
   });
+  // Whoever scrolls back reads on without stopping: the page before is there by the time they reach the top. One with nothing to
+  // show leaves them where they are, so the one before that is read as well.
+  async function readBack(){
+    while(!isDisposed()&&!reading.end&&!older.hidden&&list.scrollTop<list.clientHeight){const from=oldestAfter;await loadOlder();if(oldestAfter===from)return;}
+  }
+  list.addEventListener('scroll',()=>void readBack(),{passive:true});
   const loadLatest=(version,{live=true}={})=>{
     if(busy){pendingVersion=Math.max(pendingVersion,version);pendingLive&&=live;return Promise.resolve();}
     return guarded(async()=>{
@@ -592,7 +613,7 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
     const key=JSON.stringify(value);
     if(key===wordsKey||isDisposed())return;
     wordsKey=key;
-    const kept=words.filter(w=>(w.gone==null||w.gone>newestThrough)&&!w.back&&!value.some(v=>v.id===w.id)).map(w=>({...w,state:'heard',gone:w.gone??version}));
+    const kept=words.filter(w=>(w.gone==null||w.gone>newestThrough)&&!w.back&&!value.some(v=>v.id===w.id||v.id===w.actionId)).map(w=>({...w,state:'heard',gone:w.gone??version}));
     words=[...kept,...value];draw({live:true});
   }
   const takenBack=id=>{for(const w of words)if(w.id===id)w.back=true;};
@@ -620,19 +641,30 @@ export function createStoryFeed(ctx,{isDisposed,openCharacter,openStory,correct,
   }
   // Space on the page shows narration being revealed whole; false when there is none.
   const finishReveal=()=>reveal?.finish()||false;
-  return {element,events:eventList,loadLatest,updateProgress,mounted,setWords,takenBack,setTelling,refreshShared:draw,pictured,loadedVersion:()=>newestThrough,finishReveal,setFight,wentOn,fight:()=>fightView};
+  return {element,events:eventList,loadLatest,updateProgress,mounted,setWords,takenBack,setTelling,refreshShared:draw,pictured,loadedVersion:()=>newestThrough,finishReveal,setFight,wentOn,revealing:()=>!!reveal?.active(),fight:()=>fightView};
 }
 // The fight on show in the story column: the one being fought. When it is over its last words stay up to be read, until the
-// story goes on; then the story returns, with what is new read out.
-export function createFightColumn(feed){
-  let followed=null,leaving=null;
+// story goes on; then the story returns, with what is new read out. The host goes on by itself within seconds, so the last
+// words are first read out and left a moment to be taken in; whoever acts (`now`) is done with them.
+const LAST_WORDS_MS=4000;
+export function createFightColumn(feed,{schedule=setTimeout,cancel=clearTimeout}={}){
+  let followed=null,leaving=null,timer=null;
+  const stop=()=>{if(timer!==null)cancel(timer);timer=null;};
+  const back=since=>{stop();leaving=null;feed().setFight(null,{since});};
+  function settle(read=false){
+    timer=null;
+    const since=leaving&&feed().wentOn(leaving);if(!since)return;
+    if(feed().revealing())timer=schedule(()=>settle(),250);
+    else if(read)back(since);
+    else timer=schedule(()=>settle(true),LAST_WORDS_MS);
+  }
   return {
-    follow(active){
-      if(active!==followed){leaving=active?null:followed;followed=active;if(active)feed().setFight(active);}
+    follow(active,{now=false}={}){
+      if(active!==followed){stop();leaving=active?null:followed;followed=active;if(active)feed().setFight(active);}
       const since=leaving&&feed().wentOn(leaving);
-      if(since){leaving=null;feed().setFight(null,{since});}
+      if(since&&now)back(since);else if(since&&timer===null)settle();
     },
-    reset(){followed=leaving=null;}
+    reset(){stop();followed=leaving=null;}
   };
 }
 

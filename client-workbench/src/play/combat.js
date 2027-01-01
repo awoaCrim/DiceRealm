@@ -4,7 +4,7 @@
 // and a choice is sent as its kind/target, never as client-computed movement or damage.
 import {h} from '../dom.js';
 import {icon} from '../icons.js';
-import {actionLabel} from '../rule-labels.js';
+import {actionLabel,ruleName} from '../rule-labels.js';
 import {detailLines,playerText,costText,noteText,spellSummary,payText} from './wording.js';
 import {art,hasArt} from './art.js';
 import {glyph} from '../glyphs.js';
@@ -24,7 +24,7 @@ const NAMES={'combat.attack':'攻击','combat.cast':'施法','combat.dodge':'闪
   'combat.end_turn':'结束回合','combat.rage':'狂暴','combat.reckless':'鲁莽攻击','combat.unarmed':'徒手','combat.shove':'推搡擒抱','combat.topple':'推倒杂物','combat.offhand':'副手攻击',
   'combat.cleave':'横扫','combat.martial_arts':'武艺徒手','combat.flurry':'疾风连击','combat.patient_defense':'坚韧防御','combat.step_of_the_wind':'疾风步',
   'combat.cunning':'灵巧动作','combat.steady_aim':'稳定瞄准','combat.lay_on_hands':'圣疗','combat.healing_hands':'治愈之手','combat.potion':'药水','combat.help':'协助',
-  'combat.innate_sorcery':'先天术法','combat.adrenaline_rush':'肾上腺激涌','combat.escape':'挣脱','combat.inspire':'诗人激励','combat.channel':'引导神力',
+  'combat.innate_sorcery':'先天术法','combat.adrenaline_rush':'肾上腺激涌','combat.escape':'挣脱','combat.inspire':'吟游激励','combat.channel':'引导神力',
   'combat.hide':'躲藏','combat.ready':'准备攻击','combat.maneuver':'战技'};
 
 // Deeds that strike nobody, by the record they leave: the map names them over whoever does them.
@@ -46,7 +46,8 @@ const STRIKES={hit:'命中',critical:'重击',miss:'未命中'};
 export function respondModel(s){
   const combat=s?.combat,wait=combat?.status==='active'?combat.standard?.wait:null;
   if(!wait||wait.actorId!==(s.party?.selfActorId??'player'))return null;
-  const options=combatView(s).groups.filter(g=>g.kind!=='combat.end_turn').flatMap(g=>g.options);
+  // Letting go of a spell answers only the question whether it is held.
+  const options=combatView(s).groups.filter(g=>g.kind!=='combat.end_turn'&&(g.kind!=='combat.concentration_end'||wait.kind==='concentration')).flatMap(g=>g.options);
   return {key:[combat.id,combat.standard.turnSerial,wait.kind,wait.targetId].join(':'),title:STRIKES[wait.roll]||WAITS[wait.kind]||'需要你回应',
     // A death save is a die to throw: its rule and the throw, nothing to weigh.
     throws:wait.kind==='death',why:playerText(wait.description),options};
@@ -92,7 +93,8 @@ export function combatView(s){
     // One open choice of a plain kind goes straight to the server; the rest open the review card.
     group.direct=DIRECT.has(group.kind)&&group.kind!=='combat.attack'&&open.length===1&&group.options.length===1;
   }
-  const order=kind=>kind==='combat.attack'?0:kind==='combat.end_turn'?2:1;
+  // A teammate dying within reach is what this turn is about: helping them stands next to attacking, not pages away.
+  const order=kind=>({'combat.attack':0,'combat.stabilize':1,'combat.end_turn':3})[kind]??2;
   groups.sort((a,b)=>order(a.kind)-order(b.kind));
   const unit=(combat.units||[]).find(u=>u.id===self)||null;
   return {combat,self,unit,mine:combat.activeActorId===self,moves,attacks,groups,layout:combat.boardLayout||null,focus:s.character?.concentration?.spellId||''};
@@ -137,8 +139,11 @@ export function groupPick(group){
 // the button or on the piece, does it (user 2026-12-29). Ending the turn asks in its own way, and a death save is thrown.
 export function selfPick(group,self){
   const [option]=group?.options.length===1&&!group.spell&&!ASKED.has(group.kind)?group.options:[];
-  return option?.available&&!option.aim&&!option.area?{kind:group.kind,label:group.name,pick:true,aim:true,whole:true,own:true,available:true,options:[{...option,aim:self,aims:[self]}]}:null;
+  return option?.available&&!option.aim&&!option.area?{kind:group.kind,label:group.name,pick:true,aim:true,whole:true,available:true,options:[{...option,aim:self,aims:[self]}]}:null;
 }
+// Whether what is taken up reaches nobody but oneself (Dodge, Lay on Hands with no one beside, a spell on oneself): then the same
+// button again does it.
+export const onlySelf=(pick,self)=>!!pick?.aim&&pick.options.length>0&&pick.options.every(o=>o.aims?.every(id=>id===self)??o.aim===self);
 // The chance to hit as it stands beside a target: one figure, or from the least to the most where the ways differ.
 export function oddsText(options){
   const all=(options||[]).filter(o=>o.available&&o.hitChance!=null).map(o=>o.hitChance),low=Math.min(...all),high=Math.max(...all);
@@ -282,9 +287,17 @@ export function slots(groups){
   }
   return out;
 }
+// Why this seat does nothing though its turn may come: the fight passes it over.
+export function sitsOut(unit,mine=false){
+  const st=unit?.standard;if(!st||st.dead)return '';
+  const why=st.zeroHitPointUnconscious?st.stable?'昏迷，已稳定':'':(st.conditions||[]).filter(s=>INCAPACITATING.has(s)).map(ruleName).join('、');
+  return why&&why+(mine?'：这回合只能结束':'：轮到你时自动跳过');
+}
 // The hotbar's geometry: a slot is 64px (its picture, its name under it) with a 4px gap; a page arrow is 24px.
-const GAP=4,PITCH=64+GAP,PAGE=24;
-export function createCombatBar({onGroup,onAid}){
+const AID_NAMES={luck:'幸运',heroic:'激励',bardic:'诗人骰'};
+const GAP=4,PITCH=60+GAP,PAGE=20,EDGE=42,APART=17;
+// onGroup says whether the press only took the action up, to be done by a second one in the same place.
+export function createCombatBar({onGroup,onAid,onSkip=()=>{}}){
   const budget=h('div.pl-budget');
   const buttons=h('div.pl-acts.pl-hotbar');
   // One row of slots: as many whole slots as the bar's room holds, paged left and right (the arrows, or
@@ -298,20 +311,44 @@ export function createCombatBar({onGroup,onAid}){
   const line=h('div.pl-hot-line',{},prev,buttons,next,others);
   const element=h('div.pl-combat',{hidden:true,'aria-label':'战斗行动'},budget,line,endSlot);
   const pop=createPop(element);
-  let seldom=[],state={};
-  pop.menu(others,()=>seldom.map(group=>{
-    const closed=state.busy||!group.available,edge=sharedEdge(group.options);
-    return h('button.btn.pl-other',{type:'button','aria-disabled':closed?'true':null,'aria-label':group.name,onclick:()=>{if(!closed)onGroup(group);}},
-      h('span.pl-other-face',{'aria-hidden':'true'},slotFace(group)),h('span.pl-other-text',{},h('b',{},group.name),group.available?edge?h('small',{'data-edge':edge},EDGES[edge]):null:h('small',{},group.reason)));
-  }),{over:true});
+  // A line over the bar for what it cannot show by itself: why a press did nothing, why the turn passes this seat over, and that
+  // the board is still playing back what happened, with the way past it.
+  const word=h('p.pl-bar-word',{role:'status',hidden:true});let refusal='',passed='',watching=false,quiet=0,slow=0;
+  function tellWord(){
+    const text=refusal||(watching?'回合结算中':passed);word.hidden=!text;
+    word.replaceChildren(text,...(watching&&!refusal?[h('button.pl-bar-skip',{type:'button',onclick:()=>onSkip()},'跳过')]:[]));
+  }
+  function refuse(text){refusal=text;tellWord();clearTimeout(quiet);quiet=setTimeout(()=>{refusal='';tellWord();},2400);}
+  // Only a playback that takes a while is worth a word.
+  function playing(on){if(on===!!slow)return;clearTimeout(slow);slow=on?setTimeout(()=>{watching=true;tellWord();},1200):0;if(!on&&watching){watching=false;tellWord();}}
+  let seldom=[],state={busy:false,picking:null};
+  // Whether a press on this may do anything now; if not, it says why.
+  function may(group){
+    if(state.busy)refuse('还在结算上一步');else if(!group?.available)refuse((group?.name||'')+'：'+(group?.reason||'现在不能用'));else return true;
+    return false;
+  }
+  // The menu's rows stay while it is open and follow the turn: what is taken up there is done by pressing the same row again.
+  const menuRows=new Map();
+  function tellRow({row,text},group){
+    const taken=!!state.picking&&!group.spell&&state.picking.kind===group.kind,edge=sharedEdge(group.options);
+    row.setAttribute('aria-pressed',String(taken));group.available?row.removeAttribute('aria-disabled'):row.setAttribute('aria-disabled','true');
+    text.replaceChildren(h('b',{},group.name),...(taken?[h('small',{'data-edge':'advantage'},state.picking.own?'再点一次':'选目标')]:!group.available?[h('small',{},group.reason)]:edge?[h('small',{'data-edge':edge},EDGES[edge])]:[]));
+  }
+  pop.menu(others,()=>{menuRows.clear();return seldom.map(group=>{
+    const key=slotKey(group),text=h('span.pl-other-text'),row=h('button.btn.pl-other',{type:'button','aria-label':group.name,onclick:event=>{
+      const now=seldom.find(g=>slotKey(g)===key);
+      if(!may(now)||onGroup(now))event.preventDefault();
+    }},h('span.pl-other-face',{'aria-hidden':'true'},slotFace(group)),text);
+    menuRows.set(key,{row,text});tellRow({row,text},group);return row;
+  });},{over:true,through:node=>!!node.closest?.('.pl-token[data-self=true][data-aim=open]')});
   let room=0;
   function edges(){prev.disabled=buttons.scrollLeft<=1;next.disabled=buttons.scrollLeft+buttons.clientWidth>=buttons.scrollWidth-1;}
   function fit(){
     const count=buttons.querySelectorAll('.pl-slot').length;
     if(!room||!count)return;
     // Beside the row stand the turn's economy (in a thin bar), the other actions and the end of the turn.
-    const wide=node=>node.hidden?0:node.offsetWidth+GAP,thin=!!element.closest('.is-thin');
-    const free=room-56-wide(endSlot)-16-wide(others)-(thin?wide(budget)+16:0),paged=count*PITCH-GAP>free;
+    const wide=(node,gap)=>node.hidden?0:node.offsetWidth+gap,thin=!!element.closest('.is-thin');
+    const free=room-EDGE-wide(endSlot,APART)-wide(others,GAP)-(thin?wide(budget,APART):0),paged=count*PITCH-GAP>free;
     const shown=Math.max(1,Math.floor((free-(paged?2*(PAGE+GAP):0)+GAP)/PITCH));
     buttons.style.width=paged?shown*PITCH-GAP+'px':'';
     prev.hidden=next.hidden=!paged;edges();
@@ -338,18 +375,28 @@ export function createCombatBar({onGroup,onAid}){
     // 「移动」 lights up, while pointed at or pressed, every square within reach (adventure.css).
     return h((kind==='move'?'button':'span')+'.pl-chip'+(open?'':'.is-spent'),{'data-kind':kind,type:kind==='move'?'button':null},h('i.pl-gem',{'aria-hidden':'true'}),h('b',{},label),text?h('span',{},text):null,open?null:h('span.sr-only',{},'已用'));
   }
+  // What can be spent on the next roll is one more piece of the economy, ticked to use it; what it does is on its hover card.
+  function aid(a){
+    const [name,...does]=a.label.split(' · '),node=h('button.pl-chip.pl-chip-aid',{type:'button','aria-pressed':String(armedNow.has(a.id)),'aria-label':a.label,onclick:()=>onAid(a.id)},h('i.pl-tick',{'aria-hidden':'true'}),h('b',{},AID_NAMES[a.id]||name));
+    pop.hover(node,()=>[h('p.pl-hc-name',{},name),h('p.pl-hc-text',{},does.join('，')+'，用在下一次掷骰')],{side:'over',clear:element});return node;
+  }
+  let armedNow=new Set();
   // The party's window rests behind its tab in a fight: one's own hit points stay in sight here.
   const life=unit=>h('span.pl-chip',{'data-kind':'life',role:'img','aria-label':'生命 '+unit.hitPoints+'/'+unit.maxHitPoints+(unit.standard?.temporaryHitPoints?'，临时生命 '+unit.standard?.temporaryHitPoints:'')},
     glyph('heart'),h('b',{'data-level':danger(unit.hitPoints/unit.maxHitPoints)},unit.hitPoints+'/'+unit.maxHitPoints),unit.standard?.temporaryHitPoints?h('span.pl-spare',{},'+'+unit.standard?.temporaryHitPoints):null);
   let lastWeapon={};
   // On one's own turn every slot this battle has shown keeps its place, closed while it has no use,
   // so the buttons never move under the cursor as targets come into reach or go.
-  let steadyFor='',steady={action:[],bonus:[],other:[]};
+  let begun='',steadyFor='',steady={action:[],bonus:[],other:[]};
   function update(view,{busy=false,targeting=false,picking=false,aids=[],armed=new Set()}={}){
-    const unit=view?.unit,show=!!view&&(view.mine||view.groups.length>0);
-    // Between one's turns the bar rests where it is, dimmed: the field above it keeps its size.
+    armedNow=armed;const unit=view?.unit,show=!!view?.mine;
+    // Between one's turns the bar rests where it is, dimmed; what is asked of the seat meanwhile is asked by its card.
     const rest=!show&&!!view&&buttons.childElementCount>0;
-    element.hidden=!show&&!rest;element.inert=rest;element.classList.toggle('is-resting',rest);
+    element.hidden=!show&&!rest;element.inert=rest;element.classList.toggle('is-resting',rest);if(rest)endSlot.classList.remove('is-next');
+    element.setAttribute('aria-busy',String(!rest&&!!busy));state={busy,picking};
+    const out=sitsOut(unit,!!view?.mine);if(out!==passed){passed=out;tellWord();}
+    // What others do to one between one's turns shows at once: the wound, and the reaction spent.
+    if(rest&&unit)for(const now of [life(unit),chip('reaction','反应',unit.reactionAvailable)])budget.querySelector('[data-kind='+now.dataset.kind+']')?.replaceWith(now);
     if(!show){key='';if(!view)buttons.replaceChildren();return;}
     const next=JSON.stringify([unit&&[unit.movementRemaining,unit.speed,unit.actionAvailable,unit.bonusActionAvailable,unit.reactionAvailable,unit.hitPoints,unit.standard?.temporaryHitPoints],
       view.groups.map(g=>[g.kind,g.name,g.available,g.reason,g.options.length,g.options.map(o=>o.edge+o.edgeWhy).join()]),busy,targeting,picking,view.mine,aids.map(a=>[a.id,armed.has(a.id)])]);
@@ -358,37 +405,38 @@ export function createCombatBar({onGroup,onAid}){
     const end=view.groups.find(g=>g.kind==='combat.end_turn');
     const rows={action:[],bonus:[],other:[]};
     // Answers to a wait live on its card (the status line reopens it), not among the turn's actions.
-    for(const g of view.groups)if(g!==end&&g.kind!=='combat.react')rows[g.kind==='combat.attack'?'action':economy(g)].push(g);
+    // Each spell stands under its own cost, not under its neighbour's.
+    for(const g of slots(view.groups.filter(g=>g!==end&&g.kind!=='combat.react')))rows[g.kind==='combat.attack'?'action':economy(g)].push(g);
     // An incapacitated creature takes no actions or reactions at all, whatever its turn has left.
     const able=!(unit?.standard?.conditions||[]).some(s=>INCAPACITATING.has(s));
     // 「攻击」 always heads the seat's own turn, closed with the reason when nothing can be attacked.
     // It keeps the picture of the weapon last offered.
     const offered=rows.action.find(g=>g.kind==='combat.attack')?.options.find(o=>!o.target.startsWith('mastery/'));
     if(offered)lastWeapon={subject:offered.subject||null,weapon:offered.name};
-    if(view.mine&&able&&!offered&&!rows.action.some(g=>g.kind==='combat.attack'))
-      rows.action.unshift({kind:'combat.attack',name:NAMES['combat.attack'],options:[],...lastWeapon,available:false,
-        reason:unit&&!unit.actionAvailable?'这回合的动作已经用了':'现在没有能攻击的目标',direct:false});
+    if(able&&!offered&&!rows.action.some(g=>g.kind==='combat.attack'))
+      rows.action.unshift({kind:'combat.attack',name:NAMES['combat.attack'],options:[],...lastWeapon,picture:'equipment',available:false,
+        reason:unit&&!unit.actionAvailable?'这回合的动作已经用了':unit?.movementRemaining>0?'够不着敌人，先在地图上点一格走近':'够不着敌人',direct:false});
     budget.replaceChildren(...(unit&&able?[
-      ...(view.mine?[]:[h('span.pl-budget-who',{},'回合外')]),
       life(unit),chip('action','动作',unit.actionAvailable),chip('bonus','附赠',unit.bonusActionAvailable),
-      chip('move','移动',unit.movementRemaining>0,unit.movementRemaining+'/'+unit.speed),chip('reaction','反应',unit.reactionAvailable)]:[]),
+      chip('move','移动',unit.movementRemaining>0,String(unit.movementRemaining)),chip('reaction','反应',unit.reactionAvailable)]:[]),
       // What can be spent on one's own next roll: set beforehand, so no roll has to stop and ask.
-      ...aids.map(a=>h('button.pl-aid',{type:'button','aria-pressed':String(armed.has(a.id)),onclick:()=>onAid(a.id)},a.label)));
+      ...aids.map(aid));
     endSlot.replaceChildren(...(end?[button(end,{busy,targeting,picking})]:[]));endSlot.hidden=!end;
     // Nothing left to use: the key to end the turn is the next thing to press, and lights up.
     endSlot.classList.toggle('is-next',!!end&&!unusedTurn(view).length);
     budget.hidden=!budget.childElementCount;
     // The turn's economy in order: what costs the action, the bonus action, then the rest, each its own
     // run of slots set apart by a rule. A slot is its picture; its name and price are on its hover card.
-    const left=buttons.scrollLeft;
-    const battle=view.combat.id+':'+view.self;
+    const battle=view.combat.id+':'+view.self,round=battle+':'+view.combat.round;
+    // A new turn is read from its first slot, not from where the last one was left.
+    const left=begun===round?buttons.scrollLeft:0;begun=round;
     // Anyone can shove or help: their places are kept from the first turn, before a target is near.
     const anyone=kind=>({kind,name:NAMES[kind],options:[],available:false,direct:false});
     if(steadyFor!==battle){steadyFor=battle;steady={action:[anyone('combat.shove'),anyone('combat.help')],bonus:[],other:[]};}
     const spent={action:unit&&!unit.actionAvailable?'这回合的动作已经用了':'',bonus:unit&&!unit.bonusActionAvailable?'这回合的附赠动作已经用了':'',other:''};
-    const row=id=>view.mine&&able?keep(steady[id],slots(rows[id]),spent[id]||'现在没有能用它的目标或位置'):slots(rows[id]);
+    const row=id=>able?keep(steady[id],rows[id],spent[id]||'现在没有能用它的目标或位置'):rows[id];
     const all=['action','bonus','other'].map(id=>[id,row(id)]),rare=g=>SELDOM.has(g.kind);
-    seldom=all.flatMap(([,list])=>list.filter(rare));state={busy};
+    seldom=all.flatMap(([,list])=>list.filter(rare));for(const g of seldom){const row=menuRows.get(slotKey(g));if(row)tellRow(row,g);}
     others.hidden=!seldom.length;others.setAttribute('aria-disabled',String(!seldom.some(g=>g.available)));others.setAttribute('aria-pressed',String(!!picking&&seldom.some(g=>!g.spell&&g.kind===picking.kind)));
     buttons.replaceChildren(...all.map(([id,list])=>[id,list.filter(g=>!rare(g))]).filter(([,list])=>list.length).map(([id,list])=>h('div.pl-hot',{'data-economy':id},
       ...list.map(group=>slot(group,{busy,targeting,picking})))));
@@ -401,30 +449,35 @@ export function createCombatBar({onGroup,onAid}){
   let opened='';
   function bring(){
     const open=[...buttons.querySelectorAll('.pl-slot')].filter(n=>n.getAttribute('aria-disabled')!=='true'),names=open.map(n=>n.getAttribute('aria-label')).join();
+    const at=n=>n.offsetLeft-buttons.offsetLeft,seen=n=>at(n)>=buttons.scrollLeft-1&&at(n)+n.offsetWidth<=buttons.scrollLeft+buttons.clientWidth+1;
+    // What a number key has just taken up shows itself, wherever in the row it stands.
+    const taken=buttons.querySelector('.pl-slot[aria-pressed=true]');
+    if(!prev.hidden&&taken&&!seen(taken)){buttons.scrollLeft=at(taken);return;}
     if(names===opened)return;opened=names;
     if(prev.hidden||!open.length)return;
-    const at=n=>n.offsetLeft-buttons.offsetLeft,seen=n=>at(n)>=buttons.scrollLeft-1&&at(n)+n.offsetWidth<=buttons.scrollLeft+buttons.clientWidth+1;
     if(!open.some(seen))buttons.scrollLeft=at(open[0]);
   }
   function slot(group,{busy,targeting,picking}){
     const attack=group.kind==='combat.attack',cast=!!group.spell;
-    const face=slotFace(group),edge=sharedEdge(group.options);
-    // aria-disabled, not disabled: a closed choice still shows the server's reason on hover.
-    const node=h('button.pl-slot',{type:'button','aria-disabled':busy||!group.available?'true':null,'aria-label':group.name,
+    // What one attacks with stands under the crossed blades: they already say that it is an attack.
+    const face=slotFace(group),edge=sharedEdge(group.options),called=attack&&group.weapon||group.name;
+    // aria-disabled, not disabled: a closed choice still shows the server's reason on hover, and says it when pressed.
+    // A choice that only waits for what is under way stays open (the bar is aria-busy meanwhile).
+    const node=h('button.pl-slot',{type:'button','data-kind':group.kind,'aria-disabled':group.available?null:'true','aria-label':attack&&group.weapon?group.name+'：'+group.weapon:group.name,
       'aria-pressed':String(attack?targeting:!!picking&&(cast?picking.label===group.name:picking.kind===group.kind)),'aria-description':group.available?'':group.reason||null,
-      onclick:()=>{pop.hide();if(!busy&&group.available)onGroup(group);}},h('span.pl-slot-face',{},face),
+      onclick:()=>{pop.hide();if(may(group))onGroup(group);}},h('span.pl-slot-face',{},face),
       // The plate on the face's lower edge: the slot's number key, and the edge the attack would have.
-      h('span.pl-slot-foot',{},edge?h('span.pl-slot-edge',{'data-edge':edge},EDGES[edge]):null),h('span.pl-slot-name',{},group.name));
+      h('span.pl-slot-foot',{},edge?h('span.pl-slot-edge',{'data-edge':edge},EDGES[edge]):null),h('span.pl-slot-name',{},called));
     pop.hover(node,()=>hint(group),{side:'over',clear:element});
     return node;
   }
-  // A number key presses its slot; Space ends the turn (which still asks when something is left to use).
-  function press(n){const node=buttons.querySelector('.pl-slot[data-key="'+n+'"]');if(!node||element.hidden||element.inert)return false;node.click();return true;}
-  function endTurn(){const node=endSlot.querySelector('.pl-act.is-end');if(!node||element.hidden||element.inert||node.getAttribute('aria-disabled')==='true')return false;node.click();return true;}
+  // A number key presses its slot; Space ends the turn (which still asks when something is left to use). A key that can do nothing says so.
+  function pressed(node){if(element.hidden)return false;if(element.inert){refuse(passed||'还没轮到你');return true;}if(!node)return false;node.click();return true;}
+  const press=n=>pressed(buttons.querySelector('.pl-slot[data-key="'+n+'"]')),endTurn=()=>pressed(endSlot.querySelector('.pl-act.is-end'));
   function button(group,{busy,targeting,picking}){
-    const node=h('button.pl-act.is-end',{type:'button','aria-disabled':busy||!group.available?'true':null,'aria-label':group.name,'aria-description':group.available?'':group.reason||null,
-      onclick:()=>{if(!busy&&group.available)onGroup(group);}},icon('hourglass'),h('span',{},group.name));
+    const node=h('button.pl-act.is-end',{type:'button','aria-disabled':group.available?null:'true','aria-label':group.name,'aria-description':group.available?'':group.reason||null,
+      onclick:()=>{if(may(group))onGroup(group);}},icon('hourglass'),h('span',{},group.name));
     return node;
   }
-  return {element,update,press,endTurn};
+  return {element,word,update,press,endTurn,playing};
 }

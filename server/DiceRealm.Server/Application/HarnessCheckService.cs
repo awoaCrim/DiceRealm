@@ -13,7 +13,7 @@ public sealed record HarnessHarmDamage(string Source, string Type, string Dice =
 public sealed record HarnessHarm(HarnessHarmDamage? Damage = null, bool HalfOnSuccess = false, string[]? Conditions = null, int Minutes = 0, int Exhaustion = 0);
 public sealed record HarnessCheckV62Args(string Ability, string Skill, string SourceId, string Quote, string Mode = "normal",
     int? Dc = null, bool Passive = false, string? EncounterId = null, string CheckType = "ability", string Reason = "", HarnessHarm? OnFailure = null,
-    bool WholeParty = false, string[]? Teammates = null, [property: System.Text.Json.Serialization.JsonConverter(typeof(StoryTextConverter))] string? Before = null, string? Because = null)
+    bool WholeParty = false, string[]? Teammates = null, [property: System.Text.Json.Serialization.JsonConverter(typeof(StoryTextConverter))] string? Before = null, string? Because = null, bool Finds = false)
 {
     internal HarnessCheckArgs Check() => new(Ability, Skill, Mode, SourceId, Quote, Dc, Passive, EncounterId, Because);
 }
@@ -26,7 +26,7 @@ public sealed partial class GameService
         c.Events.LastOrDefault(e => e.Resolution?.IntentId == intentId && (e.Narrative.Length > 0 || e.Resolution.Check is not null)) is not { Narrative.Length: > 0 };
     private static HarnessToolOutcome BeforeRequired(Campaign c, string tool) => HarnessExecutionProtocol.ArgumentsRejected(c.Version, tool, "before_required",
         "先让全桌看到发生了什么：把 before 写上（看见了什么、谁动了、为什么要掷骰或打起来，停在结果之前），再用同样的参数调用一次。");
-    private void Announce(Campaign c, string intentId, string input, string? before)
+    private void Announce(Campaign c, string intentId, string input, string? before, HarnessMoved[]? moved = null)
     {
         if (string.IsNullOrWhiteSpace(before)) return;
         string text = WorldMemories.Text(EchoedWords.Drop(new NarrativeHarnessArgs(before).Disguised(c).Narrative, PartyEngine.Characters(c).Select(p => p.Character.Name), [input]), 1200, multiline: true);
@@ -34,6 +34,7 @@ public sealed partial class GameService
         (text, var newcomers) = Named(c, text, intent.RootSequence);
         CommitNarrative(c, intent, new("narrate", [], Narrative: text, Source: "harness"), newcomers, root);
         Show(c, text, null, null);
+        Walk(c, moved);
     }
 
     // The frozen consequence of an onFailure; the quote is the check's own evidence.
@@ -65,7 +66,7 @@ public sealed partial class GameService
 
     private (HarnessToolOutcome Outcome, Resolution Resolution) RequestHarnessCheck(Campaign c, string runId,
         string input, HarnessCheckArgs args, AdventureContext context, string checkType = "ability", string reason = "", HarnessHarm? onFailure = null,
-        bool wholeParty = false, string[]? teammates = null)
+        bool wholeParty = false, string[]? teammates = null, bool finds = false)
     {
         bool savingThrow = checkType == "save";
         args = args with { Skill = RuleNames.Skill(args.Skill) };
@@ -138,7 +139,8 @@ public sealed partial class GameService
             CircumstancesHash: circumstances is not null
                 ? HarnessJson.Fingerprint(HarnessJson.Element(new { character = c.ActingCharacter, scene = Adventure.Current(c).Summary,
                     evidence = circumstances.PublicEvidence.Concat(circumstances.DmOnly)
-                        .Where(e => e.Id == args.SourceId).Select(e => e.Summary).ToArray() })) : null, DifficultyClasses: difficulties, Harm: harm);
+                        .Where(e => e.Id == args.SourceId).Select(e => e.Summary).ToArray() })) : null, DifficultyClasses: difficulties, Harm: harm,
+            Finds: finds && !savingThrow && !args.Passive && ContentRuntime.AvailableEncounter(c) is { Hidden: true } waiting ? waiting.Id : null);
         bool SameTask(SceneCheckSpecification check) => check.SceneId == c.SceneId && check.Ability == args.Ability &&
             check.Skill == args.Skill && check.SourceId == args.SourceId && check.Quote == quote && (check.CheckType ?? "ability") == checkType;
         if (specification.SingleAttempt) RequireUnusedSceneCheck(c, specification, args.Passive, runId);
@@ -288,9 +290,9 @@ public sealed partial class GameService
         {
             string id = c.ActingActorId, name = c.ActingCharacter.Name;
             string text = check.Success && !(harm.HalfOnSuccess && harm.Damage is not null) ? "成功，未受影响。" : ExplorationHarm.Apply(c, id, harm, check, rules);
-            // A teammate's roll belongs to no DM run: its summary is the outcome, told under its roll line.
+            // The outcome is told under the roll line; a teammate's roll belongs to no DM run, so there the summary is no more than that.
             return new("resolved", "check.resolve", roll.IntentId == "" ? $"{name}：{text}" : (savingThrow ? "行动豁免" : "行动检定") + $"已完成：{name}" + text + "后续叙事按此结果承接。",
-                check, ["character:" + PartyEngine.CharacterFor(c, id).Id], RollId: roll.Id, IntentId: roll.IntentId);
+                check, ["character:" + PartyEngine.CharacterFor(c, id).Id], RollId: roll.Id, IntentId: roll.IntentId, Outcome: $"{name}：{text}");
         }
         return new("resolved", "check.resolve", spec.EncounterId is not null
             ? "搜寻检定已完成；发现记录仅供本人和主持使用，不自动公开或发动攻击。" : check.Mode == "automatic-failure"

@@ -39,6 +39,11 @@ public sealed partial class MapCatalog
     {
         lock (gate) return SelectPlayerMap(ScenePlayerMaps(campaignId, sceneId), selectedMapId, allowFallback);
     }
+    // Where a scene is marked on a map everybody may read; null when nobody has written that down.
+    internal BoardPoint? PlaceOf(string campaignId, string mapId, string sceneId)
+    {
+        lock (gate) return Read(campaignId, mapId).Markers.FirstOrDefault(m => m.Kind == "scene" && m.TargetId == sceneId && m.Visibility == "player") is { } at ? new(at.X, at.Y) : null;
+    }
     internal string? SelectedPlayerMapId(string campaignId, string sceneId, string? selectedMapId, bool allowFallback = true) =>
         SelectedPlayerMap(campaignId, sceneId, selectedMapId, allowFallback)?.Id;
 }

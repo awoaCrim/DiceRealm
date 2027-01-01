@@ -13,7 +13,8 @@ export function createReveal({onPaint=()=>{},onDone=()=>{},schedule=setTimeout,c
   // The narration's text lives in flat spans (story-dialogue.js); each keeps its own text. A label
   // ("仅你可见") is a classed span and stays as it is.
   const leaves=node=>[...(node.querySelector('.msg-c')?.querySelectorAll('span')||[])]
-    .filter(el=>!el.children.length&&el.textContent&&(!el.className||['story-dialogue','story-term','story-name'].some(c=>el.classList.contains(c))))
+    // What can be done with the words (告诉队友) is no part of them.
+    .filter(el=>!el.children.length&&el.textContent&&!el.closest('.msg-share-row')&&(!el.className||['story-dialogue','story-term','story-name'].some(c=>el.classList.contains(c))))
     // The host's own words stand on a ground of their own: it does not show before their first letter.
     .map((el,i,all)=>{const box=el.closest('.story-host');return {el,text:el.textContent,opens:box&&!box.contains(all[i-1]||null)?box:null};});
   function paint(state){

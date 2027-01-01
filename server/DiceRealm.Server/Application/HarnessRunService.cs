@@ -6,7 +6,7 @@ using DiceRealm.Server.Infrastructure;
 namespace DiceRealm.Server.Application;
 
 public sealed partial class HarnessRunService(GameService game, HarnessRunStore runs, IHarnessRuntime runtime,
-    IHarnessModel model, IConfiguration configuration, ILogger<HarnessRunService> logger, HarnessHistoryManager historyManager, ToldPassages told) : IHostedService, IDisposable
+    IHarnessModel model, IConfiguration configuration, ILogger<HarnessRunService> logger, HarnessHistoryManager historyManager, ToldPassages told, TableWords kept) : IHostedService, IDisposable
 {
     private readonly SemaphoreSlim scheduling = new(1, 1);
     private readonly Dictionary<string, ActiveRun> active = [];
@@ -73,7 +73,8 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
         await scheduling.WaitAsync(ct);
         try
         {
-            // Discovery is read-only, including after a restart or when execution is disabled.
+            await Welcome(campaign, auth.ActorId, token);
+            // Discovery is read-only beyond that, including when execution is disabled.
             // Legacy terminal records can remain in the hot directory; do not migrate on GET.
             var unfinished = runs.ListActive(campaign, auth.ActorId)
                 .Where(run => (run.Status is "running" or "waiting" or "delegated") && run.CombatCommand is null).ToList();
@@ -93,16 +94,18 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
                 .Where(Asks).Select(r => new AdventureQuestion(actor, r.Wait!.Question, r.Wait.Table))).ToArray();
             // What the host has in hand comes first; else what the seat itself is waited on for.
             var heard = active.Where(a => a.Value.Campaign == campaign && !a.Value.Command).Select(a => a.Key.Split(':')[1]).ToHashSet(StringComparer.Ordinal);
-            if (table.TryGetValue(campaign, out var spoken)) heard.UnionWith(spoken.Where(l => l.RunId is not null).Select(l => l.ActorId)
+            if (table.TryGetValue(campaign, out var spoken)) heard.UnionWith(spoken.Where(l => l.RunId is not null && l.Token.Length > 0).Select(l => l.ActorId) // after a restart nothing of theirs goes on until they are back
                 .Where(actor => !runs.ListActive(campaign, actor).Any(Asks))); // the host has asked them back: it is their word that is waited for
-            var waits = await game.SeatWaits(campaign, token, ct);
+            var (waits, proposal, voices) = await game.SeatWaits(campaign, token, ct);
             var seats = (auth.Party ?? []).Select(actor => waits.FirstOrDefault(w => w.ActorId == actor && w is not ({ State: "turn" } or { State: "roll", Done: true })) ??
                 (heard.Contains(actor) ? new AdventureSeat(actor, "host") : runs.ListActive(campaign, actor).Any(Asks) ? new AdventureSeat(actor, "asked") : waits.FirstOrDefault(w => w.ActorId == actor)))
-                .OfType<AdventureSeat>().ToArray();
+                .OfType<AdventureSeat>().Select(s => Skippable(campaign, s, auth.Party ?? [])).ToArray();
             var words = table.TryGetValue(campaign, out var lines) ? lines.Select(l => new AdventureWord(l.Id, l.ActorId, l.ActionId, l.Text,
-                l.RunId is not null ? "heard" : l.OwnTurn ? "turn" : "waiting", l.Answers is not null)).ToArray() : [];
+                l.RunId is not null ? "heard" : l.OwnTurn ? "turn" : "waiting", l.Answers is not null)).ToList() : [];
+            // What was said to a proposal follows it.
+            words.InsertRange(words.FindIndex(w => w.ActionId == proposal) + 1, voices.Where(v => words.All(w => w.Id != v.Id && w.ActionId != v.Id)).Select(v => new AdventureWord(v.Id, v.ActorId, v.Id, v.Text, "heard")));
             string? latest = runs.ListRecent(campaign, auth.ActorId).Where(r => r.CombatCommand is null).OrderByDescending(r => r.Version).ThenByDescending(r => r.Id, StringComparer.Ordinal).FirstOrDefault()?.Id;
-            return new(views.ToArray()) { OthersActing = others, OthersAsked = asked, Latest = latest, Words = words, Seats = seats, Telling = active.Values.Any(a => a.Campaign == campaign && a.Command), Writing = Writing(campaign).Where(actor => actor != auth.ActorId).ToArray() };
+            return new(views.ToArray()) { OthersActing = others, OthersAsked = asked, Latest = latest, Words = [.. words], Seats = seats, Telling = active.Values.Any(a => a.Campaign == campaign && a.Command), Writing = Writing(campaign).Where(actor => actor != auth.ActorId).ToArray() };
         }
         finally { scheduling.Release(); }
     }
@@ -211,8 +214,8 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
             // down under it) cannot be: it ends here as any lost answer does, and the new words go on from what had been done.
             foreach (var broken in runs.ListActive(campaign, auth.ActorId).Where(r => r is { Status: "running", CancelRequested: false, CombatCommand: null } && !active.ContainsKey(Key(campaign, auth.ActorId, r.Id))))
             {
-                if (!broken.Steps.Any(s => s.Kind == "model" && s.Status != "done")) throw HarnessJson.Conflict("harness_run_pending");
-                broken.Status = "unknown"; broken.Error = "harness_model_unknown"; broken.ExecutionStartedAt = null; runs.Save(broken);
+                if (!LoseAnswer(broken)) throw HarnessJson.Conflict("harness_run_pending");
+                Settle(broken);
             }
             if (!opening) return await Say(campaign, token, auth, request, fingerprint, ct);
             // It is begun once: a second press, from another page too, is shown the one being written.
@@ -354,7 +357,7 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
             if (Spoken(campaign, auth.ActorId, id) is { RunId: null } line)
             {
                 // Words not yet taken up are simply taken back.
-                Lines(campaign).Remove(line); CampaignChanges.Signal(campaign);
+                Lines(campaign).Remove(line); Keep(campaign); CampaignChanges.Signal(campaign);
                 return View(line, auth.Version) with { Status = "cancelled" };
             }
             string key = Key(campaign, auth.ActorId, id);
@@ -390,7 +393,7 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
                 {
                     active.Remove(key); entry.Cancellation.Dispose();
                     // Every passage is read once more against the packs, a fight's when the fight is over.
-                    if (run is { Status: "completed", Text.Length: > 0 }) told.Keep(new(run.CampaignId, token, run.TimelineId ?? "", [run.Id], run.Version, run.Text));
+                    if (run is { Status: "completed", Text.Length: > 0 }) told.Keep(new(run.CampaignId, token, run.TimelineId ?? "", [run.Id], run.TurnVersions is [var began, ..] ? began : run.Version, run.Text));
                     if (!CampaignExecuting(run.CampaignId) && run is { Status: not "delegated", CombatSessionId: null }) told.Quiet(run.CampaignId);
                 }
                 finally { scheduling.Release(); }
@@ -465,7 +468,7 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
             if (!run.Steps.Any(s => s is { ToolName: "world_record", Status: "done", Outcome.Reply.IsError: false }))
             {
                 await scheduling.WaitAsync();
-                try { foreach (var line in Lines(run.CampaignId).Where(l => l.RunId == run.Id)) line.Apart = true; }
+                try { foreach (var line in Lines(run.CampaignId).Where(l => l.RunId == run.Id)) line.Apart = true; Keep(run.CampaignId); }
                 finally { scheduling.Release(); }
             }
             run.Status = "completed"; run.Error = "";
@@ -543,14 +546,9 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
             if (call.Kind == "model")
             {
                 await Hear(run, token, ct);
-                if (auth.Version != run.Version)
-                {
-                    if (await game.CatchUpHarness(run, token, ct, authority) is { } present)
-                    { run.Version = present; run.OfferedIds = []; run.ContextReadVersion = 0; run.OfferedMemoryIds = null; auth = auth with { Version = present }; }
-                    else if (await HandedOver(run, token, authority, ct)) throw HarnessJson.Conflict("harness_handed_over");
-                }
-                await game.ValidateHarnessEmission(run, token, ct, authority);
-                if (auth.Version != run.Version) throw HarnessJson.Conflict("stale_version");
+                if (auth.Version != run.Version && !await AtPresent(run, token, authority, ct) && await HandedOver(run, token, authority, ct)) throw HarnessJson.Conflict("harness_handed_over");
+                await Overtaken(run, token, authority, ct, async () => { await game.ValidateHarnessEmission(run, token, ct, authority); return true; });
+                auth = auth with { Version = run.Version };
                 if (run.ModelAttempts >= HarnessGeneration.ModelLimit(run)) throw HarnessJson.Conflict("harness_model_limit");
                 capturedModel = model.Capture();
                 var request = HarnessJson.Read<HarnessModelRequest>(call.Payload);
@@ -563,8 +561,8 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
                     PriorProviderIdentities = history.Where(h => h.Continuation is not null).Select(h => h.Continuation!.Identity)
                         .Concat(run.Steps.Where(s => s.ProviderIdentity is not null).Select(s => s.ProviderIdentity!)).Distinct().ToArray()
                 };
-                executionFrame = await Follow(run, token, authority, ct, () => game.ReadHarnessExecution(run.CampaignId, token, run.ActorId, run.IntentId, run.Input, run.Version, ct, run.Profile.Skills.Length > 0, run.Id, run.CombatSessionId, authority, run.Opening, run.RulesCatalogVersion,
-                    everyChoice: run.Steps.Any(s => s is { Kind: "tool", ToolName: "actions_list", Status: "done" }), playerAnswers: PlayerAnswers(run)));
+                executionFrame = await Overtaken(run, token, authority, ct, () => Follow(run, token, authority, ct, () => game.ReadHarnessExecution(run.CampaignId, token, run.ActorId, run.IntentId, run.Input, run.Version, ct, run.Profile.Skills.Length > 0, run.Id, run.CombatSessionId, authority, run.Opening, run.RulesCatalogVersion,
+                    everyChoice: run.Steps.Any(s => s is { Kind: "tool", ToolName: "actions_list", Status: "done" }), playerAnswers: PlayerAnswers(run))));
                 if (executionFrame.DmChecklist is { } checklist)
                     executionFrame = executionFrame with { DmChecklist = checklist.WithReceipts(run.Steps) };
                 executionFrame = executionFrame with { Table = await Table(run, token, authority, ct) };
@@ -583,7 +581,7 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
                 {
                     // Compaction may revoke historical references; the freshly supplied frame
                     // then grants ONLY its current public IDs, never a replayed old frame.
-                    run.OfferedIds = executionFrame.Context.Intent.Candidates.Select(c => c.Id).ToArray();
+                    run.OfferedIds = executionFrame.Context.Intent.Candidates.SelectMany(c => c.Ids).ToArray();
                     run.ContextReadVersion = executionFrame.Version;
                     var publicIds = executionFrame.Context.KnownMemory.Select(m => m.Id)
                         .Concat(executionFrame.WorkingContext?.PublicEvidence.Select(m => m.Id) ?? []).Distinct(StringComparer.Ordinal).ToArray();
@@ -638,7 +636,7 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
                 else
                 {
                     var provider = capturedModel ?? model;
-                    request = await PrepareHistoryInput(run, token, step, executionFrame, request, authority, ct);
+                    PrepareHistory(run, token, step, executionFrame, request, authority);
                     reply = await provider.Complete(request, run.CampaignId, ct).WaitAsync(ct);
                 }
             }
@@ -687,15 +685,17 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
                         "你写这一段的时候，另一边刚写了同一个人物的话，已经在故事里：\n" + beside.Told + "\n接着它往下写，不重复、不矛盾，再交一次。")
                     : run.Aside && !Answers(toolRequest!.Name) ? HarnessExecutionProtocol.ArgumentsRejected(run.Version, toolRequest.Name, "harness_tool_unavailable",
                         "这一轮只回应，不动手：要动手的话写进 world_record 的 left，主持手上那件事办完就轮到它。")
-                    : await Follow(run, token, authority, ct, async () => toolRequest!.Name == "combat_history_read"
+                    : await Carry(() => Follow(run, token, authority, ct, async () => toolRequest!.Name == "combat_history_read"
                     ? await game.ReadCombatHistory(run.CampaignId, token, run.ActorId, run.Version, run.Id, run.CombatSessionId, authority,
                         HarnessJson.Read<CombatHistoryReadArgs>(toolRequest.Arguments), runs, ct)
                     : await game.HarnessTool(run.CampaignId, token, run.ActorId, run.IntentId, run.Input, run.Version,
                     step.CommandId, "harness:" + fingerprint, toolRequest!, run.OfferedIds, ct, run.Profile,
                     goesOn || run.ContextReadVersion == run.Version && (toolRequest!.Name != "actions_propose" || run.OfferedIds.Length > 0), run.OfferedMemoryIds, run.RulesCatalogVersion,
                     shown?.Board?.State?.Map, run.Id, run.CombatSessionId, authority, run.Opening,
-                    PlayerAnswers(run), shown?.Agent?.Narration?.Through, handed, voices, run.Late, agreed),
-                    telling: toolRequest!.Name is "world_record" or "narrative_commit", handedOver: () => handed = true);
+                    PlayerAnswers(run), (shown?.Agent?.Narration ?? shown?.Agent?.Done)?.Through, handed, voices, run.Late, agreed),
+                    telling: toolRequest!.Name is "world_record" or "narrative_commit", handedOver: () => handed = true));
+                // Closing words in plain text cannot be asked for again as a call can: they are kept at the present.
+                Task<HarnessToolOutcome> Carry(Func<Task<HarnessToolOutcome>> act) => call.Kind == "final" ? Overtaken(run, token, authority, ct, act) : act();
             }
             catch (GameException error) when (call.Kind == "tool" && error.Code == "stale_version")
             {
@@ -732,10 +732,13 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
             {
                 outcome = HarnessExecutionProtocol.ArgumentsRejected(run.Version, toolRequest!.Name, error.Code, "参数不符合这个工具的说明，什么都没有执行。按工具说明重新填写。");
             }
-            if (!outcome.Reply.IsError) await Sort(run, shown?.Self?.Name ?? "", left, answered, ct);
+            if (!outcome.Reply.IsError) await Sort(run, shown?.Self?.Name ?? "", left, shown?.Table?.Rolling is not null, answered, ct);
             if (!outcome.Reply.IsError && toolRequest!.Name == "world_record" && toolRequest.Arguments.TryGetProperty("agree", out var yes) && yes.ValueKind is JsonValueKind.True or JsonValueKind.False &&
                 (await game.ReadTable(run.CampaignId, token, ct, authority)).Proposal is { } proposal)
+            {
                 await game.AnswerPartyAsk(run.CampaignId, token, new(Guid.NewGuid().ToString(), proposal.IntentId, yes.ValueKind == JsonValueKind.True), ct);
+                settledElsewhere[proposal.IntentId] = true;
+            }
             if (toolRequest!.Name == "map_request" && !outcome.Reply.IsError &&
                 HarnessJson.Read<HarnessMapRequestArgs>(toolRequest.Arguments).Purpose == "tactical")
             {
@@ -784,6 +787,21 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
         catch (GameException error) when (error.Code == "stale_version")
         {
             if (await game.CatchUpHarness(run, token, ct, authority, telling: Settled(run)) is null) throw;
+        }
+    }
+    // Before the model is asked nothing has been decided yet: a teammate's dice landing between two reads only mean reading again.
+    private async Task<bool> AtPresent(HarnessRun run, string token, CombatRunAuthority? authority, CancellationToken ct)
+    {
+        if (await game.CatchUpHarness(run, token, ct, authority) is not { } present) return false;
+        run.Version = present; run.OfferedIds = []; run.ContextReadVersion = 0; run.OfferedMemoryIds = null;
+        return true;
+    }
+    private async Task<T> Overtaken<T>(HarnessRun run, string token, CombatRunAuthority? authority, CancellationToken ct, Func<Task<T>> read)
+    {
+        while (true)
+        {
+            try { return await read(); }
+            catch (GameException error) when (error.Code == "stale_version") { if (!await AtPresent(run, token, authority, ct)) throw; }
         }
     }
     // The fight goes on while the host writes. The telling of a click, and what a fight's own input writes (telling), are about
@@ -860,6 +878,9 @@ public sealed partial class HarnessRunService(GameService game, HarnessRunStore 
     {
         told.Checked += TakeUp;
         runs.InitializeHistory(); // local derived lookup only; never restart or call a model
+        await scheduling.WaitAsync(cancellationToken);
+        try { Reseat(); }
+        finally { scheduling.Release(); }
         if (!configuration.GetValue("Harness:Enabled", false)) return;
         // Load both roles before play. No session, encounter or provider request is created.
         _ = HarnessTools.All;

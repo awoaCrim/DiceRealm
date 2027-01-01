@@ -16,6 +16,8 @@ internal static partial class WorkbenchHost
         ["class"] = "Classes", ["species"] = "Species", ["background"] = "Backgrounds", ["ability"] = "Abilities",
         ["spell"] = "Spells", ["equipment"] = "Equipment", ["slot"] = "Slots", ["interface"] = "Interface", ["action"] = "Actions"
     };
+    // Of the pages' content: the same for every server built from the same files.
+    public static string Version { get; private set; } = "";
     public static void MapWorkbench(this WebApplication app)
     {
         var assembly = typeof(WorkbenchHost).Assembly;
@@ -33,6 +35,7 @@ internal static partial class WorkbenchHost
             });
         }
         string version = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Concat(names.Order(StringComparer.Ordinal).Select(n => n + Tag(n))))))[..12];
+        Version = version;
         var pages = new ConcurrentDictionary<string, (byte[] Html, string Tag)>(StringComparer.Ordinal);
         (byte[] Html, string Tag) Page(string page) => pages.GetOrAdd(page, p =>
         {

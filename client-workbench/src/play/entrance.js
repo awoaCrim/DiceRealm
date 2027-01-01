@@ -9,6 +9,7 @@ import * as accounts from './account.js';
 import {createRulebook} from './rulebook.js';
 import {art,hasArt} from './art.js';
 import {d20} from '../d20.js';
+import {insist,unreached} from '../insist.js';
 import {buildName} from '../rule-labels.js';
 
 export function showEntrance(root,{api,storage,origin,start},message=''){
@@ -86,7 +87,9 @@ export function showEntrance(root,{api,storage,origin,start},message=''){
       void submit();
     };
     root.replaceChildren();
-    openBuilder(root,{catalog,saved:join.savedDraft(storage,catalog),evaluate,write,rulebook,onSave,onAdopt,onClose:leave});
+    // The table sees that somebody is still making a character for as long as this page is open.
+    const making=setInterval(()=>{const now=accounts.account(storage);if(builder.element.isConnected&&now)api.request('room-check',{accessToken:now.accessToken},{roomNumber,password}).catch(()=>{});else clearInterval(making);},25000);
+    const builder=openBuilder(root,{catalog,saved:join.savedDraft(storage,catalog),evaluate,write,rulebook,onSave,onAdopt,onClose:leave});
   }
 
   // ── join a room ──
@@ -116,7 +119,7 @@ export function showEntrance(root,{api,storage,origin,start},message=''){
     let pending=null,error=text,rooms=[];
     try{pending=join.pendingJoin(storage,account.user.id);}catch(e){error=e.message;}
     busy('正在读取你的房间');
-    try{rooms=(await accounts.accountApi(storage).campaigns()).campaigns;}
+    try{rooms=(await insist(()=>accounts.accountApi(storage).campaigns(),{lost:unreached})).campaigns;}
     catch(e){if(e.status===401)return signedOut('登录已过期，请重新登录。');error=error||'暂时连不上服务器，你的房间列表没有读到。稍后刷新页面再试。';}
     show(brand(),h('p.error',{role:'alert'},error),
       pending?h('div.en-row.en-pending',{},

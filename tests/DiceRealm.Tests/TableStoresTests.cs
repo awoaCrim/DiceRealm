@@ -63,6 +63,10 @@ internal static class TableStoresTests
         // The host's pay tool lays things in it by its id.
         PartyAwards.Pay(c, new PendingIntent { Id = Guid.NewGuid().ToString(), ActorId = me, Text = "" }, new(me, "放进货车", Spent: [new("rope", 1, Wagon)])); Check.Equal(3, Left(c, "rope"));
         Refused("party_hand_refused", () => PartyHand.Settle(c, Hand("stow", "gold-piece", 1, to: Wagon)));
+        // The host reads it under the name everybody uses, with what is left of it; a thing nobody ever counted has no measure word made up for it.
+        var told = StorySupplies.Current(c).Select(HarnessProviderContext.Good).Where(g => g.ContainsKey("store")).ToDictionary(g => (string?)g["itemId"] ?? (string)g["name"]!);
+        Check.Equal(("铁锹", "把", Wagon), ((string)told["shovel"]["name"]!, (string)told["shovel"]["unit"]!, (string)told["shovel"]["store"]!)); Check.Equal(3, (int)told["rope"]["remaining"]!);
+        Check.True(!told["rope"].ContainsKey("unit") && !told["rope"].ContainsKey("claimed") && StorySupplies.Current(c).Single(s => s.ItemId == "rope").Left == "3");
         return Task.CompletedTask;
     }
     // Goods that only a text tells of are put down whole, once; from there they run out like any other.
@@ -80,6 +84,14 @@ internal static class TableStoresTests
         Check.Equal(0, Left(c, "腌肉")); Check.True(StoryStores.View(c) is null && c.StorySupplies!.Count == 0);
         (c.StorySupplies, c.Stores) = (all, where); StoryStores.Set(c, new("车轴断了，货卸在路边", id, Gone: true, Goods: "here")); Check.True(StoryStores.View(c) is null);
         Check.Equal((6, 2, "桶"), (Left(c, "腌肉"), Left(c, "shovel"), StorySupplies.Current(c).Single(s => s.Name == "腌肉").Unit));
+        // What is put back or set down is counted as it was, and one that is gone is not said to stand elsewhere.
+        c = Party(); StoryStores.Set(c, new("委托书写着一车补给", Name: "货车", Kind: "wagon", With: true, Items: [new("", "腌肉", 6, "桶")])); id = c.Stores!.Single().Id; string me = c.ActingActorId;
+        PartyHand.Settle(c, Hand("fetch", StorySupplies.Current(c).Single(s => s.Name == "腌肉").Id, 3, from: id)); string meat = c.ActingCharacter.Inventory.Single(i => i.Name == "腌肉").Id;
+        StoryStores.Set(c, new("路边的箱子", Name: "箱子", Kind: "chest")); string chest = c.Stores!.Single(s => s.Name == "箱子").Id; PartyHand.Settle(c, Hand("stow", meat, 1, to: chest));
+        PartyAwards.Pay(c, new PendingIntent { Id = Guid.NewGuid().ToString(), ActorId = me, Text = "" }, new(me, "放在脚边", Spent: [new(meat, 1, StorySupplies.Here)]));
+        Check.Equal("桶,桶,桶", string.Join(",", StorySupplies.Current(c).Where(s => s.Name == "腌肉").Select(s => s.Unit)));
+        c.SceneId = "causeway"; string Why(string store) { try { PartyHand.Settle(c, Hand("stow", meat, 1, to: store)); return ""; } catch (GameException error) { return error.Message; } }
+        Check.True(Why(chest).Contains("箱子留在了"), Why(chest)); StoryStores.Set(c, new("卖了", id, Gone: true, Goods: "gone")); Check.Equal("货车已经不在了。", Why(id));
         // The adventure's own that nobody has touched is not the page's to give away.
         c = Party(Cart(follows: false)); Check.True(StoryStores.View(c) is null); PartyHand.Settle(c, Hand("fetch", "stock:" + Wagon + ":shovel", from: Wagon)); Check.True(StoryStores.View(c) is not null);
         return Task.CompletedTask;
@@ -117,12 +129,16 @@ internal static class TableStoresTests
         TableNotes.Settle(c, Note("clue", memory: "m1")); TableNotes.Settle(c, Note("clue", memory: "m1")); Check.Equal(4, c.Notes!.Count);
         WorldMemories.Apply(c, [new("m1", "clue", "箭羽", "克拉摩部族的箭羽。", "known", "harbor", 1, 2, 1, host, "harness")]);
         Check.Equal("克拉摩部族的箭羽。", TableNotes.View(c)!.First().Text);
-        TableNotes.Settle(c, Note("clue", memory: "m1", on: false)); Check.Equal(3, c.Notes!.Count);
+        // Taken down by its pin it can be put back like anything else, and pinned up again it is the same one.
+        string first = c.Notes!.Single(n => n.MemoryId == "m1").Id; TableNotes.Settle(c, Note("clue", memory: "m1", on: false)); Check.Equal(3, c.Notes!.Count); Check.Equal(first, TableNotes.Taken(c)![0].Id);
+        TableNotes.Settle(c, Note("restore", first)); Check.Equal(4, c.Notes!.Count); TableNotes.Settle(c, Note("clue", memory: "m1", on: false));
+        TableNotes.Settle(c, Note("clue", memory: "m1")); Check.Equal(first, c.Notes!.Single(n => n.MemoryId == "m1").Id); Check.True(TableNotes.Taken(c) is null);
+        TableNotes.Settle(c, Note("clue", memory: "m1", on: false)); c.NotesTaken = null;
         // What the host took back is the host's to give again; a record pinned up anew is not there twice.
         TableNotes.Settle(c, Note("remove", notice)); c.ActingActorId = "guest"; Check.True(TableNotes.Taken(c) is null); Refused("table_note_refused", () => TableNotes.Settle(c, Note("restore", notice)));
         c.ActingActorId = host; TableNotes.Settle(c, Note("restore", notice)); Check.Equal(3, c.Notes!.Count);
         TableNotes.Settle(c, Note("clue", memory: "m1")); string pinned = c.Notes!.Single(n => n.MemoryId == "m1").Id; TableNotes.Settle(c, Note("remove", pinned)); TableNotes.Settle(c, Note("clue", memory: "m1"));
-        TableNotes.Settle(c, Note("restore", pinned)); Check.Equal(1, c.Notes!.Count(n => n.MemoryId == "m1"));
+        Refused("table_note_refused", () => TableNotes.Settle(c, Note("restore", pinned))); Check.Equal(1, c.Notes!.Count(n => n.MemoryId == "m1"));
         return Task.CompletedTask;
     }
     public static Task StandoffIsMovedOn()
@@ -133,11 +149,15 @@ internal static class TableStoresTests
         Say("held"); Check.Equal(3, ScenePressure.Due(c)); Say("moved", true); Check.True(ScenePressure.Due(c) is null && c.Pressure is null);
         // A host that repeats itself and says every time that it moves on is counted all the same: nothing came of any of it.
         Say("moved"); Say("moved"); Check.True(ScenePressure.Due(c) is null); Say("moved"); Check.Equal(3, ScenePressure.Due(c)); Say("moved"); Check.Equal(4, ScenePressure.Due(c));
-        // Left unsaid once, the count stands; twice, nobody presses the party any more.
-        Say(null); Check.Equal(4, ScenePressure.Due(c)); Say("held"); Check.Equal(5, ScenePressure.Due(c)); Say(null); Say(null); Check.True(c.Pressure is null);
-        Say("held"); Say(null, true); Check.True(c.Pressure is null);
+        // Left out, however often, it is forgotten and no answer. Called over with nothing to show for it, it is over the second time.
+        for (int i = 0; i < 4; i++) Say(null); Check.Equal(4, ScenePressure.Due(c)); Say("held"); Check.Equal(5, ScenePressure.Due(c));
+        Say("over"); Check.Equal(5, ScenePressure.Due(c)); Say("held"); Say("over"); Check.Equal(6, ScenePressure.Due(c)); Say("over"); Check.True(c.Pressure is null);
+        Say("held"); Say(null, true); Check.True(c.Pressure is null); Say("held"); Say("over", true); Check.True(c.Pressure is null); Say("over"); Check.True(c.Pressure is null);
         PendingIntent Did(params (string Kind, string Status)[] steps) => new() { Id = "i", ActorId = "a", Text = "", HarnessSteps = [.. steps.Select((s, i) => new HarnessActionStep(i, new(s.Status, s.Kind, "", null, []), null))] };
         Check.True(ScenePressure.Settled(Did(("check.resolve", "resolved"))) && !ScenePressure.Settled(Did()) && !ScenePressure.Settled(Did(("party.handout", "resolved"), ("check.passive", "resolved"), ("check.request", "awaiting_roll"))));
+        // A look around, however well it goes, leaves a robber where he stands; a word that turns him does not.
+        PendingIntent Rolled(string skill) => new() { Id = "i", ActorId = "a", Text = "", HarnessSteps = [new(1, new("resolved", "check.resolve", "", new("", skill, [15], 15, 0, 15, 10, true, "normal"), []), null)] };
+        Check.True(!ScenePressure.Settled(Rolled("Investigation")) && !ScenePressure.Settled(Rolled("Perception")) && ScenePressure.Settled(Rolled("Persuasion")) && ScenePressure.Settled(Rolled("")));
         // Nor does moving goods about, whatever tool books it; what was paid or given away for good does.
         Check.True(!ScenePressure.Settled(Did(("party.award", "resolved"), ("party.store", "resolved"), ("party.pay", "resolved"), ("map.select", "resolved"), ("combat.return", "resolved"))) && ScenePressure.Settled(Did(("travel", "resolved"))));
         PendingIntent Paid(PartyPaymentRequest request) { var paid = new PendingIntent { Id = Guid.NewGuid().ToString(), ActorId = "player", Text = "" }; paid.HarnessSteps = [new(1, PartyAwards.Pay(c, paid, request), null)]; return paid; }
@@ -159,7 +179,9 @@ internal static class TableStoresTests
     public static Task UnseenPlacesKeepTheirTitles()
     {
         var c = Party(); c.PlaceNames = new() { ["harbor"] = "陌生的岔路" }; string title = c.Adventure!.Scenes.Single(s => s.Id == "harbor").Title;
-        Check.Equal("陌生的岔路", Revealed.Place(c, "harbor")); Revealed.Name(c, title, "harbor"); Check.Equal(title, Revealed.Place(c, "harbor"));
+        Check.Equal("陌生的岔路", Revealed.Place(c, "harbor"));
+        // The host reads one name for a place, the players' own, also when it stands somewhere else by now.
+        Check.Equal("陌生的岔路", AdventureDirecting.Build(c, null!).KnownScenes.Single(s => s.Id == "harbor").Title); Revealed.Name(c, title, "harbor"); Check.Equal(title, Revealed.Place(c, "harbor"));
         string far = c.Adventure.Scenes.Single(s => s.Id == "causeway").Title;
         c.VisitedScenes.Remove("causeway"); c.PlaceNames.Remove("causeway"); Check.True(Revealed.Veil(c, [])(far) != far, far);
         Check.Equal(far, Revealed.Veil(c, [far])(far));

@@ -15,9 +15,10 @@ const neutralKernelMessages={
   harness_disabled:'服务端当前没有启用由系统推进的行动，请让管理员检查配置。',
   harness_transport_limit:'主持暂时无法回应：这次的资料太大，没能发给模型。已发生的事都保存着，请联系管理员。',
   harness_context_budget_unknown:'主持暂时无法回应：模型配置有问题。已发生的事都保存着，请联系管理员。',
-  harness_context_preparation_failed:'主持暂时无法回应：冒险记录正在整理。已发生的事都保存着，稍后再试。',
   harness_context_limit:'主持暂时无法回应：资料超出了模型能读的长度。已发生的事都保存着，请联系管理员。',
   harness_busy:'主持正忙，这次没有执行。',
+  harness_run_pending:'上一句还没处理完，稍等再说。',
+  harness_waiting_consent:'先处理眼前的事，再说下一步。',
   harness_campaign_required:'这个战役没有可推进的行动或可编辑的设定。创建战役时提供自己的剧本与提示词才会启用。',
   // 用户自己的提示词 / 工作方法说明不合法，只提示重新检查，不暴露预设、Skill 等内核概念。
   invalid_harness_profile:'你的提示词或工作方法说明不符合要求，请检查后重新保存。'
@@ -93,13 +94,13 @@ export function prepare(endpoint,p={}) {
     case 'party/skip': return {requestId:p.requestId,actorId:p.actorId};
     case 'party/hand': return {requestId:p.requestId,operation:p.operation,itemId:p.itemId??null,quantity:p.quantity??1,cp:p.cp??0,to:p.to??null,from:p.from??null,on:p.on!==false};
     case 'party/notes': return {requestId:p.requestId,operation:p.operation,noteId:p.noteId??null,revision:p.revision??0,title:p.title??null,text:p.text??null,on:p.on!==false,memoryId:p.memoryId??null,mapId:p.mapId||null,to:p.to?.length?p.to:null};
-    case 'party/signal': return p.kind==='ping'?{kind:'ping',mapId:p.mapId,x:p.x,y:p.y,word:p.word}:{kind:'word',word:p.word};
+    case 'party/signal': return p.kind==='ping'?{kind:'ping',mapId:p.mapId,x:p.x,y:p.y,word:p.word}:p.kind==='call'?{kind:'call',to:p.to}:{kind:'word',word:p.word};
     // The seat's own character operations (docs/character-play.md): equip, loadout, wear, attunement, unpack, execute, prepare, rest-choice.
     case 'character-command': return {...common,operation:p.operation,key:p.key,value:p.value??1,mode:'normal',choices:[...(p.choices||[])]};
     case 'character/advancement/preview': case 'character/advancement/apply': {
       const draft={revision:p.draft.revision,classId:p.draft.classId,subclassId:p.draft.subclassId||'',
         selections:p.draft.selections.map(s=>({key:s.key,values:[...s.values]}))};
-      return endpoint.endsWith('/preview')?{expectedVersion:p.expectedVersion,draft}:{...common,draft};
+      return endpoint.endsWith('/preview')?{draft}:{...common,draft};
     }
     case 'characters/advancement/award': return {...common,actorId:p.actorId,kind:p.kind,value:p.value,rationale:p.rationale};
     // A full level-one build is checked by the server; joining keeps the exact build and identity.

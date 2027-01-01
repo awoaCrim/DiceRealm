@@ -19,6 +19,7 @@ public static class RuleNames
     // "Spell Slots (2nd)" and source ids ("class:cleric", "subclass:cleric:life") inside the engine's prose, as the page reads them.
     private static readonly Regex Slots = new(@"(?:Spell|Pact) Slots \((\d)(?:st|nd|rd|th)\)", RegexOptions.CultureInvariant);
     private static readonly Regex Sources = new(@"(?<![a-z])(?:subclass:[a-z0-9-]+:|class:|species:|background:)[a-z0-9-]+(?:/[a-z0-9:-]+)*", RegexOptions.CultureInvariant);
+    private static readonly Regex FreeCast = new(@"Free: ([a-z0-9-]+) \[[^\]]+\]", RegexOptions.CultureInvariant);
     private static string Source(string part)
     {
         int colon = part.IndexOf(':'); string id = colon < 0 ? part : part[(colon + 1)..];
@@ -38,6 +39,8 @@ public static class RuleNames
 
     // One whole name ("Darkvision", "Leather Armor"); anything else (composite notes) stays as written.
     public static string Name(string name) => Data.Value.Names.GetValueOrDefault(name.Trim(), name);
+    // A feature by its own name first: "Versatile" is also a weapon property.
+    public static string Feature(string name) => Data.Value.Build.GetValueOrDefault("feature:" + name.Trim()) ?? Name(name);
 
     // A skill by its own name, its id on the sheet (sleight-of-hand) or the name the table uses (巧手); anything else as written.
     public static string Skill(string? name)
@@ -61,6 +64,7 @@ public static class RuleNames
         // "Magic动作" is the 2024 Magic action as a whole; a Shield reaction is the spell, not the armour.
         string value = Regex.Replace(Regex.Replace(text, "Magic ?动作", "魔法动作"), "Shield ?反应", "护盾术反应");
         value = Slots.Replace(value, "$1 环法术位");
+        value = FreeCast.Replace(value, m => "免费施放：" + Data.Value.Build.GetValueOrDefault("spell:" + m.Groups[1].Value, m.Groups[1].Value));
         value = Sources.Replace(value, m => string.Join(" · ", m.Value.Split('/').Select(Source)));
         value = Data.Value.Pattern.Replace(value, m => Data.Value.Names.GetValueOrDefault(m.Value, m.Value));
         return Abbreviations.Replace(value, m => Abilities[m.Value]);

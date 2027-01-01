@@ -2,7 +2,7 @@
 // this page reads the seat's snapshot and actions, shows them, and sends one durable request at a
 // time. An unconfirmed request is only ever retried as-is (docs/adventure-sessions.md).
 import {h} from '../dom.js';
-import {createApi,newUuid} from '../api.js';
+import {createApi,newUuid,latestSharedStory} from '../api.js';
 import {createPendingStore} from '../pending.js';
 import {createFightColumn,createStoryFeed,isEventMessage} from '../story.js';
 import {createDialogHost} from '../workspace-dialog.js';
@@ -18,11 +18,11 @@ import {createMapPane} from './map.js';
 import {nameUnits} from './units.js';
 import {createLive} from './live.js';
 import {createBackdrop} from './backdrop.js';
-import {combatView,respondModel,reviewEntries,offeredChoices,createCombatBar,unusedTurn,spellCard,groupPick,selfPick,aimedCard} from './combat.js';
+import {combatView,respondModel,reviewEntries,offeredChoices,createCombatBar,unusedTurn,spellCard,groupPick,selfPick,onlySelf,aimedCard} from './combat.js';
 import * as turn from './turn.js';
 import {showEntrance} from './entrance.js';
 import {loadArt,faceArt} from './art.js';
-import {insist} from '../insist.js';
+import {insist,unreached} from '../insist.js';
 import {createRulebook} from './rulebook.js';
 import {roomSession,lastRoom,rememberRoom,leaveRoom} from './join.js';
 import {account as signedIn,logout,invitation} from './account.js';
@@ -31,10 +31,16 @@ import {createTips} from './tips.js';
 import {lobbyModel} from './lobby.js';
 import {bookModel,chapterModel,partyModel,goalsModel,noticeModel,examplesModel,seatsModel} from './model.js';
 import {createAlerts,attention,news} from './alerts.js';
+import {createBubbles} from './bubbles.js';
+import {pressed} from './skip.js';
+import {saidAloud} from '../story-dialogue.js';
 import {createHands,WORDS} from './hands.js';
 import {createHostControls} from './host.js';
 
-const TEAM_ROLL_WAIT=30000,RETRY_MS=2500,WRITING_MS=3000,QUEUED='入场写好后自动发出。';
+// The version of the pages this one came with, in its own address (~…/); none when served from the source folder.
+const PAGE=/\/~([0-9a-f]+)\//.exec(import.meta.url)?.[1]??'',RELOADED='dicerealm:page-version';
+const outdated=page=>!!page&&!!PAGE&&page!==PAGE&&sessionStorage.getItem(RELOADED)!==page;
+const TEAM_ROLL_WAIT=30000,RETRY_MS=2500,WRITING_MS=3000,QUEUED='入场写好后自动发出。',VOTED='队友表态后自动发出。';
 const DRAWING='角色像正在画，好了会自动换上。';
 // Offered outside a fight beside the composer; the button says what it does, so a click does it.
 const QUICK=new Set(['rest.recover','character.death_save','character.recover_stable']);
@@ -51,7 +57,7 @@ async function start(connection){
   let pending,snapshot;
   try{
     pending=await createPendingStore({storage,session:connection});
-    snapshot=await api.request('snapshot',connection);
+    snapshot=await insist(()=>api.request('snapshot',connection),{lost:unreached});
     rememberRoom(storage,connection.accountId,connection.campaignId);
   }catch(error){
     if(error.status===401){logout(storage);showConnect('登录已过期，请重新登录。');return;}
@@ -73,8 +79,8 @@ function play(connection,pending,first){
   // unheard: the last request never got through; it goes again by itself once the room answers.
   let unheard=false,readGeneration=0,sending=false,status='',offline=false,refreshing=null,library=null;
   // targeting: 'attack' or 'missile' (Magic Missile allocation, one missile per click on the map).
-  // queued: the first action written while the entrance is generated, sent once it is saved.
-  let heldFor='',heldUntil=0,openingError='',autoAttempt='',sentText=null,targeting=null,picking=null,returnedFailure='',queued=false,writingAt=0;
+  // queued: words written while the entrance is generated, or while the others think over this seat's proposal; sent once that is done.
+  let heldFor='',heldUntil=0,busyUntil=0,openingError='',autoAttempt='',sentText=null,targeting=null,picking=null,returnedFailure='',queued=false,writingAt=0;
   const seenRolls=new Set(),seenIntents=new Set(),seenWaits=new Set();let seenAsk='';
   const who=id=>actorLabel(snapshot,id);
   // A teammate's party move or rest this seat has not answered yet.
@@ -106,13 +112,13 @@ function play(connection,pending,first){
   let feed=newFeed();
   // What the player set aside for their own next roll (snapshot.rollAids), sent with the action.
   const armed=new Set();
-  const bar=createCombatBar({onGroup:pickGroup,onAid:id=>{armed.has(id)?armed.delete(id):armed.add(id);render();}});
+  const bar=createCombatBar({onGroup:pickGroup,onAid:id=>{armed.has(id)?armed.delete(id):armed.add(id);render();},onSkip:()=>map.skip()});
   const hostControls=createHostControls({api,connection,snapshot:()=>snapshot,seats:()=>seats,timeline,dialogs:{open:view=>dialogs.open(view),close:()=>dialogs.close()},
     refresh:async()=>{await refreshing;if(alive)await refresh().catch(()=>{});},report:error=>alerts.show([{sign:'star',title:error.message,tone:'bad'}])});
   const rulebook=createRulebook({auth:()=>({campaignId:connection.campaignId,accessToken:connection.accessToken,timelineId:timeline()})});
-  const screen=createScreen({rulebook,feed:feed.element,events:feed.events,combat:bar.element,onSend:submit,onDraft:saveDraft,onNotice:noticeAction,onGiveUp:giveUp,onBegin:()=>submit(''),onReady:on=>void readyUp(on),
+  const screen=createScreen({rulebook,feed:feed.element,events:feed.events,combat:bar.element,combatWord:bar.word,onSend:submit,onDraft:saveDraft,onNotice:noticeAction,onGiveUp:giveUp,onBegin:()=>submit(''),onReady:on=>void readyUp(on),
     onCharacter:()=>character.show(),onMember:id=>openMember(id),onJournal:()=>openJournal(),onMap:openMap,
-    onQuick:act,onHost:hostControls,onWord:word=>signal({kind:'word',word}),onHelp:(to,on)=>void hand({operation:'help',to,on}),onDrop:dropOnMate,onUnit:id=>map.centreOn(id),onHands:(button,pop)=>hands.menu(mate=>pop.menuAt(button,hands.forMate(mate))),onTab:id=>showFight(id),onDisconnect:disconnect,face:id=>map.face(id),portrait:id=>map.portrait(id),onDraw:drawPortrait,onReport:()=>report(),
+    onQuick:act,onHost:hostControls,onWord:word=>signal({kind:'word',word}),onCall:to=>signal({kind:'call',to}),onSkip:skipPast,self:me,onHelp:(to,on)=>void hand({operation:'help',to,on}),onDrop:dropOnMate,onMapShown:()=>requestAnimationFrame(()=>{if(alive)render();}),onUnit:id=>map.centreOn(id),onHands:(button,pop)=>hands.menu(mate=>pop.menuAt(button,hands.forMate(mate))),onTab:id=>showFight(id),onDisconnect:disconnect,face:id=>map.face(id),portrait:id=>map.portrait(id),onDraw:drawPortrait,onReport:()=>report(),
     details:[{id:'character',title:'角色',key:'c',open:()=>character.show()},{id:'journal',title:'手记',key:'j',open:()=>openJournal()}]});
   const report=(fight='')=>openReport(read('report'),ctx.read,snapshot,{fight,face:id=>map.portrait(id)});
   // A fight that has ended is worth a card: a plate names its best hand, and the report opens on it.
@@ -144,15 +150,19 @@ function play(connection,pending,first){
     onSelect:selectSession,onAction:choose,
     onShow:()=>{if(!fighting())screen.windows.toggle('story',true);render();},onHide:()=>render()});
   const fighting=()=>snapshot?.combat?.status==='active';
+  const unplayed=()=>fighting()&&map.unseen(snapshot.combat);
   // The map lies in its own window; opened big (M) that window has the whole screen.
   // A battle is framed above the action bar whether or not it is one's turn: hidden, its last height holds.
-  const map=createMapPane(screen.mapSlot,{read:ctx.read,placesSlot:screen.placesSlot,zoomSlot:screen.zoomSlot,table:screen.table,onSay:say,members:()=>snapshot?.party?.members||[],people:()=>[...snapshot?.world?.npcs||[],...snapshot?.world?.faces||[]],onArea:screen.units.area,onFaces:()=>render(),onNatural:(face,id)=>{const u=snapshot.combat?.units?.find(x=>x.id===id);screen.drama(face,nameUnits(snapshot.combat?.units).get(id)?.name||who(id),u?.team==='enemy');},onCue:shimmer,onPing:at=>signal({kind:'ping',...at}),onHand:hand=>live.tell(hand),names:id=>names([id]),onPlaying:(on,active,through,units,round)=>{replaying=on;replayActive=active||null;replayRound=on?round||0:0;ctx.replayThrough=on?through:null;replayUnits=on?units:null;render();feed.refreshShared();},hold:()=>card.falling,onMapless:screen.mapless,// The bar's room stays kept for it while others act: the field does not jump from turn to turn.
+  const map=createMapPane(screen.mapSlot,{onCancel:()=>callOff(),read:ctx.read,placesSlot:screen.placesSlot,zoomSlot:screen.zoomSlot,table:screen.table,onSay:text=>submit(text),members:()=>snapshot?.party?.members||[],people:()=>[...snapshot?.world?.npcs||[],...snapshot?.world?.faces||[]],onArea:screen.units.area,onFaces:()=>render(),onNatural:(face,id)=>{const u=snapshot.combat?.units?.find(x=>x.id===id);screen.drama(face,nameUnits(snapshot.combat?.units).get(id)?.name||who(id),u?.team==='enemy');},onCue:shimmer,onPing:at=>signal({kind:'ping',...at}),onHand:hand=>live.tell(hand),names:id=>names([id]),
+    // Everybody sees the same colour on the same hand: by where they sit at the table.
+    seat:id=>Math.max(0,(snapshot.party?.members||[]).filter(m=>m.character&&!m.revoked).findIndex(m=>m.id===id)),onPlaying:(on,active,through,units,round)=>{replaying=on;bar.playing(on);replayActive=active||null;replayRound=on?round||0:0;ctx.replayThrough=on?through:null;replayUnits=on?units:null;if(!on)syncCard();render();feed.refreshShared();},hold:()=>card.falling,onMapless:screen.mapless,// The bar's room stays kept for it while others act: the field does not jump from turn to turn.
     inset:()=>screen.mapOpen||screen.railed?(bar.element.hidden?screen.mapOpen?0:screen.barRow():bar.element.offsetHeight+24):bar.element.hidden?screen.barRow():0,onMove:option=>act(option),onTarget:(id,options)=>targeting==='missile'?allocate(options[0]):!targeting&&!picking?takeUp():aim(options,picking?.aim?picking.label:'选择攻击方式'),onPick:pickCentre});
   const live=createLive({campaignId:connection.campaignId,accessToken:connection.accessToken,onHand:(id,hand)=>map.mate(id,hand)});
   // A first game's guide: what to type, the map, and a fight's attack and end of turn.
   const tips=createTips(storage,{onDone:()=>render()});screen.element.append(tips.element);
-  const alerts=createAlerts({onOpen:to=>to.startsWith('report:')?report(to.slice(7)):to==='journal'?openJournal():to==='board'?openJournal('board'):to==='items'?character.show('items'):to==='character'?character.show('overview'):screen.windows.toggle('events',true),onBack:payload=>void hand(payload)});
-  screen.element.append(alerts.element);
+  const bubbles=createBubbles({onCall:to=>signal({kind:'call',to}),onSkip:skipPast,self:me,portrait:id=>{const at=map.tokenOf(id)||screen.faceOf(id);return at&&{...at,name:names([id])};},crowd:map.tokensShown,room:map.free,face:id=>map.portrait(id)?.cloneNode(true),onFind:id=>map.centreOn(id)});
+  const alerts=createAlerts({say:bubbles.say,onOpen:to=>to.startsWith('report:')?report(to.slice(7)):to==='journal'?openJournal():to==='board'?openJournal('board'):to==='items'?character.show('items'):to==='character'?character.show('overview'):screen.windows.toggle('events',true),onBack:payload=>void hand(payload)});
+  screen.element.append(alerts.element,bubbles.element);
   root.replaceChildren(screen.element);
   screen.input.value=storage.getItem(draftKey)||'';
   feed.mounted();void feed.loadLatest(snapshot.version,{live:false});
@@ -184,16 +194,26 @@ function play(connection,pending,first){
     if(item.quantity>1)pop.menuAt(entry,hands.forDrop(item,mate));else hands.give(item,to);
   }
   // Signs across the table: each is shown once, for a few seconds, and nothing keeps it.
-  const signs=new Set(),spoken=new Map();
+  const signs=new Set();
   const signal=payload=>void api.request('party/signal',connection,payload,{timelineId:timeline()}).catch(error=>{if(alive)alerts.show([{sign:'person',title:error.message,tone:'bad'}]);});
+  // Going on without somebody: whoever runs the room says so and it is done, a player adds their voice.
+  async function skipPast(ids){
+    for(const actorId of ids)try{await api.request('party/skip',hostControls?{...connection,accessToken:connection.hostToken}:connection,{requestId:newUuid(),actorId},{timelineId:timeline()});}
+    catch(error){if(alive&&error.code!=='nothing_to_skip')alerts.show([{sign:'person',title:error.message,tone:'bad'}]);}
+    if(alive)await refresh();
+  }
+  // In a fight what a teammate calls out is heard from where they stand, once; what they do stays in the story.
+  let heardWords=null;
+  function hearWords(said){
+    const known=heardWords;heardWords=new Set([...known||[],...said.map(w=>w.id)]);
+    if(known&&snapshot.combat?.status==='active')for(const w of said)if(!known.has(w.id)&&w.actorId!==me())bubbles.say(w.actorId,saidAloud(w.text));
+  }
   function showSigns(list){
     for(const s of list){
       if(signs.has(s.id))continue;signs.add(s.id);
+      if(s.kind==='call'){if(s.to?.includes(me()))alerts.called(s.actorId,names([s.actorId]));continue;}
       if(s.kind==='ping')map.ping(s,names([s.actorId]));
-      else{
-        spoken.set(s.actorId,{id:s.id,text:WORDS[s.word]||''});map.said(s.actorId,WORDS[s.word]||'');
-        setTimeout(()=>{if(spoken.get(s.actorId)?.id===s.id){spoken.delete(s.actorId);if(alive)render();}},5000);
-      }
+      else bubbles.say(s.actorId,WORDS[s.word]||'');
       beckon();
     }
   }
@@ -208,7 +228,7 @@ function play(connection,pending,first){
     try{storage.setItem(draftKey,text);}catch{/* The text stays in the input. */}
     tellWriting(!!text.trim());
     // A message about the last attempt is stale once the player writes again.
-    if(status&&!sending&&status!==QUEUED){status='';render();}
+    if(status&&!sending&&status!==QUEUED&&status!==VOTED){status='';render();}
   }
   const turnState=()=>({snapshot,mode,ready,session,active});
   const recovery=()=>turn.canContinue(session,snapshot)&&(!turn.canAutoContinue(session,snapshot)||autoAttempt===turn.autoContinueKey(session,snapshot)&&!sending&&!pendingRecord());
@@ -239,10 +259,20 @@ function play(connection,pending,first){
     if(!screen.input.value.trim()){screen.input.value=word.text;saveDraft(word.text);screen.input.dispatchEvent(new Event('input'));}
     void command('adventure-stop',{sessionId:word.id});
   }
+  // This seat's own proposal is with the others.
+  const voting=()=>!!snapshot.pendingIntent?.consent?.length;
   const beginning=()=>turn.openingNeeded(snapshot)&&(sending||othersActing.length>0||session?.opening===true&&turn.blocksInput(session.phase));
   async function readyUp(on){
     try{await api.request('adventure-ready',connection,{ready:on},{timelineId:timeline()});status='';await refresh();}
     catch(error){if(alive){status=error.message;render();}}
+  }
+  // Whom the table waits on. In a fight those whose token is in sight think over their own heads; the strip has the rest.
+  function tableWaits(){
+    const list=seatsModel(seats,{self:me(),names:id=>names([id]),words,telling:hostTelling,away:id=>(snapshot.party?.members||[]).find(m=>m.id===id)?.online===false});
+    // Whoever is away gets no bubble: the corner says so, for all this is waited for from.
+    const shown=w=>snapshot.combat?.status==='active'&&!replaying&&!w.gone&&w.ids?.length&&w.ids.every(id=>map.tokenOf(id));
+    bubbles.wait(list.filter(shown).flatMap(w=>w.ids.map(id=>({id,name:names([id]),owes:w.owes,since:w.since,skip:w.skip.filter(x=>x.id===id)}))));
+    return list.filter(w=>!shown(w));
   }
   function render(){
     void backdrop.show(snapshot.sceneArt);
@@ -251,11 +281,11 @@ function play(connection,pending,first){
     const ending=snapshot.combat?.status!=='active'&&map.unseen(snapshot.combat);
     const shown=ending||replayUnits&&snapshot.combat?{...snapshot,combat:{...snapshot.combat,...(ending?{status:'active'}:{}),units:replayUnits||snapshot.combat.units}}:snapshot;
     if(status===DRAWING)status={ready:'',failed:'角色像这次没画出来，点头像旁的按钮可以再试。',unknown:'角色像这次没画出来，点头像旁的按钮可以再试。'}[snapshot.character?.portrait?.status]??status;
-    fightColumn.follow(shown.combat?.status==='active'&&(shown.fights||[]).some(f=>f.id===shown.combat.id)?shown.combat.id:null);
+    fightColumn.follow(shown.combat?.status==='active'&&(shown.fights||[]).some(f=>f.id===shown.combat.id)?shown.combat.id:null,{now:sending});
     const t=turnState(),record=pendingRecord(),closed=mode==='unset'?'主持还没有选剧本。':ending?'':turn.lifecycleNotice(snapshot,!!hostControls);
     // While the opening is being written, whoever began it, the first action can be written and queued behind it.
     const opening=turn.openingNeeded(snapshot),entering=beginning();
-    const sendable=entering?!queued:!opening&&turn.canSend(t);
+    const sendable=entering||voting()?!queued:!opening&&turn.canSend(t);
     // Unconscious, or held helpless in a fight, the character says and does nothing; its roll cards still work.
     const suffers=snapshot.character?.conditions||[],out=suffers.includes('Unconscious')?'昏迷中':snapshot.combat?.status==='active'&&['Paralyzed','Stunned','Petrified','Incapacitated'].some(x=>suffers.includes(x))?'动弹不得':'';
     const sessionNote=session?.sessionId!==movedOn&&['failed','unconfirmed'].includes(session?.phase)
@@ -263,16 +293,16 @@ function play(connection,pending,first){
     drawWords();
     feed.setTelling({actionId:session?.actionId&&turn.blocksInput(session.phase)?session.actionId:'',actors:othersActing});
     screen.update({
-      lobby:lobbyModel(snapshot),begins:turn.canStartOpening(t),book:bookModel(snapshot),chapter:{...chapterModel(shown),...(opening?{place:snapshot.opening.adventure||snapshot.name||''}:{}),telling:!!(session?.actionId&&turn.blocksInput(session.phase))||othersActing.length>0,...(replayRound&&shown.combat?.status==='active'?{round:replayRound}:{})},party:partyModel(shown).map(m=>replaying&&shown.combat?.status==='active'?{...m,current:m.id===replayActive}:m).map(m=>spoken.has(m.id)?{...m,said:spoken.get(m.id).text}:m),goals:opening?[]:goalsModel(snapshot),
-      thinking:sending||entering||['working','stopping'].includes(session?.phase)||joined(),who:seatsModel(seats,{self:me(),names:id=>names([id]),words,telling:hostTelling}),writing:writing.length?(names(writing)||'队友')+'正在输入':'',loading:!feedLoaded,stage:sending?'understand':session?.stage||'',
+      lobby:lobbyModel(snapshot),begins:turn.canStartOpening(t),book:bookModel(snapshot),chapter:{...chapterModel(shown),...(opening?{place:snapshot.opening.adventure||snapshot.name||''}:{}),telling:!!(session?.actionId&&turn.blocksInput(session.phase))||othersActing.length>0,...(replayRound&&shown.combat?.status==='active'?{round:replayRound}:{})},party:partyModel(shown).map(m=>replaying&&shown.combat?.status==='active'?{...m,current:m.id===replayActive}:m),goals:opening?[]:goalsModel(snapshot),
+      thinking:sending||entering||['working','stopping'].includes(session?.phase)||joined(),who:tableWaits(),writing:writing.length?(names(writing)||'队友')+'正在输入':'',loading:!feedLoaded,stage:sending?'understand':session?.stage||'',
       // Until the seat's first own action: three things it could say, when it could say them now.
       examples:!tips.seen('acted')&&!opening&&!out&&turn.canSend(t)&&!sending&&!record&&session?.phase!=='needsAnswer'?examplesModel(snapshot):[],
       ask:session?.phase==='needsAnswer'?session.question||'':'',asked:othersAsked.map(q=>({name:q.table?'大家':names([q.actorId])||'队友',question:q.question})),
-      status:offline?'连接中断，正在重试…':status||adventureNotice||sessionNote||'',
+      status:status||adventureNotice||sessionNote||'',
       notice:shownNotice(noticeModel(t,{pending:!!record,sending,recovery:recovery(),ask:openAsk()})),busy:sending,
       composer:{closed,over:!ending&&turn.partyLost(snapshot),quick:shown.combat?.status==='active'||snapshot.pendingRoll?[]:offeredChoices(snapshot,a=>a.kind.startsWith('rest.')||QUICK.has(a.kind)),editable:(entering||!opening)&&!out,canSend:(entering||!sending&&!record)&&sendable&&!out,needsText:true,
         word:session?.phase==='needsAnswer'?'回答':'发送',
-        placeholder:out?out:turn.canConfirmRoll(session,snapshot)&&snapshot.pendingRoll.available!==false?'':session?.phase==='needsAnswer'?'回答主持'
+        placeholder:out&&!unplayed()?out:turn.canConfirmRoll(session,snapshot)&&snapshot.pendingRoll.available!==false?'':session?.phase==='needsAnswer'?'回答主持'
           :'写下你想做的事'}
     });
     // Combat buttons wait while anything else is open: a request, a roll or choice, or words the host has yet to settle.
@@ -289,32 +319,31 @@ function play(connection,pending,first){
     // A spell aimed at one creature is picked like an attack: its targets are the creatures the server offers.
     const aimed=picking?.aim?new Map():null;
     for(const o of picking?.aim?picking.options:[])for(const id of o.aims)aimed.set(id,[...(aimed.get(id)||[]),o]);
-    // What reaches only oneself is confirmed at one's own piece, a spell as much as Dodge.
-    const own=aimed?.size===1&&aimed.has(me());
-    const aiming=own?{hint:'再点一次「'+picking.label+'」 · Esc 取消',verb:picking.label,name:picking.label,own:true,targets:aimed,foes:false}
-      :aimed?{hint:'选择「'+(picking.name||picking.label)+'」的目标 · Esc 取消',verb:picking.whole?picking.label:'施放',name:picking.name||picking.label,targets:aimed,foes:false}
-      :targeting==='attack'?{hint:'选择攻击目标 · Esc 取消',verb:'攻击',strike:true,targets:view.attacks,foes:true}
-      :targeting==='missile'?{hint:(wait?.why||'')+' 点击目标分配一枚 · Esc 回到卡片',verb:'分配一枚飞弹',targets:missiles,foes:false}:null;
+    // What reaches only oneself is confirmed at one's own piece or by the same button again, a spell as much as Dodge.
+    const own=onlySelf(picking,me());
+    const aiming=own?{hint:'再点一次「'+picking.label+'」',verb:picking.label,name:picking.label,own:true,targets:aimed,foes:false}
+      :aimed?{hint:'选择「'+(picking.name||picking.label)+'」的目标',verb:picking.whole?picking.label:'施放',name:picking.name||picking.label,targets:aimed,foes:false}
+      :targeting==='attack'?{hint:'选择攻击目标',verb:'攻击',strike:true,targets:view.attacks,foes:true}
+      :targeting==='missile'?{hint:(wait?.why||'')+' 点击目标分配一枚',verb:'分配一枚飞弹',targets:missiles,foes:false}:null;
     const aids=snapshot.rollAids||[];
     for(const id of armed)if(!aids.some(a=>a.id===id))armed.delete(id);
     // Down and dying there is one thing to do, and its card has it: the bar would only say it again.
     const dying=view?.groups.length>0&&view.groups.every(g=>g.kind==='combat.death_save')&&(!!card.view||!!snapshot.pendingRoll);
-    bar.update(dying?null:view,{busy:held,targeting:targeting==='attack',picking:picking&&{kind:picking.kind,label:picking.name||picking.label},aids,armed});
+    bar.update(dying?null:view,{busy:held,targeting:targeting==='attack',picking:picking&&{kind:picking.kind,label:picking.name||picking.label,own},aids,armed});
     live.on(!!view&&(snapshot.party?.members||[]).filter(m=>m.character&&!m.revoked).length>1);
     map.combat(view,{busy:held,targeting:aiming,picking:picking?.aim?null:picking,
       ended:snapshot.combat?.status&&snapshot.combat.status!=='active'?snapshot.combat:null});
     // After the map has taken the new records: whoever falls in them is not announced before the blow is seen.
-    tellNews();alerts.wait(!ready||replaying||sending||record?null:attention(t,{ask:openAsk()}));
+    tellNews();alerts.cut(offline);alerts.wait(!ready||replaying||sending||record?null:attention(t,{ask:openAsk()}));
     // Where the party can go is shown; going there is the host's, from the story.
     map.travel(new Map(offeredChoices(snapshot,a=>a.kind==='travel').map(o=>[o.target,o])),snapshot.map);
     character.update();
     map.sky(snapshot.scene);
     tips.update(card.view||document.querySelector('dialog[open]')?[]:[
-      ['say',screen.input.closest('.pl-composer'),'在这里写下你的角色想做什么，就像对主持说话，按回车发送。','start'],
-      ['map',screen.isMapless||!screen.windows.state('map').open||snapshot.combat?.status==='active'?null:screen.map,'这是地图：拖动平移，滚轮缩放，悬停地点看介绍。想去哪里，在输入框里说。'],
-      ['attack',bar.element.querySelector('.pl-slot[aria-label="攻击"]'),'轮到你了：先点一个行动，再点目标；闪避、疾走这类再点一次。够不着时先在地图上点一格走过去。'],
+      ['map',screen.isMapless||!screen.windows.state('map').open||fighting()||replaying||map.unseen(snapshot.combat)?null:screen.map,'这是地图：拖动平移，滚轮缩放，悬停地点看介绍；右键一处，可以标给队友看。按 M 收起。'],
+      ['attack',snapshot.combat?.activeActorId===me()&&snapshot.combat.units.find(u=>u.id===me())?.actionAvailable?bar.element.querySelector('.pl-slot[data-kind="combat.attack"]'):null,'轮到你了：先点一个行动，再点目标；闪避、疾走这类再点一次。够不着时先在地图上点一格走过去。'],
       // Only once the action is spent, when ending the turn is what is left to do.
-      ['end',snapshot.combat?.status==='active'&&!unusedTurn(combatView(snapshot)).length?bar.element.querySelector('.pl-act.is-end:not([aria-disabled="true"])'):null,'这一回合做完了，点「结束回合」交给下一位。']]);
+      ['end',snapshot.combat?.status==='active'&&snapshot.combat.activeActorId===me()&&!unusedTurn(combatView(snapshot)).length?bar.element.querySelector('.pl-act.is-end:not([aria-disabled="true"])'):null,'这一回合做完了，点「结束回合」交给下一位。']]);
   }
   function openMap(open=!screen.mapOpen){if(open&&screen.isMapless)return;screen.openMap(open);map.reframe();if(!tips.element.hidden)tips.place();}
   // Ask for one's own portrait (declined when joining, or failed); the party window shows it when drawn.
@@ -346,8 +375,9 @@ function play(connection,pending,first){
         const adventure=settle(api.request('adventure',connection)),maps=settle(api.request('maps',connection));
         const value=await api.request('snapshot',connection);
         if(!alive)return;
-        offline=false;
-        if(!same(value,snapshot))apply(value);
+        // Heard again with nothing new to show: the notice still has to go.
+        const back=offline;offline=false;
+        if(!same(value,snapshot))apply(value);else if(back)render();
         await readAdventure(await adventure);
         readMaps(await maps);
         afterRead();
@@ -359,13 +389,17 @@ function play(connection,pending,first){
     const rewound=(value.timelineId??'')!==timeline()||value.version<snapshot.version;
     const fighting=active=>active?.combat?.status==='active';
     if(!rewound&&!fighting(snapshot)&&fighting(value))sound('draw');
-    snapshot=value;if(rewound)told=value;
+    const shared=latestSharedStory(snapshot);snapshot=value;if(rewound)told=value;
     if(rewound){
       // A load or restart replaces history: rebuild the feed rather than appending to the old one.
       const old=feed.element,oldEvents=feed.events;old.dispatchEvent(new Event('dispose'));
       feed=newFeed();old.replaceWith(feed.element);oldEvents.replaceWith(feed.events);feed.mounted();session=null;fightColumn.reset();
       void feed.loadLatest(snapshot.version,{live:false});
-    }else{feed.pictured();void feed.loadLatest(snapshot.version);}
+    }else{
+      // Sharing private news moves no version: the story is drawn anew for it.
+      if(latestSharedStory(value)!==shared)feed.refreshShared({live:true});
+      feed.pictured();void feed.loadLatest(snapshot.version);
+    }
     render();for(const tell of watching)tell();
   }
   async function readAdventure(read){
@@ -419,8 +453,10 @@ function play(connection,pending,first){
       if(selected?.opening&&selected.phase==='unconfirmed'&&turn.openingNeeded(snapshot))
         note='开场写到一半断了，可以再开始一次。';
       if(selected&&saved?.sessionId!==selected.sessionId)storage.setItem(stateKey,JSON.stringify({timelineId:timeline(),sessionId:selected.sessionId}));
-      mode='business';ready=true;session=selected;active=list;adventureNotice=note;othersActing=board.othersActing||[];othersAsked=board.othersAsked||[];seats=board.seats||[];
-      words=said;writing=board.writing||[];hostTelling=board.telling===true;showSigns(board.signals||[]);
+      mode='business';ready=true;session=selected;active=list;adventureNotice=note;othersActing=board.othersActing||[];othersAsked=board.othersAsked||[];
+      for(const wish of pressed(seats,board.seats||[],me(),names))alerts.hurried(wish);
+      seats=board.seats||[];
+      hearWords(said);words=said;writing=board.writing||[];hostTelling=board.telling===true;showSigns(board.signals||[]);
     }catch{
       if(!current())return;
       ready=false;othersActing=[];othersAsked=[];seats=[];writing=[];hostTelling=false;adventureNotice='暂时连不上，稍后自动重试。';
@@ -435,16 +471,18 @@ function play(connection,pending,first){
   function afterRead(){
     if(!alive)return;
     const t=turnState(),record=pendingRecord();
-    if(queued&&!sending&&!record&&!turn.openingNeeded(snapshot)){
-      queued=false;if(status===QUEUED)status='';
-      if(turn.canSend(t)&&turn.normalizeText(screen.input.value))submit(screen.input.value);
+    if(queued&&!sending&&!record&&!turn.openingNeeded(snapshot)&&turn.canSend(t)&&!turn.canConfirmRoll(session,snapshot)&&session?.phase!=='needsAnswer'){
+      queued=false;if(status===QUEUED||status===VOTED)status='';
+      if(turn.normalizeText(screen.input.value))submit(screen.input.value);else render();
     }else if(!sending&&!record&&mode==='business'&&ready&&turn.lifecycleAllowsActions(snapshot)&&!snapshot.archived&&turn.canAutoContinue(session,snapshot)){
       const key=turn.autoContinueKey(session,snapshot);
       const holding=autoAttempt!==key&&turn.teamStillRolls(session,snapshot,seats);
       if(holding&&heldFor!==key){heldFor=key;heldUntil=Date.now()+TEAM_ROLL_WAIT;setTimeout(()=>{if(alive)afterRead();},TEAM_ROLL_WAIT);}
-      if(autoAttempt!==key&&(!holding||Date.now()>=heldUntil)){autoAttempt=key;void command('adventure-continue',{sessionId:session.sessionId});}
+      if(autoAttempt!==key&&Date.now()>=busyUntil&&(!holding||Date.now()>=heldUntil)){autoAttempt=key;void command('adventure-continue',{sessionId:session.sessionId});}
     }
     syncCard();render();
+    // What the map had nothing to play for opens now; the rest once it has been seen (onPlaying).
+    if(!replaying&&!card.view)syncCard();
   }
   // The death saves so far as the card shows them; the third success and the third failure end the count on the sheet.
   function deathCount(ch,before=null){
@@ -500,7 +538,8 @@ function play(connection,pending,first){
         card.show({...view,key:wait.key,title:wait.title,why:wait.why,throws:wait.throws,options:wait.options.length||!same?respondOptions(wait):view.options,busy,version:snapshot.version});
       }
     }else if(['actions','spell'].includes(view?.kind)&&view.version!==snapshot.version)card.hide();
-    if(card.view)return;
+    // A fight's roll or answer is asked for once the map has shown the blow that calls for it.
+    if(card.view||unplayed())return;
     // The table waits for this answer: what is being read gives way to it.
     const ask=next=>{screen.detail.close();card.show(next);};
     if(roll&&turn.canConfirmRoll(session,snapshot)&&!seenRolls.has(roll.id)){
@@ -550,13 +589,7 @@ function play(connection,pending,first){
         if(!session||session.sessionId===data.sessionId)storage.setItem(stateKey,JSON.stringify({timelineId:timeline(),sessionId:data.sessionId}));
       }
       if(record.endpoint==='rolls/respond'){
-        // The die this seat threw: its own check (a death or concentration save), else the save its spell
-        // forced (the target's die, the verdict read from the caster's side), else its own first attack.
-        const log=data.resolution?.combatLog||[],me=snapshot.party?.selfActorId;
-        const own=log.find(e=>e.check&&e.actorId===me)?.check,hit=log.find(e=>e.attack&&e.actorId===me)?.attack;
-        const save=!own&&!hit?log.find(e=>e.check?.testKind==='save'&&e.actorId!==me)?.check:null;
-        const check=data.resolution?.check||own||(save&&{...save,against:true})||(hit&&{ability:'',skill:'Attack',testKind:'attack',rolls:hit.rolls,selected:hit.selected,
-          modifier:hit.modifier,total:hit.total,dc:hit.armorClass,hasDc:true,success:hit.hit,mode:hit.mode,damage:hit.damage,graze:hit.graze});
+        const check=turn.thrownCheck(data.resolution,snapshot.party?.selfActorId);
         // The die lands on the card for a moment, then the result stays as a roll line in the events; its sound says how it went.
         const answered=card.view?.kind==='roll'&&card.view.roll.id===payload.rollId;
         if(answered)payload.decision==='roll'&&!data.replayed?card.land(check,card.view.saves&&deathCount(data.snapshot?.character,card.view.saves)):card.hide();if(payload.decision==='roll'&&check&&!data.replayed)sound(!check.hasDc?'dice':check.success===true?'success':check.success===false?'failure':'dice');
@@ -580,9 +613,10 @@ function play(connection,pending,first){
         if(saying)feed.takenBack(saying.id);
         pending.complete();sentText=null;saying=null;
         // The story was written up between the click and the server: the same choice is made again at once, while it stands.
-        if(error.code==='stale_version'&&!resent&&['actions/propose','rolls/respond'].includes(record.endpoint)){await refresh().catch(()=>{});again=stands(record.endpoint,payload);return;}
+        if(error.code==='stale_version'&&!resent&&['actions/propose','rolls/respond','character-command','character/advancement/apply'].includes(record.endpoint)){
+          const level=snapshot.character?.level;await refresh().catch(()=>{});again=stands(record.endpoint,payload,level);return;}
         // An automatic continue the host was too busy for is tried again shortly, without a word to the player.
-        if(record.endpoint==='adventure-continue'&&error.code==='harness_busy'){setTimeout(()=>{autoAttempt='';if(alive)afterRead();},3000);status='';await refresh().catch(()=>{});return;}
+        if(record.endpoint==='adventure-continue'&&error.code==='harness_busy'){autoAttempt='';busyUntil=Date.now()+3000;setTimeout(()=>{if(alive)afterRead();},3000);status='';await refresh().catch(()=>{});return;}
         if(record.endpoint==='adventure-opening')openingError=error.message;
         if(['character-command','character/advancement/apply'].includes(record.endpoint))character.settled(false);
         status=error.code==='campaign_timeline_changed'?'主持读档或重开了，这句没有执行。':error.message;
@@ -595,21 +629,23 @@ function play(connection,pending,first){
     }
   }
   // Whether the same choice is still there to be made in the present state.
-  function stands(endpoint,payload){
+  function stands(endpoint,payload,level){
     if(!alive)return false;
+    // The server weighs these against the character itself; only a level taken meanwhile would make them another matter.
+    if(endpoint.startsWith('character'))return snapshot.character?.level===level;
     if(endpoint==='rolls/respond')return snapshot.pendingRoll?.id===payload.rollId&&snapshot.pendingRoll.available!==false;
     return [...(snapshot.availableActions||[]),...(snapshot.actionOptions||[])].some(o=>o.kind===payload.kind&&(o.target??'')===(payload.target??'')&&o.available!==false);
   }
 
   function submit(text){
-    if(beginning()){
-      if(turn.normalizeText(text)){queued=true;status=QUEUED;render();}
+    if(beginning()||voting()){
+      if(turn.normalizeText(text)){queued=true;status=beginning()?QUEUED:VOTED;render();}
       return;
     }
     if(sending)return;
     const request=turn.composerRequest(turnState(),text);
     if(request instanceof Error){status=request.message;render();return;}
-    if(request.endpoint==='adventure-act'){tips.done('say');tips.done('acted');}
+    if(request.endpoint==='adventure-act')tips.done('acted');
     void command(request.endpoint,request.payload,request.endpoint==='adventure-opening'?null:turn.normalizeText(text));
   }
   function respondRoll(decision,use=[]){
@@ -640,15 +676,15 @@ function play(connection,pending,first){
   // A foe pressed before anything was taken up: the attack is, and the next press on it strikes.
   function takeUp(){tips.done('attack');card.hide();targeting='attack';render();}
   function pickGroup(group){
-    const again=picking?.whole&&picking.kind===group.kind,own=again&&picking.own;picking=null;
+    const held=picking,again=!!held&&held.kind===group.kind&&(held.whole||held.name===group.name);picking=null;
     if(card.view?.anchor===group.name)return card.hide();
     if(group.kind==='combat.attack'){tips.done('attack');targeting=targeting==='attack'?null:'attack';render();}
     // Ending the turn with an action or bonus action still usable asks once.
     else if(group.kind==='combat.end_turn'&&unusedTurn(combatView(snapshot)).length)
       card.show({kind:'actions',title:group.name,anchor:group.name,ask:'还有'+unusedTurn(combatView(snapshot)).join('和')+'没用',options:[{...group.options[0],label:'结束回合',details:null}],busy:sending||!!pendingRecord(),version:snapshot.version});
     // What one does by oneself is confirmed where the hand already is: the same button (or its key) again, or one's own piece.
-    else if(own&&selfPick(group,me()))act(group.options[0]);
-    else if(wholePick(group)){targeting=null;card.hide();picking=again?null:wholePick(group);render();}
+    else if(again&&onlySelf(held,me()))aim(held.options,held.label);
+    else if(wholePick(group)){targeting=null;card.hide();picking=again?null:wholePick(group);render();return onlySelf(picking,me());}
     else if(group.direct)act(group.options[0]);
     else{
       targeting=null;
@@ -695,7 +731,7 @@ function play(connection,pending,first){
   // The bar points at a card; while that card is open it has nothing to add.
   function shownNotice(notice){
     const open=card.view?.kind,act=notice?.act;
-    return open&&(act===open||act==='respond'&&open==='actions')?null:notice;
+    return open?act===open||act==='respond'&&open==='actions'?null:notice:unplayed()&&['roll','respond'].includes(act)?null:notice;
   }
   function giveUp(){if(session&&!sending)void command('adventure-stop',{sessionId:session.sessionId});}
   function noticeAction(){
@@ -712,16 +748,18 @@ function play(connection,pending,first){
       case 'cover':{const cover=(snapshot.availableActions||[]).find(a=>a.kind==='combat.cover'&&a.available!==false);if(cover)act({...cover,available:true});break;}
     }
   }
+  // Nothing is aimed at any more; the missiles' card comes back.
+  function callOff(){
+    const back=targeting==='missile';targeting=null;picking=null;render();
+    const next=back?respondCard():null;if(next)card.show(next);
+  }
   function onKey(event){
     // An open dialog or the rebuild page owns the keyboard; the native dialog closes itself on Esc.
     if(document.querySelector('dialog[open],.pl-rebuild'))return;
     const typing=event.target instanceof HTMLInputElement||event.target instanceof HTMLTextAreaElement;
-    if(event.key===' '&&!typing&&!(event.target instanceof HTMLButtonElement)&&(card.space()||feed.finishReveal()||!card.view&&bar.endTurn()))event.preventDefault();
+    if(event.key===' '&&!typing&&!(event.target instanceof HTMLButtonElement)&&(event.repeat||card.space()||feed.finishReveal()||map.skip()||!card.view&&bar.endTurn()))event.preventDefault();
     else if(event.key==='Escape'&&card.view&&!card.folded)card.fold();
-    else if(event.key==='Escape'&&(targeting||picking)){
-      const back=targeting==='missile';targeting=null;picking=null;render();
-      const next=back?respondCard():null;if(next)card.show(next);
-    }
+    else if(event.key==='Escape'&&(targeting||picking))callOff();
     else if(event.key==='Escape'&&screen.mapOpen)openMap(false);
     else if(!typing&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
       const key=event.key.toLowerCase();
@@ -733,10 +771,13 @@ function play(connection,pending,first){
   }
   function disconnect(){
     alive=false;document.removeEventListener('keydown',onKey);screen.element.dispatchEvent(new Event('dispose'));tips.element.dispatchEvent(new Event('dispose'));
-    feed.element.dispatchEvent(new Event('dispose'));map.dispose();live.dispose();alerts.dispose();
+    feed.element.dispatchEvent(new Event('dispose'));map.dispose();live.dispose();alerts.dispose();bubbles.dispose();
     leaveRoom(storage);showConnect();
   }
 
+  // The server hands out newer pages than this one: it is loaded anew, once, when nobody is in the middle of anything on it.
+  // The draft and a request under way are kept across it.
+  const idle=()=>!sending&&!replaying&&!targeting&&!(document.activeElement===screen.input&&screen.input.value);
   render();
   void (async()=>{
     // The server answers as soon as anything in the room changes; then everything is read once.
@@ -744,7 +785,8 @@ function play(connection,pending,first){
     let seen=0;
     while(alive){
       try{
-        const next=(await api.request('changes',connection,{seen})).seen;
+        const {seen:next,page}=await api.request('changes',connection,{seen});
+        if(alive&&outdated(page)&&idle()){sessionStorage.setItem(RELOADED,page);location.reload();return;}
         // After a failed read the room is read again even without a new change.
         if(alive&&unheard)void send();
         if(!alive||next===seen&&!offline)continue;

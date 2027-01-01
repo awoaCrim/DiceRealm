@@ -141,6 +141,7 @@ internal static class NarrativeCheckTests
         int expected = RulesEngine.TestModifier(snapshot.Character.Required(), "strength", "", true);
         Check.Equal(expected, preview.Modifier); Check.Equal(0, dice.Count); Check.Equal(0, snapshot.PendingRulings.Length);
         var roll = new RollResponseRequest(Id(), snapshot.Version, run.Wait!.Id, "roll");
+        Check.Equal(System.Net.HttpStatusCode.Conflict, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/rolls/respond", roll with { RequestId = Id(), Decision = "cancel" })).StatusCode); // nobody calls off what comes at them
         var result = await Post<ActionResponse>(h, id, "rolls/respond", roll);
         Check.Equal(expected, result.Resolution.Check!.Modifier); Check.Equal(1, dice.Count);
         var resume = new HarnessResumeRequest(Id(), result.Snapshot.Version);

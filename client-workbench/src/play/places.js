@@ -75,7 +75,7 @@ export function createPlaces(slot,{onTravel=null,onSay=null}={}){
     panel.replaceChildren(
       h('ul.pl-places-list',{},...rows.map(r=>h('li.pl-loc',{'data-rank':r.rank},
         h('div',{},h('p.pl-loc-name',{},r.title),onTravel&&r.note&&!r.go?.available?h('p.pl-loc-note',{},r.note):null),
-        r.go?.available?go('前往',r.title,r.go):r.via?go('先去'+r.via.title,r.via.title,r.via.go):null))));
+        r.go?.available?go(onTravel?'前往':'提议前往',r.title,r.go):r.via?go((onTravel?'先去':'提议先去')+r.via.title,r.via.title,r.via.go):null))));
   }
   function go(label,title,option){
     if(!onTravel&&!onSay)return null;

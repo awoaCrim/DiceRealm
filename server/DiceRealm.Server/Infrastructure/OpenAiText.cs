@@ -85,7 +85,7 @@ public sealed class OpenAiText(HttpClient http, IConfiguration configuration, Pr
             {
                 format = "json_object", required_fields = new[] { "decision", "candidateIds", "question" },
                 additional_fields_forbidden = true, decisions = new[] { "action", "clarify", "adjudicate" },
-                allowed_candidate_ids = context.Candidates.Select(c => c.Id).ToArray(),
+                allowed_candidate_ids = context.Candidates.SelectMany(c => c.Ids).ToArray(),
                 action_candidate_count = 1, maximum_clarification_candidates = 6,
                 adjudicate_candidate_count = 0, maximum_question_characters = 240,
                 question_required_for = "clarify", commands_are_server_owned = true
@@ -121,7 +121,7 @@ public sealed class OpenAiText(HttpClient http, IConfiguration configuration, Pr
                 format = "json_object", required_fields = new[] { "decision", "candidateIds", "question", "narrative", "memory" },
                 additional_fields_forbidden = true,
                 decisions = context.CanNarrate ? new[] { "action", "clarify", "narrate", "adjudicate" } : new[] { "action", "clarify", "adjudicate" },
-                allowed_candidate_ids = context.Intent.Candidates.Select(c => c.Id).ToArray(),
+                allowed_candidate_ids = context.Intent.Candidates.SelectMany(c => c.Ids).ToArray(),
                 action_candidate_count = 1, maximum_clarification_candidates = 6, maximum_question_characters = 240,
                 narrative_required_for = "narrate", maximum_narrative_characters = 4096,
                 narrative_candidate_count = 0, memory_only_for = "narrate", maximum_memory_entries = WorldMemories.MaximumProposals,

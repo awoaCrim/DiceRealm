@@ -130,7 +130,7 @@ public sealed partial class StandardCombatEngine
     }
     private static ActionChoice Step(Campaign c, CombatUnit p, int x, int y, int feet, IReadOnlyCollection<(int X, int Y)> path, List<Threat> threats)
     {
-        string struck = Provoked(p, path, threats), burnt = path.Any(s => Ground(Board(c), s.X, s.Y) == "fire") && !Airborne(c, p) ? $"会踏进火里：1d{HazardDie}火焰伤害。" : "";
+        string struck = Provoked(p, path, threats), burnt = path.Any(s => Ground(Board(c), s.X, s.Y) == "fire") && !Airborne(c, p) ? "会踏进火里：" + Harm(Hazard(c, "fire")) + "。" : "";
         string[] risks = [.. struck == "" ? Array.Empty<string>() : ["opportunity"], .. burnt == "" ? Array.Empty<string>() : ["fire"]];
         return Choice("combat.move", $"{x},{y}", $"移动至 {x},{y}", $"格子 ({x},{y})", feet + " 尺移动", struck + burnt) with { Feet = feet, Risks = risks.Length == 0 ? null : risks };
     }

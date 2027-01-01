@@ -43,7 +43,9 @@ public sealed record SceneCheckSpecification(string SceneId, string Ability, str
     // v60: what a failure does to the character, settled with the roll (ExplorationHarm).
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] SceneHarm? Harm = null,
     // Why the host leaned the roll this way, in the few words the players read beside the die.
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Because = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Because = null,
+    // The waiting encounter whose hidden foes whoever passes this has found: the fight does not hide them from that one again.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Finds = null);
 
 public sealed class PendingRoll
 {
@@ -113,15 +115,16 @@ public static class ContextualRolls
 
     // A fight waits for the teammates at the table. One who has left goes along with the rest: their character
     // still rolls initiative and fights, as a DM rolls for a player who stepped away.
-    public static bool AwaitingTeammates(Campaign c, PendingRoll roll) => roll.GroupId != "" &&
-        c.PendingRolls.Any(r => r.GroupId == roll.GroupId && r.Status == "pending" && !r.Confirmed && SeatPresence.Online(c.Id, r.ActorId));
+    public static bool AwaitingTeammates(Campaign c, PendingRoll roll) => StillToThrow(c, roll).Any();
+    private static IEnumerable<string> StillToThrow(Campaign c, PendingRoll roll) => roll.GroupId == "" ? [] :
+        c.PendingRolls.Where(r => r.GroupId == roll.GroupId && r.Status == "pending" && !r.Confirmed && SeatPresence.Online(c.Id, r.ActorId)).Select(r => r.ActorId);
 
     public static PendingRollView? View(Campaign c)
     {
         var roll = Current(c);
         if (roll is null) return null;
         bool current = InContext(c, roll);
-        string reason = c.Archived ? "战役已归档，不能继续投掷。" : !current ? "行动上下文已变化。请放弃此请求后重新选择；不会自动重掷。" : PartyRest.IsInitiation(roll.Intent?.Kind ?? roll.Action?.Kind ?? "") ? "休整由主持安排。请放弃这个旧请求；不会投掷或扣除资源。" : roll.Confirmed && AwaitingTeammates(c, roll) ? "你已确认，等待其他队员确认。全队确认前不会掷先攻或开始战斗。" : "";
+        string reason = c.Archived ? "战役已归档，不能继续投掷。" : !current ? "行动上下文已变化。请放弃此请求后重新选择；不会自动重掷。" : PartyRest.IsInitiation(roll.Intent?.Kind ?? roll.Action?.Kind ?? "") ? "休整由主持安排。请放弃这个旧请求；不会投掷或扣除资源。" : roll.Confirmed && AwaitingTeammates(c, roll) ? "等" + string.Join("、", StillToThrow(c, roll).Select(id => PartyEngine.CharacterFor(c, id).Name)) + "也掷先攻" : "";
         string intentId = roll.GroupId == "" ? roll.IntentId : c.PendingRolls.FirstOrDefault(r => r.Id == roll.GroupId)?.IntentId ?? "";
         var battle = CombatAgentSessions.Current(c);
         string? battleSessionId = battle?.Inputs.Any(i => i.IntentId == intentId) == true ? battle.Id : null;

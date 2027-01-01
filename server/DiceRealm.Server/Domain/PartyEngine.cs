@@ -47,6 +47,8 @@ public static class PartyEngine
     {
         if (!HasCharacter(c)) throw new GameException("player_character_required", "这是主持连接，没有玩家角色。请在客户端使用邀请完整建卡加入。", 403);
     }
+    // How many characters a table holds.
+    public const int Seats = 6;
     public static void ValidateSeats(Campaign c)
     {
         if (c.HostOnlySeat ? c.Character is not null || c.HostReview is not null : c.Character is null)

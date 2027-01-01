@@ -7,6 +7,7 @@ public sealed class MapFooting(BoardCombatLayout layout, IEnumerable<BattleCell>
     private const int Wade = 4;
     private readonly Dictionary<(int X, int Y), string> rough = ground.ToDictionary(t => (t.X, t.Y), t => t.Terrain);
     public HashSet<(int X, int Y)> Taken { get; } = [];
+    public IEnumerable<(int X, int Y)> Fires => rough.Where(t => t.Value == "fire").Select(t => t.Key);
 
     public bool Solid((int X, int Y) cell) => rough.TryGetValue(cell, out string? terrain) && MapTerrain.Solid(terrain);
     public BoardPoint Centre((int X, int Y) cell) => new(
@@ -23,16 +24,17 @@ public sealed class MapFooting(BoardCombatLayout layout, IEnumerable<BattleCell>
         want = (Math.Clamp(want.X, 0, layout.Width - 1), Math.Clamp(want.Y, 0, layout.Height - 1));
         ((int X, int Y) Cell, int Away)? wet = null;
         for (int r = 0; r < Math.Max(layout.Width, layout.Height) && (wet is null || r < wet.Value.Away + Wade); r++)
-            for (int dy = -r; dy <= r; dy++)
-                for (int dx = -r; dx <= r; dx++)
-                {
-                    var cell = (X: want.X + dx, Y: want.Y + dy);
-                    if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != r || cell.X < 0 || cell.Y < 0 || cell.X >= layout.Width || cell.Y >= layout.Height ||
-                        Taken.Contains(cell) || Solid(cell)) continue;
-                    if (!rough.ContainsKey(cell)) { Taken.Add(cell); return cell; }
-                    wet ??= (cell, r);
-                }
+            // Straight across before the corners: who was meant to stand far off does not end up nearer than need be.
+            foreach (var (dx, dy) in Ring(r).OrderBy(d => d.X * d.X + d.Y * d.Y))
+            {
+                var cell = (X: want.X + dx, Y: want.Y + dy);
+                if (cell.X < 0 || cell.Y < 0 || cell.X >= layout.Width || cell.Y >= layout.Height || Taken.Contains(cell) || Solid(cell)) continue;
+                if (!rough.ContainsKey(cell)) { Taken.Add(cell); return cell; }
+                wet ??= (cell, r);
+            }
         if (wet is not { } last) throw new GameException("board_combat_bounds", "战术图放不下这场遭遇的全部参与者。", 409);
         Taken.Add(last.Cell); return last.Cell;
     }
+    private static IEnumerable<(int X, int Y)> Ring(int r) => from y in Enumerable.Range(-r, 2 * r + 1) from x in Enumerable.Range(-r, 2 * r + 1)
+        where Math.Max(Math.Abs(x), Math.Abs(y)) == r select (x, y);
 }

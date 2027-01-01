@@ -29,7 +29,9 @@ public sealed record ContentAction
     public ContentOutcome Failure { get; init; } = new("", []);
     public ContentEffect[] Always { get; init; } = [];
 }
-public sealed record ContentExit(string Target, ContentCondition When, int Seconds = 600);
+// Side: which way out of the place it leads (MapExits.Sides). Its map has it there, and whoever comes back through it stands there.
+public sealed record ContentExit(string Target, ContentCondition When, int Seconds = 600,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Side = null);
 public sealed record ContentVariant(ContentCondition When, string Title, string Summary, string ImagePrompt);
 public sealed record ContentScene
 {
@@ -42,6 +44,10 @@ public sealed record ContentScene
     public string Summary { get; init; } = "";
     public string Arrival { get; init; } = "";
     public string ImagePrompt { get; init; } = "";
+    // What a map of the place shows where the summary also tells of whoever is there: the ground, and what does not walk about.
+    // Pieces stand for people and beasts, and a drawing asked for with them in it has them twice.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Ground { get; init; }
     public float X { get; init; } = .5f;
     public float Y { get; init; } = .5f;
     // Prepared scenes have no authored position evidence. The default keeps old document
@@ -66,6 +72,9 @@ public sealed record ContentScene
     public ContentAction[] Actions { get; init; } = [];
     public ContentVariant[] Variants { get; init; } = [];
     public ContentEncounter? Encounter { get; init; }
+    // Ground that hurts otherwise than the rules' own improvised damage (StandardCombatGround), for every fight here.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ContentHazard[]? Hazards { get; init; }
 }
 // An adventure item: a narrative-only one, or a magic item whose mechanics come with it (granted by party_award).
 public sealed record ContentItem(string Id, string Name,
@@ -127,8 +136,29 @@ public sealed record ContentEnemy(string Id, string Name, int X, int Y, int HitP
     // The manner of that name where its stat block's is not the one (npc-names.json).
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NameStyle = null,
     // How this one looks, for its portrait.
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Appearance = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Appearance = null,
+    // When this enemy runs, and where to.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContentFlight? Flee = null,
+    // What keeps this enemy near the place it stands at (a chained wolf).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContentTether? Tether = null);
+// By: what holds it (铁链). It gets no farther than Feet from where the fight finds it. Those of one Anchor are held by the same
+// thing and strain at it together, once a round while somebody they cannot reach is in sight: a Strength check against the first
+// of Dcs, and each success leaves the next; past the last they are all loose, for good. No Dcs: it holds whatever they do.
+public sealed record ContentTether(string Anchor, string By, int Feet, int[] Dcs);
 public sealed record ContentYield(int HitPoints, ContentEffect[] Effects);
+// It runs as its turn begins once any of these holds: all of Fallen (enemies of this encounter) are out of the fight, at most Left
+// of them are still in it, itself included, or it is down to half its Hit Points (Bloodied). To: the place it makes for, near or
+// far; without one, the nearest way out. Effects: what its getting away settles.
+public sealed record ContentFlight(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? To = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Fallen = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int Left = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Bloodied = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContentEffect[]? Effects = null);
+// What the ground of a place does where the adventure gives its own numbers: "fire" (stepped into or ended a turn in), "gap" (pushed
+// over the edge) or "topple" (a stack come down). Prone: what a fire does to whoever lies in it. Each strikes a creature once a round.
+public sealed record ContentHazard(string Terrain, RuleDamage Damage,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RuleDamage? Prone = null);
 public sealed record ContentEncounter
 {
     public string Id { get; init; } = "";

@@ -186,8 +186,11 @@ internal static class MagicItemTests
         var web = CharacterPlayEngine.SpellSources(c.ActingCharacter).Single(o => o.SpellId == "web");
         Check.True(web.Available && web.SaveDc == 15);
         Check.Throws<GameException>(() => SpellRecords.Cast(c, intent, web.Id, "在走廊里张网", new FixedDice(10)));
+        // A minute of casting is a minute on the clock, an action a few seconds.
+        long clock = c.ElapsedSeconds;
+        SpellRecords.Cast(c, intent, CharacterPlayEngine.SpellSources(c.ActingCharacter).First(o => o.SpellId == "alarm").Id, "守住门口", new FixedDice(20), "门口"); Check.Equal(clock + 60, c.ElapsedSeconds);
         var climb = CharacterPlayEngine.SpellSources(c.ActingCharacter).Single(o => o.SpellId == "spider-climb");
-        SpellRecords.Cast(c, intent, climb.Id, "爬上墙壁", new FixedDice(10));
+        SpellRecords.Cast(c, intent, climb.Id, "爬上墙壁", new FixedDice(10)); Check.Equal(clock + 66, c.ElapsedSeconds);
         Check.Equal(9, c.ActingCharacter.Inventory.Single(i => i.Id == staff.Id).Charges!.Value);
         Check.Equal("spider-climb", c.ActingCharacter.Concentration!.SpellId);
         // Magic Missile has a complete card: the player's own cast settles it.

@@ -154,7 +154,7 @@ public static class StoryConsequences
             foreach (var e in s.Exits) Condition(e.When);
             foreach (var v in s.Variants) Condition(v.When);
             foreach (var a in s.Actions) { Condition(a.When); Effects(a.Always); Effects(a.Success.Effects); Effects(a.Failure.Effects); }
-            if (s.Encounter is { } encounter) { Condition(encounter.When); Effects(encounter.OnStart); Effects(encounter.Victory.Effects); }
+            if (s.Encounter is { } encounter) { Condition(encounter.When); Effects(encounter.OnStart); Effects(encounter.Victory.Effects); foreach (var foe in encounter.Enemies) Effects(foe.Flee?.Effects ?? []); }
         }
         foreach (var q in d.Quests) { Condition(q.Visible); Condition(q.Active); Condition(q.Complete); foreach (var o in q.Objectives) { Condition(o.Complete); Condition(o.Visible); } }
         foreach (var n in d.Npcs) { Condition(n.Visible); Condition(n.Met); Condition(n.Named); foreach (var l in n.Locations) Condition(l.When); }

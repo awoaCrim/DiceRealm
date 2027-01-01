@@ -67,6 +67,23 @@ test('new messages animate once, initial/history/reconnect stay static; saved ve
   feed.element.dispatchEvent({type:'dispose'});
 });
 
+test('a fight is one line in the story, and the bargain that ended it stays under the line',async()=>{
+  const said=(sequence,narrative)=>({sequence,actionId:'a'+sequence,actorId:'me',narrative});
+  const entries=[said(1,'地精围上来。'),said(3,'弯刀砍空。'),said(5,'拿头领的脑袋来换。'),said(6,'成交。'),said(8,'火堆边安静了。')];
+  const fight={id:'f',title:'地精',from:1,through:6,status:'truce'},ctx={snapshot:{version:8,fights:[fight],party:{selfActorId:'me',members:[]}},read:async()=>({entries,nextAfter:8,hasMore:false})};
+  const read=async talk=>{Object.assign(fight,{talk});const feed=createStoryFeed(ctx,{isDisposed:()=>false,player:true,apart:true});await feed.loadLatest(8);return feed.element.textContent;};
+  assert.match(await read(5),/地精围上来。.*停手.*拿头领的脑袋来换。.*成交。.*火堆边安静了。/s);assert.doesNotMatch(await read(5),/弯刀砍空/);
+  assert.doesNotMatch(await read(undefined),/脑袋|成交/,'a fight decided by blows leaves only its line');
+});
+
+test('a passage written after others were answered stands after them, its words where they were said',async()=>{
+  const said=(sequence,actorId,input,narrative,more={})=>({sequence,actionId:'a'+sequence,actorId,origin:{input},narrative,...more});
+  const entries=[said(3,'me','我提议动身。','一小时后到了山洞。',{toldAt:7}),said(4,'you','我跨过陷坑。','铁锋跨过陷坑。'),said(8,'you','我听听动静。','洞里有水声。')];
+  const ctx={snapshot:{version:8,party:{selfActorId:'me',members:[{id:'me',character:{name:'岚音'}},{id:'you',character:{name:'铁锋'}}]}},read:async()=>({entries,nextAfter:8,hasMore:false})};
+  const feed=createStoryFeed(ctx,{isDisposed:()=>false,player:true});await feed.loadLatest(8);
+  assert.match(feed.element.textContent,/我提议动身。.*我跨过陷坑。.*铁锋跨过陷坑。.*一小时后到了山洞。.*我听听动静。.*洞里有水声。/s);
+});
+
 test('what anyone says stands at once, a waiting word can be taken back, and the record takes its place',async()=>{
   const entries=[{sequence:1,actionId:'a',actorId:'me',narrative:'历史'}],back=[];
   const ctx={snapshot:{version:1,party:{selfActorId:'me',members:[{id:'me',character:{name:'岚音'}},{id:'you',character:{name:'铁锋'}}]}},read:async()=>({entries,nextAfter:ctx.snapshot.version,hasMore:false})};
@@ -74,7 +91,7 @@ test('what anyone says stands at once, a waiting word can be taken back, and the
   const word=(id,actorId,text,state)=>({id,actorId,actionId:id,text,state,own:actorId==='me'});
   const count=text=>feed.element.textContent.split(text).length-1;
   feed.setWords([word('w1','you','我撞门！','heard'),word('w2','me','我断后。','turn')],1);
-  assert.equal(count('我撞门！'),1);assert.equal(count('留到自己回合'),1);
+  assert.equal(count('我撞门！'),1);assert.equal(count('队友已听见，轮到你时主持再接'),1);
   const buttons=feed.element.querySelectorAll('.msg-word-back');assert.equal(buttons.length,1,'only one\'s own waiting words');
   buttons[0].dispatchEvent({type:'click'});assert.deepEqual(back,['w2']);feed.takenBack('w2');
   // Off the board but not yet read as a record: the words do not flicker away.

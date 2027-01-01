@@ -352,7 +352,7 @@ public sealed partial class StandardCombatEngine
         if (m.NoOpportunity) parts.Add("不能借机攻击");
         if (m.NoHealing) parts.Add("不能恢复生命");
         if (m.Dash) parts.Add("施放时疾走，之后可用附赠动作疾走");
-        parts.AddRange(m.Marked.Select(d => $"施法者的攻击检定命中它时额外{d.Count}d{d.Die} {d.Type}伤害"));
+        parts.AddRange(m.Marked.Select(d => $"被施法者的攻击检定命中时额外受{d.Count}d{d.Die} {d.Type}伤害"));
         parts.AddRange(m.Strikes.Select(d => $"{(m.Nearby > 0 ? $"攻击命中{m.Nearby}尺内的生物" : m.Melee ? "近战攻击命中" : "武器攻击命中")}时额外{d.Count}d{d.Die}{(d.Type == "" ? "" : " " + d.Type)}伤害"));
         parts.AddRange(m.Immune.Select(id => $"不受{SpellCards.Get(id).Label}伤害"));
         if (m.Prevents.Length > 0) parts.Add((m.Guards.Length > 0 ? "不会被异怪、天界生物、元素、精类、邪魔或不死生物" : "免疫") + Named(m.Prevents) +

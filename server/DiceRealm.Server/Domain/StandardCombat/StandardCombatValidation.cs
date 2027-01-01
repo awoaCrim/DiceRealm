@@ -71,6 +71,7 @@ public sealed partial class StandardCombatEngine
                 (!state.Dead || u.HitPoints == 0 && state.Conditions!.Contains("Dead")) &&
                 (!state.ZeroHitPointUnconscious || u.HitPoints == 0 && state.Conditions!.Contains("Unconscious")) &&
                 (u.HitPoints != 0 || state.Conditions!.Contains("Unconscious")));
+            Require(state.Fleeing is null || Enemy(u) && state.Fleeing.Length <= 120);
             if (Enemy(u))
             {
                 Require(definition!.Enemies.Any(e => e.Id == (b.BoardLayout is null ? state.Half?.From ?? u.Id : BoardCombat.EnemyProfile(c, u).Id)));

@@ -61,7 +61,7 @@ internal static class HarnessCharacterContextTests
         Check.Equal(RulesEngine.PassivePerception(c.Character), self.PassivePerception); // exhaustion applies
         Check.Equal(4000, self.Identity!.Backstory.Length); Check.Equal("自己的个性", self.Identity.Personality);
         // Whole names read in the players' Chinese; composite notes and ids stay as written.
-        Check.Equal(HarnessJson.Serialize(c.Character.Features.Select(RuleNames.Name)), HarnessJson.Serialize(self.Features));
+        Check.Equal(HarnessJson.Serialize(c.Character.Features.Select(RuleNames.Feature)), HarnessJson.Serialize(self.Features));
         Check.True(self.Features.Contains("黑暗视觉") && self.Features.Contains("Size: M; speed: 30 ft"));
         // A kit still closed says what it holds, so nobody has to look it up.
         Check.Equal(HarnessJson.Serialize(c.Character.Inventory.Select(i => i with { Name = RuleNames.Name(i.Name) })),

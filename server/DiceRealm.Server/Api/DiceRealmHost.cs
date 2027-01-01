@@ -103,6 +103,7 @@ public static class DiceRealmHost
         builder.Services.AddHostedService<MapSurveyor>();
         builder.Services.AddSingleton<ToldPassages>();
         builder.Services.AddSingleton<LedgerJournal>();
+        builder.Services.AddSingleton<TableWords>();
         builder.Services.AddHostedService<LedgerClerk>();
         builder.Services.AddHostedService<PortraitWorker>();
         builder.Services.AddHostedService<ArtWorker>();
@@ -195,7 +196,7 @@ public static class DiceRealmHost
         api.MapGet("/campaigns/{id}/changes", async (string id, long? seen, HttpContext context, GameService game, IHostApplicationLifetime life) =>
         {
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, life.ApplicationStopping);
-            return await game.WaitForChange(id, Token(context), seen ?? 0, stop.Token);
+            return await game.WaitForChange(id, Token(context), seen ?? 0, stop.Token) with { Page = WorkbenchHost.Version };
         });
         // A browser cannot put the token in a WebSocket's headers: it is the first message.
         api.MapGet("/campaigns/{id}/table/live", async (string id, HttpContext context, GameService game, IHostApplicationLifetime life) =>

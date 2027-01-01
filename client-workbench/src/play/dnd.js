@@ -21,9 +21,13 @@ export function spellRange(text){
   return shape&&shapes[shape[1]]?'自身（'+convert(shape[2])+shapes[shape[1]]+'）':convert(value);
 }
 export const spellDuration=(text,concentration)=>(concentration?'专注，至多 ':'')+(text==='instant'?'立即':convert(text));
-// "V; S; M: a bit of fleece" → "言语、姿势、材料"
-export const spellComponents=text=>String(text||'').split(';').map(part=>part.trim()[0]).filter(Boolean)
-  .map(letter=>({V:'言语',S:'姿势',M:'材料'})[letter]||letter).join('、');
+// "V; S; M: a bit of fleece" → "言语、姿势、材料"; "V; S; M: a diamond worth 50+ GP; 5000 cp; consumed" → "言语、姿势、材料（值 50 金，用掉）".
+// What a material is stands in the spell's own text; here is only what it costs.
+export function spellComponents(text){
+  const parts=String(text||'').split(';').map(part=>part.trim()),price=/^(\d+) cp$/;
+  const cost=[...parts.filter(part=>price.test(part)).map(part=>'值 '+coins(+price.exec(part)[1])),...parts.includes('consumed')?['用掉']:[]].join('，');
+  return parts.flatMap(part=>part==='V'?['言语']:part==='S'?['姿势']:part.startsWith('M')?['材料'+(cost?'（'+cost+'）':'')]:[]).join('、');
+}
 
 export const properties={F:'灵巧',L:'轻型',T:'投掷',V:'多用',H:'重型','2H':'双手',A:'弹药',LD:'装填',R:'触及'};
 export const masteries={Vex:'侵扰',Topple:'失衡',Slow:'缓速',Sap:'弱化',Nick:'迅击',Push:'推离',Graze:'擦掠',Cleave:'横扫'};

@@ -15,7 +15,7 @@ public sealed partial class StandardCombatEngine
 
     private static void Surrender(Campaign c, CombatUnit unit, ContentEffect[] effects, string text)
     {
-        Body(unit).Yielded = true;
+        Body(unit).Yielded = true; Body(unit).Fleeing = null;
         if (c.Combat!.ActiveActorId == unit.Id) unit.ActionAvailable = unit.BonusActionAvailable = unit.ReactionAvailable = false;
         ContentRuntime.Apply(c, effects);
         Add(c, "yield", unit.Id, text, displayText: text);
@@ -24,19 +24,24 @@ public sealed partial class StandardCombatEngine
     // The host's call, between decisions: never inside a pending reaction, save or queued turn.
     public Resolution Yield(Campaign c, string unitId, string reason)
     {
-        var b = Board(c);
-        if (b.Status != "active" || b.Standard?.Wait is not null || c.StandardCombatFlow?.Steps.Count > 0)
-            throw new GameException("invalid_yield", "现在不能处理投降：还有人的反应或豁免没结算完。", 409);
-        var unit = b.Units.FirstOrDefault(u => u.Id == unitId);
-        if (unit is null || !Enemy(unit) || unit.Withdrawn || Body(unit).Dead || unit.HitPoints <= 0 || Body(unit).Yielded)
-            throw new GameException("invalid_yield", "只有还站着、没有离场、也没投降过的敌人可以投降。", 409);
-        if (string.IsNullOrWhiteSpace(reason) || reason.Length > 200)
-            throw new GameException("invalid_yield", "写明投降的缘由（200 字内）。", 409);
-        int before = b.LogSequence;
+        var unit = Breakable(c, unitId, reason); int before = Board(c).LogSequence;
         Surrender(c, unit, YieldProfile(c, unit)?.Effects ?? [], $"{unit.Name}放下武器，投降了。");
         Finish(c);
         BoardCombat.Commit(c);
         return Result(c, "combat.yield", before);
+    }
+    // A foe whose will the host may rule on now: still standing, and nothing half settled on the board.
+    private static CombatUnit Breakable(Campaign c, string unitId, string reason)
+    {
+        var b = Board(c);
+        if (b.Status != "active" || b.Standard?.Wait is not null || c.StandardCombatFlow?.Steps.Count > 0)
+            throw new GameException("invalid_yield", "现在不能处理投降和逃跑：还有人的反应或豁免没结算完。", 409);
+        var unit = b.Units.FirstOrDefault(u => u.Id == unitId);
+        if (unit is null || !Enemy(unit) || unit.Withdrawn || Body(unit).Dead || unit.HitPoints <= 0 || Body(unit).Yielded)
+            throw new GameException("invalid_yield", "只有还站着、没有离场、也没投降过的敌人可以投降或逃跑。", 409);
+        if (string.IsNullOrWhiteSpace(reason) || reason.Length > 200)
+            throw new GameException("invalid_yield", "写明他为什么不打了（200 字内）。", 409);
+        return unit;
     }
 
     // Both sides stop: the foes take the party's surrender, or a bargain is struck with blades still out. Nobody has won,

@@ -14,7 +14,7 @@ public static class PartyConditions
     public static bool Captive(Campaign c)
     {
         var living = PartyEngine.Characters(c).Where(p => !GameLifecycle.Dead(c, p.Id)).Select(p => p.Character).ToArray();
-        return living.Any(Bound) && living.All(ch => Bound(ch) || ch.HitPoints <= 0);
+        return living.Length > 0 && living.All(ch => Bound(ch) || ch.HitPoints <= 0);
     }
 
     public static Resolution Set(Campaign c, PartyConditionRequest request)

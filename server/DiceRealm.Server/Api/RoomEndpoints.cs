@@ -31,8 +31,9 @@ internal static class RoomEndpoints
                     : context.GetEndpoint()?.Metadata.GetMetadata<AccountEndpoints.LoginAdmission>() is not null
                         ? RateLimitPartition.GetFixedWindowLimiter("account-login", _ => Window(120))
                         : RateLimitPartition.GetNoLimiter("other"));
+            // Several players at one address may be making characters, and each page asks again every 25 seconds.
             options.AddPolicy("room-join", context => RateLimitPartition.GetFixedWindowLimiter(
-                context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => Window(20)));
+                context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => Window(40)));
             options.AddPolicy("account-login", context => RateLimitPartition.GetFixedWindowLimiter(
                 context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => Window(20)));
         });

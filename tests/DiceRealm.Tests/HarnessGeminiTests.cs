@@ -616,7 +616,7 @@ internal static class HarnessGeminiTests
     public static async Task ProtectedFailureNoticeKeepsSettledEffects()
     {
         foreach (var rejection in new[] { HarnessModelRejection.TransportLimit, HarnessModelRejection.BudgetUnknown,
-            HarnessModelRejection.ContextPreparation, HarnessModelRejection.ContextLimit })
+            HarnessModelRejection.ContextLimit })
         {
             var model = new Model((n, _) => n == 1
                 ? Tool("world_record", new NarrativeHarnessArgs("已经保存的公开对话。", [], Complete: false))

@@ -7,7 +7,7 @@ public static class NaturalActions
     public const int ExplorationSeconds = 6;
     public sealed record Choice(string Key, string Label, string Cost, string Effect, string Resource = "", int Spend = 0,
         int Dice = 0, int Die = 0, int Bonus = 0, string ItemId = "", string Condition = "", bool Maximize = false, string SpellSource = "", string TargetId = "", string Target = "",
-        string Note = "", SheetCast? Cast = null);
+        string Note = "", SheetCast? Cast = null, CandidateForm? Form = null);
     public static int ClassLevel(Character c, string id) => c.Advancement is not null
         ? c.Advancement.Classes.SingleOrDefault(s => s.ClassId == id)?.Level ?? 0
         : c.Build is not null ? c.Build.ClassId == id ? c.Level : 0
@@ -35,7 +35,7 @@ public static class NaturalActions
         var result = new List<Choice>();
         int fighter = ClassLevel(ch, "fighter");
         if (missing > 0 && fighter > 0 && Resource(ch, "Second Wind") > 0)
-            result.Add(new("second-wind", "回气 Second Wind · 治疗自身", "Second Wind ×1", "heal", "Second Wind", 1, 1, 10, fighter));
+            result.Add(new("second-wind", "回气 · 治疗自身", "Second Wind ×1", "heal", "Second Wind", 1, 1, 10, fighter));
         // Divine Sense: for 10 minutes the paladin knows of celestials, fiends and undead within 60 feet (the DM tells what is there).
         if (ChannelDivinity.CanSense(ch) && !ChannelDivinity.Sensing(c, ch))
             result.Add(new("divine-sense", "神圣感知 Divine Sense", "附赠动作；引导神力 ×1", "sense", ChannelDivinity.Paladin, 1,
@@ -46,7 +46,7 @@ public static class NaturalActions
             foreach (var plan in ExplorationSpells.Plans(c))
                 result.Add(new(plan.Key, ExplorationSpells.Label(c, plan), plan.Card.Level == 0 ? "戏法" : MagicItems.Spent(plan.Source), "spell",
                     plan.Source.Resource, plan.Source.Resource == "" ? 0 : 1, SpellSource: plan.Source.Id,
-                    TargetId: plan.Targets is [var one] && one != c.ActingActorId ? one : "", Target: ExplorationSpells.Targets(c, plan), Note: ExplorationSpells.Note(c, plan), Cast: ExplorationSpells.Way(c, plan)));
+                    TargetId: plan.Targets is [var one] && one != c.ActingActorId ? one : "", Target: ExplorationSpells.Targets(c, plan), Note: ExplorationSpells.Note(c, plan), Cast: ExplorationSpells.Way(c, plan), Form: ExplorationSpells.Form(c, plan)));
         // The party travels together, so a living companion is within reach outside a fight.
         foreach (var (id, companion) in PartyEngine.Characters(c).Where(p => p.Id != c.ActingActorId && !GameLifecycle.Dead(c, p.Id)))
             Touch(c, sheet, companion, id, companion.Name, result);
@@ -61,27 +61,27 @@ public static class NaturalActions
             Add(new("stabilize", "急救 · 稳定" + name, HealersKit.Left(ch) is > 0 and var uses ? $"1 个动作；医疗包 ×1（剩 {uses} 次），不用检定" : "1 个动作；DC10 感知（医药）检定", "stabilize"));
         // Bardic Inspiration: a companion holds one die for an hour, spent on a failed D20 Test (RollAids).
         if (id != "" && target.HitPoints > 0 && ClassLevel(ch, "bard") > 0 && Resource(ch, "Bardic Inspiration") > 0 && RollAids.HeldDie(c, target) is null)
-            Add(new("bardic-inspiration", $"诗人激励 Bardic Inspiration · 给{name}一颗 d{RollAids.BardicDie(ch)}", "附赠动作；Bardic Inspiration ×1",
+            Add(new("bardic-inspiration", $"吟游激励 · 给{name}一颗 d{RollAids.BardicDie(ch)}", "附赠动作；Bardic Inspiration ×1",
                 "inspire", "Bardic Inspiration", 1, Die: RollAids.BardicDie(ch), Note: "一小时内，" + name + "的一次 D20 检定失败时可加上这颗骰"));
         // Preserve Life: the Bloodied are healed up to half their Hit Points, this one first.
         if (ChannelDivinity.CanPreserve(ch) && ChannelDivinity.Preservable(target.HitPoints, target.MaxHitPoints))
-            Add(new(ChannelDivinity.Preserve, "维持生命 Preserve Life · 先治疗" + name, "魔法动作；引导神力 ×1", "preserve", ChannelDivinity.Cleric, 1,
+            Add(new(ChannelDivinity.Preserve, "维持生命 · 先治疗" + name, "魔法动作；引导神力 ×1", "preserve", ChannelDivinity.Cleric, 1,
                 Note: string.Join("，", Preserved(c, id).Select(s => PartyEngine.CharacterFor(c, s.Id).Name + "恢复" + s.Amount + "点生命"))));
         // Divine Spark heals another creature.
         if (id != "" && missing > 0 && ChannelDivinity.CanSpark(ch))
-            Add(new("divine-spark", "神圣火花 Divine Spark · 治疗" + name, "魔法动作；引导神力 ×1", "heal", ChannelDivinity.Cleric, 1,
+            Add(new("divine-spark", "神圣火花 · 治疗" + name, "魔法动作；引导神力 ×1", "heal", ChannelDivinity.Cleric, 1,
                 ChannelDivinity.SparkDice(ch), 8, CharacterEngine.Ability(ch, "wisdom")));
         if (missing > 0 && Resource(ch, "Healing Hands") > 0 && ch.Build?.SpeciesId == "aasimar")
-            Add(new("healing-hands", "治愈之手 Healing Hands · 治疗" + name, "Healing Hands ×1；熟练加值颗 d4", "heal", "Healing Hands", 1, ch.ProficiencyBonus, 4));
+            Add(new("healing-hands", "治愈之手 · 治疗" + name, "Healing Hands ×1；熟练加值颗 d4", "heal", "Healing Hands", 1, ch.ProficiencyBonus, 4));
         if (ClassLevel(ch, "paladin") > 0)
         {
             int pool = Resource(ch, "Lay on Hands"), maximum = Math.Min(missing, pool);
             // Highest useful amount first; every lower exact amount remains a legal candidate for oneself.
             for (int points = Math.Min(100, maximum); points >= 1; points--)
                 if (id == "" || points == maximum || points is 1 or 5)
-                    Add(new("lay-on-hands/" + points, "圣疗 Lay on Hands · " + (id == "" ? "自愈" : "治疗" + name) + " " + points + " 点", "Lay on Hands 治疗池 " + points + " 点", "heal", "Lay on Hands", points, Bonus: points));
+                    Add(new("lay-on-hands/" + points, "圣疗 · " + (id == "" ? "自愈" : "治疗" + name) + " " + points + " 点", "Lay on Hands 治疗池 " + points + " 点", "heal", "Lay on Hands", points, Bonus: points));
             if (pool >= 5 && target.Conditions.Contains("Poisoned"))
-                Add(new("lay-on-hands/poison", "圣疗 Lay on Hands · 解除" + name + "中毒", "Lay on Hands 治疗池 5 点；不恢复 HP", "condition", "Lay on Hands", 5, Condition: "Poisoned"));
+                Add(new("lay-on-hands/poison", "圣疗 · 解除" + name + "中毒", "Lay on Hands 治疗池 5 点；不恢复 HP", "condition", "Lay on Hands", 5, Condition: "Poisoned"));
         }
         // The adventure's potions: one that only heals is offered to the wounded.
         foreach (var item in ch.Inventory.Where(i => i.Quantity > 0 && i.Magic?.Potion is { } p && (missing > 0 || p.Minutes > 0 || p.Cures is { Length: > 0 } || p.Exhaustion)))
@@ -99,7 +99,7 @@ public static class NaturalActions
                 spell.Resource != "" && spell.Remaining <= 0 || spell.Ability == "") continue;
             string cost = spell.Resource == "" ? "该来源无需法术资源" : MagicItems.Spent(spell);
             foreach (string condition in new[] { "Blinded", "Deafened", "Paralyzed", "Poisoned" }.Where(target.Conditions.Contains))
-                Add(new("restore/" + spell.Id + "/" + condition, "次级复原术 Lesser Restoration · 解除" + name + " " + condition + "（" + spell.Source + " · " + cost + "）",
+                Add(new("restore/" + spell.Id + "/" + condition, "次级复原术 · 解除" + name + " " + condition + "（" + spell.Source + " · " + cost + "）",
                     cost + "；需能发声", "condition", spell.Resource, spell.Resource == "" ? 0 : 1, Condition: condition, SpellSource: spell.Id,
                     Cast: new(spell.SpellId, spell.Name, target.Name, StandardCombatEngine.CureName(condition), spell.Resource == "" ? "" : cost, "解除" + StandardCombatEngine.CureName(condition) + "。", 0)));
         }
@@ -183,7 +183,7 @@ public static class NaturalActions
         string rollText = selected.Dice == 0 ? "" : selected.Maximize ? $"最大骰面 {selected.Dice}d{selected.Die}={selected.Dice * selected.Die}；"
             : $"{selected.Dice}d{selected.Die} [{string.Join(", ", rolls)}]；";
         string effect = selected.Effect == "heal" ? rollText + $"恢复值 {total}，实际恢复 {healed} HP（{(selected.Target == "" ? "" : selected.Target + " ")}{target.HitPoints}/{target.MaxHitPoints}）。"
-            : selected.Effect == "inspire" ? $"{selected.Target}获得一颗 d{selected.Die} 诗人激励骰，一小时内一次 D20 检定失败时可加上它。"
+            : selected.Effect == "inspire" ? $"{selected.Target}获得一颗 d{selected.Die} 吟游激励骰，一小时内一次 D20 检定失败时可加上它。"
             : selected.Effect == "sense" ? selected.Note + "，持续 10 分钟。"
             : "已解除 " + selected.Condition + "；未恢复 HP。";
         string spent = selected.ItemId != "" ? "已消耗 1 瓶。" : selected.Spend > 0 ? $"已消耗 {selected.Resource} ×{selected.Spend}。" : "未消耗法术资源。";

@@ -48,31 +48,36 @@ public static partial class IntentContexts
     public static ActionCandidate[] SelectCandidates(ActionCandidate[] candidates, string text, bool everyChoice = true)
     {
         var terms = Terms(text);
-        // "Spell / target · choice": one spell spelled out for every target and skill is a crowd of its own.
-        static (string Name, string Choice) Parts(ActionCandidate value)
-        {
-            string label = RuleNames.Label(value.Label); int at = label.LastIndexOf(" · ", StringComparison.Ordinal);
-            return (label.Split(" / ")[0], at < 0 ? "" : label[(at + 3)..].Split('（')[0]);
-        }
-        var crowds = candidates.Where(v => v.Category == "effect").GroupBy(v => Parts(v).Name).Where(g => g.Count() > 6).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        // One spell spelled out for every target and pick is a crowd of its own.
+        static string Of(ActionCandidate value) => value.Form?.Of ?? value.Id;
+        static string Spell(ActionCandidate value) => RuleNames.Label(value.Form?.Of ?? value.Label).Split(" / ")[0];
+        var crowds = candidates.Where(v => v.Category == "effect").GroupBy(Spell).Where(g => g.Count() > 6).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
         // A dozen ways to change gear, or one spell in thirty forms, crowd out the choice that matters (and a healing spell out of
         // the list): they come up when the words touch them, or on asking for every choice.
         bool Wanted(ActionCandidate value, int score) => value.Category switch
         {
             "equipment" => score > 0,
-            "effect" when Parts(value) is var (name, choice) && crowds.Contains(name) => Score(terms, name + " " + choice) > 0,
+            "effect" when Spell(value) is var name && crowds.Contains(name) => Score(terms, name + " " + RuleNames.Label(value.Form?.Pick ?? "")) > 0,
             _ => true
         };
+        // The forms of one thing stand and fall together, and take one place on the list (Build).
         return candidates.Select((value, order) => (value, order, score: Score(terms, RuleNames.Label(value.Label) + " " + RuleNames.Text(value.Details.TargetLabel))))
-            .Where(x => everyChoice || Wanted(x.value, x.score))
+            .GroupBy(x => Of(x.value)).Select(g => (Forms: g.Select(x => x.value).ToArray(), order: g.Min(x => x.order), score: g.Max(x => x.score), wanted: g.Any(x => Wanted(x.value, x.score))))
+            .Where(x => everyChoice || x.wanted)
             // A fight that can begin always can: a long spell list never pushes its start out.
-            .OrderByDescending(x => x.value.Action?.Kind == "combat.start").ThenByDescending(x => Wanted(x.value, x.score)).ThenByDescending(x => x.score).ThenBy(x => x.order).Take(MaximumCandidates).Select(x => x.value).ToArray();
+            .OrderByDescending(x => x.Forms[0].Action?.Kind == "combat.start").ThenByDescending(x => x.wanted).ThenByDescending(x => x.score).ThenBy(x => x.order).Take(MaximumCandidates).SelectMany(x => x.Forms).ToArray();
+    }
+    private static IntentOptionView[] Views(ActionCandidate[] candidates)
+    {
+        static ActionDetails Told(ActionDetails d, string note) => new(Bounded(RuleNames.Text(d.TargetLabel), 100), Bounded(RuleNames.Text(d.Cost), 160),
+            Bounded(RuleNames.Text(d.Range), 120), Bounded(RuleNames.Text(note), 220));
+        return candidates.GroupBy(x => x.Form?.Of ?? x.Id).Select(g => g.ToArray()).Select(forms => forms is [{ Form: { } form } first, _, ..]
+            ? new IntentOptionView("", Bounded(RuleNames.Label(form.Of), 120), first.Category, Told(first.Details, form.Note)) { Choices = forms.ToDictionary(x => RuleNames.Label(x.Form!.Pick), x => x.Id) }
+            : new IntentOptionView(forms[0].Id, Bounded(RuleNames.Label(forms[0].Label), 120), forms[0].Category, Told(forms[0].Details, forms[0].Details.Note))).ToArray();
     }
     public static IntentContext Build(Campaign c, string text, IntentClarification[] clarifications, ActionCandidate[] candidates, bool combatOnly = false)
         => new(text, clarifications, Player(c, text + " " + string.Join(" ", clarifications.Select(x => x.Answer)), combatOnly),
-            candidates.Select(x => new IntentOptionView(x.Id, Bounded(RuleNames.Label(x.Label), 120), x.Category,
-                new(Bounded(RuleNames.Text(x.Details.TargetLabel), 100), Bounded(RuleNames.Text(x.Details.Cost), 160),
-                    Bounded(RuleNames.Text(x.Details.Range), 120), Bounded(RuleNames.Text(x.Details.Note), 220)))).ToArray()) { Commands = candidates };
+            Views(candidates)) { Commands = candidates };
 
     public static PlayerActionContext Player(Campaign c, string relatedText, bool combatOnly = false)
     {
@@ -108,7 +113,7 @@ public static partial class IntentContexts
     {
         if (value is null || value.Decision is not ("action" or "clarify" or "adjudicate") || value.CandidateIds is null ||
             value.CandidateIds.Length > 6 || value.CandidateIds.Distinct().Count() != value.CandidateIds.Length ||
-            value.CandidateIds.Any(id => !context.Candidates.Any(c => c.Id == id)) || value.Question is null ||
+            value.CandidateIds.Any(id => !context.Candidates.Any(c => c.Ids.Contains(id))) || value.Question is null ||
             value.Question.Length > 240 || value.Question.Any(char.IsControl) ||
             value.Decision == "action" && value.CandidateIds.Length != 1 ||
             value.Decision == "clarify" && string.IsNullOrWhiteSpace(value.Question) ||

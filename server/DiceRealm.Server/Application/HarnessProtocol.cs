@@ -159,7 +159,7 @@ public interface IHarnessModel
 
 // Only a trusted model adapter may assert that no generation happened: it was never sent, or the provider refused the
 // one request outright (Refused, by its HTTP status). In-process port contract, never evidence derived from error strings.
-public enum HarnessModelRejection { Disabled, Endpoint, Contract, ContextLimit, Quota, Credentials, TransportLimit, BudgetUnknown, ContextPreparation, Refused }
+public enum HarnessModelRejection { Disabled, Endpoint, Contract, ContextLimit, Quota, Credentials, TransportLimit, BudgetUnknown, Refused }
 public sealed class HarnessModelNotSentException(HarnessModelRejection reason) : Exception("Model generation rejected before send.")
 {
     public string Code { get; } = reason switch
@@ -171,7 +171,6 @@ public sealed class HarnessModelNotSentException(HarnessModelRejection reason) :
         HarnessModelRejection.ContextLimit => "harness_context_limit",
         HarnessModelRejection.TransportLimit => "harness_transport_limit",
         HarnessModelRejection.BudgetUnknown => "harness_context_budget_unknown",
-        HarnessModelRejection.ContextPreparation => "harness_context_preparation_failed",
         HarnessModelRejection.Quota => "harness_model_quota_exceeded",
         HarnessModelRejection.Refused => "harness_model_refused",
         _ => throw new ArgumentOutOfRangeException(nameof(reason))
@@ -232,5 +231,13 @@ public static class HarnessJson
         if (Encoding.UTF8.GetByteCount(Serialize(value)) > maximum)
             throw new GameException("harness_context_limit", "运行上下文超过限制；不会自动压缩或再次外发。", 409);
     }
-    public static GameException Conflict(string code) => new(code, "运行无法继续。请查看已保存的结果；不会自动重试、重掷或替换版本。", 409);
+    // What a player can run into says what to do; the rest are the host's own faults, told by their code.
+    public static GameException Conflict(string code) => new(code, code switch
+    {
+        "intent_pending" or "harness_waiting_consent" => "先处理眼前的事，再说下一步。",
+        "opening_required" => "开场还没写好，写好再说第一句。",
+        "stale_version" or "combat_session_changed" or "opening_context_changed" => "局面刚变过，请再试一次。",
+        "intent_unavailable" or "intent_option_unavailable" or "roll_unavailable" => "这一步已经不用做了。",
+        _ => "这一步没有完成，已经发生的事都保存着。"
+    }, 409);
 }

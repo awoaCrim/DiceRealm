@@ -32,6 +32,13 @@ function peopleRecords(snapshot,said,face){
     last:shown.length?h('section.world-over',{},h('h4.sheet-group',{},'阵营好感'),h('ul.world-over-list',{},...shown.map(f=>h('li',{},f.name,h('small',{},String(f.score??0)))))):null};
 }
 
+// Where the party has been, in the order they came there; what the host wrote about a place stands in its own record.
+function placeRecords(snapshot,said){
+  const written=(snapshot.worldMemory||[]).filter(m=>m.kind==='place'),nodes=new Map((snapshot.map?.nodes||[]).map(n=>[n.id,n]));
+  return {first:(snapshot.visitedScenes||[]).map(id=>nodes.get(id)).filter(n=>n&&!written.some(m=>m.sceneId===n.id||m.name===n.title)&&said(n.title))
+    .map(n=>record(null,n.title,n.state==='current'?'在这里':''))};
+}
+
 // Shown inside a titled window (the player's journal, the host's world record), so it has no page head.
 // ctx.face(person): the picture of somebody the adventure knows, or null.
 export function renderWorld(mount,ctx,kind='quest'){
@@ -39,7 +46,8 @@ export function renderWorld(mount,ctx,kind='quest'){
   mount.addEventListener('dispose',()=>{disposed=true;},{once:true});
   const lead=(kind,query)=>{
     const said=(...texts)=>!query||texts.some(text=>String(text||'').includes(query));
-    return kind==='quest'?questRecords(ctx.snapshot,said):kind==='npc'?peopleRecords(ctx.snapshot,said,ctx.face||(()=>null)):{};
+    return kind==='quest'?questRecords(ctx.snapshot,said):kind==='npc'?peopleRecords(ctx.snapshot,said,ctx.face||(()=>null))
+      :kind==='place'?placeRecords(ctx.snapshot,said):{};
   };
   mount.append(worldMemoryCard(ctx,()=>disposed,{dialogs:createDialogHost(mount),selectedKind:kind,lead}));
 }

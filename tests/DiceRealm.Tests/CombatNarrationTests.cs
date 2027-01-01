@@ -42,7 +42,7 @@ internal static class CombatNarrationTests
         Check.Equal("1. 阿瓜攻击弗林：命中。弗林承受12点穿刺伤害。阿瓜看准了弗林的破绽。", deeds[0]);
         Check.True(deeds[1].StartsWith("2. 弗林：", StringComparison.Ordinal) && !System.Text.RegularExpressions.Regex.IsMatch(deeds[1], "[A-Za-z]"), deeds[1]);
         // The report's page names no tool or field it is not given.
-        foreach (string absent in new[] { "actions_propose", "encounter_engage", "combat_yield", "combat_condition", "ask_player", "story_advance", "combat_return", "names.", "agent.", "table.", "dmChecklist", "board", "left" })
+        foreach (string absent in new[] { "actions_propose", "encounter_engage", "combat_condition", "ask_player", "story_advance", "combat_return", "names.", "agent.", "table.", "dmChecklist", "board", "left" })
             Check.True(!HarnessRuleBook.Report.Contains(absent, StringComparison.Ordinal), absent);
         Check.True(HarnessRuleBook.Report.Length * 4 < HarnessRuleBook.For(true).Length);
         // "Small or Medium" is a person of ordinary size.

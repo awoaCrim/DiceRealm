@@ -20,6 +20,7 @@ class Element {
     return node;
   }
   append(...nodes){nodes.forEach(n=>{if(n==null||n===false)return;this.appendChild(n);});}
+  get childElementCount(){return this.children.length;}
   replaceWith(...nodes){const list=this.parentNode.childNodes,at=[...list].indexOf(this),after=[...list].slice(at+1),host=this.parentNode;for(const n of [this,...after])n.remove();host.append(...nodes,...after);}
   replaceChildren(...nodes){this.children=[];this._text='';this.append(...nodes.map(node=>node!==null&&typeof node==='object'?node:{__text:true,textContent:String(node)}));}
   removeChild(node){this.children=this.children.filter(c=>c!==node);return node;}

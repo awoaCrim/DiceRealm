@@ -64,15 +64,18 @@ public static class HarnessHistoryContexts
     public const int MaximumRelatedGroups = 2;
     public const int MaximumDetailedSummaries = 3;
 
-    public static HarnessHistoryContext RequiredOnly(HarnessHistoryContext history) => history with
+    // Too much for one request although nothing is summarized yet: the older half of what may go stays behind, and the host is told
+    // so. Null when only what this round needs is left. The round never waits for a summary; one is made beside it, for the next.
+    public const string ShortenedNotice = " The oldest exchanges not yet summarized are left out here for size; ctx_search and ctx_expand read them.";
+    public static bool Shortened(HarnessHistoryContext history) => history.Notice.EndsWith(ShortenedNotice, StringComparison.Ordinal);
+    public static HarnessHistoryContext? Shorter(HarnessHistoryContext history)
     {
-        Audiences = history.Audiences.Select(a => a with
-        {
-            Summaries = [], RelatedOriginalSupplements = [],
-            Raw = a.Raw.Concat(a.RelatedOriginalSupplements.Select(s => s.Original))
-                .Where(s => history.ProtectedOriginals.Contains(s.Source)).DistinctBy(s => s.Source).ToArray()
-        }).ToArray()
-    };
+        var loose = history.Audiences.SelectMany(a => a.Raw).Where(s => !history.ProtectedOriginals.Contains(s.Source)).OrderBy(s => s.Version).ToArray();
+        if (loose.Length == 0) return null;
+        var left = loose.Take((loose.Length + 1) / 2).Select(s => (s.Audience, s.Source)).ToHashSet();
+        return history with { Audiences = [.. history.Audiences.Select(a => a with { Raw = [.. a.Raw.Where(s => !left.Contains((s.Audience, s.Source)))] })],
+            Notice = Shortened(history) ? history.Notice : history.Notice + ShortenedNotice };
+    }
 
     public static void Validate(HarnessHistoryContext history, int version, string actor, string scope)
     {

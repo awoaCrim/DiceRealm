@@ -33,6 +33,13 @@ test('narration is laid out whole and revealed a character at a time, pausing at
   assert.equal(shown(node),'雨停了。「走吧」');assert.equal(node.querySelector('.reveal-rest'),null);assert.equal(done,1);
 });
 
+test('what can be done with the words is there from the start',()=>{
+  const time=clock(),reveal=createReveal(time);
+  const node=h('div.msg.msg-private',{},h('div.msg-c',{},h('p',{},h('span',{},'钥匙。')),h('div.msg-share-row',{},h('button',{},h('span',{},'告诉队友')))));
+  reveal.add('p');reveal.attach('p',node);
+  assert.equal(node.querySelector('button').querySelector('.reveal-rest'),null);assert.equal(node.querySelectorAll('.reveal-rest')[0].textContent,'钥匙。');
+});
+
 test('a label stays as it is; only the text after it is revealed',()=>{
   const time=clock(),reveal=createReveal(time);
   const node=h('div.msg.msg-private',{},h('div.msg-c',{},h('p',{},h('span.secret-tag',{},'仅你可见'),h('span',{},'钥匙。'))));
@@ -52,9 +59,15 @@ test('the ground under the host\'s own words shows with their first letter, not 
 });
 
 test('a fight that is over stays up until the story goes on, and is not gone back into',()=>{
-  let on=null;const calls=[],feed={setFight:(id,o)=>calls.push([id,o?.since??null]),wentOn:()=>on},column=createFightColumn(()=>feed);
+  let on=null,reading=true;const time=clock(),calls=[],feed={setFight:(id,o)=>calls.push([id,o?.since??null]),wentOn:()=>on,revealing:()=>reading},column=createFightColumn(()=>feed,time);
   column.follow('f');column.follow(null);assert.deepEqual(calls,[['f',null]],'its last words stay');
-  on=12;column.follow(null);column.follow(null);assert.deepEqual(calls,[['f',null],[null,12]]);
+  // The host has gone on already: the last words are read out first, then left a moment.
+  on=12;column.follow(null);column.follow(null);time.step();assert.deepEqual(calls,[['f',null]]);
+  reading=false;time.step();assert.deepEqual(calls,[['f',null]]);assert.ok(time.step()>=3000);
+  assert.deepEqual(calls,[['f',null],[null,12]]);assert.equal(time.pending,0);
+  // Whoever acts is done with them.
+  calls.length=0;on=null;reading=true;column.follow('g');column.follow(null);on=20;column.follow(null,{now:true});
+  assert.deepEqual(calls,[['g',null],[null,20]]);
 });
 
 test('a redraw continues the reveal on the new node; finish shows everything; a second message waits its turn',()=>{

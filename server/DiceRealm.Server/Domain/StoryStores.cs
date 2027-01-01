@@ -8,7 +8,7 @@ namespace DiceRealm.Server.Domain;
 // SceneId: where it was left; empty for one of the adventure's that nobody has moved.
 public sealed record StorePlace(string Id, string Name, string Kind, bool WithParty, string SceneId = "",
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Gone = false);
-public sealed record StoreItem(string ItemId, string Name, int Quantity, string Unit = "件", string Look = "");
+public sealed record StoreItem(string ItemId, string Name, int Quantity, string Unit = "", string Look = "");
 // Store: one there is; empty for a new one. With: goes along or stays here. Gone: sold, lost or handed over; Goods: what becomes of all
 // that lies in it then, "gone" with it or unloaded "here".
 public sealed record PartyStoreRequest(string Reason, string Store = "", string Name = "", string Kind = "", bool? With = null, bool Gone = false, StoreItem[]? Items = null, string? Goods = null);
@@ -34,6 +34,13 @@ public static class StoryStores
         place.WithParty || (place.SceneId.Length > 0 ? place.SceneId == c.SceneId : written?.SceneIds.Contains(c.SceneId) == true);
     public static StorePlace? Here(Campaign c, string? id) => id is { Length: > 0 } && All(c).FirstOrDefault(x => x.Place.Id == id) is { Place: not null } found && IsHere(c, found.Place, found.Written) ? found.Place : null;
 
+    // Why one cannot be reached: it is no more, or it stands somewhere else.
+    public static string Away(Campaign c, string? id) =>
+        c.Stores?.FirstOrDefault(p => p.Id == id) is { Gone: true } gone ? gone.Name + "已经不在了。"
+        : All(c).FirstOrDefault(x => x.Place.Id == id) is { Place: { } place } x ? $"{place.Name}留在了{Stands(c, x.Place, x.Written)}，不在这里。" : "没有这个放东西的地方。";
+    private static string Stands(Campaign c, StorePlace place, ContentStock? written) => Revealed.PublicPlace(c, place.SceneId.Length > 0 ? place.SceneId
+        : written!.SceneIds.FirstOrDefault(s => s == c.SceneId) ?? written.SceneIds.FirstOrDefault(c.VisitedScenes.Contains) ?? written.SceneIds[0]);
+
     // Goes along with the party from here, or stays where the party is now.
     public static void Move(Campaign c, StorePlace place, bool with) => Keep(c, place with { WithParty = with, SceneId = with ? "" : c.SceneId });
     // The party is led away without what it had with it.
@@ -49,7 +56,7 @@ public static class StoryStores
         StorePlace place; string told;
         if (request.Store is { Length: > 0 })
         {
-            place = Here(c, request.Store) ?? throw Invalid("这里没有这个储物点，照 stores 里 here=true 的 id 填。");
+            place = Here(c, request.Store) ?? throw Invalid(Away(c, request.Store) + "照 stores 里 here=true 的 id 填。");
             if (request.Gone) return Done(Gone(c, place, request.Goods));
             if (request.With == true && !Moves(place)) throw Invalid(place.Name + "是个地方，带不走，东西可以拿出来。");
             told = request.With is not { } with || with == place.WithParty ? "" : with ? $"队伍带上了{place.Name}。" : $"{place.Name}留在了这里。";
@@ -75,7 +82,7 @@ public static class StoryStores
     private static string Gone(Campaign c, StorePlace place, string? goods)
     {
         var held = StorySupplies.In(c, place, c.Adventure?.Stocks?.FirstOrDefault(s => s.Id == place.Id)).Where(s => s.Remaining > 0).ToArray();
-        string list = string.Join("、", held.Select(s => $"{(s.ItemId.Length > 0 ? PlayCatalog.ItemName(s.ItemId) : s.Name)} {s.Remaining} {s.Unit}"));
+        string list = string.Join("、", held.Select(s => $"{s.Called} {s.Left}"));
         if (held.Length > 0 && goods is not ("gone" or StorySupplies.Here)) throw Invalid($"{place.Name}里还有{list}：跟着一起没了写 goods=gone，卸下来留在这里写 goods=here。");
         if (goods == StorySupplies.Here) foreach (var s in held) StorySupplies.SetDown(c, s.ItemId, s.Name, s.Remaining, s.Unit, s.Look);
         c.StorySupplies = c.StorySupplies?.Where(s => s.Source.Kind != StorySupplies.Stock || s.Source.Id != place.Id).ToList();
@@ -87,8 +94,8 @@ public static class StoryStores
     // the host's to bring up.
     public static StoreView[]? View(Campaign c) => All(c).Where(x => x.Written is null || x.Place.WithParty || c.Stores?.Any(p => p.Id == x.Place.Id) == true || StorySupplies.Touched(c, x.Place.Id))
         .Select(x => new StoreView(x.Place.Id, x.Place.Name, x.Place.Kind, x.Place.WithParty, IsHere(c, x.Place, x.Written),
-            x.Place.WithParty ? "" : Revealed.PublicPlace(c, x.Place.SceneId.Length > 0 ? x.Place.SceneId : x.Written!.SceneIds.FirstOrDefault(s => s == c.SceneId) ?? x.Written.SceneIds.FirstOrDefault(c.VisitedScenes.Contains) ?? x.Written.SceneIds[0]),
-            [.. StorySupplies.In(c, x.Place, x.Written).Where(s => s.Remaining > 0).Select(s => new StoredView(s.Id, s.ItemId, s.ItemId.Length > 0 ? PlayCatalog.ItemName(s.ItemId) : s.Name, s.Remaining, s.Unit, StorySupplies.Look(c, s)))], Moves(x.Place))).ToArray() is { Length: > 0 } stores ? stores : null;
+            x.Place.WithParty ? "" : Stands(c, x.Place, x.Written),
+            [.. StorySupplies.In(c, x.Place, x.Written).Where(s => s.Remaining > 0).Select(s => new StoredView(s.Id, s.ItemId, s.Called, s.Remaining, s.Unit, StorySupplies.Look(c, s)))], Moves(x.Place))).ToArray() is { Length: > 0 } stores ? stores : null;
 
     private static GameException Invalid(string message) => new("invalid_party_store", message + "什么都没有改。");
 }

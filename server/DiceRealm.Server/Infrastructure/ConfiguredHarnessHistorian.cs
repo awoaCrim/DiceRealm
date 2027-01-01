@@ -42,13 +42,16 @@ public sealed class ConfiguredHarnessHistorian(AiConfigurationStore settings, IH
             能照抄的句子就照抄，只删掉重复的、后来已经改变的和了结了的小事；人物、承诺、线索和没解决的事都留下。
             detailed 写两三小段（六七百字上下），brief 写一小段，不用数字数。
             """ + "\n" + Rules;
+        // JSON mode is refused unless the input says "json" in small letters, and a gateway that takes the system prompt for
+        // instructions leaves only the material itself to say it.
+        private const string Reply = "json";
         public Task<HarnessHistoryText> Consolidate(HarnessHistorySummary[] older, Func<CancellationToken, Task> authorize,
             string campaignId, CancellationToken ct)
         {
             if (!Enabled) throw new HarnessModelNotSentException(HarnessModelRejection.Disabled);
             if (older.Length < 2 || older.Select(s => (s.Scope, s.Audience)).Distinct().Count() != 1)
                 throw new HarnessModelNotSentException(HarnessModelRejection.Contract);
-            return Ask(ConsolidationInstruction, HarnessProviderJson.Serialize(new { notes = older.Select(s => s.Detailed) }), authorize, campaignId, ct);
+            return Ask(ConsolidationInstruction, HarnessProviderJson.Serialize(new { reply = Reply, notes = older.Select(s => s.Detailed) }), authorize, campaignId, ct);
         }
         public Task<HarnessHistoryText> Summarize(HarnessHistoryFragment[] sources, Func<CancellationToken, Task> authorize,
             string campaignId, CancellationToken ct)
@@ -57,7 +60,7 @@ public sealed class ConfiguredHarnessHistorian(AiConfigurationStore settings, IH
             if (sources.Length == 0 || sources.Any(s => !s.ClosedForSummary) || sources.Select(s => s.Audience).Distinct().Count() != 1 ||
                 sources.Select(s => s.Source).Distinct().Count() != sources.Length)
                 throw new HarnessModelNotSentException(HarnessModelRejection.Contract);
-            return Ask(Instruction, HarnessProviderJson.Serialize(new { sources = HarnessProviderContext.Lean(sources).Select(HarnessHistorySources.Noted) }), authorize, campaignId, ct);
+            return Ask(Instruction, HarnessProviderJson.Serialize(new { reply = Reply, sources = HarnessProviderContext.Lean(sources).Select(HarnessHistorySources.Noted) }), authorize, campaignId, ct);
         }
         private async Task<HarnessHistoryText> Ask(string instruction, string data, Func<CancellationToken, Task> authorize, string campaignId, CancellationToken ct)
         {

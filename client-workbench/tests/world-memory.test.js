@@ -206,6 +206,15 @@ test('world page shows recorded information, keeping host secrets and correction
   assert.equal(guestMount.querySelectorAll('button').some(b=>b.textContent==='纠正这条信息'),false);guestMount.dispatchEvent({type:'dispose'});
 });
 
+test('the places page lists where the party has been, by the names it knows, and nowhere else',async()=>{
+  document.body.replaceChildren();const {renderWorld}=await import('../src/world.js');
+  const guest=drive(false,'live-places',undefined,4),mount=document.createElement('div');
+  Object.assign(guest.ctx.snapshot,{visitedScenes:['b','a'],map:{nodes:[{id:'a',title:'地精小径',state:'current'},{id:'b',title:'林间弯道',state:'visited'},{id:'c',title:'凡达林',state:'discovered'}]}});
+  renderWorld(mount,guest.ctx,'place');await settle();
+  assert.match(mount.textContent,/林间弯道.*地精小径.*在这里/s);assert.doesNotMatch(mount.textContent,/凡达林|还没有地点/);
+  mount.dispatchEvent({type:'dispose'});
+});
+
 test('legacy narrative correction acknowledgements clear only their matching draft',()=>{
   const scope='narrative-ack',key=draftKey(scope,'adventure-correction:12');
   const original=JSON.stringify({revision:'new-revision',version:9,sequence:12,dirty:true,text:'再改'});

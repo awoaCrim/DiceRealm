@@ -43,6 +43,21 @@ internal static class CaptivityTests
         return Task.CompletedTask;
     }
 
+    // A beaten party that lies there unconscious can be carried off, ropes or no ropes; one on its feet, or all dead, cannot.
+    public static Task TheUnconsciousCanBeCarriedOff()
+    {
+        var c = Bound(out string host); Check.True(!PartyConditions.Captive(c));
+        foreach (string id in new[] { host, "guest" })
+        {
+            Check.True(!PartyConditions.Captive(c));
+            PartyEngine.SetCharacter(c, id, PartyEngine.CharacterFor(c, id) with { HitPoints = 0, Conditions = ["Unconscious", "Prone"], Dying = new(0, 0, true) });
+        }
+        Check.True(PartyConditions.Captive(c));
+        foreach (string id in new[] { host, "guest" }) PartyEngine.SetCharacter(c, id, GameLifecycle.Kill(PartyEngine.CharacterFor(c, id), 0));
+        Check.True(!PartyConditions.Captive(c));
+        return Task.CompletedTask;
+    }
+
     // Whoever goes with the party is where it is, and stays where the adventure has them once the party gets there.
     public static Task CompanionsGoWhereThePartyGoes()
     {

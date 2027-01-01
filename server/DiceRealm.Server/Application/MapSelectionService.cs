@@ -10,7 +10,7 @@ internal sealed record HarnessMapSelectArgs(string MapId, int MapVersion);
 internal sealed record HarnessPartyRestArgs(string Kind, string Until = "", string[]? Agreed = null);
 internal sealed record HarnessPartyAwardArgs(string Reason, int Experience, PartyAwardItem[]? Items);
 internal sealed record HarnessPartyTakenArgs(string SceneId, int Seconds, bool Escorted, string Reason);
-internal sealed record HarnessCombatYieldArgs(string UnitId, string Reason);
+internal sealed record HarnessCombatYieldArgs(string UnitId, string Reason, bool Flee = false, string? To = null);
 internal sealed record HarnessCombatTruceArgs(string Reason);
 internal sealed record HarnessCombatReturnArgs(string Reason);
 internal sealed record HarnessAdventureReadArgs(string Id);

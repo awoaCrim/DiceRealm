@@ -105,16 +105,16 @@ internal static class HostOnlyCampaignTests
         Check.Equal(sourceBefore, await State(h, owner));
         Check.Equal(0, dice.Count); Check.Equal(0, model.Calls);
     }
-    public static async Task InitialRecruitmentAndFourPlayerCapacity()
+    public static async Task InitialRecruitmentAndCapacity()
     {
         await using var h = await Host.Start();
         var blank = await Create(h, new { name = "Recruit before content" });
-        for (int i = 1; i <= 4; i++) await Join(h, blank, "Player " + i);
+        for (int i = 1; i <= PartyEngine.Seats; i++) await Join(h, blank, "Player " + i);
         h.Http.DefaultRequestHeaders.Authorization = new("Bearer", blank.AccessToken);
         var full = (await h.Get(blank.Snapshot.Id))!;
-        Check.True(full.Character is null); Check.Equal(4, full.Party!.Members.Length);
-        string fifth = h.Player("fifth");
-        await Error(await h.JoinRoom(fifth, new(await h.OpenRoom(blank.AccessToken, full.Id), Host.RoomPassword, Id(), FullCreationTests.Named("Fifth"))), HttpStatusCode.Conflict, "party_unavailable");
+        Check.True(full.Character is null); Check.Equal(PartyEngine.Seats, full.Party!.Members.Length);
+        string late = h.Player("late");
+        await Error(await h.JoinRoom(late, new(await h.OpenRoom(blank.AccessToken, full.Id), Host.RoomPassword, Id(), FullCreationTests.Named("Late"))), HttpStatusCode.Conflict, "party_unavailable");
         var doc = TestContent.Document with { Scenes = TestContent.Document.Scenes.Select(s => s with { SafeRest = false }).ToArray() };
         var unsafeStart = await Create(h, new { name = "Recruit unsafe start", adventure = doc, prompts = TestContent.Prompts, startImmediately = true });
         await Join(h, unsafeStart, "First explorer");

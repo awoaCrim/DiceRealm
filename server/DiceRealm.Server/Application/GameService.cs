@@ -239,6 +239,7 @@ public sealed partial class GameService(
         List<PromptCallTrace> promptCalls, string rollId = "", string intentId = "", int namingVersion = NpcNames.Version, bool useCurrentBoardMap = true)
     {
         if (intent is not null) PartyRest.RequirePlayerAction(intent.Kind);
+        if (intent?.Kind == "travel") await ClearToLeave(campaign);
         var beforeCharacters = ActivityRecords.Capture(campaign);
         long originTime = campaign.ElapsedSeconds;
         var originScene = Adventure.Current(campaign);
@@ -337,8 +338,8 @@ public sealed partial class GameService(
         return world with { Npcs = world.Npcs.Select(n => specs.TryGetValue(n.Id, out var spec) ? n with { Portrait = npcPortraits.View(spec) } : n).ToArray(), Faces = Faces(campaign) };
     }
 
-    // A foe who talks, or stands on the map, before (or without) a fight has a face too, and so has whoever the host brought in. Only names the table has read speaking
-    // or sees on the board are looked up, so nobody learns from it who else is about.
+    // A foe who talks, or stands on the map, before (or without) a fight has a face too, and so has whoever the host brought in. Only names the table has read speaking,
+    // was shown or sees on the board are looked up, so nobody learns from it who else is about.
     private const int HeardEvents = 200;
     private FaceView[]? Faces(Campaign campaign)
     {
@@ -347,7 +348,7 @@ public sealed partial class GameService(
         // Only fights somebody was met of have given names.
         var faces = Encounters(campaign).Where(e => campaign.GivenNames?.Any(g => g.EncounterId == e.Id) == true || e.Enemies.Any(foe => foe.Kind is not null))
             .SelectMany(e => e.Enemies.Where(foe => foe.NpcId is null).Select(foe => (Name: NpcNames.InstanceName(campaign, e, foe), Foe: foe, In: e)))
-            .Where(v => met.Contains(v.Name)).DistinctBy(v => v.Name)
+            .Where(v => met.Contains(v.Name) || Revealed.Shown(campaign, v.In)).DistinctBy(v => v.Name)
             .Select(v => Face(campaign, v.In, v.Foe) is { } face ? new FaceView(v.Name, face, NpcNames.Kind(campaign, v.Foe)) : null).OfType<FaceView>();
         // Whoever the host brought in is painted once they have spoken, and keeps the face in the journal after that.
         var others = NpcNames.Taken(campaign);
@@ -453,36 +454,71 @@ public sealed partial class GameService(
             .Where(m => m.CurrentScene && m.Status == "ready" && m.Published && m.Edition == "player").ToArray();
         var map = maps.FirstOrDefault(m => m.Id == SharedBoard.SelectedMapId(campaign)) ?? maps.FirstOrDefault();
         if (map is null) return;
-        var anchor = Entrance(campaign, map);
         // The dead stay where they fell: nobody moves their piece, and it must not hold back the living.
         var members = PartyEngine.Characters(campaign).Where(p => !GameLifecycle.Dead(campaign, p.Id)).ToArray();
         if (members.Length == 0) return;
+        if (Standing(campaign, map, 0, 1) is null)
+        {
+            LiftPieces(campaign, map);
+            return;
+        }
+        // On an overview only the party is shown, wherever it is by now (ShowPieces).
+        if (Overview(map)) LiftPieces(campaign, map);
         var footing = Footing(map);
+        // Nobody arrives on top of whoever stands or lies here.
+        if (footing is not null)
+            footing.Taken.UnionWith((campaign.Board?.Entities ?? []).Where(e => members.All(m => m.Id != e.ActorId))
+                .Select(e => SharedBoard.PlacementOn(e, map.Id)).Where(p => p is { OnMap: true }).Select(p => footing.At(new(p!.X, p.Y))).OfType<(int, int)>());
         var spawns = members.Select((member, i) =>
         {
-            var at = MapExits.Arrival(anchor, i, members.Length);
+            var at = Standing(campaign, map, i, members.Length)!;
             if (footing?.At(at) is { } cell) at = footing.Centre(footing.Take(cell));
             return new BoardSpawn("", "creature", new("player", member.Id), new(member.Character.Name), at.X, at.Y, member.Id);
         }).ToArray();
         SharedBoard.Execute(campaign, map, new(Guid.NewGuid().ToString(), campaign.Version, map.Id, "spawn", Spawns: spawns), narrator: true, controlPlayers: true, arrival: true);
+        // Who has gone elsewhere since (a companion left behind) is not here any more.
+        var gone = ContentRuntime.World(campaign).Npcs.Where(n => n.SceneId != campaign.SceneId).Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        LiftPieces(campaign, map, e => e.Source.Kind == "npc" && gone.Contains(e.Source.Id));
+        BackToPosts(campaign);
         ShowPieces(campaign, ContentRuntime.World(campaign).Npcs.Where(n => Companions.With(campaign, n.Id) && n.SceneId == campaign.SceneId)
             .Select(n => (new BoardSource("npc", n.Id), n.PublicName)));
     }
 
+    // Where one of the party stands on this map: on the place's own mark; else where the way they came by enters the picture, or at
+    // its middle, when the picture was drawn of this place. A picture that came with the adventure shows more than this place: without
+    // a mark nobody knows where they are on it, and nobody is drawn there.
+    private BoardPoint? Standing(Campaign c, MapAssetView map, int member, int members) =>
+        mapCatalog.PlaceOf(c.Id, map.Id, c.SceneId) is { } spot ? MapExits.Around(spot, member, members)
+            : Overview(map) ? null : MapExits.Arrival(Entrance(c, map), member, members);
+
+    // A picture that came with the adventure shows many places at once, walls and all, and says nothing of where one may stand.
+    private static bool Overview(MapAssetView map) => map.ImportSource is not null && map.Purpose != "tactical";
+
+    private static void LiftPieces(Campaign c, MapAssetView map, Func<BoardEntity, bool>? which = null)
+    {
+        if (c.Board is not { } board) return;
+        for (int i = 0; i < board.Entities.Count; i++)
+            if (which?.Invoke(board.Entities[i]) != false && SharedBoard.PlacementOn(board.Entities[i], map.Id) is { OnMap: true } at) board.Entities[i] = SharedBoard.WithPlacement(board.Entities[i], at with { OnMap = false });
+    }
+
     private static BoardPoint? Entrance(Campaign c, MapAssetView map) => map.Specification?.GenerationBasis?.Exits.FirstOrDefault(e => e.SceneId == c.CameFrom)?.Anchor;
 
-    // A map of this place that was drawn after the party got here has nobody of it yet: they stand where they came in.
-    // Reads show it at once; the next write keeps it.
-    private static void SettleParty(Campaign c, MapAssetView map)
+    // A map of this place that was drawn after the party got here has nobody of it yet, nor has whoever joined since: they stand
+    // where they came in. Reads show it at once; the next write keeps it.
+    private void SettleParty(Campaign c, MapAssetView map)
     {
-        if (c.Board is not { } board || CombatEngine.InCombat(c) || !map.CurrentScene || map.Status != "ready" || !map.Published || map.Edition != "player") return;
-        var pieces = PartyEngine.Characters(c).Where(p => !GameLifecycle.Dead(c, p.Id)).Select(p => board.Entities.FindIndex(e => e.ActorId == p.Id)).Where(i => i >= 0).ToArray();
-        if (pieces.Any(i => SharedBoard.PlacementOn(board.Entities[i], map.Id) is not null)) return;
-        for (int i = 0; i < pieces.Length; i++)
+        if (CombatEngine.InCombat(c) || !map.CurrentScene || map.Status != "ready" || !map.Published || map.Edition != "player") return;
+        var members = PartyEngine.Characters(c).Where(p => !GameLifecycle.Dead(c, p.Id)).ToArray();
+        var spawns = new List<BoardSpawn>();
+        for (int i = 0; i < members.Length; i++)
         {
-            var at = MapExits.Arrival(Entrance(c, map), i, pieces.Length);
-            board.Entities[pieces[i]] = SharedBoard.WithPlacement(board.Entities[pieces[i]], new(map.Id, at.X, at.Y, true, []));
+            string id = members[i].Id;
+            if (SharedBoard.PlacementOn(c.Board?.Entities.Find(e => e.ActorId == id), map.Id) is not null) continue;
+            if (Standing(c, map, i, members.Length) is not { } at) return;
+            spawns.Add(new("", "creature", new("player", id), new(members[i].Character.Name), at.X, at.Y, id));
         }
+        if (spawns.Count > 0)
+            SharedBoard.Execute(c, map, new(Guid.NewGuid().ToString(), c.Version, map.Id, "spawn", Spawns: [.. spawns]), narrator: true, controlPlayers: true, arrival: true);
     }
 
     public static string Text(string? value, int max, string field)

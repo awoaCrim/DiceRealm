@@ -13,6 +13,7 @@ test('engine prices read as the turn budget says them', ()=>{
   assert.equal(costText('1 个 Utilize 动作（穿脱盾牌）'),'动作（穿脱盾牌）');
   assert.equal(costText('1 个 Help 动作；DC10 Wisdom (Medicine)'),'动作 · DC10 感知 (医药)');
   assert.equal(costText('1 附赠动作 + Second Wind ×1'),'附赠动作 + 回气 ×1');
+  assert.equal(costText('1 附赠动作; Free: hunter-s-mark [class:ranger] ×1'),'附赠动作 · 免费施放 ×1');
   assert.equal(costText('15 尺移动'),'15 尺移动');
   assert.equal(costText('0 秒'),'');
 });

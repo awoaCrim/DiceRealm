@@ -30,6 +30,9 @@ test('the roll card asks for consent and closing it is not cancelling',()=>{
   assert.equal(card.space(),false,'a stale roll is never rolled by a key');
   host.querySelector('.pl-card-link').dispatchEvent('click');assert.deepEqual(calls,['roll','cancel-roll'],'it can still be cancelled');
   card.hide();assert.equal(card.view,null);assert.equal(calls.length,2,'closing sends nothing');
+  const save={...roll,available:true,preview:{...roll.preview,testKind:'save',skill:''}};
+  card.show({kind:'roll',roll:save,ready:true,busy:false,note:''});assert.equal(host.querySelector('.pl-card-link'),null,'a save is not called off');
+  card.show({kind:'roll',roll:{...save,available:false},ready:false,busy:false,note:'情况已变化'});assert.ok(host.querySelector('.pl-card-link'),'unless the story has left it behind');
 });
 
 test('put away, a card waits as a plate until it is pressed or something else is asked',()=>{
@@ -47,7 +50,7 @@ test('the roll card names each term of the modifier',()=>{
   const {host,card}=setup();
   const parts=[{kind:'ability',value:3},{kind:'proficiency',value:2}];
   card.show({kind:'roll',roll:{...roll,preview:{...roll.preview,parts}},ready:true,busy:false,note:''});
-  assert.equal(host.querySelector('.pl-formula').textContent,'d20+3力量+2熟练=+5加值');
+  assert.equal(host.querySelector('.pl-formula').textContent,'d20+3力量+2熟练');
 });
 
 test('a death save shows how far it has come, and where the throw took it',()=>{
@@ -76,6 +79,9 @@ test('a landed die is read for a while; a pointer that only lies there holds not
   t.mock.timers.tick(4400);assert.equal(card.landing,false,'the pointer still lies where the die was pressed');
   // Moved over the card, somebody is reading it.
   throwOne();t.mock.timers.tick(5000);el.dispatchEvent('pointermove');t.mock.timers.tick(5000);assert.equal(card.landing,true);t.mock.timers.tick(1100);assert.equal(card.landing,false);
+  // It is not held for ever by a hand that will not lie still, and does not vanish under the eyes of somebody still reading.
+  throwOne();for(let i=0;i<20;i++){t.mock.timers.tick(1000);el.dispatchEvent('pointermove');}assert.equal(card.landing,false);
+  throwOne();t.mock.timers.tick(4000);card.hurry();t.mock.timers.tick(1000);assert.equal(card.landing,true);card.hurry();t.mock.timers.tick(300);assert.equal(card.landing,false);
   // Something else waits to be decided; or the player presses on.
   throwOne();card.hurry();t.mock.timers.tick(2500);assert.equal(card.landing,false);
   throwOne();document.dispatchEvent('pointerdown');assert.equal(card.landing,true,'not while it falls');t.mock.timers.tick(1700);document.dispatchEvent('pointerdown');assert.equal(card.landing,false);

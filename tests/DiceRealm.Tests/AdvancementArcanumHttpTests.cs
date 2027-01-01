@@ -38,7 +38,7 @@ internal static class AdvancementArcanumHttpTests
                 "消耗秘法奥秘", "隔离夹具", [new CharacterAdjustment("resource", AdvancementSheet.FreeSpell(old), 0)]))).Snapshot;
             var apply = new ApplyAdvancementRequest(Guid.NewGuid().ToString(), s.Version, AdvancementArcanumTests.Replace(s.Character.Required()));
             string before = JsonSerializer.Serialize(s.Character);
-            var preview = await host.Http.PostAsJsonAsync(path + "/character/advancement/preview", new PreviewAdvancementRequest(s.Version, apply.Draft));
+            var preview = await host.Http.PostAsJsonAsync(path + "/character/advancement/preview", new PreviewAdvancementRequest(apply.Draft));
             Check.Equal(HttpStatusCode.OK, preview.StatusCode); Check.True((await preview.Content.ReadFromJsonAsync<AdvancementView>())!.Preview!.CanApply);
             Check.Equal(before, JsonSerializer.Serialize((await host.Get(s.Id))!.Character)); Check.Equal(0, dice.Count);
             string root = host.Root;

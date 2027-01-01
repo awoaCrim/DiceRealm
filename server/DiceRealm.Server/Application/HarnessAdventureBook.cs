@@ -74,8 +74,18 @@ public sealed record HarnessAdventureBook(string ChapterId, string Text, string[
             foreach (var exit in document.Scenes.FirstOrDefault(s => s.Id == at)?.Exits ?? [])
                 if (reached.Add(exit.Target)) ahead.Enqueue(exit.Target);
         // Who waits there and what a creeping party has to beat: a host that looks in early should not make them up.
-        static string Foes(ContentEncounter e) => string.Join("、", e.Enemies.GroupBy(x => (x.Name, Notices: HarnessFoe.Notices(x)))
-            .Select(g => g.Key.Name + (g.Count() > 1 ? "×" + g.Count() : "") + "，被动察觉 " + g.Key.Notices));
+        // What they fight with is written out: somebody elsewhere who speaks of them has it right.
+        static string Arms(ContentEnemy x) => x.Stats?.Attacks is { Length: > 0 } attacks ? "，用" + string.Join("/", attacks.Select(a => a.Label).Distinct(StringComparer.Ordinal)) : "";
+        static string Foes(ContentEncounter e, bool notices = true) => string.Join("、", e.Enemies.GroupBy(x => (x.Name, Arms: Arms(x), Notices: HarnessFoe.Notices(x)))
+            .Select(g => g.Key.Name + (g.Count() > 1 ? "×" + g.Count() : "") + g.Key.Arms + (notices ? "，被动察觉 " + g.Key.Notices : "")));
+        // Who runs by the server's own reckoning: the host need not judge it, and must not write otherwise.
+        static string Runs(ContentEncounter e) => string.Concat(e.Enemies.Where(x => x.Flee is { } f && (f.Fallen is { Length: > 0 } || f.Left > 0 || f.Bloodied) || x.Tactic == "withdraw").GroupBy(x =>
+        {
+            var f = x.Flee; string[] when = x.Tactic == "withdraw" ? ["一开打"] : [.. f!.Fallen is { Length: > 0 } fallen ? new[] { string.Join("、", e.Enemies.Where(y => fallen.Contains(y.Id)).Select(y => y.Name).Distinct()) + "倒下后" } : [],
+                .. f.Left > 0 ? new[] { "他们只剩 " + f.Left + " 个时" } : [], .. f.Bloodied ? new[] { "生命只剩一半时" } : []];
+            return string.Join("或", when) + "就逃" + (f?.To is { } to ? "往 " + to : "走") + (Sets(f?.Effects ?? []) is { Length: > 0 } sets ? " → " + sets : "");
+        }).Select(g => "；" + string.Join("、", g.Select(x => x.Name).Distinct()) + g.Key + "（系统在他的回合自己判定）"));
+        static string Harms(ContentScene s) => string.Concat((s.Hazards ?? []).Select(h => "\n- 地形（系统自己结算）：" + StandardCombatEngine.Told(h)));
         string Name(ContentScene s) => s.Id + "「" + s.Title + "」" + (reached.Contains(s.Id) ? "" : "（现有出口都到不了这里，由你接通）");
 
         var texts = document.Chapters!.Select(Places).SelectMany(p => p).Where(p => p.Key.Length > 0).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
@@ -92,12 +102,13 @@ public sealed record HarnessAdventureBook(string ChapterId, string Text, string[
             text.Append("\n## ").Append(scene.Title).Append("（sourceId=").Append(scene.Id).Append("）\n");
             // A place that repeats its chapter's overview says it once.
             foreach (string line in texts.GetValueOrDefault(scene.Id, "").Split('\n').Where(l => l.Length > 0 && !overview.Contains(l, StringComparison.Ordinal))) text.Append(line).Append('\n');
-            text.Append("\n系统认得的出口、行动和进展：\n- 出口：").AppendJoin("、", scene.Exits.Select(e => e.Target + Note(When(e.When)))).Append('\n');
+            text.Append("\n系统认得的出口、行动和进展：\n- 出口：").AppendJoin("、", scene.Exits.Select(e => e.Target + (e.Side is { } side ? "在" + MapExits.Sides[side].Words + "边" : "") + Note(When(e.When)))).Append('\n');
             foreach (var a in scene.Actions)
                 text.Append("- 行动 ").Append(a.Id).Append("「").Append(a.Label).Append('」').Append(a.Check is { } check ? "DC " + check.Dc : "").Append(Note(When(a.When)))
                     .Append(Sets([.. a.Always, .. a.Success.Effects]) is { Length: > 0 } sets ? " → " + sets : "").Append('\n');
+            if (Harms(scene) is { Length: > 0 } ground) text.Append(ground.TrimStart('\n')).Append('\n');
             if (scene.Encounter is { } fight)
-                text.Append("- 遭遇 ").Append(fight.Id).Append("「").Append(fight.Title.Length > 0 ? fight.Title : fight.StartLabel).Append("」：").Append(Foes(fight)).Append(Note(When(fight.When)))
+                text.Append("- 遭遇 ").Append(fight.Id).Append("「").Append(fight.Title.Length > 0 ? fight.Title : fight.StartLabel).Append("」：").Append(Foes(fight)).Append(Runs(fight)).Append(Note(When(fight.When)))
                     .Append(Sets(fight.Victory.Effects) is { Length: > 0 } sets ? " 解决后 → " + sets : "").Append('\n');
         }
         if (placeOnly) return text.ToString();
@@ -117,7 +128,7 @@ public sealed record HarnessAdventureBook(string ChapterId, string Text, string[
             }
         }
         if (document.Scenes.Where(s => s != scene && !near.Contains(s) && chapter.SceneIds.Contains(s.Id)).ToArray() is { Length: > 0 } rest)
-            text.Append("\n本章其他地点：").AppendJoin("、", rest.Select(Name)).Append('\n');
+            text.Append("\n本章其他地点（括号里是那里的敌人，有人说起他们就照这个说）：").AppendJoin("、", rest.Select(s => Name(s) + (s.Encounter is { } there ? "（" + Foes(there, notices: false) + "）" : ""))).Append('\n');
         if (document.Chapters!.Where(p => p != chapter).ToArray() is { Length: > 0 } others)
             text.Append("\n其他章节：").AppendJoin("、", others.Select(p => p.Id + "「" + p.Title + "」")).Append('\n');
         return text.ToString();

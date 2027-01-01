@@ -38,4 +38,10 @@ test('only the words of somebody who speaks are coloured as speech',()=>{
   assert.deepEqual(said('他们发现了“大宝贝”，便先走一步。'),[]);
   assert.deepEqual(said('〔巴克〕巴克头也没抬，“不打？”'),['“不打？”']);
   assert.deepEqual(said('〔主持〕那过个“察觉”。'),[]);
+  // Corner marks too, a quotation inside the words with them; and what is only words says whose, whatever stands before them.
+  assert.deepEqual(said('〔巴克〕他摇头，「我没见过『黑蜘蛛』。」说完就走。'),['「我没见过『黑蜘蛛』。」']);
+  assert.deepEqual(said('〔巴克〕“他说「别来」。”'),['“他说「别来」。”']);
+  assert.equal(storyParagraphs('〔巴克〕 “不打？”')[0].textContent,'巴克：“不打？”');
+  // 「他」 needs no name before it when the same one had the paragraph above.
+  assert.deepEqual(storyParagraphs('〔巴克〕巴克跪了下来。“别打！”\n\n〔巴克〕他咽了口唾沫，“我说。”').map(n=>n.textContent),['巴克跪了下来。“别打！”','他咽了口唾沫，“我说。”']);
 });

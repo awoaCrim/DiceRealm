@@ -70,8 +70,8 @@ public static class CombatGeometry
     // space looks free, costs what free ground costs, and whoever steps on it is stopped there (StandardCombatEngine.Blunder).
     public static IEnumerable<CombatUnit> Occupants(CombatState b, CombatUnit u, int x, int y) =>
         b.Units.Where(z => z.Id != u.Id && !z.Withdrawn && z.Standard?.Dead != true && z.X == x && z.Y == y && (u.Team == "enemy" || !StandardCombatEngine.LurksFrom(z, u.Id)));
-    // Antilife Shell: a step across its edge, for one it doesn't admit.
-    private static bool Shut(CombatState b, CombatUnit u, int x, int y) => b.Standard?.Zones.Any(z => z.Admits is { } admits && !admits.Contains(u.Id) &&
+    // The end of its chain, and Antilife Shell: a step across its edge, for one it doesn't admit.
+    private static bool Shut(CombatState b, CombatUnit u, int x, int y) => u.Standard?.Tether is { } t && Math.Max(Math.Abs(x - t.X), Math.Abs(y - t.Y)) * 5 > t.Feet || b.Standard?.Zones.Any(z => z.Admits is { } admits && !admits.Contains(u.Id) &&
         z.Cells.Any(xy => xy[0] == x && xy[1] == y) != z.Cells.Any(xy => xy[0] == u.X && xy[1] == u.Y)) == true;
     // Spirit Guardians halves the Speed of the caster's foes in it: Difficult Terrain for them.
     // So is the space of any creature but an ally or a Tiny one. Freedom of Movement and flight: Difficult Terrain costs nothing extra.

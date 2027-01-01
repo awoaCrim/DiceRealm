@@ -127,6 +127,8 @@ internal static class StandardCombatTests
         Check.Equal("血止住了。\n\n〔岚音〕“别动，喘匀了再说。”\n\n" + rest, blocks);
         // The host's own voice is nobody in the story: it needs no name, and it is not where the story stopped.
         Check.Equal("岚音,巴森,巴森", string.Join(",", StoryBlocks.Speech(blocks).Select(s => s.Speaker))); Check.Equal("他说‘等着’。", StoryBlocks.Speech(blocks).ElementAt(1).Words);
+        // What somebody does, sent without a word of theirs, is not put in their mouth; bare words are.
+        Check.Equal("〔艾尔玛·巴森〕巴森低头扫了一眼那点钱。", StoryBlocks.Lines("艾尔玛·巴森", "巴森低头扫了一眼那点钱。").Single()); Check.Equal("〔巴森〕“就这点？”", StoryBlocks.Lines("巴森", "就这点？").Single());
         Check.Equal(blocks, StoryBlocks.Renamed(blocks, name => name)); Check.True(HarnessRuleBook.Rolled(blocks).Contains("停在：「“我就等着。”」"));
         Check.Equal("血止住了。\n\n" + rest, EchoedWords.Drop(blocks, ["岚音"], [healed])); Check.Equal(blocks, EchoedWords.Drop(blocks, ["阿瓜"], [healed]));
         Check.Equal("", HarnessJson.Read<NarrativeHarnessArgs>(JsonSerializer.SerializeToElement(new { narrative = Array.Empty<object>() })).PublicText());
@@ -222,6 +224,18 @@ internal static class StandardCombatTests
         Check.True(P(c).InitiativeRoll == 10 && !StandardCombatEngine.Lurks(E(c)));
         c = Ambush(); c.Events.Add(Seen(1, "player", true, 18)); new CombatEngine(new SequenceDice(10, 10, 20, 15, 3)).Resolve(c, "combat.start", "");
         Check.Equal(3, P(c).InitiativeRoll);
+        // A check that looked for those in hiding finds them all, however well the dice then say they hide; once told to the table everybody knows.
+        foreach (bool told in new[] { false, true })
+        {
+            c = Ambush(); c.PartyMembers.Add(new() { Id = "friend0", TokenHash = "test-only", Character = PlayResources.Ensure(CharacterEngine.Create("Bram", CharacterEngine.Fighter)) });
+            var found = Seen(1, "player", true, 16).Resolution! with { IntentId = "look" };
+            c.PendingRolls.Add(new() { Id = "r", ActorId = "player", IntentId = "look", Label = "", Description = "", Status = "resolved", Result = found,
+                SceneCheck = new(c.SceneId, "wisdom", "Perception", 16, "normal", c.SceneId, "", Finds: foe.Id) });
+            c.Events.Add(Seen(1, "player", false) with { Resolution = found });
+            if (told) c.SharedStories = [new(1, 1, "player", "Arden", "左边两只。", DateTimeOffset.UtcNow, new("event", "e", 1, ""))];
+            new CombatEngine(new SequenceDice(2, 10, 1, 20, 15, 14)).Resolve(c, "combat.start", "");
+            Check.Equal((false, !told), (StandardCombatEngine.LurksFrom(E(c), "player"), StandardCombatEngine.LurksFrom(E(c), "friend0")));
+        }
         // What one of them noticed is that one's: a teammate who did not has no such foe on the page, among the targets or in the records,
         // is caught unawares and struck unseen, until whoever noticed it has a turn and points it out.
         c = Ambush(); c.PartyMembers.Add(new() { Id = "friend0", TokenHash = "test-only", Character = PlayResources.Ensure(CharacterEngine.Create("Bram", CharacterEngine.Fighter)) });
@@ -352,7 +366,7 @@ internal static class StandardCombatTests
         SeatPresence.Saw(c.Id, "friend0");
         Check.True(!Has(c, "combat.cover", "friend0"), "a member at the table plays their own turn");
         // Unless the host moves the table on past them.
-        c.Skipping = true; Check.True(Has(c, "combat.cover", "friend0")); c.Skipping = false;
+        c.SkippedBy = "主持"; Check.True(Has(c, "combat.cover", "friend0")); c.SkippedBy = null;
         SeatPresence.Clock = new ShiftedClock(SeatPresence.Window + TimeSpan.FromSeconds(1));
         try
         {
@@ -509,6 +523,11 @@ internal static class StandardCombatTests
         Check.True(c.Character.Required().Dying is { Stable: true }); Check.True(truce.Summary.Contains("止住血"));
         Check.True(!c.SettledEncounters.Contains(ContentRuntime.AvailableEncounter(c)!.Id)); Check.True(!Has(c, "character.death_save"));
         Check.Throws<GameException>(() => engine.Truce(c, "再停一次"));
+        // What was said to end it is the story's: from the first words after the last thing done in the fight.
+        GameEvent At(int sequence, string kind, string input, params string[] log) => new("e" + sequence, sequence, kind, "", "", "system", DateTimeOffset.UtcNow,
+            new("resolved", kind, "", null, [], CombatLog: log.Length == 0 ? null : [.. log.Select((k, i) => new CombatEntry(i, 1, k, "", ""))]), Origin: new(input, "", kind, "", "", "", "", []));
+        GameEvent[] told = [At(4, "intent.request", "我砍过去。", "attack"), At(5, "intent.narrate", "我砍过去。"), At(6, "intent.request", "开个价。"), At(7, "intent.request", "成交。", "truce"), At(8, "intent.narrate", "成交。")];
+        Check.Equal(6, CombatFights.Talk(told, 3, 8)); Check.True(CombatFights.Talk(told[..3], 3, 6) is null, "Words alone end nothing"); Check.True(CombatFights.Talk([told[0], At(5, "combat.end_turn", "", "truce")], 3, 5) is null, "Nobody spoke");
         return Task.CompletedTask;
     }
     // A written encounter settled before initiative (the foes give up or are talked down) counts as won: its victory
@@ -584,11 +603,14 @@ internal static class StandardCombatTests
         var spells = Enumerable.Range(0, 60).Select(i => new ActionCandidate("spell-" + i, "神圣之光击中他 " + i, "effect", start.Details));
         Check.True(IntentContexts.SelectCandidates([.. spells, start], "祈求神圣之光击中他").Contains(start));
         // One spell in dozens of forms, and gear, wait for words that touch them; a healing spell is always in reach.
-        var guidance = new[] { "铁锋", "岚音" }.SelectMany(who => new[] { "体操", "隐匿", "察觉", "游说", "洞悉" }.Select(skill => new ActionCandidate(who + skill, "神导术 / " + who + " · " + skill + "（牧师）", "effect", start.Details))).ToArray();
+        var guidance = new[] { "铁锋", "岚音" }.SelectMany(who => new[] { "体操", "隐匿", "察觉", "游说", "洞悉" }.Select(skill => new ActionCandidate(who + skill, "神导术 / " + who + " · " + skill + "（牧师）", "effect", start.Details) { Form = new("神导术 / " + who + "（牧师）", skill, "所选技能检定加1d4") })).ToArray();
         var heal = new ActionCandidate("heal", "疗伤术 / 铁锋", "effect", start.Details); var wear = new ActionCandidate("wear", "近战主手 → 连枷", "equipment", start.Details);
         ActionCandidate[] Offered(string words, bool every = false) => IntentContexts.SelectCandidates([.. guidance, wear, heal], words, every);
         Check.True(Offered("我问铁锋怎么看").SequenceEqual([heal])); Check.Equal(12, Offered("我问铁锋怎么看", every: true).Length);
-        Check.True(Offered("给铁锋来个神导术").Length == 11 && Offered("帮他留神，隐匿过去").Count(o => o.Category == "effect") == 3);
+        // The skill is the caster's to pick: every one of them stays open, on one line for each who could be blessed.
+        Check.True(Offered("给铁锋来个神导术").Length == 11 && Offered("帮他留神，隐匿过去").Count(o => o.Category == "effect") == 11);
+        var lines = IntentContexts.Build(stable, "给铁锋来个神导术", [], Offered("给铁锋来个神导术")).Candidates.Where(o => o.Choices is not null).ToArray();
+        Check.True(lines.Length == 2 && lines.All(o => o.Id == "" && o.Choices!.Count == 5 && o.Details.Note.StartsWith("所选技能")) && lines[1].Choices!["察觉"] == "岚音察觉");
         Check.True(Offered("我拔出武器冲过去").SequenceEqual([heal])); Check.True(Offered("换上连枷").Contains(wear));
         var wake = Campaign(hp: 1); var wakeEngine = new CombatEngine(new SequenceDice(20, 1, 15, 4, 20));
         wakeEngine.Resolve(wake, "combat.start", ""); wakeEngine.Resolve(wake, "combat.end_turn", ""); wakeEngine.Resolve(wake, "combat.death_save", "");

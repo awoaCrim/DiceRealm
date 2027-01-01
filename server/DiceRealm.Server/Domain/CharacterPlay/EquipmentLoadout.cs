@@ -167,7 +167,7 @@ public static class EquipmentLoadout
             if (Id(l, slot) != "") Add("clear:" + slot, "清空" + Label(slot), slot);
         }
         foreach (var item in c.Inventory.Where(i => i.Quantity > 0 && PlayCatalog.Equipment(i.Id)?.WeaponCategory is { Length: > 0 })) Add("draw:" + item.Id, "拿在手里 → " + item.Name, "", item.Id);
-        Add("set:melee", "使用近战"); Add("set:ranged", "使用远程");
+        Add("set:melee", "换到近战武器"); Add("set:ranged", "换到远程武器");
         if (PlayCatalog.Equipment(l.MeleeMainHandId)?.Properties.Contains("V") == true)
         { Add("grip:one", "单手握持"); Add("grip:two", "双手握持"); }
         var armor = c.Inventory.FirstOrDefault(i => i.Equipped && i.Quantity > 0 && PlayCatalog.Equipment(i.Id)?.Kind is "LA" or "MA" or "HA");

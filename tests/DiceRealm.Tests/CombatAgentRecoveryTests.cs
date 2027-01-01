@@ -189,6 +189,8 @@ internal static class CombatAgentRecoveryTests
             parentView = await Settled(h, id, before.Id);
             Check.True(parentView.Status == "completed", stage + ":" + parentView.Error);
             var final = h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, battle.ParentActorId, before.Id)!;
+            // What a fight did reaches the host through its state; a run that kept the records themselves would outgrow its limit once many foes move first.
+            foreach (var input in battle.Inputs) Check.True(h.App.Services.GetRequiredService<HarnessRunStore>().Read(id, input.ActorId, input.RunId)!.Turns is { Count: > 1 } turns && !turns.Any(t => t.Contains("\"combatLog\":[")));
             Check.Equal(returnId, final.CombatReturnId); Check.Equal(1, final.Turns.Count(t => t.Contains("\"combatReturn\"")));
             Check.Equal(3, model.Scripted); Check.Equal(2, dice.Count);
             Check.True((await Post<HarnessRunView>(h, id, $"harness/runs/{before.Id}/resume", resume)).Replayed);

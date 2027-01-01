@@ -35,7 +35,7 @@ internal static class CombatAgentMultiplayerTests
             {
                 Check.True(!request.PriorProviderIdentities.Contains(providerIdentity), "another seat's input does not bind this one to its model");
                 Check.Equal(0, request.ProviderHistory.Length); Check.True(!body.Contains("A_NATIVE_PRIVATE"));
-                Check.True(frame.GetProperty("agent").GetProperty("handoff").ValueKind == System.Text.Json.JsonValueKind.Null);
+                Check.True(!frame.GetProperty("agent").TryGetProperty("handoff", out _));
                 return Tool("world_record", new NarrativeHarnessArgs("我方仍守住位置。", [], Private: "B_PRIVATE_DISCOVERY"));
             }
             if (n == 4) return Tool("ask_player", new { question = "你要守住哪位同伴？" });
@@ -162,13 +162,16 @@ internal static class CombatAgentMultiplayerTests
 
     // The next player acts while the host still tells the last one's turn; that telling covers what it was shown, the next one
     // the rest. Whose turn it is is heard at once; a teammate's words meanwhile go into the next telling.
-    public static async Task PlayGoesOnWhileTheHostTells()
+    public static Task PlayGoesOnWhileTheHostTells() => HeldTelling(flee: false);
+    // And that a foe breaks and runs is the telling's to see to in the same way.
+    public static Task ATellingMayHaveAFoeRun() => HeldTelling(flee: true);
+    private static async Task HeldTelling(bool flee)
     {
         var document = StandardCombatTests.Document();
         string startLabel = RuleNames.Label(document.Scenes.Single(s => s.Id == "causeway").Encounter!.StartLabel);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var told = new List<string[]>(); bool hold = false;
+        var told = new List<string[]>(); bool hold = false; string breaks = "", offered = "";
         var model = new Model(async (_, request, ct) =>
         {
             var frame = HarnessExecutionProtocolTests.Frame(request); var agent = frame.GetProperty("agent");
@@ -177,6 +180,13 @@ internal static class CombatAgentMultiplayerTests
             bool narrating = agent.TryGetProperty("narration", out var narration) && narration.ValueKind == System.Text.Json.JsonValueKind.Object;
             if (narrating && narration.GetProperty("pending").GetBoolean())
             {
+                if (breaks.Length > 0)
+                {
+                    offered = string.Join(",", request.Tools.Select(t => t.Name)); string who = breaks; breaks = "";
+                    return flee ? Tool("combat_yield", new { unitId = who, flee = true, reason = "剧本写着他见势不妙就跑。" }) : Tool("combat_yield", new { unitId = who, reason = "剧本写着他见势不妙就降。" });
+                }
+                if (offered.Length > 0) Check.True(frame.GetProperty("combat").GetProperty("units").EnumerateArray().Any(u => flee ? u.TryGetProperty(told.Count == 0 ? "fleeing" : "fledTo", out var runs) && runs.GetString() == (told.Count == 0 ? "最近的出口" : "不知去向")
+                    : u.TryGetProperty("yielded", out var gave) && gave.GetBoolean()), "who has laid down arms or runs is seen");
                 told.Add(frame.TryGetProperty("tell", out var tell) ? tell.GetProperty("deeds").EnumerateArray().Select(d => d.GetString()![3..]).ToArray() : []);
                 if (hold) { hold = false; var gate = release; entered.TrySetResult(); await gate.Task.WaitAsync(ct); }
                 return Tool("world_record", new NarrativeHarnessArgs("战况第" + told.Count + "段。"));
@@ -255,6 +265,21 @@ internal static class CombatAgentMultiplayerTests
         Check.True(!page.Entries.Any(e => e.Voices is { Length: > 0 }));
         var held = (await h.Http.GetFromJsonAsync<AdventureBoard>($"/api/v1/campaigns/{id}/adventure"))!.Words!.Single();
         Check.Equal("我守住左边。", held.Text); Check.Equal("turn", held.State);
+        // The adventure may have a foe give up on what has just come to pass, with nobody asking them to: the telling of that turn sees to it.
+        told.Clear(); breaks = (await h.Get(id))!.Combat!.Units.Single(u => u.Team == "enemy").Id;
+        As(owner); await End();
+        await at(() => told.Count == 1);
+        Check.True(offered.Contains("combat_yield") && !offered.Contains("combat_condition") && !offered.Contains("actions_propose"), offered);
+        // A surrender ends this fight and is told there and then; one who runs does so in the turn now going on, and is told with it.
+        if (flee)
+        {
+            await CombatFlow.Telling(h, owner, 3, guest); As(guest); await End(); As(owner); // whom it runs past: the blow is theirs to strike or let go
+            await Post<ActionResponse>(h, id, "actions/propose", new ActionRequest(Id(), (await h.Get(id))!.Version, "combat.react", "pass"));
+            await at(() => told.Count == 2);
+            Check.True(told[1].Any(d => d.Contains("逃离了战场") || d.Contains("逃走了")), string.Join("|", told[1]));
+        }
+        Check.True(told[^1].Any(d => d.Contains(flee ? "转身要逃" : "投降")), string.Join("|", told[^1]));
+        static async Task at(Func<bool> met) { for (int i = 0; i < 400 && !met(); i++) await Task.Delay(25); Check.True(met(), "the last telling"); }
     }
 
     // A teammate who was away when initiative was called speaks up: the call stands, no one can back out of it alone, and when

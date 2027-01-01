@@ -37,7 +37,10 @@ public static class HarnessProviderContext
     // A turn that has passed, to be written down: nothing is chosen or ruled on in it.
     public static bool Telling(HarnessExecutionFrame frame) => frame.Agent is { Role: "combat", Command: not null };
 
-    public static JsonObject Frame(HarnessExecutionFrame frame, bool showsMap)
+    // The rule book says that what is not listed is empty: so what is empty is not listed.
+    public static JsonObject Frame(HarnessExecutionFrame frame, bool showsMap) { var json = Listed(frame, showsMap); Empty(json); return json; }
+
+    private static JsonObject Listed(HarnessExecutionFrame frame, bool showsMap)
     {
         var json = JsonNode.Parse(HarnessJson.Serialize(frame))!.AsObject();
         json.Remove("history");
@@ -89,6 +92,7 @@ public static class HarnessProviderContext
                     // The name to write is the one called name; the one never to write says so.
                     person["secretName"] = person["name"]!.GetValue<string>(); person["name"] = alias; person.Remove("knownAs");
                 }
+        json.Remove("walkers"); // their names are on world_record's own field
         // Where a way leads nobody has a name for, the choice itself asks for one.
         if (frame.NamelessWays is { } nameless)
         {
@@ -111,8 +115,24 @@ public static class HarnessProviderContext
             json["wrapUp"] = $"这条输入只剩 {left} 次请求。不再做准备：要开战就直接选开战候选；否则马上用 world_record 写出已经发生的事和眼下处境并结束，没做完的留给玩家下一句话。";
         }
         // Last, where it is read last: what this very passage has to tell.
-        if (frame.Agent?.Narration is { Pending: true } narration && Deeds(narration.Records, Fighters(json)) is { Length: > 0 } deeds)
-            json["tell"] = JsonNode.Parse(HarnessProviderJson.Serialize(new { instruction = Tell, words = narration.Words?.Select(w => w.Name + "：" + w.Text), deeds }));
+        if (frame.Agent?.Narration is { Pending: true } narration)
+        {
+            if (Deeds(narration.Records, Fighters(json)) is { Length: > 0 } deeds)
+                json["tell"] = JsonNode.Parse(HarnessProviderJson.Serialize(new { instruction = Tell, words = narration.Words?.Select(w => w.Name + "：" + w.Text), deeds }));
+            // What it has to tell stands there and nowhere else: not as the raw records, nor square by square as the fight's last lines.
+            Drop(json["agent"]?["narration"], "records", "words");
+            int first = narration.Records.Select(r => r.Sequence).DefaultIfEmpty(int.MaxValue).Min();
+            if (json["combat"]?["recent"] is JsonArray recent)
+                foreach (var line in recent.OfType<JsonObject>().Where(r => r["sequence"]?.GetValue<int>() >= first).ToArray()) recent.Remove(line);
+            foreach (var step in (json["dmChecklist"]?["progress"]?["recordedSteps"] as JsonArray ?? []).OfType<JsonObject>())
+                if (step["result"]?["kind"]?.GetValue<string>().StartsWith("combat.", StringComparison.Ordinal) == true) Drop(step["result"], "summary");
+        }
+        else if (frame.Agent?.Done is { } done)
+        {
+            json["agent"]?.AsObject().Remove("done");
+            if (Deeds(done.Records, Fighters(json)) is { Length: > 0 } deeds)
+                json["tell"] = JsonNode.Parse(HarnessProviderJson.Serialize(new { instruction = TellAlong, deeds }));
+        }
         // A passage that only tells what the fight has settled needs who is there and what was done: no sheet, field or offers to choose from.
         if (Telling(frame))
         {
@@ -126,7 +146,6 @@ public static class HarnessProviderContext
                     (JsonNode?)new JsonObject(u.Where(p => Reported.Contains(p.Key) && !(p.Value is JsonValue v && v.TryGetValue<bool>(out var flag) && !flag)).Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone())))).ToArray())
             };
             foreach (var (key, _) in (json["self"] as JsonObject ?? []).ToArray()) if (!Teller.Contains(key)) Drop(json["self"], key);
-            Empty(json);
             return json;
         }
         if (frame.DetailedSelf != false || frame.Self is not { } self) { Magic(json["self"]); Resources(json["self"]); return json; }
@@ -163,15 +182,16 @@ public static class HarnessProviderContext
     {
         if (json["combat"]?["units"] is JsonArray { Count: > 0 } units && json["board"]?["state"]?["tokens"] is JsonArray tokens)
         {
-            var fighting = units.OfType<JsonObject>().Select(u => u["id"]?.GetValue<string>()).ToHashSet();
-            foreach (var token in tokens.OfType<JsonObject>().Where(t => fighting.Contains(t["id"]?.GetValue<string>()) || t["actorId"] is { } actor && fighting.Contains(actor.GetValue<string>())).ToArray())
+            // A fight on ground of its own is not tied to the pieces on the map of the place: there it is the name that says who is who.
+            var fighting = units.OfType<JsonObject>().Select(u => u["id"]?.GetValue<string>()).ToHashSet(); var named = units.OfType<JsonObject>().Select(u => u["name"]?.GetValue<string>()).ToHashSet();
+            foreach (var token in tokens.OfType<JsonObject>().Where(t => fighting.Contains(t["id"]?.GetValue<string>()) || t["kind"]?.GetValue<string>() == "creature" && named.Contains(t["name"]?.GetValue<string>()) || t["actorId"] is { } actor && fighting.Contains(actor.GetValue<string>())).ToArray())
                 tokens.Remove(token);
         }
         foreach (var entry in (json["combat"]?["recent"] as JsonArray ?? []).OfType<JsonObject>())
             if (entry["text"]?.GetValue<string>() is { } text) entry["text"] = RuleNames.Text(text);
     }
     private static readonly HashSet<string> Report = ["kind", "version", "context", "combat", "self", "agent", "party", "fallen", "tell", "wrapUp"];
-    private static readonly HashSet<string> Reported = ["id", "name", "kind", "team", "hitPoints", "maxHitPoints", "conditions", "dead", "stable", "withdrawn"];
+    private static readonly HashSet<string> Reported = ["id", "name", "kind", "team", "hitPoints", "maxHitPoints", "conditions", "dead", "stable", "yielded", "fleeing", "fledTo", "withdrawn"];
     private static readonly HashSet<string> Teller = ["actorId", "id", "name", "species", "className", "identity", "hitPoints", "maxHitPoints", "conditions", "equipmentStatus"];
     // What a magic item does; what it does not do is left out.
     private static void Magic(JsonNode? self)
@@ -206,6 +226,7 @@ public static class HarnessProviderContext
 
     private const string NoInput = "（没有新的玩家输入：把已经结算的战况写成剧情）";
     private const string Tell = "这一段 world_record 要写的就是 deeds：按先后，每一件都写到，不漏、不并掉谁的战果，也不写 deeds 以外的事。句子重新写，不照搬之前的段落。";
+    private const string TellAlong = "deeds 是他这一回合已经做完、桌上还没读到的事。你这次写正文，就先按先后把它们写进去，再写他的话引出的反应；写过以后不再另讲。只是 talk、不写正文时不用管。";
     private static Dictionary<string, string> Fighters(JsonObject json) => (json["combat"]?["units"] as JsonArray ?? []).OfType<JsonObject>()
         .Where(u => u["id"] is not null && u["name"] is not null).ToDictionary(u => u["id"]!.GetValue<string>(), u => u["name"]!.GetValue<string>());
     // The settled records as the things to tell: a blow with what came of it, a walk once, and no bookkeeping. Each says who did it.
@@ -403,10 +424,14 @@ public static class HarnessProviderContext
         Drop(json["dmChecklist"]?["progress"], "notice");
         Drop(json["scenePresentation"], "notice");
         Drop(json["board"], "notice", "coordinates");
-        Drop(json["supplies"], "notice");
+        Drop(json["supplies"], "notice", "sceneId"); Goods(json["supplies"]);
         Drop(json["workingContext"], "coverage");
         // Every place known is in knownScenes, with the id the tools take.
         Drop(json["context"]?["intent"]?["context"], "knownPlaces");
+        // Who is here is told in full in workingContext.
+        var described = (json["workingContext"]?["people"] as JsonArray ?? []).Select(p => p?["name"]?.GetValue<string>()).ToHashSet();
+        if (json["context"]?["intent"]?["context"]?["people"] is JsonArray near)
+            foreach (var person in near.OfType<JsonObject>().Where(p => described.Contains(p["name"]?.GetValue<string>())).ToArray()) near.Remove(person);
         foreach (var candidate in (json["context"]?["intent"]?["candidates"] as JsonArray ?? []).OfType<JsonObject>())
         {
             // Changing gear is its own label; a target the label already names is not named again.
@@ -433,7 +458,8 @@ public static class HarnessProviderContext
             progress.Remove("actorId");
             foreach (var step in (progress["recordedSteps"] as JsonArray ?? []).OfType<JsonObject>())
             {
-                Drop(step["result"], "intentId"); Named(step["result"]);
+                // The lines of a fight are its summary over again, with every square and hit point beside them.
+                Drop(step["result"], "intentId", "combatLog"); Named(step["result"]);
                 if (step["origin"]?["input"]?.GetValue<string>() == input) Drop(step["origin"], "input");
                 Empty(step);
             }
@@ -461,7 +487,7 @@ public static class HarnessProviderContext
                     ["audience"] = Public(s) ? null : "private", ["text"] = s["text"]?.DeepClone() }).ToArray();
             string? ending = battle["ending"]?["entry"]?["text"]?.GetValue<string>();
             battle["units"] = new JsonArray(units.Select(u => (JsonNode)new JsonObject { ["name"] = u["name"]?.DeepClone(), ["team"] = u["team"]?.DeepClone(), ["hitPoints"] = u["hitPoints"]?.DeepClone(),
-                ["conditions"] = u["conditions"]?.DeepClone(), ["withdrawn"] = u["withdrawn"]?.GetValue<bool>() == true ? true : null, ["audience"] = Public(u) ? null : "private" }).ToArray());
+                ["conditions"] = u["conditions"]?.DeepClone(), ["withdrawn"] = u["withdrawn"]?.GetValue<bool>() == true ? true : null, ["fledTo"] = u["fledTo"]?.DeepClone(), ["audience"] = Public(u) ? null : "private" }).ToArray());
             battle["story"] = new JsonArray(story);
             battle["ending"] = ending;
             Drop(battle, "id", "battleId", "actor", "boardLayout", "course", "elapsedSeconds", "sceneId");
@@ -481,9 +507,15 @@ public static class HarnessProviderContext
         try { json = JsonNode.Parse(message.Content) as JsonObject; }
         catch (JsonException) { return message; }
         if (json is null) return message;
-        if (message.Name != "context_read") return Named(json["resolution"]) ? message with { Content = HarnessProviderJson.Serialize(json) } : message;
+        if (message.Name != "context_read")
+        {
+            // What was done is its summary; the lines of the fight say it again with every square and hit point.
+            bool logged = (json["resolution"] as JsonObject)?["combatLog"] is not null; Drop(json["resolution"], "combatLog");
+            return Named(json["resolution"]) || logged ? message with { Content = HarnessProviderJson.Serialize(json) } : message;
+        }
         Authored(json, combat);
         Records(json);
+        if ((json["entries"] as JsonArray)?.FirstOrDefault()?["claimed"] is not null) Goods(json);
         Notices(json);
         if (json["self"] is JsonObject self) { Empty(self); Magic(self); }
         return message with { Content = HarnessProviderJson.Serialize(json) };
@@ -500,6 +532,23 @@ public static class HarnessProviderContext
     {
         if (node is JsonObject o) { o.Remove("notice"); foreach (var (_, child) in o) Notices(child); }
         else if (node is JsonArray a) foreach (var child in a) Notices(child);
+    }
+
+    // What can be taken here, as whoever takes it needs it: what it is called, how much is left and where it lies. Goods the host put
+    // on record itself keep the rest as well, for it is by that they are changed (world_record.supplies).
+    public static JsonObject Good(Domain.StorySupply s)
+    {
+        bool own = s.Source.Kind is Domain.StorySupplies.Stock or Domain.StorySupplies.Left;
+        var row = new JsonObject { ["id"] = s.Id, ["itemId"] = s.ItemId, ["name"] = RuleNames.Name(s.Called), ["remaining"] = s.Remaining, ["unit"] = s.Unit, ["look"] = s.Look };
+        if (s.Source.Kind == Domain.StorySupplies.Stock) row["store"] = s.Source.Id;
+        if (!own) { row["quantity"] = s.Quantity; row["permission"] = s.Permission; row["source"] = JsonNode.Parse(HarnessJson.Serialize(s.Source)); }
+        Empty(row);
+        return row;
+    }
+    private static void Goods(JsonNode? supplies)
+    {
+        if (supplies?["entries"] is JsonArray entries)
+            supplies["entries"] = new JsonArray(entries.Select(e => (JsonNode)Good(e.Deserialize<Domain.StorySupply>(HarnessJson.Options)!)).ToArray());
     }
 
     // The scene's authored entry text does not follow the story; its names say so.

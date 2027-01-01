@@ -31,6 +31,8 @@ export function dropOn(node,take){
 // The giving, taking and sharing offered on the bag's things and beside the teammates. send: one party/hand operation.
 export function createHands({snapshot,send,portrait}){
   const button=(label,run)=>h('button.btn.btn-sm',{type:'button',onclick:run},label);
+  // Settles the fields above it, so it looks like a button among them, not like one more row of a menu.
+  const settle=(label,run)=>h('button.btn.btn-sm.pop-settle',{type:'button',onclick:run},label);
   const count=(label,max,value=1)=>h('label.pop-amount',{},h('span',{},label),h('input',{type:'number',min:'0',max:String(max),value:String(value),inputmode:'numeric'}));
   const read=node=>Math.max(0,Math.floor(Number(node.querySelector('input').value)||0));
   // In a fight things change hands on one's own turn.
@@ -49,7 +51,7 @@ export function createHands({snapshot,send,portrait}){
   return {mates,give,stores,near,stow,
     forStow:(item,store)=>some(item,[store],s=>'放进'+s.name,(s,n)=>stow(item,s,n)),
     forStored:(store,item)=>near().some(s=>s.id===store.id)?some(item,[store],()=>'拿走',(s,quantity)=>send({operation:'fetch',itemId:item.id,quantity,from:s.id})):[],
-    carry:store=>near().some(s=>s.id===store.id)&&(store.moves||store.withParty)?button(store.withParty?'留在这里':'带上',()=>send({operation:'carry',to:store.id,on:!store.withParty})):null,
+    carry:store=>near().some(s=>s.id===store.id)&&(store.moves||store.withParty)?button(store.withParty?'留在这里':'带着走',()=>send({operation:'carry',to:store.id,on:!store.withParty})):null,
     forItem(item){
       if(!free()||!givable(item))return [];
       const whom=[...mates().map(m=>[m.name,n=>give(item,m.id,n),'交给']),...(item.magic?[]:near()).map(s=>[s.name,n=>stow(item,s,n),'放进'])];
@@ -61,7 +63,7 @@ export function createHands({snapshot,send,portrait}){
     forShared:(holder,item)=>free()?some(item,[holder],()=>'拿走',(from,quantity)=>send({operation:'take',itemId:item.id,quantity,from})):[],
     forPurse(mate){
       const parts=[['金',100],['银',10],['铜',1]].map(([name,cp])=>[count(name,9999,0),cp]);
-      return [h('div.pop-coins',{},...parts.map(([node])=>node)),button('给钱',()=>{const cp=parts.reduce((sum,[node,worth])=>sum+read(node)*worth,0);if(cp)send({operation:'give',to:mate.id,cp});})];
+      return [h('div.pop-coins',{},...parts.map(([node])=>node)),settle('给钱',()=>{const cp=parts.reduce((sum,[node,worth])=>sum+read(node)*worth,0);if(cp)send({operation:'give',to:mate.id,cp});})];
     },
     split:(label='平分')=>snapshot().combat?.status!=='active'&&mates().length?h('button.btn.btn-sm.btn-ghost',{type:'button',onclick:()=>send({operation:'split'})},label):null,
     // The party window's own menu: the money shared out, or a teammate, and then what to hand them (`to` opens it).
@@ -75,6 +77,6 @@ export function createHands({snapshot,send,portrait}){
       const pick=h('select',{'aria-label':'物品'},...items.map(i=>h('option',{value:i.id},equipmentName(i.id,i.name)+(i.quantity>1?' ×'+i.quantity:'')))),n=count('数量',9999);
       const chosen=()=>items.find(i=>i.id===pick.value)||items[0],fit=()=>{const max=chosen().quantity-(chosen().equipped?1:0);n.hidden=max<2;n.querySelector('input').max=String(max);n.querySelector('input').value='1';};
       if(items.length){pick.addEventListener('change',fit);fit();}
-      return [h('p.pop-menu-title',{},'给'+mate.name),...(items.length?[pick,n,button('递过去',()=>{const max=Number(n.querySelector('input').max),quantity=Math.min(read(n),max);if(quantity)give(chosen(),mate.id,quantity);})]:[]),...this.forPurse(mate)];
+      return [h('p.pop-menu-title',{},'给'+mate.name),...(items.length?[pick,n,settle('递过去',()=>{const max=Number(n.querySelector('input').max),quantity=Math.min(read(n),max);if(quantity)give(chosen(),mate.id,quantity);})]:[]),...this.forPurse(mate)];
     }};
 }

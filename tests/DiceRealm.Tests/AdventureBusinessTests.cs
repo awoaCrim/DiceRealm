@@ -94,7 +94,7 @@ internal static class AdventureBusinessTests
     }
 
     // A rest one seat asks for waits for the others: each is asked on their own page, a no ends it untouched,
-    // and the last yes rests the party; the asking seat's action then goes on to tell it. What the same words ask next needs no second yes.
+    // and the last yes rests the party; the action that asked then goes on by itself to tell it. What the same words ask next needs no second yes.
     private static async Task PartyRestWaitsForTeammates()
     {
         foreach (string how in new[] { "no", "yes", "left" })
@@ -131,10 +131,8 @@ internal static class AdventureBusinessTests
             Check.True(after.PartyAsk is null, "an answered ask is gone");
             Check.Equal(agree ? clock + 3600 : clock, after.ElapsedSeconds);
             Check.True(after.Events.Any(e => e.Resolution?.Kind == (agree ? "party.rest.short" : "party.declined")), "the outcome is on the story");
+            // The asker's page may be closed by now: the round goes on without it.
             As(owner);
-            var resumed = await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/adventure/sessions/{started.SessionId}/continue",
-                new AdventureActionRequest(Id(), (await h.Get(id))!.Version, ""));
-            Check.Equal(HttpStatusCode.Accepted, resumed.StatusCode);
             await Settled(h, id, started.SessionId, "done");
             Check.Equal(3 + more, model.Calls); Check.Equal(agree ? clock + 3600 * (1 + more) : clock, (await h.Get(id))!.ElapsedSeconds);
         }

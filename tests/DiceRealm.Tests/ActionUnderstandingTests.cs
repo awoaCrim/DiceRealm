@@ -239,6 +239,7 @@ internal static class ActionUnderstandingTests
         Check.Equal("准备 盾牌", RuleNames.Label("准备 Shield"));
         Check.Equal("体质豁免", RuleNames.Text("CON豁免"));
         Check.Equal("来源牧师，消耗2 环法术位 ×1", RuleNames.Text("来源class:cleric，消耗Spell Slots (2nd) ×1"));
+        Check.Equal("来源游侠，消耗免费施放：猎人印记 ×1。", RuleNames.Text("来源class:ranger，消耗Free: hunter-s-mark [class:ranger] ×1。"));
         return Task.CompletedTask;
     }
 

@@ -106,9 +106,9 @@ export function battleRollLine(entry,{nameFor=id=>id,die=()=>null}={}){
   const attack=entry.attack,actor=nameFor(entry.actorId);
   const math=(rolls,selected,modifier,total,bonus=[])=>'d20 '+(rolls.length>1?rolls.join(' / ')+' 取 '+selected:rolls[0])+
     (modifier?(modifier>0?' + ':' − ')+Math.abs(modifier):'')+signedDice(bonus)+' = '+total;
-  // One record, one line: who, what, the total and how it went. The sum behind it is on the line's label.
+  // One record, one line: who, what, the total and how it went. How it went keeps together where the line has to break. The sum behind it is on the line's label.
   const line=(outcome,sum,label,...parts)=>h('div.msg.msg-roll.msg-battle',{'data-outcome':outcome,'data-combat-sequence':String(entry.sequence)},
-    h('p.roll-line.msg-c',{'data-hint':sum},die(),h('span.roll-name',{'data-unit':entry.actorId||null},actor),h('span.roll-label',{},...[label].flat()),...parts.filter(Boolean)));
+    h('p.roll-line.msg-c',{'data-hint':sum},die(),h('span.roll-name',{'data-unit':entry.actorId||null},actor),h('span.roll-label',{},...[label].flat()),h('span.roll-end',{},...parts.filter(Boolean))));
   const total=value=>h('b.roll-total',{},String(value)),edge=roll=>modes[roll.mode]&&roll.mode!=='normal'?h('span.roll-edge',{'data-edge':roll.mode},modes[roll.mode]):null,
     why=roll=>roll.why?[roll.mode==='normal'?'':modes[roll.mode],roll.why].filter(Boolean).join('：'):'';
   if(attack&&Array.isArray(attack.rolls)&&attack.rolls.length){
@@ -157,7 +157,7 @@ export function activityResultItems(entry){
     const logs=result.combatLog||[],key=checkKey(result.check);
     // A save/check may be attached both to Resolution and to its CombatEntry.
     const inLog=key&&logs.some(log=>checkKey(log.check)===key);
-    if(result.check&&!inLog&&(!fallback||!stepChecks.has(key)))items.push({type:'check',check:result.check});
+    if(result.check&&!inLog&&(!fallback||!stepChecks.has(key)))items.push({type:'check',check:result.check,...(result.outcome?{outcome:result.outcome}:{})});
     if(!fallback&&key)stepChecks.add(key);
     for(const log of logs){
       const combatId=log.presentation?.combatId;

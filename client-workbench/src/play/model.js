@@ -1,6 +1,6 @@
 // What the adventure stage shows for one snapshot: book, chapter, party, goal and the notice bar.
 // Pure data so the rules are testable without a page; screen.js only draws the result.
-import {ruleName,buildName,actionLabel,resourceName,shownLabel,checkLabel} from '../rule-labels.js';
+import {ruleName,buildName,backgroundName,actionLabel,resourceName,shownLabel,checkLabel,classLine} from '../rule-labels.js';
 import {orderedCombatUnits,combatUnitConditions} from '../combat-reader.js';
 import * as turn from './turn.js';
 import {playerText} from './wording.js';
@@ -43,11 +43,12 @@ export function chapterModel(s){
 const slug=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,'-');
 // A rail entry's hover card (visual-v3 §5): who this is and how they stand. Same rule as the rail:
 // exact hit points only for oneself (`life` is worked out by the caller), a wound word for the rest.
-function characterCard(c,self,life,extra=[]){
+// `ac`: what stands against a blow now; in a fight that is the battle unit's, with the spells on it.
+function characterCard(c,self,life,extra=[],ac=c.armorClass){
   return {sub:[c.species?buildName('species',slug(c.species),c.species):'',
-      [c.className?ruleName(c.className):'',c.level>0?c.level+' 级':''].filter(Boolean).join(' '),
-      c.background?buildName('background',slug(c.background),c.background):''].filter(Boolean).join(' · '),
-    rows:[['生命',life],Number.isFinite(c.armorClass)?['护甲等级',String(c.armorClass)]:null,...extra,
+      classLine(c),
+      backgroundName(c.background)].filter(Boolean).join(' · '),
+    rows:[['生命',life],Number.isFinite(ac)?['护甲等级',String(ac)]:null,...extra,
       self?null:['装备',[...new Set((c.inventory||[]).filter(i=>i.equipped).map(i=>equipmentName(i.id,i.name)))].join('、')],
       c.concentration?['专注',buildName('spell',c.concentration.spellId)]:null].filter(row=>row?.[1]),
     hint:self?'按 C 查看完整角色':''};
@@ -78,15 +79,18 @@ const savesTag=(successes,failures)=>'死亡豁免 成功'+(successes||0)+' · �
 const savesMark=(successes,failures)=>({[savesTag(successes,failures)]:{saves:[successes||0,failures||0]}});
 // A portrait not drawn (declined when joining) or failed: one's own can be asked for from the party window, the host asks for anybody's.
 const undrawn=(id,c,may)=>may&&['missing','failed','unknown','unavailable'].includes(c?.portrait?.status)?{actorId:id,portraitId:c.portrait.id||'',failureId:c.portrait.status==='missing'?'':c.portrait.failureId||''}:null;
+// Asked for and not there yet.
+const drawing=c=>['pending','generating'].includes(c?.portrait?.status);
 function member(id,c,self,exact=false,revival=''){
   const conditions=c.conditions||[],dead=conditions.includes('Dead'),wound=dead?'死亡':health(c.hitPoints,c.maxHitPoints,true);
   return {wound:WOUND[wound]||'',signs:RULED.has(wound)?[wound]:[],id,self,classId:slug(c.className),speciesId:slug(c.species),name:c.name||'',ac:self&&Number.isFinite(c.armorClass)?c.armorClass:null,
     hp:c.hitPoints,maxHp:c.maxHitPoints,spare:c.temporaryHitPoints||0,health:wound,exact,
     // Death ends every other condition; the wound word says it.
     marks:!dead&&c.dying&&!c.dying.stable?savesMark(c.dying.successes,c.dying.failures):{},
-    tags:dead?[]:[...(c.dying?[c.dying.stable?'已稳定':savesTag(c.dying.successes,c.dying.failures)]:[]),
-      ...conditions.map(ruleName).filter(t=>t!==wound)],status:dead?[]:statusChips(c),conditions:ruled(conditions),
-    draw:undrawn(id,c,self||exact),
+    // The death saves come last, a row of their own under the signs.
+    tags:dead?[]:[...conditions.map(ruleName).filter(t=>t!==wound),
+      ...(c.dying?[c.dying.stable?'已稳定':savesTag(c.dying.successes,c.dying.failures)]:[])],status:dead?[]:statusChips(c),conditions:ruled(conditions),
+    draw:undrawn(id,c,self||exact),drawing:drawing(c),
     card:characterCard(c,self,self||exact?c.hitPoints+' / '+c.maxHitPoints:unhurt(wound),revival?[['复活',revival]]:[])};
 }
 // In a fight the same rail lists the initiative order (visual-v3 §3): own hit points and AC, a wound
@@ -95,9 +99,9 @@ function member(id,c,self,exact=false,revival=''){
 const EFFECTS={sap:'攻势受挫',slow:'减速',vex:'露出破绽',help:'受牵制'};
 // What the words the rulebook has no entry for do.
 export const MEANS={攻势受挫:'下一次攻击检定有劣势',减速:'速度减 10 尺',露出破绽:'打中过它的人下一次攻击它有优势',受牵制:'下一个攻击它的队友有优势',闪避中:'攻击它有劣势，它的敏捷豁免有优势',撤离中:'这回合移动不引发借机攻击',
-  狂暴:'钝击、穿刺、挥砍伤害减半，力量攻击伤害更高',鲁莽攻击:'力量近战攻击有优势，别人攻击它也有优势',稳定瞄准:'这回合下一次攻击有优势，不能再移动',准备攻击:'下回合前，第一个进入攻击范围的敌人会挨它一击',已稳定:'不再做死亡豁免，仍然昏迷'};
+  狂暴:'钝击、穿刺、挥砍伤害减半，力量攻击伤害更高',鲁莽攻击:'力量近战攻击有优势，别人攻击它也有优势',稳定瞄准:'这回合下一次攻击有优势，不能再移动',准备攻击:'下回合前，第一个进入攻击范围的敌人会挨它一击',正在逃跑:'不再出手，轮到它就往外跑；跑出地图之前还能追打',拴着:'走不出链子的长度；够不着人时每轮拽一次，拽开了就全都自由',已稳定:'不再做死亡豁免，仍然昏迷'};
 // The marks a unit stands under (server: CombatMark): a stance it took, worn as a sign of its own, or a spell on it.
-const STANCES=new Set(['dodge','disengage','rage','reckless','steady-aim','ready']);
+const STANCES=new Set(['dodge','disengage','rage','reckless','steady-aim','ready','fleeing','tethered']);
 export const stances=u=>(u.marks||[]).filter(m=>STANCES.has(m.id));
 export const spells=u=>(u.marks||[]).filter(m=>!STANCES.has(m.id));
 // A spell that holds on the board stands beside what the sheet already lists.
@@ -107,16 +111,17 @@ function combatant(u,combat,self,ch,named,exact){
   const st=u.standard||{},mine=u.id===self,wound=st.dead?'死亡':u.withdrawn?'已离场':st.yielded?'投降':unitHealth(u);
   const initiative=Number.isFinite(u.initiative)?['先攻',String(u.initiative)]:null;
   const saving=st.zeroHitPointUnconscious&&!st.dead&&!st.stable;
+  const guard=u.armorClass>0?u.armorClass+(st.holds||[]).reduce((sum,h)=>sum+(h.mods?.ac||0),0):null;
   return {wound:WOUND[wound]||'',signs:RULED.has(wound)?[wound]:[],id:u.id,self:mine,classId:ch?slug(ch.className):'',speciesId:ch?slug(ch.species):'',current:u.id===combat.activeActorId,foe:u.team==='enemy',name:named.name,kind:named.kind,mark:named.mark,gone:['死亡','已离场'].includes(wound),weapon:u.team==='enemy'?u.weapon||'':'',portrait:!!u.portrait,
-    ac:mine&&Number.isFinite(u.armorClass)?u.armorClass+(st.holds||[]).reduce((sum,h)=>sum+(h.mods?.ac||0),0):null,
+    ac:mine?guard:null,
     hp:u.hitPoints,maxHp:u.maxHitPoints,spare:u.standard?.temporaryHitPoints||0,health:wound,
     marks:saving&&!st.dead?savesMark(st.deathSuccesses,st.deathFailures):{},
-    tags:st.dead?[]:[...new Set([saving?savesTag(st.deathSuccesses,st.deathFailures):'',...combatUnitConditions(u),
-      st.stable?'已稳定':'',...stances(u).map(m=>m.label),...(st.masteryEffects||[]).map(e=>EFFECTS[e.kind]||'')])].filter(t=>t&&t!==wound),
+    tags:st.dead?[]:[...new Set([...combatUnitConditions(u),
+      st.stable?'已稳定':'',...stances(u).map(m=>m.label),...(st.masteryEffects||[]).map(e=>EFFECTS[e.kind]||''),saving?savesTag(st.deathSuccesses,st.deathFailures):''])].filter(t=>t&&t!==wound),
     status:st.dead?[]:held(statusChips(ch),u),conditions:ruled([...(st.conditions||[]),...(ch?.conditions||[])]),
-    draw:undrawn(u.id,ch,mine||exact),
+    draw:undrawn(u.id,ch,mine||exact),drawing:drawing(ch),
     // In a fight the battle unit holds the hit points; an enemy has no character to describe.
-    card:ch?characterCard(ch,mine,mine?u.hitPoints+' / '+u.maxHitPoints:unhurt(wound),[initiative].filter(Boolean))
+    card:ch?characterCard(ch,mine,mine?u.hitPoints+' / '+u.maxHitPoints:unhurt(wound),[initiative].filter(Boolean),guard??ch.armorClass)
       :{sub:named.kind||(u.team==='enemy'?'敌人':''),rows:[unhurt(wound)?['伤势',wound]:null,initiative].filter(Boolean),hint:''}};
 }
 // `exact`: the host's table, where every character's hit points are known.
@@ -175,31 +180,38 @@ const REACTS={reaction:'反应',opportunity:'借机攻击',death:'死亡豁免',
 const ABILITY=/^(strength|dexterity|constitution|intelligence|wisdom|charisma)$/i;
 const checkName=what=>checkLabel(ABILITY.test(what)?{ability:what.toLowerCase()}:{skill:what});
 // `self`: what this page's own seat owes is on its card or beside its input, never said here a second time.
-export function seatsModel(seats,{names,self='',words=[],telling=false}){
+// `away`: whose page is closed; `turn`: somebody else's turn, theirs to play.
+export function seatsModel(seats,{names,self='',words=[],telling=false,away=()=>false}){
   const out=[],told=new Set();
+  // ids: who can be reminded that the table waits (not oneself, nor whoever is away); gone: somebody waited for is away; since: how long it has.
+  const earliest=list=>list.filter(Boolean).sort((a,b)=>Date.parse(a)-Date.parse(b))[0]||'';
+  // skip: whom the table may agree to go on without, from when, who has agreed and how many it takes (AdventureSeat). Somebody away in a fight already has their own button.
+  const skipped=x=>x.skipAt&&x.actorId!==self&&!(away(x.actorId)&&['turn','react'].includes(x.state))?[{id:x.actorId,name:names(x.actorId),state:x.state,at:Date.parse(x.skipAt),votes:x.skipVotes||[],need:x.skipNeed||1}]:[];
+  const waited=list=>({skip:list.flatMap(skipped),ids:list.map(x=>x.actorId).filter(id=>id!==self&&!away(id)),gone:list.some(x=>away(x.actorId)),since:earliest(list.map(x=>x.since)),owes:list[0]?.state==='turn'?'':matterOf(list[0])});
+  const matterOf=s=>!s?'':s.state==='react'?REACTS[s.what]||'反应':s.state==='asked'?'等回答':s.state==='consent'?'等点头':s.state==='choice'?'等选择':matter(s);
   const matter=s=>s.state==='initiative'?'先攻':s.what==='death'?'死亡豁免':s.what?checkName(s.what)+(s.save?'豁免':''):'投掷';
   for(const s of seats){
     if(told.has(s)||!['initiative','roll'].includes(s.state))continue;
     const group=seats.filter(x=>x.state===s.state&&matter(x)===matter(s)&&names(x.actorId));if(s.state==='roll'&&group.length<2||group.every(x=>x.actorId===self))continue;
     for(const x of group)told.add(x);
-    const said=done=>group.filter(x=>!!x.done===done).map(x=>names(x.actorId)).join('、');
+    const said=done=>group.filter(x=>!!x.done===done).map(x=>names(x.actorId)+(!done&&away(x.actorId)?'（离线）':'')).join('、');
     out.push({state:s.state,name:matter(s),label:[said(true)&&'已掷 '+said(true),said(false)&&'未掷 '+said(false)].filter(Boolean).join(' · '),
-      each:group.map(x=>({name:names(x.actorId),label:matter(s)+(x.done?'：已掷':'：还没掷')}))});
+      each:group.map(x=>({name:names(x.actorId),label:matter(s)+(x.done?'：已掷':'：还没掷')})),...waited(group.filter(x=>!x.done))});
   }
   for(const s of seats){
-    const name=names(s.actorId);if(!name||told.has(s)||['proposed','turn'].includes(s.state)||s.actorId===self&&s.state!=='host')continue;
+    const name=names(s.actorId);if(!name||told.has(s)||s.state==='proposed'||s.actorId===self&&s.state!=='host')continue;
     // The bar quotes the words itself: a line that is all speech loses its own marks.
     const said=(words.filter(w=>w.actorId===s.actorId&&w.state==='heard').at(-1)?.text||'').replace(/^[“「"]([^“”「」"]*)[”」"]$/,'$1');
     out.push(s.state==='host'?{state:'acting',name,label:'主持在回应',text:said}
-      :{state:s.state,name,label:s.state==='asked'?'等回答':s.state==='consent'?'等点头':s.state==='choice'?'等选择'
+      :{state:s.state,name,label:s.state==='asked'?'等回答':s.state==='consent'?'等点头':s.state==='choice'?'等选择':s.state==='turn'?away(s.actorId)?'离线':'在想'
         :s.state==='react'?'等回应：'+(REACTS[s.what]||'反应')
-        :'等投掷'+(s.what?'：'+matter(s):'')});
-    const last=out.at(-1);last.each=[{name,label:last.label,text:last.text}];
+        :'等投掷'+(s.what?'：'+matter(s):'')+(s.nod?'，还要点头':'')+(away(s.actorId)?'（离线）':'')});
+    const last=out.at(-1);last.each=[{name,label:last.label,text:last.text}];if(s.state!=='host')Object.assign(last,waited([s]));
   }
   // Several waited on for the same thing share one plate: the bar has room for one line.
   for(let i=1;i<out.length;i++){
     const same=out.findIndex((x,k)=>k<i&&!x.text&&!out[i].text&&x.state===out[i].state&&x.label===out[i].label);
-    if(same>=0){out[same].name+='、'+out[i].name;out[same].each.push(...out[i].each);out.splice(i--,1);}
+    if(same>=0){out[same].name+='、'+out[i].name;out[same].each.push(...out[i].each);out[same].ids=[...out[same].ids||[],...out[i].ids||[]];out[same].skip=[...out[same].skip||[],...out[i].skip||[]];out[same].gone||=out[i].gone;out[same].since=earliest([out[same].since,out[i].since]);out.splice(i--,1);}
   }
   if(telling&&!out.some(x=>x.state==='acting'))out.push({state:'acting',name:'主持',label:'在写'});
   return out;
@@ -210,7 +222,7 @@ export function examplesModel(s){
   if(!s.opening?.fresh)return [];
   const scene=s.scene?.id,npc=(s.world?.npcs||[]).find(n=>n?.met&&n.sceneId===scene&&n.name);
   const place=(s.availableActions||[]).find(a=>a.kind==='travel'&&!a.details?.unavailableReason&&a.details?.targetLabel);
-  return ['环顾四周，看看有什么值得注意的',npc?'向'+npc.name+'打听这里的情况':'问问同伴接下来怎么办',place?'去'+place.details.targetLabel+'看看':''].filter(Boolean);
+  return ['环顾四周，看看有什么值得注意的',npc?'向'+npc.name+'打听这里的情况':'问问同伴接下来怎么办',!place?'':String(place.target).startsWith('beyond:')?'继续往前走':'去'+place.details.targetLabel+'看看'].filter(Boolean);
 }
 // One bar above the input: what needs the player now. Retry comes first (nothing else may be sent),
 // then the player's own waits, then whose turn it is. `act` names what the bar's button does.
@@ -249,9 +261,8 @@ export function noticeModel(t,{pending=false,sending=false,recovery=false,ask=nu
     // The one the fight waits on has left the table: a teammate here may have the engine act for them.
     const cover=(s.availableActions||[]).find(a=>a.kind==='combat.cover'&&a.available!==false);
     if(cover)return {tone:'roll',label:((combat.units||[]).find(u=>u.id===cover.target)?.name||'队友')+'不在桌前',text:'',action:'代为行动',act:'cover'};
-    // The fight may wait on someone else than whose turn it is (a save or a reaction in a foe's turn).
-    const unit=id=>nameUnits(combat.units).get(id)?.name,held=unit(combat.standard?.wait?.actorId);
-    return held?{tone:'idle',label:'等待他人',text:held+' 正在回应',action:'',act:''}:null;
+    // Whom else the fight waits on, and for what, the status line says (seatsModel).
+    return null;
   }
   return null;
 }

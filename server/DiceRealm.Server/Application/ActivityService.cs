@@ -90,10 +90,12 @@ public sealed partial class GameService
             var entry = ActivityRecords.Project(c, e);
             if (delegated is not null)
                 entry = entry with { ContinuationOf = c.PendingIntents.First(i => i.Id == delegated.ParentIntentId).RootSequence };
+            entry = entry with { ToldAt = Later(e, c.Events.LastOrDefault(t => t.Resolution?.IntentId == intentId && t.Narrative.Length > 0 && ActionUnderstanding.VisibleTo(c, t))) };
             result.Add(WithPrivateStories(c, entry, PrivateStoryEvents(c, entry)));
         }
         return result.ToArray();
     }
+    private static int Later(GameEvent words, GameEvent? story) => story?.Narrative.Length > 0 && story.Sequence > words.Sequence ? story.Sequence : 0;
 
     private ActivityEntry[] CombatActivitySegments(Campaign c, string intentId, CombatAgentSession session)
     {
@@ -131,7 +133,7 @@ public sealed partial class GameService
                 HarnessSteps = intent.HarnessSteps?.Where(s => s.Sequence >= first.Sequence && s.Sequence <= last.Sequence).ToList()
             };
             entries.Add(WithPrivateStories(c, ActivityRecords.Project(c, first, segment) with
-            { ContinuationOf = continued || entries.Count > 0 ? continuation : 0 }, history));
+            { ContinuationOf = continued || entries.Count > 0 ? continuation : 0, ToldAt = Later(first, narrative) }, history));
             history.Clear();
         }
         foreach (var (after, through, going) in stretches)

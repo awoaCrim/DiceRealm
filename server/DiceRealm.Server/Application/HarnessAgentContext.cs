@@ -10,7 +10,9 @@ public sealed record HarnessAgentContext(string Role, string? SessionId, string?
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] HarnessCombatNarration? Narration = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] HarnessCombatCommand? Command = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] HarnessBefore[]? Before = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] HarnessFoe[]? Foes = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] HarnessFoe[]? Foes = null,
+    // What the speaker has already done in the turn still going on and nobody has told: the answer to their words tells it.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] HarnessCombatNarration? Done = null);
 
 public sealed record HarnessBefore(string ActorName, string Kind, string Text);
 // The other side before initiative, while the board is still bare: the engine sets everyone out when the fight begins.
@@ -20,13 +22,16 @@ public sealed record HarnessFoe(string Name, string RulesId, int Count, int HitP
     // What a creeping party has to beat (null in a run saved before it was told).
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? PassivePerception = null,
     // What each of them is called; Name says what they are.
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? Names = null)
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? Names = null,
+    // What they strike with: the token and the fight's log show the same, so a threat before the fight already names it.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? Arms = null)
 {
     // As the party would name them. One still in disguise goes by the alias and without the stat block that would give it away.
-    public static HarnessFoe[]? Capture(Campaign c, ContentEncounter? encounter) => encounter?.Enemies.Where(e => !NpcNames.Fallen(c, encounter, e)).Select(e => (Enemy: e, Name: NpcNames.Kind(c, e)))
+    public static HarnessFoe[]? Capture(Campaign c, ContentEncounter? encounter) => encounter?.Enemies.Where(e => !NpcNames.Gone(c, encounter, e)).Select(e => (Enemy: e, Name: NpcNames.Kind(c, e)))
         .GroupBy(x => (x.Name, RulesId: x.Enemy.NpcId is not null && x.Name != x.Enemy.Name ? "" : x.Enemy.RulesId ?? "", x.Enemy.HitPoints, x.Enemy.ArmorClass, Tactic: x.Enemy.Tactic ?? "", HideDc: 10 + StandardMonsters.Skill(x.Enemy, "stealth", "dexterity"), Notices: Notices(x.Enemy)))
         .Select(g => new HarnessFoe(g.Key.Name, g.Key.RulesId, g.Count(), g.Key.HitPoints, g.Key.ArmorClass, g.Key.Tactic, g.Key.HideDc, g.Key.Notices,
-            g.Select(x => NpcNames.InstanceName(c, encounter, x.Enemy)).Where(n => n != g.Key.Name).ToArray() is { Length: > 0 } names ? names : null)).ToArray();
+            g.Select(x => NpcNames.InstanceName(c, encounter, x.Enemy)).Where(n => n != g.Key.Name).ToArray() is { Length: > 0 } names ? names : null,
+            g.Key.RulesId.Length > 0 && g.First().Enemy.Stats?.Attacks.Select(a => RuleNames.Name(a.Name)).Distinct().ToArray() is { Length: > 0 } arms ? arms : null)).ToArray();
     public static int Notices(ContentEnemy enemy) => enemy.Stats?.PassivePerception ?? 10 + StandardMonsters.Skill(enemy, "perception", "wisdom");
 }
 
@@ -41,7 +46,9 @@ public sealed record HarnessCombatNarration(bool Pending, HarnessCombatBeat[] Re
     // Only journals written before 2026-12-24 carry it; the queue no longer stops for a telling.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public bool? CanContinue { get; init; }
 }
-public sealed record HarnessSpoken(string Name, string Text);
+// Landed: the die these words waited for has been thrown, and what came of it is about to be told.
+public sealed record HarnessSpoken(string Name, string Text,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Landed = false);
 public sealed record HarnessCombatBeat(int Sequence, string ActorId, string Kind, string Text, string Audience,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? Feet = null);
 

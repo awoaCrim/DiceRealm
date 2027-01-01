@@ -27,7 +27,7 @@ internal static class AdvancementSourceOwnershipHttpTests
             var draft = AdvancementTests.Complete(snapshot.Character.Required(), pick: g => g.Key == "optional:EI"
                 ? ["pact-of-the-chain", "agonizing-blast/eldritch-blast", "agonizing-blast/poison-spray"] : null);
             string before = JsonSerializer.Serialize(snapshot.Character);
-            var preview = await host.Http.PostAsJsonAsync(path + "/character/advancement/preview", new PreviewAdvancementRequest(snapshot.Version, draft));
+            var preview = await host.Http.PostAsJsonAsync(path + "/character/advancement/preview", new PreviewAdvancementRequest(draft));
             Check.Equal(HttpStatusCode.OK, preview.StatusCode);
             Check.True((await preview.Content.ReadFromJsonAsync<AdvancementView>())!.Preview!.CanApply);
             Check.Equal(before, JsonSerializer.Serialize((await host.Get(snapshot.Id))!.Character));

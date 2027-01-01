@@ -29,6 +29,13 @@ export const trainingName=id=>TRAINING[id]||buildName('equipment',id);
 export function buildName(kind,id,fallback=id){
   return data.build[kind+':'+id]??ruleName(fallback);
 }
+// A character carries its background by English name; the sheet, the card and the builder read the same Chinese one.
+// Everything a character is trained as, each with its own levels: 战士 1 级 / 野蛮人 1 级.
+export function classLine(c){
+  const classes=(c?.advancement?.classes||[]).filter(x=>x?.level>0),level=n=>n>0?' '+n+' 级':'';
+  return classes.length>1?classes.map(x=>buildName('class',x.classId)+level(x.level)).join(' / '):c?.className?ruleName(c.className)+level(c.level):'';
+}
+export const backgroundName=name=>name?buildName('background',name.trim().toLowerCase().replace(/\s+/g,'-'),name):'';
 export const abilityName=id=>ABILITIES[id]??ruleName(id);
 export const sizeName=id=>SIZES[id]??ruleName(id);
 const list=(values,name)=>values.map(v=>name(v.trim())).filter(Boolean).join('、');
@@ -53,13 +60,21 @@ const VALUE_KIND={subclass:'subclass',languages:'language',language:'language',s
   versatile:'feat',masteries:'equipment',spell:'spell',spells:'spell',cantrip:'spell',cantrips:'spell'};
 const SOURCE_KIND={subclass:'subclass',class:'class',species:'species',background:'background',feat:'feat'};
 
+// The species lineages, as BuildChoices lists them.
+const LINEAGE={drow:'卓尔','high-elf':'高等精灵','wood-elf':'木精灵',forest:'森林侏儒',rock:'岩侏儒',abyssal:'深渊血统',chthonic:'冥界血统',infernal:'炼狱血统'};
+// The sacred and primal orders a cleric or druid takes up (BuildChoices).
+const ORDER={protector:'守护者',thaumaturge:'奇术师',warden:'守卫者',magician:'魔术师'};
 function sourcePart(part){
   const [kind,...rest]=part.split(':'),id=rest.join(':');
+  if(kind==='lineage')return LINEAGE[id]??ruleName(id);
   if(id&&SOURCE_KIND[kind])return buildName(SOURCE_KIND[kind],id);
-  return id?ruleName(id):buildName('class',part);
+  // A bare part is a class, or a feature by its name (human/versatile).
+  return id?ruleName(id):ORDER[part]??data.build['class:'+part]??data.build['feature:'+part[0].toUpperCase()+part.slice(1)]??ruleName(part);
 }
 function selectionValue(group,value){
   if(group==='size')return sizeName(value);
+  // A tiefling's abyssal legacy is not the Abyssal language.
+  if(group==='lineage')return LINEAGE[value]??ruleName(value);
   if(group==='spell-ability')return abilityName(value);
   if(VALUE_KIND[group])return buildName(VALUE_KIND[group],value);
   if(group.startsWith('tools'))return buildName('equipment',value);
@@ -90,6 +105,7 @@ export function ruleText(text){
   // a Shield reaction is the spell, not the armour.
   const value=String(text??'').replace(/Magic ?动作/g,'魔法动作').replace(/Shield ?反应/g,'护盾术反应')
     .replace(/(?:Spell|Pact) Slots \((\d)(?:st|nd|rd|th)\)/g,'$1 环法术位')
+    .replace(/Free: ([a-z0-9-]+) \[[^\]]+\]/g,(_,id)=>'免费施放：'+buildName('spell',id))
     .replace(/(?<![a-z])(?:subclass:[a-z0-9-]+:|class:|species:|background:)[a-z0-9-]+(?:\/[a-z0-9:-]+)*/g,m=>m.split('/').map(sourcePart).join(' · '));
   namePattern??=new RegExp('(?<![A-Za-z0-9_-])(?:'+Object.keys(data.names).filter(k=>data.names[k]!==k).sort((a,b)=>b.length-a.length)
     .map(k=>k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')(?![A-Za-z0-9_-])','gi');

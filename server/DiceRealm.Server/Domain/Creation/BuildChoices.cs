@@ -71,7 +71,7 @@ internal sealed class BuildChoices(BuildCatalogData catalog, CharacterBuild buil
             Tools.AddRange(Choose(source + "/tools-" + i, "choices", source + " · 工具 / 乐器熟练", pool.Count, ItemOptions(pool.Options), dependencies));
         }
     }
-    private string SpellAbility(string source, string[] dependencies) => Choose(source + "/spell-ability", "choices", "来源施法属性", 1,
+    private string SpellAbility(string source, string[] dependencies) => Choose(source + "/spell-ability", "choices", source + " · 施法属性", 1,
         Values(("int", "智力 INT"), ("wis", "感知 WIS"), ("cha", "魅力 CHA")), dependencies).FirstOrDefault() ?? "";
     private void GrantSpell(string id, string ability, string source, string mode = "cantrip", int freeUses = 0)
     {

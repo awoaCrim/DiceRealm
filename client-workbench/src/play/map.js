@@ -11,6 +11,7 @@ import {createFaces,barShare,armBadge} from './faces.js';
 import {hasArt} from './art.js';
 import {createPop,pressAway} from './pop.js';
 import {createKeeper} from './keep.js';
+import {hold as heldDown} from './hold.js';
 import {nameUnits} from './units.js';
 import {unitHealth,danger,WOUND,stances,spells} from './model.js';
 import {playerText} from './wording.js';
@@ -52,9 +53,16 @@ export function mapPins(map){
     spots.get(key).push(m);
   }
   return [...spots.values()].map(list=>{
-    const lead=list.find(m=>m.kind==='scene')||list[0];
+    const lead=list.find(m=>m.kind==='scene'&&m.state==='current')||list.find(m=>m.kind==='scene')||list[0];
     return {x:lead.x,y:lead.y,lead,others:list.filter(m=>m!==lead)};
   });
+}
+// Where the party can leave a fight: over the map's edge while any of it is open ground, and at the squares inside it that lead out.
+export function waysToLeave(combat){
+  const shut=new Set((combat.cells||[]).filter(c=>!['normal','open','difficult','fire'].includes(c.terrain||'open')).map(c=>c.x+','+c.y)),{width,height}=combat;
+  let open=false;
+  for(let y=0;y<height&&!open;y++)for(let x=0;x<width;x++)if((!x||!y||x===width-1||y===height-1)&&!shut.has(x+','+y)){open=true;break;}
+  return {open,steps:combat.standard?.leave||[]};
 }
 // Image pixels of cell (0,0) and the cell size: the frozen layout on its own map, else a plain grid.
 export function gridFrame(layout,onImage){
@@ -66,12 +74,13 @@ export function gridFrame(layout,onImage){
 // placesSlot: where the places button and list sit (the toolbar, so they stay when there is no map).
 // table: the game table under every window, painted with the table picture once the art index has it.
 // hold: while true the fight's playback waits to start (a die still landing on its card over the map).
-// Ground a fight can use, marked on every map: the sign and what it does (the server's StandardCombatGround).
+// Ground a fight can use, marked on every map: the sign and what it does (the server's StandardCombatGround), unless the
+// adventure has this place's ground do otherwise (the fight's standard.ground).
 const USABLE={fire:['fire','火：踏进或被推进去，受 1d10 火焰伤害'],topple:['barrel','杂物堆：可以推倒砸人，1d10 钝击并倒地'],gap:['pit','边缘：被推下去受 2d6 钝击伤害并倒地']};
 // What the marks on a battle map mean, for the legend: only those that are on it now are listed.
 const LEGEND=[['move','走得到'],['melee','近战够得着'],['normal','正常射程'],['long','远射程，攻击有劣势'],['worse','攻击它有劣势'],['better','攻击它有优势'],['difficult','困难地形，移动耗费加倍'],['blocked','不可通行'],
-  ...Object.entries(USABLE).map(([kind,[,text]])=>[kind,text]),['retreat','走到这圈边缘可撤退']];
-export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,onSay=null,onMapless,inset=()=>0,members=()=>[],people=()=>[],onPlaying=()=>{},onFaces=()=>{},onPing=null,onArea=()=>{},onHand=()=>{},names=()=>'',onNatural=()=>{},onCue=()=>{},hold=()=>false,placesSlot=slot,zoomSlot=slot,table:tableTop=null}){
+  ...Object.entries(USABLE).map(([kind,[,text]])=>[kind,text]),['retreat','走到虚线处可撤退']];
+export function createMapPane(slot,{read,onMove,onTarget,onPick,onCancel=()=>{},onTravel=null,onSay=null,onMapless,inset=()=>0,members=()=>[],people=()=>[],onPlaying=()=>{},onFaces=()=>{},onPing=null,onArea=()=>{},onHand=()=>{},names=()=>'',seat=()=>0,onNatural=()=>{},onCue=()=>{},hold=()=>false,placesSlot=slot,zoomSlot=slot,table:tableTop=null}){
   // A token is a piece standing on the map: its face, its side's ring, a shadow and a thin health bar.
   const faces=createFaces(read,()=>{redraw();onFaces();});
   // Called again once the art index arrives (the workbench reads it after building the pane).
@@ -103,7 +112,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   // Known places panned out of view get a chip on the edge; the pin under the pointer, its card.
   const edges=h('div.pl-edges');
   const empty=h('p.pl-map-empty'),note=h('p.pl-map-note',{hidden:true},'战斗底图暂不可读，只显示格位。');
-  const hint=h('p.pl-map-hint',{hidden:true});
+  const hintLine=h('span'),hint=h('p.pl-map-hint',{hidden:true},hintLine,h('button.pl-map-cancel',{type:'button','aria-keyshortcuts':'Escape',onclick:()=>onCancel()},'取消'));
   // An area spell's reach from the centre under the pointer (or keyboard focus) while picking.
   const footprint=h('div.pl-area',{hidden:true}),tokens=new Map();
   const banner=h('div.pl-banner',{hidden:true,'aria-live':'polite'});
@@ -120,7 +129,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   function drawLegend(){
     const list=view?.combat?LEGEND.filter(([kind])=>marks.has(kind)):[];
     legendButton.hidden=!list.length;legendButton.setAttribute('aria-pressed',String(legendOpen));legend.hidden=!legendOpen||!list.length;
-    legend.replaceChildren(...list.map(([kind,text])=>h('li',{},h('i',{'data-mark':kind,'aria-hidden':'true'},USABLE[kind]?glyph(USABLE[kind][0]):null),h('span',{},text))));
+    legend.replaceChildren(...list.map(([kind,text])=>h('li',{},h('i',{'data-mark':kind,'aria-hidden':'true'},USABLE[kind]?glyph(USABLE[kind][0]):null),h('span',{},view.combat.standard?.ground?.[kind]||text))));
   }
   for(const type of ['pointerdown','wheel'])for(const node of [zoomer,legend])node.addEventListener(type,e=>e.stopPropagation(),{passive:true});
   slot.append(behind,layer,weatherLayer,banner,edges,empty,note,hint,legend);zoomSlot.append(zoomer);
@@ -131,7 +140,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   let library=null,view=null,targeting=null,picking=null,busy=false,hover=null,cell=CELL,going=null;
   // Exploration: who the engine has set down on this place's map ({mapId, tokens}): the party and whoever the story has shown.
   let pins=[],pinKey='',travel=new Map(),known=null,party=null,partyKey='';
-  let shown=null,loading=false,url='',scale=1,x=0,y=0,press=null,moved=false,pointing=0,fitted='',drawn='',framing=null,followed='';
+  let shown=null,loading=false,url='',scale=1,x=0,y=0,press=null,moved=false,pointing=null,fitted='',drawn='',framing=null,followed='';
   // Pins keep their screen size at any zoom (--inv), and the edge chips follow every pan.
   const place=()=>{zoomer.hidden=image.hidden&&grid.hidden;clamp();layer.style.transform=`translate(${x}px,${y}px) scale(${scale})`;layer.style.setProperty('--inv',String(1/scale));
     placeEdges();};
@@ -150,10 +159,11 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     return {left:gap,top:t,width:Math.max(120,b.width-2*gap),height:Math.max(120,b.height-gap-low-t)};
   }
   // In a fight the field fills the plate, a square between 28 and 120 screen pixels, each map by its own grid;
-  // exploring, the whole map fits the window, never cropped. Zoom moves through a few fixed steps of that.
+  // exploring, the whole map fits the window, never cropped. The buttons zoom through a few fixed steps of that, a wheel and two
+  // fingers freely between the first and the last of them.
   const STEPS={fight:[.75,1,1.5,2],whole:[1,1.5,2,3]},START={fight:1,whole:0};
   const spread=()=>!!slot.closest('.pl-stage')?.classList.contains('is-map-open');
-  let mode='whole',step=0;
+  let mode='whole',zoom=1;
   function base(){
     if(view?.combat){
       // The field covers the window, no bars beside it; what hangs over its edges can be drawn out from under.
@@ -164,7 +174,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     const box=slot.getBoundingClientRect();
     return image.naturalWidth?Math.min(box.width/image.naturalWidth,box.height/image.naturalHeight):1;
   }
-  const stepScale=()=>base()*STEPS[mode][step];
+  const zoomed=()=>base()*zoom;
   // What is drawn: the map image, or a bare battle grid.
   const content=()=>{const w=parseFloat(layer.style.width)||0,hgt=parseFloat(layer.style.height)||0;return {w:w*scale,h:hgt*scale};};
   // Smaller than the window it stays wholly inside; larger, it can be dragged but never shows an edge.
@@ -178,9 +188,9 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   // map exploring, the battle grid in a fight. The view follows the window's size until the player pans or zooms.
   function fit(left,top,w,hgt,how){
     framing=[left,top,w,hgt,how];
-    mode=how==='fight'?'fight':'whole';step=START[mode];
+    mode=how==='fight'?'fight':'whole';zoom=STEPS[mode][START[mode]];glide?.cancel();glide=null;
     const r=how==='whole'?(({width,height})=>({left:0,top:0,width,height}))(slot.getBoundingClientRect()):room(how==='fight'?inset():0);
-    scale=stepScale();
+    scale=zoomed();
     x=Math.round(r.left+r.width/2-(left+w/2)*scale);y=Math.round(r.top+r.height/2-(top+hgt/2)*scale);
     clamp(false);place();
   }
@@ -221,7 +231,8 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   function drawPins(){
     const map=!view&&!image.hidden?currentSceneMap(library):null;
     const list=map&&shown===map.id+':'+map.contentHash?mapPins(map):[];
-    const key=JSON.stringify([list,[...travel.values()].map(o=>[o.target,o.available,o.reason])]);
+    // Marks lie at shares of the picture: they move when the picture that is on takes the place of another.
+    const key=JSON.stringify([list,image.naturalWidth,image.naturalHeight,[...travel.values()].map(o=>[o.target,o.available,o.reason])]);
     if(key!==pinKey){
       pinKey=key;pins=list;
       pinLayer.replaceChildren(...list.map(pin=>{
@@ -264,10 +275,11 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       svgNode('polygon',{points:[[10,0],[-6,-8],[-6,8]].map(([a,b])=>a*unit+','+b*unit).join(' '),transform:'translate('+last+') rotate('+turn+')'}));
     return drawn;
   }
+  const turnStrip=node=>node.closest?.('.pl-stage')?.querySelector('.pl-turns')?.getBoundingClientRect?.();
   // What a square says stands over it, or under it where the turn order would cover that or somebody stands there.
   function clearOfStrip(node,x,y){
     const held=n=>(view?.combat.units||[]).some(u=>!u.withdrawn&&u.x===x&&u.y===y+n);
-    const strip=node.closest?.('.pl-stage')?.querySelector('.pl-turns')?.getBoundingClientRect?.(),at=node.getBoundingClientRect?.();
+    const strip=turnStrip(node),at=node.getBoundingClientRect?.();
     node.classList.toggle('is-low',held(-1)&&!held(1)||!!strip?.height&&!!at&&at.top-32<strip.bottom&&at.bottom>strip.top&&at.right+80>strip.left&&at.left-80<strip.right);
   }
   function hidePath(){for(const n of trail)n.remove();trail=[];led='';if(walking){walking=null;tellHand();}}
@@ -313,7 +325,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     else if(m.at!==x+','+y){
       m.at=x+','+y;
       // One that had faded starts where it is now instead of gliding there.
-      if(!m.cursor||m.cursor.classList.contains('is-still')){m.cursor?.remove();m.cursor=h('div.pl-mate-cursor',{},svgNode('svg',{viewBox:'0 0 24 24',width:24,height:24}),h('span',{},names(id)));
+      if(!m.cursor||m.cursor.classList.contains('is-still')){m.cursor?.remove();m.cursor=h('div.pl-mate-cursor',{'data-seat':String(seat(id)%6)},svgNode('svg',{viewBox:'0 0 24 24',width:24,height:24}),h('span',{},names(id)));
         m.cursor.firstChild.append(svgNode('path',{d:'M4 3l6 17 2.600-7.400L20 10z'}));handLayer.append(m.cursor);}
       // Whoever's turn it is has the name over their piece already.
       m.cursor.classList.toggle('is-acting',view?.combat?.activeActorId===id);
@@ -384,7 +396,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   function drawGrid(){
     const combat=view?.combat;
     grid.hidden=!combat;
-    note.hidden=!combat||!view.layout||onImage()||loading;
+    note.hidden=!combat||!view.layout||onImage()||loading||!library;
     if(!combat){drawn='';marks=new Set();drawLegend();return;}
     const framed=onImage(),f=gridFrame(view.layout,framed),w=combat.width*f.cell,hgt=combat.height*f.cell;
     if(!framed)size(w,hgt);else size(image.naturalWidth,image.naturalHeight);
@@ -403,7 +415,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     // The view goes along with the turn: whoever acts now is in sight.
     if(followed!==combat.activeActorId){followed=combat.activeActorId;bring(followed);}
     // Units and options whole: a list of the fields that matter is out of date with the next thing a piece shows.
-    const key=JSON.stringify([f,combat.width,combat.height,combat.cellFeet,combat.cells,combat.standard?.zones,combat.activeActorId,combat.units,
+    const key=JSON.stringify([f,combat.width,combat.height,combat.cellFeet,combat.cells,combat.standard?.zones,combat.standard?.leave,combat.activeActorId,combat.units,
       [...view.moves],[...view.attacks],(view.groups||[]).flatMap(g=>g.options).filter(o=>o.aim),
       targeting&&[targeting.hint,targeting.verb,targeting.name,targeting.own,targeting.foes,[...targeting.targets]],
       view.self,view.mine,busy,going,picking?.options]);
@@ -447,17 +459,24 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
         // The way the engine will walk, drawn while pointing at the cell.
         pointerenter:event=>{clearOfStrip(event.currentTarget,cx,cy);showPath(option);},pointerleave:hidePath,focus:event=>{clearOfStrip(event.currentTarget,cx,cy);showPath(option);},blur:event=>{delete event.currentTarget.dataset.told;hidePath();}});
     }
-    // From an edge cell the party can leave the fight. The edge stands out once one of the party is badly off, when leaving is
-    // worth a thought; before that it would only look like the limit of the fight.
+    // From an edge cell the party can leave the fight; where rock or wall closes the edge, from the squares at its ways out
+    // (standard.leave). They stand out once one of the party is badly off, when leaving is worth a thought; before that the edge
+    // would only look like the limit of the fight.
     const hurt=(combat.units||[]).some(u=>u.team!=='enemy'&&u.hitPoints*2<=u.maxHitPoints);
-    if(hurt&&view.moves.size&&view.mine&&!targeting&&!picking)marks.add('retreat'),put('edge',h('div.pl-retreat-edge',{'aria-hidden':'true'},h('span',{},'走到边缘可撤退')));
+    if(hurt&&view.moves.size&&view.mine&&!targeting&&!picking){
+      const {open,steps}=waysToLeave(combat);
+      if(open||steps.length)marks.add('retreat');
+      if(open)put('edge',h('div.pl-retreat-edge',{'aria-hidden':'true'},h('span',{},'走到边缘可撤退')));
+      for(const [x,y] of steps)put('leave:'+x+','+y,at(h('div.pl-cell.pl-leave',{'aria-hidden':'true'}),x,y));
+    }
     // The click shows at once: a faint self stands where it is going until the server's move plays.
     if(!busy)going=null;
     const self=going&&(combat.units||[]).find(u=>u.id===view.self);
     if(self)put('going',at(h('div.pl-token.pl-going',{'data-team':self.team,'data-self':'true','aria-hidden':'true'},...tokenBody(self)),going[0],going[1]));
     // On the seat's turn its weapon's reach stands around it: melee as far as it strikes, a ranged weapon
-    // to its normal range and, fainter, its long range. Distances count every square as 5 feet.
-    const me=(combat.units||[]).find(u=>u.id===view.self),strike=view.mine&&!picking&&!targeting?.own?me?.strike:null;
+    // to its normal range and, fainter, its long range. Distances count every square as 5 feet. A spell or a helping hand being
+    // aimed has a reach of its own: the weapon's says nothing of it, and whom it can be aimed at is lit.
+    const me=(combat.units||[]).find(u=>u.id===view.self),strike=view.mine&&!picking&&(!targeting||targeting.strike)?me?.strike:null;
     if(strike&&me){
       const feet=combat.cellFeet||5;
       for(const [range,kind] of [[strike.long,'long'],[strike.normal,'normal'],[strike.reach,'melee']]){
@@ -507,7 +526,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       if(edge)marks.add(edge==='advantage'?'better':'worse');
       const own=!!targeting?.own&&aim&&open,odds=own?targeting.name:oddsText(aim?options:strike);
       // While aiming, the line at the top says why one is out of the question, or what gives the attack its edge.
-      const word=aim?(open?edgeText(options.find(o=>o.available)):why):'',tell=()=>{if(targeting&&word)hint.textContent=word;},untell=()=>{hint.textContent=hintText();};
+      const word=aim?(open?edgeText(options.find(o=>o.available)):why):'',tell=()=>{if(targeting&&word)hintLine.textContent=word;},untell=()=>{hintLine.textContent=hintText();};
       const drawn=at(h('button.pl-token',{type:'button','data-unit':unit.id,'data-team':unit.team,
         'data-self':String(unit.id===view.self),'data-current':String(unit.id===combat.activeActorId),'data-dead':String(!!unit.standard?.dead),'data-yielded':String(!!unit.standard?.yielded),
         'data-wound':WOUND[unit.standard?.dead?'死亡':unit.standard?.yielded?'投降':unitHealth(unit)]||null,
@@ -520,9 +539,9 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       if(over(-1)&&!over(1))drawn.setAttribute('data-name','under');
       drawn.style.fontSize=Math.round(f.cell*.36)+'px';
       const token=put('unit:'+unit.id,drawn,{click:()=>{if(aim&&open&&!busy)onTarget(unit.id,options);else if(struck)onTarget(unit.id,strike);},
-        ...(aim||struck?{pointerenter:tell,focus:tell,pointerleave:untell,blur:untell}:{})},node=>pop.hover(node,()=>node.card?.()||[],{delay:80,side:'over',tap:'first'}));
-      // One that can be struck has its chance beside it instead of a card.
-      token.card=aim||struck?null:()=>targetLines(unit,strike[0]?.reason||'',name);
+        ...(aim||struck?{pointerenter:tell,focus:tell,pointerleave:untell,blur:untell}:{})},node=>pop.hover(node,asked=>node.card?.(asked)||[],{delay:80,side:'over',tap:'first'}));
+      // One that can be struck has its chance beside it instead of a card; a finger held on it still reads what stands on it.
+      token.card=asked=>(aim||struck)&&!asked?null:targetLines(unit,aim?why:strike.some(o=>o.available)?'':strike[0]?.reason||'',name);
       tokens.set(unit.id,token);
     }
     const way=led;hidePath();squares.lay();drawLegend();pop.refresh();
@@ -532,7 +551,8 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     if(!still())for(const [id,token] of tokens){
       const from=was.get(id);if(!from)continue;
       const dx=from[0]-token.offsetLeft,dy=from[1]-token.offsetTop;
-      if(dx||dy)token.animate?.([{transform:`translate(${dx}px,${dy}px)`},{transform:'translate(0,0)'}],{duration:STEP.move-20,easing:'cubic-bezier(.3,.6,.3,1)'});
+      // On a property of its own and added on: a blow that lands meanwhile, or the step before, plays out along with it.
+      if(dx||dy)token.animate?.([{translate:`${dx}px ${dy}px`},{translate:'0px 0px'}],{duration:STEP.move-20,easing:'cubic-bezier(.3,.6,.3,1)',composite:'add'});
     }
     showArea();for(const [id,m] of mates)drawPlan(id,m);tellHand();
   }
@@ -568,7 +588,9 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   }
   function drawParty(){
     const map=!view&&!image.hidden?currentSceneMap(library):null;
-    const list=map&&party?.mapId===map.id&&shown===map.id+':'+map.contentHash?party.tokens:[];
+    // The dead lie under whoever stands there.
+    const fallen=t=>(t.conditions||[]).includes('Dead');
+    const list=map&&party?.mapId===map.id&&shown===map.id+':'+map.contentHash?[...party.tokens].sort((a,b)=>fallen(b)-fallen(a)):[];
     const key=JSON.stringify([list,image.naturalWidth,image.naturalHeight]);
     if(key===partyKey)return;
     partyKey=key;
@@ -577,7 +599,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       const face=faces.face(t.actorId?{id:t.actorId,team:'party',name:t.name}:{team:'enemy',name:t.name,portrait:person?.portrait},members());
       // A foe's own name says little by itself: what it is stands with it.
       const called=t.actorId||t.npcId||!t.summary?t.name:t.name+'，'+t.summary;
-      const node=h('div.pl-token',{'data-actor':t.actorId||null,'data-unit':t.actorId||null,'data-self':String(!!t.canControl),'data-dead':String((t.conditions||[]).includes('Dead')),title:called,'aria-label':called},
+      const node=h('div.pl-token',{'data-actor':t.actorId||null,'data-unit':t.actorId||null,'data-self':String(!!t.canControl),'data-dead':String(fallen(t)),title:called,'aria-label':called},
         h('i',{'data-face':face?.kind||null},face?.node||icon('user')));
       node.style.left=t.x*image.naturalWidth+'px';node.style.top=t.y*image.naturalHeight+'px';
       company.add(t.actorId||t.npcId||t.name,node);
@@ -595,7 +617,10 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   let played={combat:'',through:0},playing=false,latest=null,explored=false;
   // Nor for a page nobody sees: its timers crawl, and whoever comes back to it wants to know how things stand.
   const still=()=>document.hidden||globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  let wake=null,skipping=false;
+  const pause=ms=>new Promise(resolve=>{const over=()=>{clearTimeout(timer);wake=null;resolve();},timer=setTimeout(over,skipping?0:ms);wake=over;});
+  // The rest of the playback is not waited for: the board goes straight to how things stand.
+  function skip(){if(!playing)return false;skipping=true;wake?.();return true;}
   // Whether this fight has records the map has yet to play: a fight that has ended is left once it has been seen to end.
   function unseen(c){return !!c&&c.id===played.combat&&!still()&&(playing||(c.log||[]).some(e=>e.sequence>played.through&&e.presentation?.units?.length));}
   function setCombat(next,state={}){
@@ -631,12 +656,13 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     // onPlaying(on, whose turn shows, the last record shown, the units as shown, the round shown): the
     // events, the party and the turn order follow the board, not the server's newest state.
     onPlaying(true,active,steps[0].sequence-1,[...units.values()],round);
-    while(hold())await pause(100);
+    while(hold()&&!skipping)await pause(100);
     const told=new Map();
     named=new Set();pop.hide();
     try{
       for(const entry of steps){
         if(document.hidden){end='';break;}
+        if(skipping)break;
         const before=new Map([...units].map(([id,u])=>[id,u.hitPoints])),down=new Set([...units].filter(([,u])=>fallen(u)).map(([id])=>id)),changed=new Map(),stood=new Map([...units].map(([id,u])=>[id,standing(u)]));
         for(const m of entry.presentation.units){
           const u=units.get(m.id);if(!u)continue;
@@ -675,14 +701,14 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
       }
       // What came to hold without a record of its own (an aura spreading, a spell's quiet part) is shown once the rest has played.
       const now=latest[0]?.combat;
-      if(!end&&now&&!document.hidden&&!(now.log||[]).some(e=>e.sequence>played.through)){
+      if(!end&&now&&!document.hidden&&!skipping&&!(now.log||[]).some(e=>e.sequence>played.through)){
         const stood=new Map([...units].map(([id,u])=>[id,standing(u)]));
         if(cues(new Map((now.units||[]).map(u=>[u.id,u])),stood))await pause(STEP.cue);
       }
       if(ENDS[end]){announce(ENDS[end]);await pause(1500);}
     }finally{
       // What was recorded meanwhile is played on without a gap: the playback is over when nothing is left to show.
-      playing=false;
+      playing=skipping=false;
       const [next,state]=latest;setCombat(next,state);
       if(!playing)onPlaying(false);
     }
@@ -721,7 +747,7 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
   function lunge(from,to){
     const a=tokens.get(from),b=tokens.get(to);if(!a||!b||!a.animate)return;
     const dx=(b.offsetLeft-a.offsetLeft)*.3,dy=(b.offsetTop-a.offsetTop)*.3;
-    a.animate([{transform:'translate(0,0)'},{transform:`translate(${dx}px,${dy}px)`,offset:.4},{transform:'translate(0,0)'}],{duration:360,easing:'ease-out'});
+    a.animate([{transform:'translate(0,0)'},{transform:`translate(${dx}px,${dy}px)`,offset:.4},{transform:'translate(0,0)'}],{duration:360,easing:'ease-out',composite:'add'});
   }
   // The target steps aside, away from the attacker, and back.
   function dodge(id,from){
@@ -729,10 +755,10 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     const dx=b?a.offsetLeft-b.offsetLeft:1,dy=b?a.offsetTop-b.offsetTop:0,len=Math.hypot(dx,dy)||1;
     // Sideways to the line of the blow.
     const sx=-dy/len*cell*.35,sy=dx/len*cell*.35;
-    a.animate([{transform:'translate(0,0)'},{transform:`translate(${sx}px,${sy}px)`,offset:.35},{transform:`translate(${sx}px,${sy}px)`,offset:.6},{transform:'translate(0,0)'}],{duration:520,delay:140,easing:'ease-out'});
+    a.animate([{transform:'translate(0,0)'},{transform:`translate(${sx}px,${sy}px)`,offset:.35},{transform:`translate(${sx}px,${sy}px)`,offset:.6},{transform:'translate(0,0)'}],{duration:520,delay:140,easing:'ease-out',composite:'add'});
   }
   function stumble(id){
-    tokens.get(id)?.animate?.([{transform:'rotate(0)'},{transform:'rotate(-14deg) translateY(6%)'},{transform:'rotate(10deg)'},{transform:'rotate(-4deg)'},{transform:'rotate(0)'}],{duration:620,easing:'ease-out'});
+    tokens.get(id)?.animate?.([{transform:'rotate(0)'},{transform:'rotate(-14deg) translateY(6%)'},{transform:'rotate(10deg)'},{transform:'rotate(-4deg)'},{transform:'rotate(0)'}],{duration:620,easing:'ease-out',composite:'add'});
   }
   // A ring of light from the struck token and a short shake of the whole table.
   function critical(id){
@@ -747,11 +773,13 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     tokens.get(id)?.querySelector('i')?.animate?.([{filter:'none'},{filter:'brightness(1.7) sepia(1) saturate(6) hue-rotate(-30deg)'},{filter:'none'}],{duration:360,delay:140});
   }
   function fall(id){
-    tokens.get(id)?.animate?.([{opacity:1,filter:'none',transform:'none'},{opacity:1,filter:'none',transform:'none',offset:.4},
-      {opacity:.4,filter:'grayscale(1)',transform:'translateY(10%) rotate(-16deg)'}],{duration:900,easing:'ease-in'});
+    // It is drawn lying already: this holds it upright for a moment, and what it ends in is how it lies (no last frame of its own).
+    const face=tokens.get(id)?.querySelector('i');if(!face?.animate)return;
+    const time={duration:900,easing:'ease-in'},up={filter:'none',transform:'none'};
+    face.animate([up,{...up,offset:.4}],time);for(const part of face.children)part.animate([{filter:'none'},{filter:'none',offset:.4}],time);
   }
   function shake(id){
-    tokens.get(id)?.animate?.([{transform:'translateX(0)'},{transform:'translateX(-6%)'},{transform:'translateX(5%)'},{transform:'translateX(-3%)'},{transform:'translateX(0)'}],{duration:320,delay:160});
+    tokens.get(id)?.animate?.([{transform:'translateX(0)'},{transform:'translateX(-6%)'},{transform:'translateX(5%)'},{transform:'translateX(-3%)'},{transform:'translateX(0)'}],{duration:320,delay:160,composite:'add'});
   }
   // A number (or a word) rising from a token and fading, drawn on the map layer so a redraw keeps it.
   function float(id,text,kind,wait=0,spell=''){
@@ -766,13 +794,13 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     banner.textContent=text;banner.hidden=false;banner.classList.remove('is-on');void banner.offsetWidth;banner.classList.add('is-on');
     clearTimeout(announce.timer);announce.timer=setTimeout(()=>{banner.hidden=true;banner.classList.remove('is-on');},1700);
   }
-  const hintText=()=>picking?'在地图上选择「'+picking.label.replace(/（[^（]*）$/,'')+'」的位置 · Esc 取消':targeting?.hint||'';
+  const hintText=()=>picking?'在地图上选择「'+picking.label.replace(/（[^（]*）$/,'')+'」的位置':targeting?.hint||'';
   function show(next,state={}){
     view=next;targeting=state.targeting||null;picking=state.picking||null;busy=!!state.busy;
     if(!picking&&hover){hover=null;onArea([]);}
     slot.classList.toggle('is-fight',!!view);slot.classList.toggle('is-aiming',targeting||!!picking);slot.classList.toggle('is-picking',!!picking);slot.classList.toggle('is-striking',!!targeting?.strike);slot.classList.toggle('is-confirming',!!targeting?.own);
     hint.hidden=!view||!targeting&&!picking;
-    hint.textContent=hintText();
+    hintLine.textContent=hintText();
     // In a fight the turn order hangs over the window's top: the hint sits just under it.
     hint.style.top=!hint.hidden&&view?.combat?room().top-8+'px':'';
     if(!view&&fitted){fitted='';if(!image.hidden)frameExplore();}
@@ -786,13 +814,14 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     const r=(image.hidden?grid:image).getBoundingClientRect();
     return event.clientX>=r.left&&event.clientX<=r.right&&event.clientY>=r.top&&event.clientY<=r.bottom;
   }
-  // Two fingers on it: their distance zooms a step at a time, as the wheel does, and the point between them is dragged along.
+  // Two fingers on it: their distance zooms, and the point between them is dragged along.
   const touches=new Map();let pinch=null;
+  const letGo=()=>{pointing?.();pointing=null;};
   // Two fingers on one spot are a pixel apart: their distance is divided by.
   const onCard=event=>!!event.target?.closest?.('.pop-card,.pop-menu'),span=()=>{const [a,b]=[...touches.values()];return {far:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)),x:(a.x+b.x)/2,y:(a.y+b.y)/2};};
   // A finger came or went: the first two that are down hold the map from where they are now, and the last one left goes on dragging it.
   function regrip(){
-    clearTimeout(pointing);pinch=touches.size>1?span():null;
+    letGo();catchUp();pinch=touches.size>1?span():null;
     const [last]=touches;press=pinch||!last?null:{id:last[0],startX:last[1].x,startY:last[1].y,fromX:x,fromY:y,dragging:true};
     slot.classList.toggle('is-dragging',!!press);
   }
@@ -810,23 +839,21 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     // so holding it asks what to say.
     const finger=event.pointerType==='touch';
     // What a held finger rests on may have a card of its own to open (pop.js): then that is what it asks for.
-    clearTimeout(pointing);if(onPing&&!(finger&&event.popHeld))pointing=setTimeout(()=>{if(press&&!press.dragging){moved=true;if(finger)offer(press.startX,press.startY);else point(press.startX,press.startY,'look');}},450);
+    letGo();if(onPing&&!(finger&&event.popHeld))pointing=heldDown(event,()=>{if(press&&!press.dragging){moved=true;if(finger)offer(press.startX,press.startY);else point(press.startX,press.startY,'look');}},{slack:DRAG});
   });
   slot.addEventListener('pointermove',event=>{
     if(touches.has(event.pointerId))touches.set(event.pointerId,{x:event.clientX,y:event.clientY});
     if(pinch){
-      const now=span(),box=slot.getBoundingClientRect(),turned=now.far/pinch.far;
-      x+=now.x-pinch.x;y+=now.y-pinch.y;pinch={...now,far:pinch.far};
-      if(turned>1.25||turned<.8){zoomBy(turned>1?1:-1,now.x-box.left,now.y-box.top);pinch.far=now.far;}
-      place();return;
+      const now=span(),box=slot.getBoundingClientRect();
+      x+=now.x-pinch.x;y+=now.y-pinch.y;zoomTo(zoom*now.far/pinch.far,now.x-box.left,now.y-box.top);pinch=now;return;
     }
     if(press?.id!==event.pointerId)return;
     const dx=event.clientX-press.startX,dy=event.clientY-press.startY;
     if(!press.dragging&&Math.hypot(dx,dy)<DRAG)return;
-    if(!press.dragging){press.dragging=true;moved=true;framing=null;slot.setPointerCapture(event.pointerId);slot.classList.add('is-dragging');}
+    if(!press.dragging){catchUp();press.fromX=x-dx;press.fromY=y-dy;press.dragging=true;moved=true;framing=null;slot.setPointerCapture(event.pointerId);slot.classList.add('is-dragging');}
     x=press.fromX+dx;y=press.fromY+dy;place();
   });
-  const release=event=>{clearTimeout(pointing);if(touches.delete(event.pointerId)&&pinch)regrip();else if(press?.id===event.pointerId){press=null;slot.classList.remove('is-dragging');}};
+  const release=event=>{letGo();if(touches.delete(event.pointerId)&&pinch)regrip();else if(press?.id===event.pointerId){press=null;slot.classList.remove('is-dragging');}};
   // Heard by the document: what a finger was put down on may be gone when it is lifted, or it is lifted beside the map.
   for(const type of ['pointerup','pointercancel'])document.addEventListener(type,release,true);
   slot.addEventListener('click',event=>{if(moved){moved=false;event.stopPropagation();event.preventDefault();}},true);
@@ -854,48 +881,67 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     if(mapId!==plate())return;
     sign(h('div.pl-ping',{'data-word':word||'look'},h('i'),h('i'),h('span',{},[name,word==='danger'?'小心':''].filter(Boolean).join('：'))),sx*(parseFloat(layer.style.width)||0),sy*(parseFloat(layer.style.height)||0));
   }
-  // A word over whoever says it, where their token stands.
-  function said(id,text){
-    const token=tokens.get(id)||partyLayer.querySelector(`[data-actor="${CSS.escape(id)}"]`);if(!text||!token?.isConnected)return;
-    const box=layer.getBoundingClientRect(),at=token.getBoundingClientRect();
-    sign(h('div.pl-said',{},text),(at.left+at.width/2-box.left)/scale,(at.top-box.top)/scale);
+  // The part of the map nothing lies over, on the page.
+  const free=()=>{const box=slot.getBoundingClientRect(),r=view?.combat?room(inset()):{left:0,top:0,width:box.width,height:box.height};return {x:box.left+r.left,y:box.top+r.top,w:r.width,h:r.height};};
+  // What a bubble must not lie over: everybody's token and the name on it, the zoom keys, and what is being asked.
+  const tokensShown=()=>[...tokens.values(),...partyLayer.children].flatMap(t=>[t,t.querySelector('.pl-token-name')]).concat(zoomer,hint).filter(t=>t?.isConnected&&!t.hidden);
+  // Where somebody stands on the map, while it is on show; away: panned out of its open part.
+  function tokenOf(id){
+    const token=tokens.get(id)||partyLayer.querySelector(`[data-actor="${CSS.escape(id)}"]`),at=token?.isConnected?token.getBoundingClientRect():null;
+    if(!at?.width||!slot.clientWidth)return null;
+    const r=free(),x=at.left+at.width/2,y=at.top+at.height/2;
+    return {node:token,away:x<r.x||x>r.x+r.w||y<r.y||y>r.y+r.h};
   }
-  // A wheel or a pinch moves one step once it has turned far enough.
-  let wheeled=0;
   slot.addEventListener('wheel',event=>{
     if(image.hidden&&grid.hidden||!overMap(event))return;
     event.preventDefault();
-    wheeled+=event.deltaY;if(Math.abs(wheeled)<80)return;
-    const box=slot.getBoundingClientRect();
-    zoomBy(wheeled<0?1:-1,event.clientX-box.left,event.clientY-box.top);wheeled=0;
+    catchUp();
+    // One notch of a wheel is about a fifth; two fingers on a trackpad arrive as a wheel with Ctrl and turn it in smaller parts.
+    const box=slot.getBoundingClientRect(),turn=event.deltaY*(event.deltaMode===1?33:1);
+    zoomTo(zoom*Math.exp(-Math.max(-150,Math.min(150,turn))*(event.ctrlKey?.01:.0018)),event.clientX-box.left,event.clientY-box.top);
   },{passive:false});
   // One zoom step in (1) or out (-1) about a point of the plate (its middle by default).
   function zoomBy(direction,px=slot.clientWidth/2,py=slot.clientHeight/2){
     if(image.hidden&&grid.hidden)return;
-    const at=Math.max(0,Math.min(STEPS[mode].length-1,step+direction));if(at===step)return;
-    step=at;const next=stepScale();
+    const next=direction>0?STEPS[mode].find(s=>s>zoom*1.02):STEPS[mode].findLast(s=>s<zoom*.98);if(!next)return;
+    catchUp();zoomTo(next,px,py);
+  }
+  // As near as asked for, between the first step and the last; the point (px,py) of the plate stays under what it was under.
+  function zoomTo(to,px,py){
+    zoom=Math.max(STEPS[mode][0],Math.min(STEPS[mode].at(-1),to));const next=zoomed();
     x=px-(px-x)*next/scale;y=py-(py-y)*next/scale;scale=next;framing=null;place();
   }
-  const laid=()=>{if(framing)fit(...framing);else{if(view?.combat&&mode==='fight'&&step===START.fight)scale=stepScale();place();}if(view?.combat)bring(view.combat.activeActorId);};
+  // The view moves by itself to whoever acts; taken hold of on the way, it stays where it is seen to be.
+  let glide=null;
+  const seen=()=>{if(!glide)return [x,y];const at=new DOMMatrix(getComputedStyle(layer).transform);return [at.e,at.f];};
+  function catchUp(){if(!glide)return;[x,y]=seen();glide.cancel();glide=null;place();}
+  function glideFrom(from,duration){
+    glide?.cancel();glide=null;if(still()||x===from[0]&&y===from[1])return;
+    const mine=glide=layer.animate?.([{transform:`translate(${from[0]}px,${from[1]}px) scale(${scale})`},{transform:layer.style.transform}],{duration,easing:'ease-out'})||null;
+    if(mine)mine.onfinish=()=>{if(glide===mine)glide=null;};
+  }
+  const laid=()=>{if(framing)fit(...framing);else{if(view?.combat&&mode==='fight'&&zoom===STEPS.fight[START.fight])scale=zoomed();place();}if(view?.combat)bring(view.combat.activeActorId);};
   new ResizeObserver(laid).observe(slot);
   // The page says so when the turn order or the bar took another place over the map.
   slot.addEventListener('frame',laid);
   // Moves the view just far enough for one combatant to stand clear of the free part's edges.
   function bring(id){
     const u=view?.combat?.units?.find(u=>u.id===id);if(!u)return;
-    const f=gridFrame(view.layout,onImage()),r=room(inset()),margin=f.cell*scale*1.5,from=[x,y];
-    const into=(at,least,size)=>{const m=Math.min(margin,size/2);return Math.max(least+m,Math.min(least+size-m,at))-at;};
-    x+=Math.round(into(x+(f.left+(u.x+.5)*f.cell)*scale,r.left,r.width));y+=Math.round(into(y+(f.top+(u.y+.5)*f.cell)*scale,r.top,r.height));place();
-    if(!still()&&(x!==from[0]||y!==from[1]))layer.animate?.([{transform:`translate(${from[0]}px,${from[1]}px) scale(${scale})`},{transform:layer.style.transform}],{duration:320,easing:'ease-out'});
+    const f=gridFrame(view.layout,onImage()),r=room(inset()),margin=f.cell*scale*1.5,from=seen();
+    // The turn order lies over the field: the piece and the name above it stand below that, not under it.
+    const strip=turnStrip(slot),below=strip?.height?strip.bottom-slot.getBoundingClientRect().top+36+f.cell*scale/2:0;
+    const into=(at,least,size,first=0)=>{const m=Math.min(margin,size/2);return Math.max(least+m,first,Math.min(least+size-m,at))-at;};
+    x+=Math.round(into(x+(f.left+(u.x+.5)*f.cell)*scale,r.left,r.width));y+=Math.round(into(y+(f.top+(u.y+.5)*f.cell)*scale,r.top,r.height,below));place();
+    glideFrom(from,320);
   }
   // A unit picked in the turn order or the party window: its token comes to the middle of the free part of the map and beats once.
   function centreOn(id){
     const token=tokens.get(id)||partyLayer.querySelector(`[data-actor="${CSS.escape(id)}"]`);if(!token?.isConnected)return;
-    const box=layer.getBoundingClientRect(),at=token.getBoundingClientRect(),r=view?.combat?room(inset()):room(),from=[x,y];
+    const from=seen();catchUp();
+    const box=layer.getBoundingClientRect(),at=token.getBoundingClientRect(),r=view?.combat?room(inset()):room();
     x=Math.round(r.left+r.width/2-(at.left+at.width/2-box.left));y=Math.round(r.top+r.height/2-(at.top+at.height/2-box.top));place();
     if(x!==from[0]||y!==from[1])framing=null;
-    if(still())return;
-    if(x!==from[0]||y!==from[1])layer.animate?.([{transform:`translate(${from[0]}px,${from[1]}px) scale(${scale})`},{transform:layer.style.transform}],{duration:240,easing:'ease-out'});
+    glideFrom(from,240);if(still())return;
     token.querySelector('i')?.animate?.([{transform:'scale(1)'},{transform:'scale(1.18)'},{transform:'scale(1)'}],{duration:420,delay:200,easing:'ease-out'});
   }
   // The picture a combatant shows on its token, for the turn order above the map.
@@ -910,5 +956,5 @@ export function createMapPane(slot,{read,onMove,onTarget,onPick,onTravel=null,on
     (slot.closest?.('.pl-map')||slot).style.setProperty?.('--sky',light?.color||'transparent');
     weatherLayer.dataset.weather=scene?.weather==='rain'||scene?.weather==='fog'?scene.weather:'';
   }
-  return {update:setLibrary,sky,combat:setCombat,unseen,travel:setTravel,reframe,redraw,face,portrait,person:faces.person,ping,said,mate,centreOn,dispose:()=>{for(const type of ['pointerup','pointercancel'])document.removeEventListener(type,release,true);clear('');faces.dispose();}};
+  return {update:setLibrary,sky,combat:setCombat,unseen,skip,travel:setTravel,reframe,redraw,face,portrait,person:faces.person,ping,tokenOf,tokensShown,free,mate,centreOn,dispose:()=>{for(const type of ['pointerup','pointercancel'])document.removeEventListener(type,release,true);clear('');faces.dispose();}};
 }

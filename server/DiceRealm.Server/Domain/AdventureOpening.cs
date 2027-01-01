@@ -7,7 +7,9 @@ namespace DiceRealm.Server.Domain;
 // Brief: what the players may read before play begins and look up at any time after: who hired them, the pay, the load, the road.
 // It is shown as written, so nothing in it may be a secret; the AI host is told that they have read it and does not recite it.
 public sealed record ContentOpening(string MainSceneId, string[] EntrySceneIds,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContentBrief[]? Brief = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContentBrief[]? Brief = null,
+    // The people and places the brief speaks of by name: whoever has read it knows them (Revealed.Learn).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? About = null);
 public sealed record ContentBrief(string Label, string Text);
 public sealed class AdventureOpeningState
 {
@@ -26,6 +28,9 @@ public sealed record AdventureOpeningView(string SceneId, string PublicText, int
     // The arrival lines rooms begun before contract 82 were told, in order; nobody is written one any more.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public OpeningArrival[]? Arrivals { get; init; }
+    // How many are still making a character for this table.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int Making { get; init; }
     // Nothing has happened since the opening but others coming in: the moment for a new player's first words.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Fresh { get; init; }
@@ -125,6 +130,7 @@ public static class AdventureOpenings
             Brief = (Needed(c) ? Brief(c) : c.Adventure?.Opening?.Brief) is { Length: > 0 } brief ? brief : null,
             Adventure = c.Adventure?.Name,
             Captain = Needed(c) ? Captain(c) : null,
+            Making = Needed(c) ? SeatPresence.Makers(c.Id) : 0,
             Ready = Needed(c) ? [.. opening.Ready ?? []] : null,
             Fresh = opening.PublicSequence > 0 && !c.Events.Any(e => e.Sequence > opening.PublicSequence && opening.Entries.All(entry => entry.EventId != e.Id))
         };

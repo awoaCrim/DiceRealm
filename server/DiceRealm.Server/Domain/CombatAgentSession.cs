@@ -61,7 +61,9 @@ public sealed record CombatAgentPerson(string Id, string Name, string Summary, s
 public sealed record CombatAgentUnitResult(string Id, string Name, string Team, int HitPoints, int TemporaryHitPoints,
     string[] Conditions, bool Withdrawn, int X, int Y, string? BoardEntityId, BoardCombatPosition? BoardPosition,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Audience = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind = null,
+    // It ran and got away: the scene it made for, "" where nobody can say.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FledTo = null);
 public sealed record CombatAgentInput(string ActorId, string RunId, string IntentId, string Fingerprint, string Input, int AcceptedVersion,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ToolContractVersion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatCommandSource? Command = null);

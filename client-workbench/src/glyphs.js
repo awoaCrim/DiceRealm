@@ -8,7 +8,7 @@ const SVG='http://www.w3.org/2000/svg';
 const DROP='M12 3c3.500 4.700 6 8 6 11.500a6 6 0 0 1-12 0C6 11 8.500 7.700 12 3z';
 // From the shared set.
 const SHARED={shield:'shield',bolt:'bolt',heart:'heart',people:'users',fire:'fire',eye:'eye',focus:'target',aim:'target',
-  flag:'flag',book:'book-open',hand:'hand',chain:'link',quill:'feather',back:'arrow-left',map:'map',crown:'crown',more:'more'};
+  flag:'flag',book:'book-open',hand:'hand',chain:'link',quill:'feather',back:'arrow-left',map:'map',crown:'crown',more:'more',bell:'bell'};
 // Its own, as lines.
 const LINES={
   person:'M16 7.500a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4.500 20.500c0-4 3.400-6 7.500-6s7.500 2 7.500 6',
@@ -41,6 +41,7 @@ const LINES={
   unseen:'M12 3a4.500 4.500 0 0 1 4.500 4.500M12 12a4.500 4.500 0 0 1-4.500-4.500M4 21c0-2 .7-3.700 2-5M10 14.300c2.500-.5 5 0 7 1.700M19.500 18.500c.3.800.5 1.600.5 2.500',
   stone:'M7 4h9l5 7-3 9H6l-3-8zM9.500 8L7 12l2 4.500M13 8.500l2.500 3',
   prone:'M8 11.500a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM11 14.500v-4h7a3 3 0 0 1 3 3v1zM2.500 18.500h19',
+  run:'M17 4.500a1.800 1.800 0 1 1-3.600 0 1.800 1.800 0 0 1 3.600 0zM13 8l-2.500 5.500 3.500 2.500-1 5M10.500 13.500L8.500 17l-4.500.500M7 11l2-3h4l2.500 3H19',
   alarm:'M12 4v10M12 19v.01',
   slow:'M6 5l6 6 6-6M6 12l6 6 6-6',
   pulse:'M3 12h4l2.500-6 5 12 2.500-6h4',
@@ -71,7 +72,7 @@ export function glyph(name,hint='',className=''){
 // alone, with the word and the rule on hover, focus or a tap: no two that can stand on one creature share a shape.
 const WORDS={
   死亡:'skull',昏迷:'sleep',目盲:'blind',魅惑:'heart',耳聋:'deaf',恐慌:'fear',擒抱:'hand',失能:'daze',隐形:'unseen',麻痹:'bolt',石化:'stone',中毒:'flask',倒地:'prone',束缚:'chain',震慑:'star',力竭:'hourglass',被突袭:'alarm',投降:'flag',
-  离线:'offline',已稳定:'pulse',闪避中:'shield',撤离中:'back',狂暴:'fire',鲁莽攻击:'sword',稳定瞄准:'aim',准备攻击:'hourglass',攻势受挫:'down',减速:'slow',露出破绽:'aim',受牵制:'up',
+  离线:'offline',已稳定:'pulse',闪避中:'shield',撤离中:'back',狂暴:'fire',鲁莽攻击:'sword',稳定瞄准:'aim',准备攻击:'hourglass',正在逃跑:'run',拴着:'chain',攻势受挫:'down',减速:'slow',露出破绽:'aim',受牵制:'up',
   钝击:'hammer',穿刺:'pierce',挥砍:'slash',火焰:'fire',寒冷:'cold',闪电:'bolt',强酸:'acid',酸蚀:'acid',毒素:'flask',黯蚀:'skull',死灵:'skull',光耀:'sun',心灵:'eye',雷鸣:'thunder',力场:'spark'
 };
 const signOf=(word,sign)=>sign||(Object.hasOwn(WORDS,word)?WORDS[word]:'');

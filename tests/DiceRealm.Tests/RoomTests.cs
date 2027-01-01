@@ -53,7 +53,10 @@ internal static class RoomTests
         var open = await Check_(h, player, number, Host.RoomPassword);
         Check.Equal(HttpStatusCode.OK, open.StatusCode); Check.True((await open.Content.ReadFromJsonAsync<RoomCheck>())!.CampaignId is null);
         Check.Equal(before, await State(h, owner));
+        // The table counts whoever is still making a character, until they have come in.
+        Check.Equal(1, SeatPresence.Makers(id));
         Check.Equal(HttpStatusCode.OK, (await h.JoinRoom(player, new(number, Host.RoomPassword, Id(), FullCreationTests.Named("Checked")))).StatusCode);
+        Check.Equal(0, SeatPresence.Makers(id));
         var seated = await Check_(h, player, number, Host.RoomPassword);
         Check.Equal(id, (await seated.Content.ReadFromJsonAsync<RoomCheck>())!.CampaignId);
     }
@@ -174,7 +177,8 @@ internal static class RoomTests
             return Task.FromResult(0);
         }, default);
         Task<HttpResponseMessage> Skip() => h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/party/skip", new PartySkipRequest(Id(), silent));
-        As(seat.AccessToken); Check.Equal(HttpStatusCode.Forbidden, (await Skip()).StatusCode);
+        // A player's own word is one voice, and there is nothing to vote on before the wait has lasted.
+        As(seat.AccessToken); Check.Equal(HttpStatusCode.Conflict, (await Skip()).StatusCode);
         As(admin); var skipped = await Skip(); Check.True(skipped.IsSuccessStatusCode, await skipped.Content.ReadAsStringAsync());
         As(other.AccessToken); Check.True((await h.Get(id))!.PendingRoll is null);
         As(admin); Check.Equal(HttpStatusCode.Conflict, (await Skip()).StatusCode);
@@ -210,7 +214,7 @@ internal static class RoomTests
         var again = await h.JoinRoom(player, request with { RequestId = Id() });
         Check.Equal(HttpStatusCode.Conflict, again.StatusCode); Check.True((await again.Content.ReadAsStringAsync()).Contains("already_joined"));
         // Other players use the same shared password without consuming an invitation.
-        for (int i = 0; i < 3; i++) Check.Equal(HttpStatusCode.OK, (await h.JoinRoom(Player(h), Request(number))).StatusCode);
+        for (int i = 1; i < PartyEngine.Seats; i++) Check.Equal(HttpStatusCode.OK, (await h.JoinRoom(Player(h), Request(number))).StatusCode);
         string full = await State(h, owner);
         Check.Equal(HttpStatusCode.Conflict, (await h.JoinRoom(Player(h), Request(number))).StatusCode);
         Check.Equal(full, await State(h, owner));
@@ -266,7 +270,7 @@ internal static class RoomTests
             Check.Equal(HttpStatusCode.BadRequest, (await h.Http.PostAsJsonAsync($"/api/v1/campaigns/{id}/room", new ConfigureRoomRequest(Id(), owner.Snapshot.Version, true, password))).StatusCode);
         Check.Equal(before, await State(h, owner)); Check.True(!File.Exists(Path.Combine(h.Root, "rooms.sqlite")));
         string player = Player(h);
-        for (int i = 0; i < 20; i++)
+        for (int i = 0; i < 40; i++)
             Check.Equal(HttpStatusCode.Unauthorized, (await h.JoinRoom(player, Request("invalid"))).StatusCode);
         var limited = await h.JoinRoom(player, Request("invalid"));
         Check.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode); Check.True(limited.Headers.RetryAfter is not null);

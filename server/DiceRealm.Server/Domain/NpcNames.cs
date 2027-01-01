@@ -124,10 +124,12 @@ public static class NpcNames
     // One struck down in an earlier fight does not stand up for the next.
     public static bool Fallen(Campaign c, ContentEncounter encounter, ContentEnemy e) =>
         Piece(c, encounter, e)?.Statistics is { } stats && (stats.HitPoints <= 0 || stats.Conditions?.Contains("Dead") == true);
+    // Dead, or run from an earlier fight and away: not one of those here any more.
+    public static bool Gone(Campaign c, ContentEncounter encounter, ContentEnemy e) => Fallen(c, encounter, e) || EscapedFoes.Away(c, encounter.Id, e.Id);
     // The foes where the party is, by name and by what they are.
     public static IEnumerable<(string Id, string Name, string Kind, string EncounterId)> Foes(Campaign c) =>
         ContentRuntime.WrittenHere(c).Concat(RuntimeEncounters.Current(c) is { } set ? [set.Definition] : [])
-            .SelectMany(e => EncounterInstances(c, e).Where(x => !Fallen(c, e, x)).Select(x => (x.Id, x.Name, Kind(c, x), e.Id)));
+            .SelectMany(e => EncounterInstances(c, e).Where(x => !Gone(c, e, x)).Select(x => (x.Id, x.Name, Kind(c, x), e.Id)));
     // A few names nobody has yet, for whoever the host brings in: four in each manner.
     public static Dictionary<string, string[]> Spare(Campaign c)
     {

@@ -30,7 +30,7 @@ public static class RollAids
         if (CharacterEngine.Value(ch, "Luck Points") > 0) result.Add(new(Luck, "幸运点 · 优势", false));
         if (!hasDc) return result.ToArray();
         if (CharacterEngine.Value(ch, "Heroic Inspiration") > 0) result.Add(new(Heroic, "英雄激励 · 失败时重掷", true));
-        if (HeldDie(c, ch) is { } held) result.Add(new(Bardic, $"诗人激励 d{Faces(held)} · 失败时加骰", true));
+        if (HeldDie(c, ch) is { } held) result.Add(new(Bardic, $"吟游激励 d{Faces(held)} · 失败时加骰", true));
         if (test == "ability" && NaturalActions.ClassLevel(ch, "fighter") >= 2 && CharacterEngine.Value(ch, "Second Wind") > 0)
             result.Add(new(Tactical, "Tactical Mind · 失败时加 1d10", true));
         return result.ToArray();

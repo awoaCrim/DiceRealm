@@ -58,6 +58,37 @@ internal static class NaturalActionHttpTests
         }
         finally { await h.DisposeAsync(); }
     }
+    // A spell with a skill to pick is one line with the skills under it, and choosing one of them casts it.
+    public static async Task ASkillIsPickedUnderOneLine()
+    {
+        string line = "";
+        var model = new Model((n, r) =>
+        {
+            if (n == 1) return Tool("context_read");
+            if (n > 2) return Text("掌心微光一闪，落在自己肩上。");
+            using var body = JsonDocument.Parse(r.Messages.Last(m => m.Name == "context_read").Content);
+            var guide = body.RootElement.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray().First(c => c.TryGetProperty("choices", out _));
+            line = guide.GetRawText();
+            return Tool("actions_propose", new { candidateId = guide.GetProperty("choices").GetProperty(RuleNames.Label("Perception")).GetString() });
+        });
+        var h = await Host.Start(dice: new SequenceDice(), configure: Configure(model, extra: b =>
+        {
+            b.Configuration["Harness:AgentHostPath"] = HarnessPiTests.Entry(); b.Services.AddSingleton<IHarnessRuntime, PiHarnessRuntime>();
+        }));
+        try
+        {
+            var owner = await Create(h); Auth(h, owner.AccessToken); string id = owner.Snapshot.Id;
+            await h.App.Services.GetRequiredService<CampaignStore>().Access(id, owner.AccessToken, true, c =>
+            {
+                c.Character = SpellCardTests.Caster("cleric", [], ["guidance"]); return Task.FromResult(0);
+            });
+            var s = (await h.Get(id))!;
+            var run = await Settled(h, id, (await Post<HarnessRunView>(h, id, "harness/runs", new HarnessInputRequest(Id(), s.Version, "我给自己念神导术，留神听动静"))).Id, 3000);
+            Check.True(run.Status == "completed", run.Status + "/" + run.Error + " " + line);
+            Check.True((await h.Get(id))!.Character!.Effects!.Single(e => e.Id == "guidance").Hold!.Mods is { GuideSkill: "Perception" }, line);
+        }
+        finally { await h.DisposeAsync(); }
+    }
     public static async Task StoryConsequenceIsConfirmed()
     {
         var model = new Model((_, _) => throw new Exception("No model expected")); var dice = new SequenceDice();

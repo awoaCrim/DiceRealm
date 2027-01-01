@@ -80,14 +80,14 @@ public static class PartyHand
                 if (Purse.IsCoin(request.ItemId ?? "")) throw Refuse("钱随身带着。");
                 PartyEngine.SetCharacter(c, me, PartyAwards.Without(c.ActingCharacter, new(request.ItemId ?? "", request.Quantity), null, out var item, Refuse));
                 if (item.Magic is not null || item.RulesId is not null || MagicItems.IsInstance(item.Id)) throw Refuse(item.Name + "是单独的一件，自己收着或交给队友。");
-                StorySupplies.PutIn(c, store, new(item.Id.StartsWith("story-item:", StringComparison.Ordinal) ? "" : item.Id, item.Name, request.Quantity, Look: item.Look ?? ""));
+                StorySupplies.PutIn(c, store, new(item.Id.StartsWith("story-item:", StringComparison.Ordinal) ? "" : item.Id, item.Name, request.Quantity, "", item.Look ?? ""));
                 return Done($"{name}把「{item.Name}」×{request.Quantity} 放进了{store.Name}。", me);
             }
             case "fetch":
             {
                 var store = Store(c, request.From);
                 var supply = StorySupplies.Current(c).FirstOrDefault(s => s.Id == request.ItemId && s.Source.Id == store.Id) ?? throw Refuse("东西已经不在那里了。");
-                if (request.Quantity < 1 || request.Quantity > supply.Remaining) throw Refuse($"只剩 {supply.Remaining} {supply.Unit}。");
+                if (request.Quantity < 1 || request.Quantity > supply.Remaining) throw Refuse($"只剩 {supply.Left}。");
                 PartyAwards.Grant(c, new PendingIntent { Id = request.RequestId, ActorId = me, Text = "", RootSequence = c.Version }, new("从" + store.Name + "拿", 0, [new(me, supply.ItemId, supply.Name, request.Quantity, supply.Id, supply.Look)]));
                 return Done($"{name}从{store.Name}拿了「{(supply.ItemId.Length > 0 ? PlayCatalog.ItemName(supply.ItemId) : supply.Name)}」×{request.Quantity}。", me);
             }
@@ -135,7 +135,7 @@ public static class PartyHand
     private static StorePlace Store(Campaign c, string? id)
     {
         if (CombatEngine.InCombat(c)) throw Refuse("打完再去拿放东西。");
-        return StoryStores.Here(c, id) ?? throw Refuse("它不在这里。");
+        return StoryStores.Here(c, id) ?? throw Refuse(StoryStores.Away(c, id));
     }
     private static (string Id, Character Character) Teammate(Campaign c, string? id, bool alive = true)
     {

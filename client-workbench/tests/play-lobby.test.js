@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {lobbyModel,createLobby} from '../src/play/lobby.js';
 import {partyModel,WOUND} from '../src/play/model.js';
+import {news} from '../src/play/alerts.js';
 
 installDom();
 const seat=(id,name,extra={})=>({id,role:'player',character:{name},...extra});
@@ -27,8 +28,24 @@ test('the lobby shows the brief as written and one button; while the opening is 
   // Getting ready is open at any time; beginning only when it can be done.
   lobby.update(model,{open:false});assert.ok(!lobby.element.querySelector('.pl-lobby-act').disabled);
   lobby.update(lobbyModel(table('a',[seat('a','铁锋'),seat('b','阿瓜')])),{open:false});assert.ok(lobby.element.querySelector('.pl-lobby-act').disabled);
-  lobby.update(model,{writing:true});assert.equal(lobby.element.querySelector('.pl-lobby-act'),null);
+  const line=document.createElement('p');lobby.update(model,{writing:line});assert.equal(lobby.element.querySelector('.pl-lobby-act'),null);
+  assert.equal(line.parentNode,lobby.element.querySelector('.pl-lobby-foot'),'how far it is stands where the button was');
   lobby.update(null);assert.equal(lobby.element.hidden,true);
+});
+
+test('who is still making a character is counted, and beginning without them is asked first',()=>{
+  const did=[],lobby=createLobby({onBegin:()=>did.push('begin'),onReady(){}}),act=()=>lobby.element.querySelector('.pl-lobby-act');
+  lobby.update(lobbyModel(table('a',[seat('a','铁锋')],{making:2})));
+  assert.match(lobby.element.textContent,/2 人在建卡/);act().dispatchEvent('click');assert.match(act().textContent,/^不等还在建卡的 2 人，开始/);
+  act().dispatchEvent('click');assert.deepEqual(did,['begin']);
+});
+
+test('everybody sees who begins, and is told when it falls to somebody else',()=>{
+  const lobby=createLobby({onBegin(){},onReady(){}}),all=[seat('a','铁锋'),seat('b','阿瓜')];
+  lobby.update(lobbyModel(table('b',all)));
+  assert.deepEqual(lobby.element.querySelectorAll('li').map(li=>li.getAttribute('aria-label')),['铁锋，由铁锋开始','阿瓜，还没准备']);
+  const said=(self,captain)=>news(table(self,all),table(self,all,{captain})).map(n=>n.title);
+  assert.deepEqual([said('b','b'),said('a','b'),said('b','a')],[['现在由你开始'],['现在由阿瓜开始'],[]]);
 });
 
 test('beginning without somebody names them first, and the next press goes on without them',()=>{

@@ -37,11 +37,11 @@ internal static class AdvancementHttpTests
         var eligible = (await host.Http.GetFromJsonAsync<AdvancementView>(path + "/character/advancement"))!;
         Check.Equal(300, eligible.Experience); Check.Equal(2, eligible.MaximumLevel); Check.True(eligible.Available);
         string state = JsonSerializer.Serialize((await host.Get(s.Id))!.Character);
-        var preview = await host.Http.PostAsJsonAsync(path + "/character/advancement/preview", new PreviewAdvancementRequest(s.Version, draft));
+        var preview = await host.Http.PostAsJsonAsync(path + "/character/advancement/preview", new PreviewAdvancementRequest(draft));
         Check.Equal(HttpStatusCode.OK, preview.StatusCode);
         Check.True((await preview.Content.ReadFromJsonAsync<AdvancementView>())!.Preview!.CanApply);
         Check.Equal(state, JsonSerializer.Serialize((await host.Get(s.Id))!.Character)); Check.Equal(0, dice.Count);
-        var forged = "{\"expectedVersion\":" + s.Version + ",\"draft\":{\"classId\":\"wizard\",\"hitPoints\":999}}";
+        var forged = "{\"draft\":{\"classId\":\"wizard\",\"hitPoints\":999}}";
         Check.Equal(HttpStatusCode.BadRequest, (await host.Http.PostAsync(path + "/character/advancement/preview", new StringContent(forged, Encoding.UTF8, "application/json"))).StatusCode);
         var apply = new ApplyAdvancementRequest(Guid.NewGuid().ToString(), s.Version, draft);
         var results = await Task.WhenAll(host.Http.PostAsJsonAsync(path + "/character/advancement/apply", apply),

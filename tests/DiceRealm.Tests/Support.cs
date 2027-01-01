@@ -28,6 +28,11 @@ internal static class Check
         throw new Exception($"Expected {typeof(T).Name}");
     }
 }
+internal static class ModelState
+{
+    // What the model is sent leaves out whatever is empty, as its rule book says: a list that is not there has nothing in it.
+    public static JsonElement[] Listed(this JsonElement frame, string name) => frame.TryGetProperty(name, out var list) ? [.. list.EnumerateArray()] : [];
+}
 internal static class TestCharacterAssertions
 {
     // Existing player fixtures require a real character; DM-only tests assert null.

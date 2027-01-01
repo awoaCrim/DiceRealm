@@ -23,7 +23,7 @@ public sealed partial class StandardCombatEngine(IDice dice)
     public static bool PartyFallen(Campaign c) => c.Combat is { Status: "active", Standard: not null } b &&
         b.Units.Where(u => !Npc(u)).ToArray() is var party && !party.Any(Standing) && party.Any(Dying);
     private static bool Dying(CombatUnit u) => !u.Withdrawn && !Body(u).Dead && !Body(u).Stable && u.HitPoints == 0;
-    private static bool Boundary(CombatState b, CombatUnit u) => u.X == 0 || u.Y == 0 || u.X == b.Width - 1 || u.Y == b.Height - 1;
+    private static bool Boundary(CombatState b, CombatUnit u) => Edge(b, u.X, u.Y) || Doorsteps(b).Contains((u.X, u.Y));
     private static int Exhaustion(Campaign c, CombatUnit u) => Npc(u) ? 0 : PartyEngine.CharacterFor(c, u.Id).Exhaustion;
     // Gaseous Form: its Fly Speed and nothing else.
     private static int Speed(Campaign c, CombatUnit u) => Modded(u, m => m.Mist).FirstOrDefault() is { } mist ? mist.Mods!.Fly : Incapacitated(u) && Body(u).Conditions.Any(s => s is "Unconscious" or "Paralyzed" or "Petrified")
@@ -63,7 +63,7 @@ public sealed partial class StandardCombatEngine(IDice dice)
     public static ActionChoice[] Choices(Campaign c)
     {
         var own = SeatChoices(c);
-        return Absent(c) is { } away ? [.. own, Choice("combat.cover", away.Id, "代" + away.Name + "行动", away.Name, "不在桌前",
+        return Absent(c) is { } away ? [.. own, Choice("combat.cover", away.Id, c.SkippedBy is { } by ? by + "代为行动" : "代" + away.Name + "行动", away.Name, "不在桌前",
             "用手里的武器打够得着的敌人，几步能走到就走过去；伤势过半或够不着时闪避。该投的豁免照常投，反应放弃。")] : own;
     }
     // The member the fight waits on (their turn, or a save or reaction asked of them) who is not at the table.
@@ -76,13 +76,13 @@ public sealed partial class StandardCombatEngine(IDice dice)
         var wait = b.Standard!.Wait;
         if (wait?.Kind == "missile-allocation") return null;
         var who = b.Units.FirstOrDefault(u => u.Id == (wait?.ActorId ?? b.ActiveActorId));
-        return who is null || Npc(who) || Body(who).Dead || !c.Skipping && (who.Id == c.ActingActorId || SeatPresence.Online(c.Id, who.Id)) ? null : who;
+        return who is null || Npc(who) || Body(who).Dead || c.SkippedBy is null && (who.Id == c.ActingActorId || SeatPresence.Online(c.Id, who.Id)) ? null : who;
     }
     // What the absent member does, as their own choices would: the save asked of them, no reaction, and on their turn what Stand says.
     private Resolution Cover(Campaign c, CombatUnit away)
     {
         var b = Board(c); int before = b.LogSequence; string seat = c.ActingActorId;
-        string why = away.Name + (c.Skipping ? "这一轮由主持代为行动。" : "不在桌前，由同伴代为行动。");
+        string why = away.Name + (c.SkippedBy is { } by ? "这一轮由" + by + "代为行动。" : "不在桌前，由同伴代为行动。");
         Add(c, "combat.cover", away.Id, why, displayText: why);
         // What they had asked to roll in the fight is answered here: it goes, so nothing stale waits for their return.
         foreach (var roll in c.PendingRolls.Where(r => r.ActorId == away.Id && r.Status == "pending" && r.Action?.Kind.StartsWith("combat.", StringComparison.Ordinal) == true))

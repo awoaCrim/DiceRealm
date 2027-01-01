@@ -61,11 +61,25 @@ internal static class HarnessToolCatalog
     },
     {
       "name": "actions_propose",
-      "description": "执行一个当前候选行动。只在候选的完整含义、范围和后果符合玩家意图时使用。返回结果，或进入等待玩家确认、投掷。",
+      "description": "执行一个当前候选行动。只在候选的完整含义、范围和后果符合玩家意图时使用。候选带 choices 时，candidateId 填里面所选那一项的 id。返回结果，或进入等待玩家确认、投掷。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "moved": {
+            "type": "array",
+            "maxItems": 8,
+            "description": "before 说完之后场上每个人各在哪里，写法同 world_record 的 moved：standing 里的人一个不漏，没挪动的写 stays。没有 before 时填 []。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "who": { "type": "array", "minItems": 1, "maxItems": 12, "items": { "type": "string", "maxLength": 80 }, "description": "在那里的人的名字。" },
+                "to": { "type": "string", "maxLength": 80, "description": "没挪动写 stays；走到某人身边写那个人的名字；挡在自己人前头、横在他们和对面之间写 front（退回来守着也算）；躲到自己人身后写 back；退开、和对面拉开距离写 away；到最近的火堆边写 fire；回自己原来守的位置写 post；回到队伍进来的入口写 entrance。" }
+              },
+              "required": ["who", "to"]
+            }
+          },
           "before": {
             "type": "array",
             "maxItems": 12,
@@ -290,9 +304,23 @@ internal static class HarnessToolCatalog
             "maxLength": 16,
             "description": "玩家还不知道这个地方叫什么，屏幕上写着「陌生的地方」。起一个站在这里一眼就叫得出的名字（「林间弯道」「积水的石室」），以后地图和记录都用它。剧本标题里的埋伏、陷阱、主人身份不写进去。"
           },
+          "moved": {
+            "type": "array",
+            "maxItems": 8,
+            "description": "场上每个人在写完这段之后各在哪里。standing 里的人一个不漏，在同一处的写在一条里；正文没让他挪动、也没把他写在别处的写 stays。正文说谁围着火堆、退回火边就是 fire，走到谁跟前就写那个人的名字；棋子照这里站。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "who": { "type": "array", "minItems": 1, "maxItems": 12, "items": { "type": "string", "maxLength": 80 }, "description": "在那里的人的名字。" },
+                "to": { "type": "string", "maxLength": 80, "description": "没挪动写 stays；走到某人身边写那个人的名字；挡在自己人前头、横在他们和对面之间写 front（退回来守着也算）；躲到自己人身后写 back；退开、和对面拉开距离写 away；到最近的火堆边写 fire；回自己原来守的位置写 post；回到队伍进来的入口写 entrance。" }
+              },
+              "required": ["who", "to"]
+            }
+          },
           "pressure": {
-            "enum": ["held", "moved"],
-            "description": "眼前有人在逼队伍、等答复，或正在靠近（对峙、盘问、追赶、巡逻将至、火把将尽）时写：held 写完这一轮还僵在原处，moved 局面往前走了一步。没有这种压力（安全的地方、闲聊、赶路、查看）就不写。"
+            "enum": ["held", "moved", "over"],
+            "description": "眼前有人在逼队伍、等答复，或正在靠近（对峙、盘问、追赶、巡逻将至、火把将尽）时写：held 写完这一轮还僵在原处，moved 局面往前走了一步，over 这件事已经了结（人走了、放行了、答复给过了）。没有这种压力（安全的地方、闲聊、赶路、查看）就不写。"
           },
           "mood": {
             "enum": [
@@ -310,7 +338,7 @@ internal static class HarnessToolCatalog
           "left": {
             "type": "array",
             "maxItems": 8,
-            "description": "谁的话这一段没有处理，写角色名，服务器接着单独处理他那句：要用他本人的能力、法术、物品或检定才能办；table.beside=true 时还包括要动手、要花费、要走动，或得等另一边结果的话。",
+            "description": "谁的话这一段没有处理，写角色名，服务器接着单独处理他那句：要用他本人的能力、法术、物品或检定才能办；table.beside=true 时还包括要动手、要花费、要走动，或得等另一边结果的话；有 table.rolling 时还包括得等那一掷的结果才接得下去的话。",
             "items": {
               "type": "string",
               "maxLength": 80
@@ -501,7 +529,7 @@ internal static class HarnessToolCatalog
                 "recipientIds": {
                   "type": "array",
                   "minItems": 1,
-                  "maxItems": 4,
+                  "maxItems": 6,
                   "uniqueItems": true,
                   "items": {
                     "type": "string",
@@ -1350,7 +1378,7 @@ internal static class HarnessToolCatalog
           "before": {
             "type": "array",
             "maxItems": 12,
-            "description": "主动检定和豁免必填：先发给全桌看的叙事，写清角色在做什么、出了什么状况、为什么悬着；停在结果之前，不写成败和规则。最后可以用 speaker=「主持」叫这次检定（“行，那过个察觉。”），不报 DC。它先出现在故事里，投掷框随后才弹出。检定本身要瞒着队友时填空数组。",
+            "description": "主动检定和豁免必填：先发给全桌看的叙事，写清角色在做什么、出了什么状况、为什么悬着；停在结果之前，不写成败和规则。投掷框自己会报是哪一项检定，不用再叫一遍；只有这次难在哪、失手会怎样值得先告诉他时，最后才加一段 speaker=「主持」，不报 DC。它先出现在故事里，投掷框随后才弹出。检定本身要瞒着队友时填空数组。",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -1542,6 +1570,10 @@ internal static class HarnessToolCatalog
               "maxLength": 80
             },
             "description": "同一检定或豁免还波及的队友（party 中的 actorId），各自投掷、各自承担 onFailure。不与 wholeParty 同用。"
+          },
+          "finds": {
+            "type": "boolean",
+            "description": "这里有敌人藏着：这次过了，他就看出他们全部，写 true；开战后他们在他眼里不再藏着。查的是别的（脚印、箭羽、动静从哪来），过了也看不出他们，写 false。"
           }
         },
         "required": [
@@ -2036,13 +2068,15 @@ internal static class HarnessToolCatalog
     },
     {
       "name": "combat_yield",
-      "description": "让一个还站着的敌人投降：劝降、威吓或交涉打动了他，或局势让他失去斗志。依据人物动机和刚结算的检定；剧本写了投降条件的敌人，服务器会在他的回合开始时自己判定。投降者留在原地、不再行动、不再算作对手；剩下的敌人都倒下、离场或投降时服务器判定胜利。只在没有人的反应或豁免等着、轮到玩家决定时使用。",
+      "description": "让一个还站着的敌人不打了，投降或逃跑（flee=true）：劝降、威吓或交涉打动了他，或局势让他失去斗志。依据人物动机和刚结算的检定；剧本写了投降或逃跑条件的敌人，服务器会在他的回合开始时自己判定。投降者留在原地、不再行动、不再算作对手。逃跑的人从他自己的回合起往出口跑，走多远、挨不挨借机攻击由服务器结算，跑出地图才算逃掉，在那之前仍可以追打；没有路可逃就转身接着打。剩下的敌人都倒下、逃掉或投降时服务器判定胜利。只在没有人的反应或豁免等着、轮到玩家决定时使用。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "unitId": { "type": "string", "description": "投降的敌方单位 id。" },
-          "reason": { "type": "string", "maxLength": 200, "description": "他为什么投降：依据的话语、检定或局势。" },
+          "unitId": { "type": "string", "description": "不打了的敌方单位 id。" },
+          "flee": { "type": "boolean", "description": "true：他逃跑；默认投降。" },
+          "to": { "type": "string", "description": "逃跑时写他要去的地点 id（剧本正文列着这里的出口）；不写就走最近的出口。" },
+          "reason": { "type": "string", "maxLength": 200, "description": "他为什么不打了：依据的话语、检定或局势。" },
           "more": { "type": "boolean", "description": "玩家这句话还有别的事没做完时填 true；默认做完这一步就结束。" }
         },
         "required": ["unitId", "reason"]
@@ -2318,6 +2352,20 @@ internal static class HarnessToolCatalog
               "maxLength": 80
             }
           },
+          "moved": {
+            "type": "array",
+            "maxItems": 8,
+            "description": "场上每个人在写完这段之后各在哪里。standing 里的人一个不漏，在同一处的写在一条里；正文没让他挪动、也没把他写在别处的写 stays。正文说谁围着火堆、退回火边就是 fire，走到谁跟前就写那个人的名字；棋子照这里站。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "who": { "type": "array", "minItems": 1, "maxItems": 12, "items": { "type": "string", "maxLength": 80 }, "description": "在那里的人的名字。" },
+                "to": { "type": "string", "maxLength": 80, "description": "没挪动写 stays；走到某人身边写那个人的名字；挡在自己人前头、横在他们和对面之间写 front（退回来守着也算）；躲到自己人身后写 back；退开、和对面拉开距离写 away；到最近的火堆边写 fire；回自己原来守的位置写 post；回到队伍进来的入口写 entrance。" }
+              },
+              "required": ["who", "to"]
+            }
+          },
           "continuity": {
             "type": "array",
             "maxItems": 8,
@@ -2361,7 +2409,7 @@ internal static class HarnessToolCatalog
                 "recipientIds": {
                   "type": "array",
                   "minItems": 1,
-                  "maxItems": 4,
+                  "maxItems": 6,
                   "uniqueItems": true,
                   "items": {
                     "type": "string",

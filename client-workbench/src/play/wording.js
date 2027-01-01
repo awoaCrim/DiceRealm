@@ -24,7 +24,7 @@ const COSTS=[['先编辑分配；确认施放时才消耗1 Magic动作','分配�
   ['1 个 Utilize 动作','动作'],['1 个 Help 动作','动作'],['1 Magic动作','动作'],['1 个动作','动作'],
   ['1 附赠动作','附赠动作'],['1附赠动作','附赠动作'],['1 次反应','反应'],['1反应','反应'],['此来源无资源消耗','']];
 export function costText(cost){
-  let text=String(cost??'').replace(/(?:Spell Slots|Hit Dice) \([^)]+\)/g,resourceName);
+  let text=String(cost??'').replace(/(?:Spell Slots|Hit Dice) \([^)]+\)|Channel Divinity \[[a-z]+\]/g,resourceName).replace(/Free: [a-z0-9-]+ \[[^\]]+\]/g,'免费施放');
   for(const [from,to] of COSTS)text=text.split(from).join(to);
   // An equipment change that takes no adventure time ("0 秒") has no price to show.
   return playerText(text.split(/[;；]/).map(part=>part.trim()).filter(part=>part&&!/^0 ?秒$/.test(part)).join(' · ')

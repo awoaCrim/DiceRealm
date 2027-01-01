@@ -55,7 +55,9 @@ internal static class AdventureOpeningTests
         }));
         try
         {
-            var owner = await Create(h, Document with { Opening = new("main", ["far", "near"], [new("报酬", "每人 10 金币")]) }); string id = owner.Snapshot.Id;
+            var owner = await Create(h, Document with { Opening = new("main", ["far", "near"], [new("报酬", "每人 10 金币")], ["main"]) }); string id = owner.Snapshot.Id;
+            // What the brief names, whoever has read it knows by name.
+            await GameSaveTests.Mutate(h, owner, c => { Check.Equal(Adventure.PlaceName(c, "main"), Revealed.PublicPlace(c, "main")); Check.Equal(Revealed.Unfamiliar, Revealed.PublicPlace(c, "far")); });
             Check.Equal("near", owner.Snapshot.Scene.Id); Check.True(owner.Snapshot.Opening!.Needed);
             var guest = await HarnessBoundaryTests.Guest(h, owner); string guestId = guest.Snapshot.Party!.SelfActorId;
             h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken); await h.Get(id); // the owner has the page open

@@ -27,6 +27,10 @@ internal static class PlayBrowserFixture
         var dice = new SequenceDice(14, 6, 17);
         var model = new Model((_, request) =>
         {
+            // The clerk reads what was just told against the packs: the step onto the pier picked up a coil of rope that nobody booked.
+            if (request.Tools.Length == 0 && request.Messages[^1].Content.Contains("核对账目"))
+                return new(JsonSerializer.Serialize(new { moves = Milo(request.Messages[^1].Content) is { } milo && request.Messages[^1].Content.Contains(Coil)
+                    ? new[] { new { who = milo, kind = "got", id = "", name = "湿缆绳", quantity = 1, to = "", look = "rope", quote = Coil } } : [] }), [], 1, 1);
             if (request.Tools.Any(t => t.Name == "opening_commit")) return Tool("opening_commit", new OpeningNarrativeArgs("雨水顺着檐角落下，码头上的灯一盏盏亮起。"));
             // An action asking "哪条路" first gets the host's question, so a tour can walk the answer path.
             using (var initial = JsonDocument.Parse(request.Messages.First(m => m.Role == "user").Content))
@@ -35,13 +39,13 @@ internal static class PlayBrowserFixture
             if (!request.Messages.Any(m => m.Role == "tool" && m.Name == "check_request"))
                 return Tool("check_request", NarrativeCheckTests.Proposed());
             var self = HarnessExecutionProtocolTests.Frame(request).GetProperty("self"); string name = self.GetProperty("name").GetString()!;
-            return Tool("world_record", new NarrativeHarnessArgs(name + "踏稳湿滑的石阶，松动的碎石从门框落下，擦着肩头滚进雨里。", [],
+            return Tool("world_record", new NarrativeHarnessArgs(name + "踏稳湿滑的石阶，松动的碎石从门框落下，擦着肩头滚进雨里。" + (name == "米洛" ? Coil + "。" : ""), [],
                 PrivateMessages: [new([self.GetProperty("actorId").GetString()!], "你注意到门框上方的石缝里卡着半截锈蚀的钥匙。")]));
         });
         await using var h = await Host.Start(dice: dice, configure: Configure(model, extra: b =>
         {
             b.Configuration["Harness:AgentHostPath"] = HarnessPiTests.Entry();
-            b.Services.AddSingleton<IHarnessRuntime, PiHarnessRuntime>();
+            b.Services.AddSingleton<IHarnessRuntime, PiHarnessRuntime>(); b.Services.AddHostedService<LedgerClerk>();
         }));
         var document = NarrativeCheckTests.Document with { Stocks = [new("cart", "货车", ["harbor"], new(), [new("shovel", 3, "把"), new("", 2, "袋", "面粉", "sack")], "wagon", true)] };
         var owner = await Create(h, opening ? document with { Opening = new("harbor", ["harbor"]) } : document);
@@ -68,6 +72,9 @@ internal static class PlayBrowserFixture
             await Task.Delay(500);
         }
     }
+    private const string Coil = "他顺手捡起一卷湿缆绳挎在肩上";
+    // The packs as the clerk is shown them say who is who.
+    private static string? Milo(string asked) => System.Text.RegularExpressions.Regex.Match(asked, "\"actorId\":\"([^\"]+)\",\"name\":\"米洛\"") is { Success: true } found ? found.Groups[1].Value : null;
     private sealed class Later : TimeProvider { public override DateTimeOffset GetUtcNow() => System.GetUtcNow() + SeatPresence.Window + TimeSpan.FromSeconds(1); }
     private static async Task<HttpResponseMessage> Ok(Task<HttpResponseMessage> request)
     {

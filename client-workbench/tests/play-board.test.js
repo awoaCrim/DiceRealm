@@ -46,3 +46,23 @@ test('the board shows what this seat may read and offers what may be done with i
   const party={selfActorId:'b',members:[]};
   assert.deepEqual(news({party,notes:[]},{party,notes}).map(n=>[n.sign,n.text,n.to]),[['letter','刚铎的信','board']]);
 });
+
+test('a draft outlives somebody else changing the note, and the hand stays where it was when the room moves on',async()=>{
+  const note={id:'1',kind:'note',title:'攻门',text:'先熄灯',author:'铁锋',mine:true,revision:1,pinned:false},other={...note,id:'2',title:'口令'};
+  const sent=[],ctx={snapshot:{notes:[note,other],party:{selfActorId:'b',members:[]}},note:async p=>{sent.push([p.noteId,p.revision,p.text]);
+    if(sent.length===1){ctx.snapshot={...ctx.snapshot,notes:[{...note,text:'先点灯',revision:2},other]};throw new Error('409');}
+    if(sent.length===3){ctx.snapshot={...ctx.snapshot,notes:[other]};throw new Error('409');}}};
+  let body,shut=0;const view=tableBoard(ctx,{dialogs:{open:v=>{body=document.createElement('div');v.render({body,close:()=>{shut++;}});}}}),board=view.element;
+  const form=()=>body.querySelector('.board-form'),save=async()=>{form().dispatchEvent({type:'submit',preventDefault(){}});await tick();};
+  const open=()=>board.querySelectorAll('.board-act').find(b=>b.getAttribute('aria-label')==='改').dispatchEvent('click');
+  open();form().querySelector('textarea').value='先撞门';await save();
+  assert.match(body.querySelector('.board-theirs').textContent,/先点灯/);assert.equal(form().querySelector('textarea').value,'先撞门','the draft is kept');
+  await save();assert.deepEqual(sent,[['1',1,'先撞门'],['1',2,'先撞门']]);assert.equal(shut,1);
+  // Taken off the board while it was being changed: the next press makes it a note of its own.
+  open();await save();await save();assert.deepEqual(sent.at(-1).slice(0,2),[undefined,undefined]);assert.equal(shut,2);
+  // Drawn again: what has not changed is the same card, and a button that was in hand is again.
+  ctx.snapshot={...ctx.snapshot,notes:[note,other]};view.draw();const [first,second]=board.querySelectorAll('.board-note');
+  first.querySelectorAll('.board-act')[1].focus();ctx.snapshot={...ctx.snapshot,notes:[{...note,pinned:true},{...other}]};view.draw();
+  const now=board.querySelectorAll('.board-note');assert.ok(now[0]!==first&&now[1]===second);
+  assert.equal(document.activeElement,now[0].querySelectorAll('.board-act')[1]);
+});

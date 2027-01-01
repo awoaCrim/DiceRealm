@@ -209,7 +209,7 @@ internal static class NpcNamingTests
         {
             var frame = HarnessExecutionProtocolTests.Frame(request);
             if (call == 1) return Tool("token_spawn", new { mapId, spawns = new[] { new { name = "守卫1", x = .3, y = .4 } } });
-            var tokens = frame.GetProperty("board").GetProperty("state").GetProperty("tokens").EnumerateArray().ToArray();
+            var tokens = frame.GetProperty("board").GetProperty("state").Listed("tokens");
             if (call == 2)
             {
                 Check.Equal(0, tokens.Length);

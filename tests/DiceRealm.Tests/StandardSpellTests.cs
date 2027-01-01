@@ -102,6 +102,7 @@ internal static class StandardSpellTests
         Check.Equal(14, c.Combat.Log.Single(e => e.Kind == "opportunity_attack").Attack!.Total);
         Check.True(c.Combat.Log.Any(e => e.Kind == "blade_ward"));
         engine.Resolve(c, "combat.concentration_save", ""); Check.True(c.Character.Required().Concentration is null); Check.Equal(6, dice.Count);
+        Check.True(c.Combat!.Log.FindIndex(e => e.Kind == "concentration_save") < c.Combat.Log.FindIndex(e => e.Kind == "concentration_end"), "The die is read before what it cost");
         c = Fixture(false); c.Character = c.Character.Required() with { HitPoints = 1 }; dice = new(20, 1, 15, 1, 1); engine = new(dice);
         engine.Resolve(c, "combat.start", ""); Cast(engine, c, "Blade Ward"); engine.Resolve(c, "combat.move", "0,2");
         Check.True(c.Character.Concentration is null && c.Character.HitPoints == 0); Check.Equal(5, dice.Count);

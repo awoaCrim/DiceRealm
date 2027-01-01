@@ -257,9 +257,9 @@ public static partial class SharedBoard
         // A full build goes by the name it was built with.
         if (builtCharacter is not null) appearance = appearance with { Name = builtCharacter.Name };
         if (source.Kind is "npc" or "enemy") source = source with { ContentVersion = c.Adventure!.Version };
-        string id;
-        do id = Guid.NewGuid().ToString();
-        while (entities.Any(e => e.Id[..8] == id[..8]));
+        // A member has one piece, the same in every read before a write keeps it.
+        string id = source.Kind == "player" ? characterId : Guid.NewGuid().ToString();
+        while (entities.Any(e => e.Id[..8] == id[..8])) id = Guid.NewGuid().ToString();
         return new(id, spawn.Kind, source, appearance, actor, characterId, faction, statistics, builtCharacter);
     }
 

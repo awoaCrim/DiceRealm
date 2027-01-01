@@ -126,7 +126,9 @@ public sealed partial class StandardCombatEngine
         if (e.Drain && dealt > 0) Drain(c, z, dealt, label);
         if (Body(z).Dead || z.Withdrawn) return dealt;
         var conditions = e.Conditions.Where(x => (!Npc(z) || !StandardMonsters.ConditionImmune(BoardCombat.EnemyProfile(c, z), x)) && !Prevented(c, z, a, x)).ToArray();
-        if (e.EscapeDc > 0 && e.Grapples > 0 && Grips(Board(c), a.Id, action) >= e.Grapples) conditions = [];
+        // One already on the ground is not knocked down again.
+        var told = conditions.Where(x => x != "Prone" || !Body(z).Conditions.Contains("Prone")).ToArray();
+        if (e.EscapeDc > 0 && e.Grapples > 0 && Grips(Board(c), a.Id, action) >= e.Grapples) conditions = told = [];
         // Prone lasts only as long as its effect does when the effect has an end; otherwise standing up ends it.
         var lasting = conditions.Where(x => x != "Prone" || e.Ends != "").ToArray();
         if (lasting.Length > 0 || e.Mods is not null || e.TurnDamage.Length > 0 || e.Command is not null)
@@ -136,9 +138,9 @@ public sealed partial class StandardCombatEngine
                 e.Minutes * 10, e.Wake, e.TurnDamage, e.TurnDamageAt, e.Then, e.LocksAttack, e.Mods, e.HurtSave, Command: e.Command));
         }
         if (conditions.Contains("Prone")) Prone(c, z);
-        if (conditions.Length > 0)
-            Add(c, "monster_effect", a.Id, $"{label}：{z.Name}获得{string.Join("/", conditions)}" + (e.EscapeDc > 0 ? $"（逃脱DC{e.EscapeDc}）" : "") + Lasts(e) + "。",
-                target: z.Id, displayText: $"{z.Name}{(e.EscapeDc > 0 ? "被" + a.Name + "擒住" : "陷入" + Named(conditions))}。");
+        if (told.Length > 0)
+            Add(c, "monster_effect", a.Id, $"{label}：{z.Name}获得{string.Join("/", told)}" + (e.EscapeDc > 0 ? $"（逃脱DC{e.EscapeDc}）" : "") + Lasts(e) + "。",
+                target: z.Id, displayText: $"{z.Name}{(e.EscapeDc > 0 ? "被" + a.Name + "擒住" : "陷入" + Named(told))}。");
         if (e.Push != 0) Push(c, a, z, Math.Abs(e.Push) / 5, "monster_effect", label, pull: e.Push < 0);
         if (e.Distracts && !Npc(z) && PartyEngine.CharacterFor(c, z.Id).Concentration is not null) EndConcentration(c, z);
         if (e.Flee) Flee(c, a, z, label);

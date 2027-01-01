@@ -7,6 +7,7 @@
 // press) as a click outside.
 import {h,legible,squeezed,touching} from '../dom.js';
 import {icon} from '../icons.js';
+import {hold as heldDown} from './hold.js';
 
 // Long enough that a pointer on its way across the page opens nothing.
 export const HOVER_MS=700;
@@ -23,12 +24,12 @@ doc?.addEventListener?.('keydown',event=>{if(event.key==='Alt'&&shown){event.pre
 doc?.addEventListener?.('keyup',event=>{if(event.key==='Alt'&&shown){event.preventDefault();shown.hold(false);}});
 globalThis.addEventListener?.('blur',()=>shown?.hold(false));
 // A press outside something small and open (a menu, a light card) puts it away. On the map that press does nothing else:
-// a square under it is a place to walk to, and closing a menu must not send anybody there.
-export function pressAway(inside,away){
+// a square under it is a place to walk to, and closing a menu must not send anybody there. through: what it does count for all the same.
+export function pressAway(inside,away,through=()=>false){
   const down=event=>{
     if(inside(event.target))return;
-    away();
-    if(!event.target.closest?.('.pl-map'))return;
+    const counts=through(event.target);away();
+    if(counts||!event.target.closest?.('.pl-map'))return;
     event.preventDefault();event.stopPropagation();
     const eat=click=>{click.preventDefault();click.stopPropagation();};
     doc.addEventListener('click',eat,true);
@@ -41,6 +42,9 @@ const store=(value)=>{try{if(value===undefined)return Number(localStorage.getIte
 const open=el=>{try{el.showPopover?.();}catch{/* already open */}};
 const close=el=>{try{el.hidePopover?.();}catch{/* already closed */}};
 const place=(el,x,y)=>Object.assign(el.style,{left:Math.round(Math.max(8,Math.min(x,innerWidth-8-el.offsetWidth)))+'px',top:Math.round(Math.max(8,Math.min(y,innerHeight-8-el.offsetHeight)))+'px'});
+
+// More below than there is room for: the lower edge fades until it has been scrolled to.
+const cut=el=>el.classList.toggle('is-clipped',el.scrollTop+el.clientHeight<el.scrollHeight-1);
 
 // A card kept on the table: moved by its head, stretched by its corner, closed by its button. One pinned from a
 // window that then closes stays on the page.
@@ -59,6 +63,7 @@ function pinned(card){
   for(const end of ['pointerup','pointercancel','lostpointercapture'])head.addEventListener(end,()=>{from=null;});
   home.append(pin);open(pin);
   Object.assign(pin.style,{width:box.width+'px',height:Math.min(box.height+32,innerHeight-16)+'px'});place(pin,box.left,box.top);
+  pin.addEventListener('scroll',()=>cut(pin),{passive:true});if(typeof ResizeObserver==='function')new ResizeObserver(()=>cut(pin)).observe(pin);cut(pin);
   if(home!==doc.body)home.addEventListener('close',()=>{if(gone)return;doc.body.append(pin);open(pin);},{once:true});
 }
 
@@ -105,7 +110,8 @@ export function createPop(host){
   function orphan(){if(!held&&over&&!over.isConnected)hideCard();}
   // Rule text can arrive after the card is placed; a card that grows is placed again.
   let side='beside',clear=null;
-  if(typeof ResizeObserver==='function')new ResizeObserver(()=>{if(!held&&over?.isConnected&&isShown())settle(over,side);}).observe(card);
+  if(typeof ResizeObserver==='function')new ResizeObserver(()=>{if(!isShown())return;if(!held&&over?.isConnected)settle(over,side);cut(card);}).observe(card);
+  card.addEventListener('scroll',()=>cut(card),{passive:true});
   // Let go of Alt with the pointer still on its target, and the card stays until the pointer leaves.
   function hold(on){
     if(!isShown()||held===on||kept&&!on)return;
@@ -120,40 +126,42 @@ export function createPop(host){
   // delay: how long the pointer rests first; side: where the card stands; clear: what it must stay off; slim: a narrow card, for what stands beside the map.
   // tap: what a finger does to a target that is itself pressed for something — 'also' shows the card as well, 'first' shows it and
   // leaves the press for the next tap. Anything else shows its card at a tap and keeps it till the next one.
+  // build(asked): asked says that somebody held a finger there for it, and nothing else would come of it.
   function hover(target,build,{delay:rest=HOVER_MS,side:at='beside',slim=false,clear:off=null,tap=''}={}){
-    const show=(event,delay=rest)=>{
+    const show=(event,delay=rest,asked=false)=>{
       if(held)return;
       clearTimeout(timer);over=target;
       const now=()=>{
         if(over!==target||!target.isConnected||menu.matches?.(':popover-open'))return;
-        const nodes=[build()].flat().filter(Boolean);if(!nodes.length||!adds(target,nodes)){if(shown===api)hideCard();return;}
+        const nodes=[build(asked)].flat().filter(Boolean);if(!nodes.length||!asked&&!adds(target,nodes)){if(shown===api)hideCard();return;}
         const width=slim?0:store();card.style.width=width?width+'px':'';card.classList.toggle('is-slim',slim);
         side=at;clear=off;card.replaceChildren(...nodes,tools);open(card);settle(target,side);
         if(shown!==api)shown?.away();shown=api;
-        again=()=>{const fresh=[build()].flat().filter(Boolean);if(!fresh.length)hideCard();else if(!held)card.replaceChildren(...fresh,tools);};
+        again=()=>{const fresh=[build(asked)].flat().filter(Boolean);if(!fresh.length)hideCard();else if(!held)card.replaceChildren(...fresh,tools);};
         doc.addEventListener?.('pointermove',orphan,{passive:true});
-        // Only a card cut short by its height fades out at the bottom.
-        card.classList.toggle('is-clipped',card.scrollHeight>card.clientHeight+1);
+        card.scrollTop=0;cut(card);
       };
       if(delay)timer=setTimeout(now,delay);else now();
     };
     const leave=()=>{if(over!==target||kept)return;clearTimeout(timer);over=null;if(!held)timer=setTimeout(()=>{if(!held)hideCard();},CLOSE_MS);};
     // Of a target within a target, the inner one speaks.
-    target.addEventListener('pointermove',event=>{if(event.popTold)return;event.popTold=true;if(over!==target&&pointed())show();});target.addEventListener('pointerleave',leave);
+    target.addEventListener('pointermove',event=>{
+      if(event.popTold)return;event.popTold=true;
+      // So does a sign inside it that has a name of its own to show (hint.js).
+      const sign=event.target?.closest?.('[data-hint]');if(sign&&sign!==target&&target.contains(sign)){leave();return;}
+      if(over!==target&&pointed())show();
+    });target.addEventListener('pointerleave',leave);
     target.addEventListener('focus',show);target.addEventListener('blur',leave);
     // A finger held on something that is pressed for something else opens its card and keeps it, to be read and scrolled; the
     // press itself is then no choice.
-    if(!tap)target.addEventListener('pointerdown',event=>{
+    target.addEventListener('pointerdown',event=>{
       if(event.pointerType!=='touch'||event.popHeld||menus.has(target))return;
-      event.popHeld=true;const from=[event.clientX,event.clientY];
-      const wait=setTimeout(()=>{end();show(event,0);if(!isShown())return;keep();
+      event.popHeld=true;
+      heldDown(event,()=>{if(kept)hideCard();show(event,0,true);if(!isShown())return;keep();
         const eat=click=>{click.preventDefault();click.stopPropagation();};
         doc.addEventListener('click',eat,true);doc.addEventListener('contextmenu',eat,true);
         doc.addEventListener('pointerup',()=>setTimeout(()=>{doc.removeEventListener('click',eat,true);doc.removeEventListener('contextmenu',eat,true);}),{capture:true,once:true});
-      },450);
-      const move=e=>{if(Math.hypot(e.clientX-from[0],e.clientY-from[1])>10)end();};
-      const end=()=>{clearTimeout(wait);doc.removeEventListener('pointermove',move,true);doc.removeEventListener('pointerup',end,true);doc.removeEventListener('pointercancel',end,true);};
-      doc.addEventListener('pointermove',move,true);doc.addEventListener('pointerup',end,true);doc.addEventListener('pointercancel',end,true);
+      });
     });
     if(tap)target.addEventListener('click',event=>{
       if(!touching())return;
@@ -167,27 +175,28 @@ export function createPop(host){
 
   // items: nodes (buttons do the work); a click on any button inside closes the menu.
   const menus=new WeakSet();
-  // over: it opens above its target, which stands at the foot of the page.
-  function contextMenu(target,build,{over=false}={}){
+  // over: it opens above its target, which stands at the foot of the page. through: a press there closes it and counts as well.
+  // click: false where a plain click already does something of its own (a square of the bag picks its item).
+  function contextMenu(target,build,{over=false,through,click=true}={}){
     menus.add(target);
     const show=(x,y)=>{
       const nodes=[build()].flat().filter(Boolean);if(!nodes.length)return false;
-      hideCard();closeMenu();menu.replaceChildren(...nodes);open(menu);place(menu,x+2,y+2);watch();
+      hideCard();closeMenu();menu.replaceChildren(...nodes);open(menu);place(menu,x+2,y+2);watch(through);
       menu.querySelector('button:not([disabled])')?.focus({preventScroll:true});
       return true;
     };
     target.addEventListener('contextmenu',event=>{if(show(event.clientX,event.clientY))event.preventDefault();});
-    target.addEventListener('click',()=>{const box=target.getBoundingClientRect();show(box.left+24,box.bottom+4);if(over&&isOpen())place(menu,box.left+box.width/2-menu.offsetWidth/2,box.top-menu.offsetHeight-20);});
+    if(click)target.addEventListener('click',()=>{const box=target.getBoundingClientRect();show(box.left+24,box.bottom+4);if(over&&isOpen())place(menu,box.left+box.width/2-menu.offsetWidth/2,box.top-menu.offsetHeight-20);});
   }
-  // A choice closes the menu, unless it led to another.
-  menu.addEventListener('click',event=>{const was=menu.firstChild;if(event.target.closest?.('button'))setTimeout(()=>{if(menu.firstChild===was)closeMenu();});},{capture:true});
+  // A choice closes the menu, unless it led to another or was no choice yet (prevented).
+  menu.addEventListener('click',event=>{const was=menu.firstChild;if(event.target.closest?.('button'))setTimeout(()=>{if(menu.firstChild===was&&!event.defaultPrevented)closeMenu();});},{capture:true});
   const isOpen=()=>!!menu.matches?.(':popover-open');
   let unwatch=null,closed=null;
   function closeMenu(){close(menu);const over=closed;closed=null;over?.();if(!unwatch)return;unwatch();unwatch=null;document.removeEventListener('keydown',escape,true);}
   // Esc closes the menu only, not the window under it.
   function escape(event){if(event.key==='Escape'&&isOpen()){event.preventDefault();event.stopPropagation();closeMenu();}}
   // A press outside the menu (any button) closes it; the press that opened it has already happened.
-  const watch=()=>{unwatch?.();unwatch=pressAway(node=>menu.contains(node),closeMenu);document.addEventListener('keydown',escape,true);};
+  const watch=through=>{unwatch?.();unwatch=pressAway(node=>menu.contains(node),closeMenu,through);document.addEventListener('keydown',escape,true);};
 
   // A menu under a target that something else opened (an item dropped there). done: it is closed, by a choice or without one.
   function menuAt(target,nodes,done=null){const box=target.getBoundingClientRect();hideCard();closeMenu();closed=done;menu.replaceChildren(...nodes);open(menu);place(menu,box.left,box.bottom+4);watch();menu.querySelector('input,button')?.focus({preventScroll:true});}

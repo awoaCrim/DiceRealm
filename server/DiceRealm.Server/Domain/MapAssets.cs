@@ -55,9 +55,10 @@ public sealed record MapAdventureSource(string Id, string Version, string Hash);
 public sealed record MapLibrarySource(MapAdventureSource Adventure, string LibraryId, string PackageHash, string File, string ContentHash);
 public sealed record MapStyleSnapshot(int Version, string ContentHash, MapAdventureSource Adventure, string ReferenceMode);
 public sealed record MapSpaceRecord(string Id, int Revision, string Source, string Name, string Summary);
-// Position is where the route leaves the image, assigned by the engine (MapExits) and drawn to match.
+// Position is where the route leaves the image, assigned by the engine (MapExits) and drawn to match; Side the one the adventure gives.
 public sealed record MapPublicExit(string SceneId, string Title, string Source, string RouteId, int Revision, string Position = "",
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BoardPoint? Anchor = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BoardPoint? Anchor = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Side = null);
 // Frozen, host-only input basis. Public clients receive only MapProvenance below.
 public sealed record MapGenerationBasis(MapAdventureSource Adventure, string SceneId, int StateVersion,
     string Title, string Summary, MapSpaceRecord[] Places, MapPublicExit[] Exits);

@@ -138,9 +138,8 @@ internal static class HarnessDmChecklistTests
         var model = new Model((call, request) =>
         {
             var p = AssertRequest(request);
-            var steps = p.GetProperty("recordedSteps").EnumerateArray().ToArray();
-            var receipts = p.GetProperty("toolReceipts").EnumerateArray().ToArray();
-            Check.Equal(0, p.GetProperty("pending").GetArrayLength());
+            var steps = p.Listed("recordedSteps"); var receipts = p.Listed("toolReceipts");
+            Check.Equal(0, p.Listed("pending").Length);
             switch (call)
             {
                 case 1:

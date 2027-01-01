@@ -125,6 +125,12 @@ export function readied(build,catalog){
   const shield=training.includes('shield')&&!weapons[0]?.properties.includes('2H')?items.find(e=>e.kind==='S'):null;
   return [...weapons,armor,shield].filter(Boolean).map(e=>e.id);
 }
+// One suit of armor and one shield are worn at a time: the one put on takes the place of the one before.
+const PLACE={LA:'body',MA:'body',HA:'body',S:'shield'};
+export function donned(build,item,catalog){
+  const place=PLACE[item.kind];
+  return [...build.equipped.filter(id=>!place||PLACE[catalog.equipment.find(e=>e.id===id)?.kind]!==place),item.id];
+}
 export function money(cp){
   if(!cp)return '0 金币';
   const value=Math.abs(cp),parts=[];

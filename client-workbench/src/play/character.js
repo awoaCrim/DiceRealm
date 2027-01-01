@@ -3,6 +3,7 @@
 // page's durable request; the server checks it again. Nothing here changes a number by itself.
 import {h,number} from '../dom.js';
 import {playerSheet} from './sheet.js';
+import {bookModel} from './model.js';
 import {buildName,ruleText,optionName,abilityName} from '../rule-labels.js';
 import * as growthDraft from './growth.js';
 import {payText,detailLines} from './wording.js';
@@ -30,11 +31,13 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
   // The thing picked in the bag, kept while the window is drawn again.
   let picked='',placed='';
   let open=null,view=null,loading=false,error='',rules=null,rulesKey='',rulesStatus='',drafts=new Map(),growth=null;
+  // What the character could do before the levels taken in this visit: whatever has come since is marked.
+  let known=null,leaving=0;
 
   function show(section='overview'){
     dialogs.open({title:'角色',render:state=>{
       open={...state,section,signature:''};
-      state.body.addEventListener('dispose',()=>{open=null;onClose?.();},{once:true});
+      state.body.addEventListener('dispose',()=>{open=null;known=null;onClose?.();},{once:true});
       update();
     }});
   }
@@ -68,16 +71,18 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
   }
   function draw(){
     const body=open.body,old=body.querySelector('.sheet-body');
-    const section=old?.dataset.section||open.section,top=body.querySelector('.sheet-page')?.scrollTop||0;
+    // The last level earned is taken: the page turns to what the levels brought.
+    const taken=leaving>0&&snapshot().character.level>leaving;if(taken)leaving=0;
+    const section=taken&&!bookModel(snapshot()).levelUp?'features':old?.dataset.section||open.section,top=body.querySelector('.sheet-page')?.scrollTop||0;
     // 成长 appears once the character has earned a level it has not taken yet; without one pending,
     // a newer campaign version (an experience award) is read again.
-    if(growth?.view&&growth.version!==snapshot().version&&growth.view.maximumLevel<=growth.view.level){clearTimeout(growth.timer);growth=null;}
+    if(growth?.view&&growth.asked!==snapshot().version&&growth.view.maximumLevel<=growth.view.level){clearTimeout(growth.timer);growth=null;}
     if(!growth)readGrowth();
     // While growth is read again the tab stays where the player is reading it.
     const earned=growth?.view?growth.view.maximumLevel>growth.view.level:section==='growth';
     const s=snapshot(),tabs=[...(view?.restChoices?.length?[['recovery','恢复']]:[]),...(earned?[['growth','成长',true]]:[])];
     const sheet=playerSheet(s.character,{elapsedSeconds:s.elapsedSeconds,section,rules,view,catalog:catalog(),rulebook,
-      operations:{tabs,render:panel,lock:()=>view&&(!view.enabled?view.reason||'当前不能操作角色。':view.actionBlock)||''},picked,onPick:key=>{picked=key;},placed,onPlace:id=>{placed=id;},itemActions,spellActions,loadoutActions,portrait:portrait()?.cloneNode(true)||null,hands});
+      operations:{tabs,render:panel,lock:()=>view&&(!view.enabled?view.reason||'当前不能操作角色。':view.actionBlock)||''},picked,onPick:key=>{picked=key;},placed,onPlace:id=>{placed=id;},fresh:known?(s.character.features||[]).filter(f=>!known.includes(f)):[],itemActions,spellActions,loadoutActions,portrait:portrait()?.cloneNode(true)||null,hands});
     // The character's name and numbers head the window, where its title would be.
     open.head.replaceChildren(sheet.querySelector('.sheet-head'));
     body.replaceChildren(sheet);
@@ -102,11 +107,9 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
     const head=[status()?h('p.pco-status',{role:'status'},ruleText(status())):null];
     if(!view)return h('div.pco',{},...head,h('p.pco-note',{},error||'读取中…'),
       error?h('button.btn.btn-sm',{type:'button',onclick:()=>{error='';update();}},'重新读取'):null);
-    const s=snapshot(),stale=view.version!==s.version;
     // The bag says it over its own page.
     if(section!=='inventory')head.push(!view.enabled?h('p.pco-note',{},view.reason||'当前不能操作角色。'):view.actionBlock?h('p.pco-note',{},view.actionBlock):null);
-    head.push(stale?h('p.pco-note',{},'角色有变化，正在刷新…'):null,
-      error?h('p.pco-note',{},error,' ',h('button.btn.btn-sm',{type:'button',onclick:()=>{error='';update();}},'重新读取')):null);
+    head.push(error?h('p.pco-note',{},error,' ',h('button.btn.btn-sm',{type:'button',onclick:()=>{error='';update();}},'重新读取')):null);
     const content=({inventory,spells,recovery})[section]?.()||[];
     const parts=[...head,...content].filter(Boolean);
     return parts.length?h('div.pco',{},...parts):null;
@@ -188,33 +191,41 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
   }
 
   // ── growth (升级与成长) ──
-  // One draft bound to the campaign version it was read at; a newer version never rebases it.
+  // One draft, bound to the level it leaves. The table never stands still, so whenever anything has happened at it the same
+  // choices are weighed again, and stay on the page meanwhile.
   function readGrowth(){
     const s=snapshot();
-    growth={view:null,error:'',draft:growthDraft.newDraft(s.character),groups:[],preview:null,previewed:'',serial:0,timer:0,version:0};
-    const mine=growth;
+    growth={view:null,error:'',draft:growthDraft.newDraft(s.character),groups:[],preview:null,previewed:'',serial:0,timer:0,asked:snapshot().version};
+    lookUp(growth);
+  }
+  function lookUp(mine){
     read('character/advancement').then(value=>{
       if(growth!==mine)return;
-      mine.view=value;mine.version=value.version;
-      if(value.available)schedulePreview();
+      mine.view=value;mine.error='';
+      if(value.available)schedulePreview(0);
     }).catch(e=>{if(growth===mine)mine.error='成长机会读取失败：'+e.message;}).finally(()=>{if(growth===mine)redraw();});
   }
   function redraw(){if(open){open.signature='';update();}}
   function editGrowth(draft,groups){
     Object.assign(growth,{draft,groups,preview:null,previewed:''});redraw();schedulePreview();
   }
-  function schedulePreview(){
+  function weighAgain(){
+    growth.asked=snapshot().version;
+    if(growth.view.available)schedulePreview(0);else lookUp(growth);
+  }
+  function schedulePreview(delay=220){
     const mine=growth;clearTimeout(mine.timer);
     mine.timer=setTimeout(async()=>{
       const serial=++mine.serial,sent=JSON.stringify(mine.draft);
       try{
-        const value=await read('character/advancement/preview',{expectedVersion:mine.version,draft:mine.draft});
+        const value=await read('character/advancement/preview',{draft:mine.draft});
         if(growth!==mine||serial!==mine.serial||sent!==JSON.stringify(mine.draft))return;
-        if(value.version!==mine.version)throw new Error('角色有变化，请重新开始升级。');
+        // Taken on another page of the same player: what was chosen here was for the level before.
+        if(value.level!==mine.view.level){growth=null;return;}
         Object.assign(mine,{view:value,preview:value.preview,groups:value.preview.groups,previewed:sent,error:''});
       }catch(e){if(growth===mine&&serial===mine.serial)mine.error='还不能升级：'+e.message;}
-      finally{if(growth===mine&&serial===mine.serial)redraw();}
-    },220);
+      finally{if(!growth||growth===mine&&serial===mine.serial)redraw();}
+    },delay);
   }
   function optionLabel(group,option){
     // An ability option's label carries its bonus ("str +1 / dex +1"); its id alone would drop it.
@@ -233,7 +244,8 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
     if(!growth)readGrowth();
     const g=growth,again=h('button.btn.btn-sm',{type:'button',onclick:()=>{clearTimeout(g.timer);growth=null;redraw();}},'重新开始');
     if(!g.view)return h('div.pco',{},...head,h('p.pco-note',{},g.error||'正在读取成长机会…'),g.error?again:null);
-    const v=g.view,stale=g.version!==s.version,p=g.preview,current=!!p&&g.previewed===JSON.stringify(g.draft);
+    if(g.asked!==s.version)weighAgain();
+    const v=g.view,p=g.preview,current=!!p&&g.previewed===JSON.stringify(g.draft);
     // Not having earned the next level is what the first line already says; other reasons are news.
     const earned=v.maximumLevel>v.level;
     // The level, the XP gathered through it, and what the next level asks.
@@ -250,11 +262,10 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
     const cards=[];
     const parts=[...head,level,
       !v.available&&earned?h('p.pco-note',{},v.reason||'暂时不能升级。'):null,
-      stale?h('p.pco-note',{},'角色有变化，这次的选择要重来。 ',again):null,
-      g.error&&!stale?h('p.pco-note',{},g.error):null];
+      g.error?h('p.pco-note',{},g.error):null];
     if(v.available){
       parts.push(group('本级提升的职业',h('div.pco-options',{},...v.classes.filter(c=>c.eligible).map(c=>h('button.pco-option'+(g.draft.classId===c.id?'.is-on':''),
-        {type:'button','aria-pressed':String(g.draft.classId===c.id),disabled:stale,
+        {type:'button','aria-pressed':String(g.draft.classId===c.id),
           onclick:()=>{if(g.draft.classId!==c.id)editGrowth(growthDraft.chooseClass(g.draft,c.id),[]);}},
         buildName('class',c.id,c.name)+(c.level?' '+c.level+' 级':''))))));
       const short=[];
@@ -263,7 +274,7 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
         if(chosen.length<grp.count)short.push(label+' '+(grp.count-chosen.length)+' 项');
         parts.push(group(h('span',{},label,h('i.pco-count'+(chosen.length<grp.count?'.is-short':''),{},chosen.length+' / '+grp.count)),h('div.pco-options',{},...grp.options.map(o=>{
           const node=h('button.pco-option'+(chosen.includes(o.id)?'.is-on':''),
-          {type:'button','aria-pressed':String(chosen.includes(o.id)),disabled:stale,onclick:()=>{
+          {type:'button','aria-pressed':String(chosen.includes(o.id)),onclick:()=>{
             const next=growthDraft.select(g.draft,g.groups,grp,o.id);
             if(next)editGrowth(next.draft,next.groups);
           }},optionLabel(grp,o));
@@ -273,7 +284,7 @@ export function createCharacterWindow({dialogs,rulebook,catalog,read,snapshot,bu
       // What this level changes, or what it still wants, and its one button stay at the bottom of the page while the choices scroll.
       parts.push(h('div.pco-actions.pco-commit',{},h('span',{},short.length?'还差 '+short.join('、'):!current?'正在预览…':p.issues.length?ruleText(p.issues[0].message):p.character?'升到 '+p.toLevel+' 级后：生命上限 '+s.character.maxHitPoints+' → '+p.character.maxHitPoints:''),
         h('button.btn.btn-primary.btn-sm',{type:'button',
-        disabled:stale||!current||!p.canApply||busy(),onclick:()=>{if(!stale&&current&&p.canApply&&!busy())send('character/advancement/apply',{draft:g.draft});}},
+        disabled:!current||!p.canApply||busy(),onclick:()=>{if(current&&p.canApply&&!busy()){known??=[...s.character.features||[],...s.character.buildMechanics?.feats||[]];leaving=s.character.level;send('character/advancement/apply',{draft:g.draft});}}},
         '确认升到 '+(p?.toLevel||v.level+1)+' 级')));
     }
     const root=h('div.pco',{},...parts.filter(Boolean));

@@ -15,7 +15,7 @@ public sealed partial class StandardCombatEngine
     {
         var s = o.Source; var caster = Unit(c, c.ActingActorId);
         bool sources = CharacterPlayEngine.SpellSources(PartyEngine.CharacterFor(c, caster.Id)).Count(x => x.SpellId == s.SpellId) > 1;
-        return Choice("combat.cast", o.Key, s.Name + " / " + caster.Name + "（" + s.Source + "）", caster.Name,
+        return Choice("combat.cast", o.Key, s.Name + " / " + caster.Name + "（" + s.Source + "）", "", // aimed dart by dart once it is taken up: the caster is nobody's target
             "先编辑分配；确认施放时才消耗1 Magic动作；" + (s.Resource == "" ? "此来源无资源消耗" : MagicItems.Spent(s)),
             $"{Darts(card, o.SlotLevel)}枚飞弹，每枚{Dart(card)}，{card.Range}尺内可见目标。先编辑确切分配（可取消、此时无消耗/骰点），分配完成后本人另行确认Magic动作和原来源，再开放各目标的反应。" +
             (Spoken(s.SpellId) ? "须能发声" : "无需发声") + (Gestured(s.SpellId) ? "，且需要手势（可免费收起一件武器腾出手）。" : "。") + (MagicItems.ChargeLevel(s.Resource) == 0 && SlotLevel(s.Resource) > 0 ? "每个回合最多消耗一个法术位。" : "")) with

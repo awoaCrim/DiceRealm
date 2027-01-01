@@ -238,7 +238,7 @@ dialog.modal .modal-head::after{content:"";position:absolute;left:32px;right:32p
 .world-record.has-face>*{grid-column:2}
 .world-record-face{grid-column:1!important;grid-row:1/span 3;width:48px;height:56px;border-radius:var(--cut-2);corner-shape:bevel;overflow:hidden;background:var(--niche)}
 .world-record-face img{display:block;width:100%;height:100%;object-fit:cover}
-.world-record-head{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s-4)}
+.world-record-head{display:flex;align-items:center;justify-content:space-between;gap:var(--s-4);min-height:32px}
 .world-record-name{font-family:var(--story);font-size:var(--fs-lg);font-weight:600;line-height:28px;color:var(--title)}
 /* 看板：钉住的在前；信是一张纸，点开读全文。 */
 .board{display:grid;gap:var(--s-5);grid-column:1/-1;align-content:start}
@@ -274,7 +274,17 @@ dialog.modal .modal-head::after{content:"";position:absolute;left:32px;right:32p
 .board-act:is(:hover,:focus-visible,[aria-pressed=true]){color:var(--accent);outline:none}
 .world-record-head>.board-act{margin-left:auto;opacity:0;transition:opacity .16s var(--ease)}
 .world-record:is(:hover,:focus-within)>.world-record-head>.board-act,.world-record-head>.board-act[aria-pressed=true]{opacity:1}
-@media (hover:none){.board-acts,.world-record-head>.board-act{opacity:1}}
+.board-act-name{display:none}
+/* 手指没有悬停：按钮放大到指头按得准，名字写在图标旁边。 */
+@media (hover:none){
+  .board-acts,.world-record-head>.board-act{opacity:1}
+  .board-act{display:flex;align-items:center;justify-content:center;gap:var(--s-1);width:auto;min-width:44px;height:44px;padding:0 var(--s-2);color:var(--text-2)}
+  .board-act-name{display:inline;font-size:var(--fs-sm)}
+  .board-foot{flex-wrap:wrap}
+}
+.board-theirs{display:grid;justify-items:start;gap:var(--s-2);padding:var(--s-3) var(--s-4);border-left:2px solid var(--accent);background:var(--well)}
+.board-theirs[hidden]{display:none}
+.board-theirs p{max-height:160px;overflow:auto;color:var(--text-2);font-size:var(--fs-sm);line-height:var(--lh-ui);white-space:pre-wrap;overflow-wrap:anywhere}
 .board-form{display:grid;gap:var(--s-4)}
 .board-whom{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-4)}
 .board-read{display:grid;gap:var(--s-4)}
@@ -355,7 +365,11 @@ dialog.modal .modal-head::after{content:"";position:absolute;left:32px;right:32p
 .pop-pinned-head:active{cursor:grabbing}
 .pop-pinned-body{display:grid;gap:var(--s-3);align-content:start;padding:0 var(--s-5) var(--s-5)}
 @media (hover:none){.pop-tools{display:none}}
-.pop-card.is-held.is-clipped{-webkit-mask-image:none;mask-image:none}
+/* 固定住的能滚动、能拉大：渐隐铺在底边上，不盖住边框和拉角。 */
+.pop-card:is(.is-held,.is-pinned).is-clipped{-webkit-mask-image:none!important;mask-image:none!important}
+.pop-card:is(.is-held,.is-pinned)::after{content:"";position:sticky;bottom:calc(-1*var(--s-4));grid-column:1/-1;height:40px;margin:-40px calc(-1*var(--s-5)) calc(-1*var(--s-4));background:linear-gradient(transparent,var(--panel-solid));pointer-events:none;opacity:0;transition:opacity .16s var(--ease)}
+.pop-card.is-pinned::after{bottom:0;margin:-40px 0 0}
+.pop-card:is(.is-held,.is-pinned).is-clipped::after{opacity:1}
 .pop-card.is-clipped{-webkit-mask-image:linear-gradient(#000 calc(100% - 32px),transparent);mask-image:linear-gradient(#000 calc(100% - 32px),transparent)}
 .pop-card:popover-open{display:grid;gap:var(--s-3);align-content:start}
 .pop-card p{font-size:var(--fs-sm);line-height:var(--lh-ui);color:var(--text-2)}
@@ -435,7 +449,8 @@ dialog.modal .modal-head::after{content:"";position:absolute;left:32px;right:32p
 .msg-c .story-term[data-kind=person]{--term:var(--term-person)}
 .msg-c .story-term[data-kind=place]{--term:var(--term-place)}
 .msg-c .story-term[data-kind=thing]{--term:var(--term-thing)}
-.msg-c .story-term[data-kind=quest]{--term:var(--term-quest)}
+/* 任务多一道点线：不靠颜色也认得出。 */
+.msg-c .story-term[data-kind=quest]{--term:var(--term-quest);text-decoration:underline dotted 1.5px}
 .term-head{display:flex;align-items:center;gap:var(--s-3)}
 .term-head>div{display:grid;gap:var(--s-1);min-width:0}
 .term-head>img{flex:none;width:64px;height:64px;border-radius:var(--cut-2);corner-shape:bevel;object-fit:cover;background:var(--niche)}
@@ -462,6 +477,7 @@ dialog.modal .modal-head::after{content:"";position:absolute;left:32px;right:32p
 .msg-roll[data-outcome=failure] .roll-result{color:var(--danger)}
 .msg-battle{display:grid;justify-items:start;gap:var(--s-1)}
 .roll-total{color:var(--text);font-size:var(--fs-md);font-weight:600;font-variant-numeric:tabular-nums}
+.roll-end{display:inline-flex;align-items:center;gap:inherit;white-space:nowrap}
 .roll-label,.roll-dc,.roll-result{display:inline-flex;align-items:center;gap:var(--s-2)}
 /* 优势绿、劣势红：掷骰行、出手前的卡片和行动格同一套颜色。 */
 [data-edge=advantage].roll-edge{color:var(--ok);font-weight:600}

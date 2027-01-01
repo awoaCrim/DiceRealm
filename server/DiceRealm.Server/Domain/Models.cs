@@ -111,7 +111,9 @@ public sealed record Resolution(
     string RulingId = "", CombatEntry[]? CombatLog = null, string ContentActionId = "", string RollId = "", string IntentId = "",
     // What the party earned by it (ExperienceAwards), a line each: told apart from the summary, which may be a place's own prose.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Awards = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LedgerReceipt? Receipt = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LedgerReceipt? Receipt = null,
+    // What a check did to whoever rolled it, for the table to read under the roll; the summary says the same to the AI host.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Outcome = null);
 // A booking made afterwards from what was told (LedgerClerk): in which run, and the words that say so.
 public sealed record LedgerReceipt(string RunId, string Quote);
 public sealed record GameEvent(
@@ -133,7 +135,8 @@ public sealed record MapNode(string Id, string Title, string State, bool CanTrav
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unnamed = false);
 public sealed record MapEdge(string From, string To);
 public sealed record ExplorationMap(string Title, MapNode[] Nodes, MapEdge[] Edges);
-public sealed record CampaignChange(long Seen);
+// Page: the version of the pages this server hands out; one still open under an older one loads itself anew when nothing is under way on it.
+public sealed record CampaignChange(long Seen, string Page = "");
 public sealed record CampaignSnapshot(
     string Id, string Name, string Ruleset, int Version, int Chapter,
     Character? Character, SceneView Scene, ActionChoice[] AvailableActions,
@@ -196,8 +199,8 @@ public sealed class Campaign
     [JsonIgnore] public string ActingActorId { get; set; } = PartyEngine.HostId;
     // What the acting seat chose to spend on the fight roll it is confirming (RollAids); the roll takes it, never saved.
     [JsonIgnore] public string[] RollUse { get; set; } = [];
-    // The host is moving on past the seat the fight waits on, whether or not it is at the table (GameService.SkipPlayer); never saved.
-    [JsonIgnore] public bool Skipping { get; set; }
+    // Who moves on past the seat the fight waits on, whether or not it is at the table: 主持 or 同伴 (GameService.SkipPlayer); never saved.
+    [JsonIgnore] public string? SkippedBy { get; set; }
     [JsonIgnore] public Character ActingCharacter
     {
         get => PartyEngine.CharacterFor(this, ActingActorId);
@@ -227,6 +230,10 @@ public sealed class Campaign
     // here and it comes to blows after all.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? ReopenedEncounters { get; set; }
+    // Foes who ran from a fight and got away: alive, somewhere else.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<EscapedFoe>? Escaped { get; set; }
+    // What the foes of an encounter have torn loose from, as "encounter/anchor" (StandardCombatTether.cs).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? BrokenTethers { get; set; }
     // Encounters the party has stood before and left without a fight: a later journey passes them by.
     public List<string> FacedEncounters { get; init; } = [];
     // Written encounters whose foes left their own place (a march with captives) and where they stand now.

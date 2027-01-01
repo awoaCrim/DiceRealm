@@ -182,14 +182,15 @@ internal static class HarnessPiIsolationTests
             await using var reopened = await Host.Start(root, dice, configure: configure);
             reopened.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
             stopping = (await reopened.Http.GetFromJsonAsync<HarnessRunView>($"/api/v1/campaigns/{campaign}/harness/runs/{stopping.Id}"))!;
-            Check.Equal("unknown", stopping.Status);
+            // Nothing had come of it: the run is put away, and its words wait at the table for another.
+            Check.Equal("completed", stopping.Status); Check.Equal("", stopping.Text);
             Check.Equal(1, stopping.ModelAttempts);
             Check.True((await Post<HarnessRunView>(reopened, campaign, "harness/runs", stopRequest)).Replayed);
             Check.Equal(current.Version, (await reopened.Get(campaign))!.Version);
             reopened.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
-            var active = await reopened.Http.GetFromJsonAsync<HarnessActiveRuns>($"/api/v1/campaigns/{campaign}/harness/runs/active");
-            Check.Equal(0, active!.Runs.Length);
-            Check.Equal(3, model.Calls);
+            // What was said and never answered goes on now that a page is back.
+            var board = (await reopened.Http.GetFromJsonAsync<AdventureBoard>($"/api/v1/campaigns/{campaign}/adventure"))!;
+            Check.True(board.Words!.Any(w => w.Text == "停服前并发但不应外发的行动") && board.Words!.Any(w => w.Text == "停服时仍在等待模型的本人行动"), HarnessJson.Serialize(board.Words));
             Check.Equal(0, dice.Count);
         }
         finally

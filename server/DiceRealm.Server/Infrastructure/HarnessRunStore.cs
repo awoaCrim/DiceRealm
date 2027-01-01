@@ -353,7 +353,7 @@ public sealed partial class HarnessRunStore(DataDirectory directory, ILogger<Har
             r.Resumes.Select(s => s.Id).Distinct().Count() != r.Resumes.Count || r.Fingerprint?.Length != 64 ||
             r.Status is not ("running" or "waiting" or "delegated" or "completed" or "cancelled" or "failed" or "unknown") ||
             r.Input is not { Length: > 0 and <= 1000 } || r.Text is null || r.Text.Length > 32768 || r.Error is null || r.Version < 1 ||
-            r.ModelAttempts < 0 || r.Tokens < 0 || r.RuntimeMilliseconds < 0 || r.OfferedIds is null || r.OfferedIds.Length > 32 ||
+            r.ModelAttempts < 0 || r.Tokens < 0 || r.RuntimeMilliseconds < 0 || r.OfferedIds is null || r.OfferedIds.Length > IntentContexts.MaximumCandidates * 64 ||
             r.Limits.MaxModelCalls is < 1 or > 16 || r.Limits.MaxToolCalls is < 1 or > 32 || r.Limits.MaxContextBytes != 131072 ||
             r.Limits.MaxOutputCharacters != 8192 || r.Wait is not null && (r.Wait.Kind is not ("roll" or "intent" or "ruling" or "player") ||
                 !Guid.TryParseExact(r.Wait.Id, "D", out _))) throw new InvalidDataException();

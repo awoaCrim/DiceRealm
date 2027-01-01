@@ -76,11 +76,11 @@ public sealed record HarnessCharacterContext(string ActorId, string Id, string N
         }))).ToArray();
         // Display names in the players' Chinese; ids, skills and abilities stay as the tools take them.
         return new(campaign.ActingActorId, ch.Id, ch.Name, RuleNames.Name(ch.Species), RuleNames.Name(ch.ClassName), RuleNames.Name(ch.Background), ch.Level, classes,
-            identity is null ? null : new(identity.Pronouns, identity.Appearance, identity.Personality, identity.Backstory, identity.Alignment),
+            identity is null ? null : new(identity.Pronouns.Length > 0 ? identity.Pronouns : HarnessPartyMember.NameOnly, identity.Appearance, identity.Personality, identity.Backstory, identity.Alignment),
             abilities, ch.ArmorClass, ch.ProficiencyBonus, ch.HitPoints, ch.MaxHitPoints, ch.TemporaryHitPoints,
             BuildRuntime.Speed(ch), mechanics?.Size ?? "", mechanics?.InitiativeBonus ?? CharacterEngine.Ability(ch, "dexterity") + ch.ProficiencyBonus - ch.D20Penalty,
             RulesEngine.PassivePerception(ch),
-            saves, skills, ch.Conditions.ToArray(), ch.Exhaustion, ch.Features.Select(RuleNames.Name).ToArray(),
+            saves, skills, ch.Conditions.ToArray(), ch.Exhaustion, ch.Features.Select(RuleNames.Feature).ToArray(),
             ch.Resources.Select(r => new HarnessCharacterResource(r.Name, r.Current, r.Maximum, r.Recovery, r.Description)).ToArray(),
             ch.Inventory.Select(i => i with { Name = RuleNames.Name(i.Name) + (EquipmentPacks.Holds(i) is { Length: > 0 } holds
                 ? "（内有" + string.Join("、", holds.Select(x => RuleNames.Name(x.Name) + (x.Quantity > 1 ? "×" + x.Quantity : ""))) + "）" : "") }).ToArray(),

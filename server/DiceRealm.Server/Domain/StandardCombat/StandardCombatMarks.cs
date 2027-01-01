@@ -10,6 +10,8 @@ public sealed partial class StandardCombatEngine
     {
         if (u.Standard is not { Dead: false } body) return [];
         var marks = new List<CombatMark>();
+        if (body.Fleeing is not null && !u.Withdrawn) marks.Add(new("fleeing", "正在逃跑", false));
+        if (body.Tether is not null) marks.Add(new("tethered", "拴着", false));
         if (u.Dodging) marks.Add(new("dodge", "闪避中", true));
         if (u.Disengaging) marks.Add(new("disengage", "撤离中", true));
         if (body.RageTurnEnds > 0) marks.Add(new("rage", "狂暴", true));

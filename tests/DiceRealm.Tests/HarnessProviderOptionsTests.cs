@@ -297,6 +297,7 @@ internal static class HarnessProviderOptionsTests
                     if (protocol == "openai-chat")
                     {
                         Check.Equal("low", sent.RootElement.GetProperty("reasoning_effort").GetString());
+                        Check.True(sent.RootElement.GetProperty("messages")[1].GetProperty("content").GetString()!.Contains("json", StringComparison.Ordinal), "JSON mode wants the word in the user's own message");
                         Check.True(!System.Text.RegularExpressions.Regex.IsMatch(sent.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!, "不超过 ?[0-9]+ ?字"));
                     }
                 Check.Equal(4, new ProviderBudget(data, config).Read("text", campaign, true).Total);

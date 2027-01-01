@@ -4,7 +4,7 @@
 // A choice of one's own (what to do, which spell, end the turn after all) is a light card at the button that asked for it:
 // no frame, no way out drawn on it — Esc, the same button or a press elsewhere puts it away.
 // Putting it away is never cancelling: it folds into a small plate where it stood, and a press opens it again. Every decision goes back to main.js.
-import {h,signed} from '../dom.js';
+import {h} from '../dom.js';
 import {d20} from '../d20.js';
 import {recordedCheckParts,edgeMark} from '../combat-log.js';
 import {cardLines} from './combat.js';
@@ -23,17 +23,16 @@ const phases={working:'进行中',needsAnswer:'需要回答',needsConfirmation:'
 // The names of a modifier's terms (RollPreview.parts); the ability's is the ability itself.
 const TERMS={proficiency:'熟练',expertise:'专精',feature:'特性',equipment:'装备',exhaustion:'力竭',ordeal:'复生磨难',alert:'警觉',cover:'掩护'};
 const termName=(part,ability)=>part.kind==='ability'?abilityName(ability)||'属性':TERMS[part.kind]||part.kind;
-// d20 + each named term = the total: before the roll the die is "d20" and the total the modifier;
-// after it, the face and the sum. Without named terms (an attack) the modifier is one term.
-function formula({face=null,parts,ability,modifier,total,mode}){
+// d20 + each named term before the roll; after it, the face, the terms and their sum. Without named terms (an attack) the
+// modifier is one term.
+function formula({face=null,parts,ability,modifier,total=null,mode}){
   // Nothing to add (a death save): the die stands alone.
   const terms=parts?.length?parts:modifier?[{kind:'',value:modifier}]:[];
   const term=(value,label,cls='')=>h('span.pl-term'+cls,{},h('b',{},value),label?h('small',{},label):null);
   return h('div.pl-formula',{},
     term(face??'d20',face==null&&modes[mode]?modes[mode]+' · 取'+(mode==='advantage'?'高':'低'):'','.is-die'),
     ...terms.flatMap(p=>[h('i',{},p.value<0?'−':'+'),term(String(Math.abs(p.value)),p.kind?termName(p,ability):'')]),
-    // One unnamed term is already the whole modifier before the roll.
-    terms.length&&(parts?.length||total)?h('i',{},'='):null,!terms.length?null:total??(parts?.length?term(signed(modifier),'加值','.is-total'):null));
+    ...terms.length&&total?[h('i',{},'='),total]:[]);
 }
 // What the die has to show: the difficulty less the modifier.
 function needed(dc,modifier){
@@ -48,7 +47,8 @@ const offered=roll=>new Set((roll.aids||[]).filter(a=>!a.off&&a.id.startsWith('h
 
 // How long a thrown die is left lying, and when another decision waits behind it.
 // FALLING: the die itself; the fight behind the card goes on once it lies still.
-const LANDED=6000,LANDED_NEXT=2400,FALLING=1600;
+// LONGEST: however often the pointer moves over it; GLANCE: what is left of it once something else waits, however long it has lain.
+const LANDED=6000,LANDED_NEXT=2400,FALLING=1600,LONGEST=15000,GLANCE=1200;
 export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onAnswer,onSelect,onAction,onShow=()=>{},onHide=()=>{},anchor=()=>null}){
   // aids: what the player chose to spend on the open roll (Luck Point, Heroic Inspiration, a Bardic die...), by roll.
   let view=null,aids={roll:'',chosen:new Set()};
@@ -86,11 +86,12 @@ export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onA
       preview?.why?h('p.pl-card-edge',{},edgeMark(preview)):null,
       toggles.length?h('div.pl-aids',{},...toggles):null,
       note?h('p.pl-card-note',{},note):null,
-      // A fight the battle host took over has begun, and a death save comes back every turn: neither has a way out.
-      roll.held||(roll.battleSessionId||saves)&&roll.available?null:h('button.pl-card-link',{type:'button',disabled:busy,onclick:()=>onCancelRoll()},'取消'));
+      // A fight the battle host took over has begun, and a death save comes back every turn: neither has a way out, nor has any save.
+      roll.held||(roll.battleSessionId||saves||roll.preview?.testKind==='save')&&roll.available?null:h('button.pl-card-link',{type:'button',disabled:busy,onclick:()=>onCancelRoll()},'取消'));
   }
   // The option itself is the button; a lone one shows its 确定 as the card's main button.
-  const go=(count,label='确定')=>h('span.pl-option-go',{'aria-hidden':'true'},count>1?'选择':label);
+  // The plate of a lone answer is its only words; beside several it repeats what each already says.
+  const go=(count,label='确定')=>h('span.pl-option-go',{'aria-hidden':count>1?'true':null},count>1?'选择':label);
   // `consent`: a party move or rest of this seat's, waiting for the others to say yes.
   const answers={yes:'同意',no:'不同意','':'还没表态'};
   const consentLine=(consent,who,away=()=>false)=>h('p.pl-card-shared',{},consent.map(v=>who(v.actorId)+' '+(v.answer===''&&away(v.actorId)?'不在桌前':answers[v.answer])).join(' · '));
@@ -213,7 +214,7 @@ export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onA
   let unwatch=null;
   // landing: a thrown die stays on the card showing how it fell until it has been read: a press anywhere, Space or Esc puts it away,
   // or a few seconds. A pointer moving over it is somebody reading and has it stay as long again; one that merely lies where the
-  // die was pressed is not. A show or hide asked meanwhile (the next roll, the wait ending) happens then, the last
+  // die was pressed is not, and nobody reads for longer than LONGEST. A show or hide asked meanwhile (the next roll, the wait ending) happens then, the last
   // one asked winning; something else to decide does not wait as long.
   let landing=null,throwing='';
   function show(next){if(landing){landing.next=next;landing.soon();return;}view=next;if(folded!==asks(next))folded='';card.hidden=false;draw();unwatch?.();unwatch=light(view)?pressAway(node=>card.contains(node)||!!node.closest?.('.pl-combat'),hide):null;onShow();settle();}
@@ -239,10 +240,10 @@ export function createCard(host,{onRoll,onCancelRoll,onChoose,onCancelIntent,onA
     const against=check.hasDc&&check.dc>0&&!text.querySelector('.pl-card-dc')?h('p.pl-card-dc',{},h('span',{},check.testKind==='attack'?'对 AC':'难度'),h('b',{},String(check.dc))):null;
     text.querySelector('.pl-formula')?.remove();text.append(...[against,sum].filter(Boolean));
     const at=Date.now();let timer=0,due=at+LANDED;
-    const stay=()=>{if(!landing?.hurried)due=Date.now()+LANDED;},away=event=>{if(Date.now()-at>=FALLING&&!card.contains(event.target))over();};
+    const stay=()=>{if(!landing?.hurried)due=Math.min(Date.now()+LANDED,at+LONGEST);},away=event=>{if(Date.now()-at>=FALLING&&!card.contains(event.target))over();};
     const over=()=>{clearTimeout(timer);card.removeEventListener('click',over);card.removeEventListener('pointermove',stay);document.removeEventListener('pointerdown',away,true);const {next}=landing;landing=null;delete card.dataset.result;next?show(next):hide();};
     const wait=()=>{timer=setTimeout(()=>Date.now()<due?wait():over(),Math.max(0,due-Date.now()));};
-    landing={next:undefined,at,over,soon:()=>{landing.hurried=true;clearTimeout(timer);due=Math.min(due,at+LANDED_NEXT);wait();}};
+    landing={next:undefined,at,over,soon:()=>{landing.hurried=true;clearTimeout(timer);due=Math.min(due,Math.max(at+LANDED_NEXT,Date.now()+GLANCE));wait();}};
     card.addEventListener('click',over);card.addEventListener('pointermove',stay);document.addEventListener('pointerdown',away,true);wait();
   }
   // Space rolls when consent is open (visual-v3 §5).

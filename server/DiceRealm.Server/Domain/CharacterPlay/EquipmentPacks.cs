@@ -55,6 +55,22 @@ public static class EquipmentPacks
         return opened is null ? Unavailable(reason) : new(option, opened);
     }
 
+    // The bag as it stood once the packs opened in the meantime were open and nothing had yet been taken out of them: a pack fewer,
+    // and more of what was in it. A pack given away or lost leaves none of its things behind, so it is not one of these.
+    public static Character Opened(Character before, Character after)
+    {
+        static int Count(Character ch, string id) => ch.Inventory.Where(i => i.Id == id).Sum(i => i.Quantity);
+        foreach (var item in before.Inventory.Where(i => i.Quantity > 0).DistinctBy(i => i.Id, StringComparer.Ordinal))
+            if (Identity(item) is { } id && catalog.Value.TryGetValue(id, out var pack))
+                for (int left = item.Quantity - Count(after, item.Id); left > 0 && Open(before, before.Inventory.First(i => i.Id == item.Id), pack, out _) is { } opened; left--)
+                {
+                    var open = before with { Inventory = opened };
+                    if (!opened.Any(i => i.Id != item.Id && Count(open, i.Id) > Count(before, i.Id) && Count(after, i.Id) > Count(before, i.Id))) break;
+                    before = open;
+                }
+        return before;
+    }
+
     // The first closed pack that holds what is wanted, opened; null when none does or it cannot be opened as the bag stands.
     public static Character? OpenFor(Character character, Func<SheetPackContent, bool> wanted)
     {

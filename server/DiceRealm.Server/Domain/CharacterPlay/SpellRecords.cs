@@ -28,6 +28,8 @@ public static class SpellRecords
         if (!option.Available) throw Invalid(option.Reason);
         if (option.Resource != "" && option.Remaining <= 0) throw Invalid("这个来源已经用尽。");
         string level = spell.Level == 0 ? "戏法" : (MagicItems.ChargeLevel(option.Resource) is > 0 and var l ? l : SlotLevel(option.Resource, spell.Level)) + "环";
+        // The cast takes its time before it takes hold; in a fight the rounds count it.
+        if (!CombatEngine.InCombat(c)) { CharacterEngine.Advance(c, CastSeconds(spell.Casting)); ch = PlayResources.Ensure(c.ActingCharacter); }
         string head = $"{ch.Name}{(target == "" ? "" : "对" + target)}施放{option.Name}（{level}";
         var (read, check, _) = MagicItems.ReadCheck(ch, option, dice.Roll);
         if (option.Resource != "") ch = MagicItems.Spend(ch, option.Resource);
@@ -53,6 +55,9 @@ public static class SpellRecords
     }
     private static int SlotLevel(string resource, int fallback) => Enumerable.Range(1, 9).FirstOrDefault(n =>
         resource == AdvancementProjection.SlotName(n) || resource == AdvancementProjection.SlotName(n, true), fallback);
+    // The catalog's casting time: "1 action", "1 minute", "10 minutes", "8 hours".
+    private static long CastSeconds(string casting) => casting.Split(' ') is [var n, var unit, ..] && int.TryParse(n, out int amount) ? unit.TrimEnd('s') switch
+        { "minute" => 60L * amount, "hour" => 3600L * amount, _ => NaturalActions.ExplorationSeconds } : NaturalActions.ExplorationSeconds;
     // Concentration and how long it can last, from the catalog's duration.
     private static long? Concentration(JsonElement duration)
     {

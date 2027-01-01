@@ -35,9 +35,10 @@ public static partial class StoryBlocks
         if (name.Length == 0) return lines;
         lines = [.. lines.Select(Marks)];
         if (name == Host) return lines.Select(line => $"〔{Host}〕{(Quoted().Match(line) is { Success: true } whole && whole.Length == line.Length ? line[1..^1] : line)}");
-        // Words sent bare are all words. Beside a line that has its marks, one without is what they do.
-        bool marked = lines.Any(line => line.Contains('“'));
-        return lines.Select(line => line.Contains('“') ? $"〔{name}〕{line}" : marked ? line : $"〔{name}〕“{line}”");
+        // Words sent bare are all words. Beside a line that has its marks, one without is what they do; so is one that tells of the
+        // speaker by name (「米特低头扫了一眼那点钱」), which is how others speak of them and not what they say.
+        bool marked = lines.Any(line => line.Contains('“')); string[] called = name.Split(['·', ' '], StringSplitOptions.RemoveEmptyEntries);
+        return lines.Select(line => line.Contains('“') ? $"〔{name}〕{line}" : marked ? line : called.Any(line.Contains) ? $"〔{name}〕{line}" : $"〔{name}〕“{line}”");
     }
 
     // Words stand in “”, a quotation inside them in ‘’, whichever marks the line came with.
@@ -46,8 +47,8 @@ public static partial class StoryBlocks
         var text = new StringBuilder(line.Length + 1); int depth = 0;
         foreach (char ch in line)
         {
-            if (ch is '“' or '「' || ch == '"' && depth == 0) text.Append(depth++ == 0 ? '“' : '‘');
-            else if (ch is '”' or '」' or '"') { depth = Math.Max(0, depth - 1); text.Append(depth == 0 ? '”' : '’'); }
+            if (ch is '“' or '「' or '『' || ch == '"' && depth == 0) text.Append(depth++ == 0 ? '“' : '‘');
+            else if (ch is '”' or '」' or '』' or '"') { depth = Math.Max(0, depth - 1); text.Append(depth == 0 ? '”' : '’'); }
             else text.Append(ch);
         }
         return depth > 0 ? text.Append('”').ToString() : text.ToString();

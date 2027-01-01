@@ -209,7 +209,7 @@ public sealed class CharacterEngine(IDice dice)
         int sides = c.ActingCharacter.Advancement is null ? BuildRuntime.HitDie(c.ActingCharacter) : AdvancementRest.DieSides(c.ActingCharacter, target, start);
         int roll = Roll(sides); Change(c, "Hit Dice (d" + sides + ")", -1);
         int con = Ability(c.ActingCharacter, "constitution"), healed = Heal(c, Math.Max(1, roll + con));
-        return $"生命骰 d{sides}（{roll}）+ 体质 {con}，恢复 {healed} 点生命。";
+        return $"生命骰 d{sides}（{roll}）+ 体质 {con}，恢复 {healed} 点生命" + (healed < Math.Max(1, roll + con) ? "，已到上限。" : "。");
     }
     public static bool CanCast(Campaign c, string id)
     {

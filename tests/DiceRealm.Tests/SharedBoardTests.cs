@@ -120,27 +120,27 @@ internal static class SharedBoardTests
         {
             var progress = HarnessDmChecklistTests.AssertRequest(request);
             var frame = HarnessExecutionProtocolTests.Frame(request); var board = frame.GetProperty("board");
-            Check.Equal(call == 1 ? 0 : call == 2 ? 1 : 2, progress.GetProperty("recordedSteps").GetArrayLength());
+            Check.Equal(call == 1 ? 0 : call == 2 ? 1 : 2, progress.Listed("recordedSteps").Length);
             Check.Equal("ready", board.GetProperty("status").GetString());
-            var state = board.GetProperty("state"); var tokens = state.GetProperty("tokens");
+            var state = board.GetProperty("state"); var tokens = state.Listed("tokens");
             Check.True(!state.TryGetProperty("recentOperations", out _) && !state.GetProperty("map").TryGetProperty("contentHash", out _)); // the model gets the table, not the bookkeeping
             // Nobody has touched the map yet: its words are enough. From the first placing on, the picture goes along.
             Check.Equal(call == 1 ? 0 : 1, request.Messages.Last().Images.Length); Check.Equal(call > 1, board.TryGetProperty("images", out _));
             imageHashes.Add(call == 1 ? "" : JsonFiles.Hash(Convert.FromBase64String(request.Messages.Last().Images.Single().Base64)));
             if (call == 1)
             {
-                Check.Equal(0, tokens.GetArrayLength());
+                Check.Equal(0, tokens.Length);
                 var free = frame.GetProperty("names").GetProperty("spare").GetProperty("粗犷");
                 return Tool("token_spawn", new { mapId, spawns = Enumerable.Range(0, 4).Select(i => new
                 { name = free[i].GetString(), x = .2 + i * .15, y = .4 }).ToArray() });
             }
-            Check.Equal(4, tokens.GetArrayLength());
-            ids = tokens.EnumerateArray().Select(t => t.GetProperty("id").GetString()!).ToArray();
+            Check.Equal(4, tokens.Length);
+            ids = tokens.Select(t => t.GetProperty("id").GetString()!).ToArray();
             Check.Equal(4, ids.Distinct().Count());
             if (call == 2) return Tool("token_move", new { mapId, entityId = ids[0], destination = new { x = .3, y = .7 } });
             if (call == 3)
             {
-                Check.Equal(.3, tokens.EnumerateArray().Single(t => t.GetProperty("id").GetString() == ids[0]).GetProperty("x").GetDouble());
+                Check.Equal(.3, tokens.Single(t => t.GetProperty("id").GetString() == ids[0]).GetProperty("x").GetDouble());
                 Check.Equal("board.move", progress.GetProperty("recordedSteps")[1].GetProperty("result").GetProperty("kind").GetString());
                 return Tool("token_read", new HarnessTokenArgs(ids[0]));
             }

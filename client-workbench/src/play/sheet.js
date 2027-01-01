@@ -3,7 +3,7 @@
 // of a thing is on its hover card. It only reads the server's character; `operations` and `itemActions` add the
 // commands the seat may send.
 import {h,number,signed} from '../dom.js';
-import {ruleName,buildName,abilityName,featureText,sizeName,resourceName,trainingName} from '../rule-labels.js';
+import {ruleName,buildName,backgroundName,abilityName,featureText,sizeName,resourceName,trainingName,classLine} from '../rule-labels.js';
 import {glyph,wordGlyph,pips} from '../glyphs.js';
 import {icon} from '../icons.js';
 import {art,faceArt,itemArt,resourceArt} from './art.js';
@@ -52,7 +52,7 @@ function ruleText(rulebook,id,{fallback=()=>[],lead=''}={}){
 }
 
 // portrait: the character's drawn portrait (a node) to head the sheet instead of the class emblem.
-export function playerSheet(character,{elapsedSeconds=0,section='overview',rules=null,view=null,catalog=null,rulebook=null,operations=null,itemActions=null,spellActions=null,loadoutActions=null,portrait=null,hands:pass=null,picked='',onPick=null,placed='',onPlace=null}={}){
+export function playerSheet(character,{elapsedSeconds=0,section='overview',rules=null,view=null,catalog=null,rulebook=null,operations=null,itemActions=null,spellActions=null,loadoutActions=null,portrait=null,hands:pass=null,picked='',onPick=null,placed='',onPlace=null,fresh=[]}={}){
   const ch=character||{},m=ch.buildMechanics,identity=ch.build?.identity;
   const classId=ch.build?.classId||String(ch.className||'').toLowerCase(),speciesId=ch.build?.speciesId||String(ch.species||'').toLowerCase();
   const equipmentOf=id=>catalog?.equipment.find(e=>e.id===id||e.id===({'scholars-pack':'scholar-s-pack','dungeoneers-pack':'dungeoneer-s-pack'})[id]);
@@ -157,10 +157,10 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',rules
   // ── 列表（能力、法术、背包）：名字下面一句话，全文在悬停卡上 ──
   const references=new Map(values(rules?.featureDetails).map(detail=>[detail.index,detail]));
   const groupOrder=['物种能力','职业能力','专长','其他能力'];
-  const features=()=>(ch.features||[]).map((raw,index)=>({raw,index,label:featureText(raw)})).filter(item=>item.raw!=null&&!/^(语言|体型|豁免熟练)：/.test(item.label))
+  const features=()=>(ch.features||[]).map((raw,index)=>({raw,index,label:m?.feats?.includes(raw)?buildName('feat',raw):featureText(raw)})).filter(item=>item.raw!=null&&!/^(语言|体型|豁免熟练)：/.test(item.label))
     .map(item=>{
       const full=references.get(item.index);
-      return {key:'feature:'+item.index,label:full?.name||item.label,group:full?.group||'其他能力',
+      return {key:'feature:'+item.index,...(fresh.includes(item.raw)?{pills:[h('span.sheet-pill.is-hit',{},'新')]}:{}),label:item.label===item.raw&&full?.name||item.label,group:full?.group||'其他能力',
         note:full?.text?opening(full.text):'规则书里没有找到这项能力的正文',
         card:()=>full?.text?[h('p.pop-title',{},full.name||item.label),h('p.pop-kicker',{},full.group||''),ruleBody(full.text.replace(/^\s*\d+级特性\s*$/m,''))]:[]};
     }).sort((a,b)=>groupOrder.indexOf(a.group)-groupOrder.indexOf(b.group));
@@ -241,11 +241,11 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',rules
       const inHand=hands.has(item.id);
       // A bundle of ammunition counts in pieces: 箭 20, not one 箭(20).
       return {key:'item:'+item.id,label:detail?.pieces?equipmentName(detail.piece,name):name,art:art('equipment',itemArt(item),name),count:item.quantity*(detail?.pieces||1),on:inHand||item.equipped&&!attack,
-        shelf:shelf(equipment,detail),shared:item.shared?'共用':'',worn:inHand?'手持':item.equipped&&!attack?'已装备':'',item,
+        shelf:shelf(equipment,detail),shared:item.shared?'共用':'',worn:inHand||item.equipped&&!attack?'已装备':'',item,
         menu:()=>{const acts=[...(itemActions?values(itemActions(item.id)):[]),...(pass?.forItem(item)||[])].filter((node,i,all)=>!node.matches?.('p')||!all.some(x=>x.matches?.('button')));return acts;},
         card:()=>[h('header.pop-head',{},art('equipment',itemArt(item),name),h('p.pop-title',{},name)),
           h('p.pop-kicker',{},[kinds[equipment?.kind]||({weapon:'武器',armor:'护甲',tool:'工具',magic:'魔法物品',gear:'冒险装备'})[detail?.category]||'',
-            equipment?.weaponCategory?({simple:'简易',martial:'军用'})[equipment.weaponCategory]:'',slotsOf(item.id)||(inHand?'手持':item.equipped?'已装备':''),item.shared?'全队共用':''].filter(Boolean).join(' · ')),
+            equipment?.weaponCategory?({simple:'简易',martial:'军用'})[equipment.weaponCategory]:'',slotsOf(item.id)||(inHand||item.equipped?'已装备':''),item.shared?'全队共用':''].filter(Boolean).join(' · ')),
           facts(attack?['攻击',signed(attack.hit)]:null,
             attack?['伤害',attack.damage+(attack.type?' '+attack.type:'')+(attack.versatile?'（双手 '+attack.versatile+'）':'')]:null,
             equipment?.properties.length?['属性',equipment.properties.map(p=>properties[p]||p).join('、')]:null,
@@ -298,7 +298,7 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',rules
     const name=item.itemId?equipmentName(item.itemId,item.name):item.name,thing={id:item.itemId||item.id,name:item.name,look:item.look};
     return {key:'stored:'+item.id,label:name,art:art('equipment',itemArt(thing),name),count:item.quantity,
       menu:()=>pass.forStored(store,item),
-      card:()=>[h('header.pop-head',{},art('equipment',itemArt(thing),name),h('p.pop-title',{},name)),h('p.pop-kicker',{},item.quantity+' '+item.unit),item.itemId?ruleText(rulebook,ruleId.equipment(item.itemId),{lead:'drop'}):null].filter(Boolean)};
+      card:()=>[h('header.pop-head',{},art('equipment',itemArt(thing),name),h('p.pop-title',{},name)),h('p.pop-kicker',{},item.unit?item.quantity+' '+item.unit:'×'+item.quantity),item.itemId?ruleText(rulebook,ruleId.equipment(item.itemId),{lead:'drop'}):null].filter(Boolean)};
   });
   function bagPage(){
     const box=h('div.bag-page');
@@ -326,6 +326,8 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',rules
         node.addEventListener('dragstart',event=>{pop.hide();event.dataTransfer.setData(DRAG,row.item.id);event.dataTransfer.effectAllowed='move';root.classList.add('is-dragging');});
         node.addEventListener('dragend',()=>root.classList.remove('is-dragging'));
       }
+      // The commands beside the bag, at the pointer.
+      pop.menu(node,()=>{const acts=row.menu();if(!acts.length)return [];pick(row.key);onPick?.(row.key);return [h('p.pop-menu-title',{},row.label),...acts];},{click:false});
       cells.set(row.key,node);grid.append(node);
     }
     const empty=n=>{for(const node of [...grid.querySelectorAll('.bag-none')])node.remove();for(let i=0;i<n;i++)grid.append(h('i.bag-none',{'aria-hidden':'true'}));};
@@ -390,7 +392,7 @@ export function playerSheet(character,{elapsedSeconds=0,section='overview',rules
   const meter=h('progress.sheet-hp-bar',{max:'1',value:String(hp)});
   const header=h('header.sheet-head',{},portrait?h('span.art.is-portrait',{'aria-hidden':'true'},portrait):faceArt(speciesId,classId)||art('class',classId,ruleName(ch.className)),
     h('div.sheet-identity',{},h('h2',{},ch.name||'角色'),
-      h('p',{},...[ruleName(ch.species),ruleName(ch.className)+(ch.level?' '+ch.level+' 级':''),ruleName(ch.background),m?.size?sizeName(m.size):''].filter(Boolean).map(word=>h('span',{},word)))),
+      h('p',{},...[ruleName(ch.species),classLine(ch),backgroundName(ch.background),m?.size?sizeName(m.size):''].filter(Boolean).map(word=>h('span',{},word)))),
     h('div.sheet-hp',{'data-level':danger(hp)},h('div',{},h('strong',{},number(ch.hitPoints)),h('span',{},'/ '+number(ch.maxHitPoints)),
       ch.temporaryHitPoints>0?h('em',{},'+'+ch.temporaryHitPoints+' 临时'):null),meter));
   const sheetPage=h('div.sheet-page',{},head,custom,actions,body);

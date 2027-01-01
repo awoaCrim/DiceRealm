@@ -26,6 +26,15 @@ public sealed partial class GameService
         return words.Length == 0 ? null : words;
     }
 
+    // Deeds clicked on the board in the turn still going on, before its player opened their mouth: whoever answers the words writes
+    // them too, and the turn's own telling begins after them. Null while an earlier turn still waits for its telling.
+    private static HarnessCombatNarration? DoneThisTurn(Campaign c)
+    {
+        if (c.StandardCombatFlow?.NarratedThrough is not { } through || c.Combat is not { Status: "active" } b || b.ActiveActorId != c.ActingActorId ||
+            StandardCombatEngine.NarratableThrough(c) is var began && b.Log.Any(e => e.Sequence > through && e.Sequence < began && e.Kind is not ("turn" or "combat.end_turn"))) return null;
+        return CombatNarration(c, command: false) is { Pending: true } done && done.Records.Any(r => r.Audience == "public" && r.Kind != "turn") ? done : null;
+    }
+
     // A blow struck with words that want an answer is told in that answer, once: its last record. Null: this input struck none, or
     // something that happened before it still waits for its own telling, and the turn is told whole.
     private static int? ToldAlong(Campaign c, PendingIntent intent)

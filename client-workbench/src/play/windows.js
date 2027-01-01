@@ -151,7 +151,7 @@ export function createWindows({onToggle=()=>{},onLayout=()=>{},host=false}={}){
       const at=shown.find(x=>x.id===id);node.hidden=!at;if(!at)continue;
       Object.assign(node.style,{left:at.x+'px',top:at.y+'px',height:at.h+'px'});node.dataset.size=String(at.size);
     }
-    onLayout({map:rects.map||null,room,spread,tabs,rail,shares,at,fresh,shown:new Set(Object.keys(rects))});
+    onLayout({map:rects.map||null,story:rects.story||null,room,spread,tabs,rail,shares,at,fresh,shown:new Set(Object.keys(rects))});
   }
   let behind=new Set(),top='';
   function toggle(id,open){

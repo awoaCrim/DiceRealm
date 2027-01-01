@@ -9,7 +9,10 @@ namespace DiceRealm.Server.Infrastructure;
 
 public sealed record AdventureLibraryEntry(string Id, string Name, string Version, string Summary,
     string Levels, string Duration, string Source, string License, string Hash, int SceneCount, int MapCount);
-public sealed record AdventureLibraryMap(string File, string Sha256, MapSpecification Specification, string[] SceneIds);
+// Places: where scenes lie on this picture, as shares of its width and height. Any scene of the adventure may have one, also
+// those that have a map of their own (a town on the map of the land).
+public sealed record AdventureLibraryMap(string File, string Sha256, MapSpecification Specification, string[] SceneIds, AdventureLibraryPlace[]? Places = null);
+public sealed record AdventureLibraryPlace(string SceneId, double X, double Y);
 public sealed record AdventureLibraryManifest(int FormatVersion, string Id, string Name, string Version,
     string Summary, string Levels, string Duration, string Source, string License, AdventureLibraryMap[] Maps);
 public sealed record LoadedLibraryMap(AdventureLibraryMap Definition, byte[] Png);
@@ -85,6 +88,8 @@ public sealed class AdventureLibrary(IConfiguration configuration, LocalRulesCat
                 if (map is null || !SafePngName(map.File) || !files.Add(map.File) || !JsonFiles.IsHash(map.Sha256) ||
                     map.Specification?.ImportSource is null || map.SceneIds is null || map.SceneIds.Length > 128 ||
                     map.SceneIds.Distinct().Count() != map.SceneIds.Length || map.SceneIds.Any(s => !sceneIds.Contains(s))) throw new InvalidDataException();
+                if (map.Places is { } places && (places.Length > 128 || places.Any(p => p is null || !sceneIds.Contains(p.SceneId ?? "") || p.X is not (>= 0 and <= 1) || p.Y is not (>= 0 and <= 1)) ||
+                    places.DistinctBy(p => p.SceneId).Count() != places.Length)) throw new InvalidDataException();
                 MapCatalog.Validate(map.Specification);
             }
             var hash = JsonFiles.Hash(JsonFiles.Hash(manifestBytes) + JsonFiles.Hash(adventureBytes) + JsonFiles.Hash(promptBytes));

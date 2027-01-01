@@ -6,7 +6,7 @@ import {createPresentationMotion} from './presentation-motion.js';
 
 const statuses={running:'执行中',delegated:'战斗主持正在继续',waiting:'等待回应或确认',interrupted:'执行已中断',unknown:'结果未确认',failed:'执行失败',cancelling:'正在停止',cancelled:'已停止',completed:'未取得最终输出'};
 const tools={combat_delegate:'交接战斗主持',context_read:'读取当前情境',actions_list:'查找可用行动',actions_propose:'提出行动',checks_result:'读取检定结果',
-  world_record:'保存叙事与世界记录',ask_player:'请求玩家回答',combat_return:'交还场面',combat_yield:'判定投降',combat_condition:'裁定状态',combat_truce:'双方停手',encounter_settle:'了结遭遇',
+  world_record:'保存叙事与世界记录',ask_player:'请求玩家回答',combat_return:'交还场面',combat_yield:'判定投降或逃跑',combat_condition:'裁定状态',combat_truce:'双方停手',encounter_settle:'了结遭遇',
   party_rest:'全队休整',party_award:'发放奖励',party_pay:'付钱',party_condition:'记录状态',party_gear:'收放兵器',party_taken:'押送队伍',spell_record:'记录施法',item_enhance:'附魔物品',skills_list:'查看工作方法',skills_read:'读取工作方法',
   tools_open:'取用工具',rules_search:'查找规则',rules_read:'读取规则',memory_search:'查找历史',memory_read:'读取历史',
   dm_reference:'查阅主持参考',encounter_plan:'规划遭遇',treasure_generate:'生成战利品方案',

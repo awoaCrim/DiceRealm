@@ -292,13 +292,78 @@ internal static class HarnessExecutionProtocolTests
         now = await With(c => c.Version, write: false); bells = bells with { RunIds = [Id()], Since = now };
         entries = (await game.BookPassage(bells, [Of("guest", "got", "铜铃", 1), Of(PartyEngine.HostId, "gave", "铜铃", 1, "guest")], now, default))!;
         Check.Equal("gave:,got:booked", string.Join(",", entries.Select(e => e.Move.Kind + ":" + e.Refused))); await With(c => { Check.Equal((0, 1), (Held(c, "铜铃"), PartyEngine.CharacterFor(c, "guest").Inventory.Single(i => i.Name == "铜铃").Quantity)); return true; }, write: false);
+        // Paid in one round, and handed over once more in the telling of the next, which ran beside it: that is the same pay. Only words that
+        // say so make it a second one, and the clerk's own quote over again is no such word.
+        await With(c => { var before = ActivityRecords.Capture(c); PartyAwards.Grant(c, Step(25), new("说好的工钱", 0, [new("guest", "gold-piece", "", 10)])); c.Version++;
+            c.Events.Add(new(Id(), c.Version, "party.award", "", "", "system", DateTimeOffset.UtcNow, null, Origin: new("", "", "party.award", "", "", c.SceneId, "", ActivityRecords.Changes(before, c), 0, 0))); return true; });
+        now = await With(c => c.Version, write: false); string wages = "掌柜把靠边那一摞十枚往她手边推了推。后来他又数出十枚，说是谢礼。";
+        LedgerMove Ten(string anew) => new("guest", "got", "gold-piece", "金币", 10, "", "", "把靠边那一摞十枚往她手边推了推", anew);
+        async Task<string> Paid(string anew) { var read = LedgerClerk.Read(HarnessJson.Serialize(new { moves = new[] { Ten(anew) } }), wages, new([new("guest", "Lyra", [])], [], []));
+            int at = await With(c => c.Version, write: false); return (await game.BookPassage(new(id, owner.AccessToken, line, [Id()], now, wages), read, at, default))!.Single().Refused; }
+        Check.Equal("earlier", await Paid("")); Check.Equal("earlier", await Paid("把靠边那一摞十枚往她手边推了推")); Check.Equal("earlier", await Paid("正文里没有的话"));
+        Check.Equal("", await Paid("后来他又数出十枚"));
+        await With(c => { Check.True(c.Events[^1] is { ActorId: "guest", Origin.ActorName: "Lyra" }, "filed under whoever it came to, whoever spoke"); return true; }, write: false);
+        packs = await Packs();
+        // Out of a pack still closed: opening it is one thing, what was taken out another, and that one is on record. A pack handed on whole was not opened.
+        int shut = await With(c => c.Version, write: false); string fed = "几块口粮眨眼就被三头饿狼吞进了肚子。";
+        await With(c =>
+        {
+            PartyEngine.SetCharacter(c, "guest", PartyEngine.CharacterFor(c, "guest") with { Inventory = [new("priest-s-pack", "Priest's Pack", 2, false)] });
+            var before = ActivityRecords.Capture(c); PartyAwards.Pay(c, Step(26), new("guest", "喂狼", Spent: [new("rations", 1)])); var fromPack = ActivityRecords.Changes(before, c);
+            Check.Equal("7>6", string.Join(",", fromPack.Where(x => x.Operation == "inventory").Select(x => x.Before + ">" + x.After))); Check.True(fromPack.Any(x => x is { Operation: "unpacked", Key: "priest-s-pack", Before: "2", After: "1" }));
+            c.Version++; c.Events.Add(new(Id(), c.Version, "party.pay", "", "", "system", DateTimeOffset.UtcNow, null, Origin: new("", "", "party.pay", "", "", c.SceneId, "", fromPack, 0, 0)));
+            before = ActivityRecords.Capture(c); PartyAwards.Pay(c, Step(27), new("guest", "送出去", Spent: [new("priest-s-pack", 1)]));
+            Check.Equal("priest-s-pack1>0", string.Join(",", ActivityRecords.Changes(before, c).Select(x => x.Key + x.Before + ">" + x.After)));
+            return true;
+        });
+        now = await With(c => c.Version, write: false);
+        Check.Equal("booked", (await game.BookPassage(new(id, owner.AccessToken, line, [Id()], shut, fed), [new("guest", "gone", "rations", "口粮", 1, "", "", "几块口粮眨眼就被三头饿狼吞进了肚子")], now, default))!.Single().Refused);
         packs = await Packs();
         // Hundreds of lines later the bookings are still found.
         await With(c => { for (int i = 0; i < 260; i++) { c.Version++; c.Events.Add(new(Id(), c.Version, "story", "", "", "system", DateTimeOffset.UtcNow, null)); } return true; });
         Check.Equal(0, await purse.Check(haul, default)); Check.Equal(packs, await Packs());
+        // So are those of one long round, whose own first bookings are no longer among the events at hand when it is told.
+        int began = await With(c => c.Version, write: false); string third = Id();
+        await With(c =>
+        {
+            void Book(Action act) { var before = ActivityRecords.Capture(c); act(); c.Version++; c.Events.Add(new(Id(), c.Version, "party.award", "", "", "system", DateTimeOffset.UtcNow, new("resolved", "party.award", "", null, []), Origin: new("", "", "party.award", "", "", c.SceneId, "", ActivityRecords.Changes(before, c), 0, 0))); }
+            Book(() => PartyAwards.Grant(c, Step(30), new("死者身上", 0, [new(PartyEngine.HostId, "gold-piece", "", 12), new(PartyEngine.HostId, "scimitar", "", 3)])));
+            Book(() => PartyAwards.Pay(c, Step(31), new(PartyEngine.HostId, "船钱", Sp: 5)));
+            for (int i = 0; i < 260; i++) { c.Version++; c.Events.Add(new(Id(), c.Version, "story", "", "", "system", DateTimeOffset.UtcNow, null)); } return true;
+        });
+        packs = await Packs(); await With(c => { Check.True(c.Events[0].Sequence > began + 2, "the booking is out of the events at hand"); return true; }, write: false);
+        await purse.Check(new(id, owner.AccessToken, line, [third], began, spoils), default); Check.Equal(packs, await Packs());
+        // An answer that cannot be read is no clean bill.
+        var mute = new LedgerClerk(new(), game, new Model((_, _) => new("{\"moves\":[{\"who\":", [], 1, 1)), journal, Microsoft.Extensions.Logging.Abstractions.NullLogger<LedgerClerk>.Instance);
+        try { await mute.Check(haul, default); throw new InvalidOperationException("read as clean"); } catch (GameException error) { Check.Equal("ledger_reply_unreadable", error.Code); }
+        Check.Equal("failed", JsonDocument.Parse(File.ReadAllLines(journal.PathFor(id))[^1]).RootElement.GetProperty("result").GetString());
         // And packs that changed hands so long ago that the event is no longer at hand have changed all the same.
         await With(c => { Check.True(c.Events[0].Sequence > now + 2, "the change is out of the events at hand"); return true; }, write: false);
         Check.True(await game.BookPassage(bells with { RunIds = [Id()] }, [Of(PartyEngine.HostId, "got", "纸条", 1)], now, default) is null);
+    }
+    // A real round that books what it tells: the passage it leaves for the clerk knows of it, and a clerk that reports it all the
+    // same books nothing again.
+    public static async Task WhatTheHostBookedIsNotBookedAgain()
+    {
+        const string told = "Arden从死者腰间解下一把弯刀，别在自己身上。"; string asked = "";
+        var model = new Model((_, request) =>
+        {
+            if (request.Tools.Length == 0)
+            {
+                asked = request.Messages.Single().Content;
+                return new(HarnessJson.Serialize(new { moves = new[] { new { who = PartyEngine.HostId, kind = "got", id = "scimitar", name = "弯刀", quantity = 1, to = "", look = "", quote = "从死者腰间解下一把弯刀" } } }), [], 1, 1);
+            }
+            return new("", [new("award", "party_award", HarnessJson.Element(new { reason = "从死者身上解下弯刀", experience = 0, items = new[] { new { actorId = PartyEngine.HostId, itemId = "scimitar", name = "弯刀", quantity = 1, from = PartyAwards.Loot } } })),
+                new("tell", "world_record", HarnessJson.Element(new { narrative = new[] { new { text = told } }, complete = true }))], 1, 1);
+        });
+        await using var h = await Host.Start(configure: Configure(model)); var owner = await Create(h); string id = owner.Snapshot.Id;
+        var desk = h.App.Services.GetRequiredService<ToldPassages>(); desk.Attended = true;
+        var run = await Start(h, owner.Snapshot, "我解下死者的弯刀带走"); run = await Settled(h, id, run.Id); Check.Equal("completed", run.Status);
+        for (int i = 0; i < 200 && desk.Take(id) is null; i++) await Task.Delay(10);
+        var clerk = new LedgerClerk(new(), h.App.Services.GetRequiredService<GameService>(), model, h.App.Services.GetRequiredService<LedgerJournal>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<LedgerClerk>.Instance);
+        Check.Equal(0, await clerk.Check(desk.Take(id)!.Value.Passage, default));
+        Check.True(asked.Contains("0 → 1"), asked);
+        Check.Equal(1, (await h.Get(id))!.Character!.Inventory.Single(i => i.Id == "scimitar").Quantity);
     }
     // What somebody says while the last passage is still being checked against the packs waits for that, but not for long, and a
     // reading the round did not wait for books nothing: its passage is read again with the next.
@@ -421,6 +486,12 @@ internal static class HarnessExecutionProtocolTests
         var initial = new HarnessModelRequest(Preset.SystemPrompt, [new("user", HarnessJson.Serialize(new { input = "观察中文", ruleset = "dnd2024", memory = new { } }))],
             HarnessTools.All, 4096);
         string original = HarnessJson.Serialize(initial);
+        // While somebody presses the party every passage has to say how that stands.
+        bool Asks(bool pressed) => HarnessExecutionProtocol.Project(initial, frame with { Pressed = pressed }).Tools.Single(t => t.Name == "world_record").InputSchema.GetProperty("required").EnumerateArray().Any(x => x.GetString() == "pressure");
+        Check.True(Asks(true) && !Asks(false));
+        // And then it does not say in the same breath that it may be left out.
+        string Said(bool pressed) => HarnessExecutionProtocol.Project(initial, frame with { Pressed = pressed }).Tools.Single(t => t.Name == "world_record").InputSchema.GetProperty("properties").GetProperty("pressure").GetProperty("description").GetString()!;
+        Check.True(Said(false).Contains("就不写") && !Said(true).Contains("就不写"));
         foreach (string protocol in new[] { "gemini", "openai-chat" })
         {
             var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

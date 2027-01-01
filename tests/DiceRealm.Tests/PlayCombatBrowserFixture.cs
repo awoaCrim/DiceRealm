@@ -67,7 +67,7 @@ internal static class PlayCombatBrowserFixture
             var agent = frame.GetProperty("agent");
             // Player starting positions are the AI DM's to set: it places Bram by the guard first.
             if (agent.GetProperty("role").GetString() == "exploration" && bram.Length > 0 &&
-                !frame.GetProperty("board").GetProperty("state").GetProperty("tokens").EnumerateArray().Any(t => t.GetProperty("actorId").GetString() == bram))
+                !frame.GetProperty("board").GetProperty("state").GetProperty("tokens").EnumerateArray().Any(t => t.TryGetProperty("actorId", out var who) && who.GetString() == bram))
                 // Only the fields a model sends; Pi's schema refuses the records' unused null members.
                 return Tool("token_spawn", new { mapId, spawns = new[] { new { id = bram, x = 5.5 / 12, y = 3.5 / 8 } } });
             // After the trap the DM only tells what happened.

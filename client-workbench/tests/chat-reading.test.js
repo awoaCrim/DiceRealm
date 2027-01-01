@@ -58,6 +58,8 @@ test('the story is running text: what somebody does and says stand together, bar
   assert.deepEqual(root.querySelectorAll('.story-dialogue').map(n=>n.textContent),['“要点什么？绳子‘刚到’。”','“快关门了，<img src=x>。”']);
   assert.equal(root.querySelectorAll('img').length,0,'no portrait in the text, and no HTML out of words');
   assert.equal(root.querySelectorAll('.story-host').length,1);
+  // Told of as 「他」 alone, whose doing it is stands before it.
+  assert.equal(render('〔米特〕他盯着铁锋看了两秒，“算你们识相。”').textContent,'米特：他盯着铁锋看了两秒，“算你们识相。”');
   // In a player's own bubble only what they put in quotes is spoken; what they do is not.
   const own=storyMessages({...entry,origin:{...entry.origin,input:'我看看车上的箱子。'}},snapshot())[0];
   assert.deepEqual(own.querySelectorAll('.story-dialogue').map(n=>n.textContent),[],'what a player does is not coloured as speech');
@@ -98,6 +100,10 @@ test('an answer to the host follows the player\'s words; a place\'s arrival read
   const rest=storyMessages({...travel,initialResult:{kind:'rest.short',status:'resolved',summary:'短休完成。'}},snapshot());
   assert.equal(rest.filter(r=>r.classList.contains('msg-system')).length,1);
   // A board placement is seen on the map, not as a line.
+  // What a trap did stands under the save that failed, not only in the hit points.
+  const caught=storyMessages({...travel,initialResult:{kind:'intent.request',status:'resolved',summary:''},steps:[{result:{kind:'check.resolve',status:'resolved',summary:'行动豁免已完成：……后续叙事按此结果承接。',
+    outcome:'阿瓜：2d6 [3,6] = 9 Bludgeoning伤害，HP 5/14。',check:{ability:'dexterity',skill:'',rolls:[5],selected:5,modifier:-1,total:4,dc:10,hasDc:true,success:false,mode:'normal',testKind:'save'}}}]},snapshot()).map(x=>x.textContent);
+  assert.ok(caught.some(x=>/= 9 钝击伤害/.test(x))&&!caught.some(x=>/后续叙事/.test(x)),caught.join(' / '));
   assert.equal(storyMessages({...travel,initialResult:{kind:'board.spawn',status:'resolved',summary:'已保存棋盘操作；未验证地形或支付资源。'}},snapshot()).length,1);
 });
 

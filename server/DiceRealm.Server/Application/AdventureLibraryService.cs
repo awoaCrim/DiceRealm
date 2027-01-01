@@ -27,6 +27,7 @@ public sealed partial class GameService
             var package = adventureLibrary.Load(request.LibraryId, request.Hash, images: true);
             InitializeRoom(c, package.Adventure, package.Prompt, []);
             var scenes = package.Adventure.Scenes.Select(s => s.Id).ToArray();
+            var targets = MapMarkers.Targets(c);
             foreach (var image in package.Images)
             {
                 var map = image.Definition;
@@ -36,6 +37,9 @@ public sealed partial class GameService
                     new(HarnessMaps.AdventureSource(package.Adventure), package.Entry.Id, package.Entry.Hash, map.File, map.Sha256));
                 mapCatalog.Import(c.Id, mapId, new(Request("import"), 1), image.Png);
                 mapCatalog.ConfigureScenes(c.Id, mapId, new(Request("scenes"), 2, map.SceneIds), scenes);
+                if (map.Places is { Length: > 0 } places)
+                    mapCatalog.ConfigureMarkers(c.Id, mapId, new(Request("markers"), 3, places.Select(p =>
+                        new MapMarker(Request("marker:" + p.SceneId), "scene", p.SceneId, p.X, p.Y, map.Specification.Edition)).ToArray()), targets);
             }
             // Keep all images private until every import and scene association succeeded.
             // Map files have their own receipts: an interrupted install is resumed, not deleted
@@ -44,7 +48,7 @@ public sealed partial class GameService
             {
                 var map = image.Definition;
                 string Request(string phase) => new Guid(JsonFiles.Hash("library:" + c.Id + ":" + package.Entry.Hash + ":" + map.File + ":" + phase)[..32]).ToString();
-                mapCatalog.Publish(c.Id, Request("create"), new(Request("publish"), 3, true, true));
+                mapCatalog.Publish(c.Id, Request("create"), new(Request("publish"), map.Places is { Length: > 0 } ? 4 : 3, true, true));
             }
             foreach (var image in package.Images)
             {

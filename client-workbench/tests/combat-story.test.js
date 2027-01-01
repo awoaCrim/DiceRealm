@@ -71,6 +71,13 @@ test('a kill on the player page reads as the hit and the death, not the fall and
   assert.match(root.textContent,/河匪死亡/);assert.doesNotMatch(root.textContent,/倒地昏迷|受到8点伤害/);
 });
 
+test('a record with neither words nor dice only moves the board on: a player reads nothing of it',()=>{
+  const left={...log(1,'','battle-a',{kind:'effect_end'}),presentation:{combatId:'battle-a',text:'',activeActorId:'p',units:[]}};
+  const root=document.createElement('div');
+  root.append(...storyMessages(entry({combatLog:[left,log(2,'旅人把「猎人印记」转到守卫身上。')]}),snapshot(false),[],undefined,undefined,undefined,{player:true}));
+  assert.equal(root.querySelectorAll('.msg-combat').length,0);assert.match(root.textContent,/转到守卫身上/);
+});
+
 test('letting a hit land is not a player line; choosing a smite is',()=>{
   const said=(target,label)=>{const root=document.createElement('div');
     root.append(...storyMessages({...entry({}),origin:{actorName:'旅人',input:'',label,requestedKind:'combat.react',target}},snapshot(false),[],undefined,undefined,undefined,{player:true}));

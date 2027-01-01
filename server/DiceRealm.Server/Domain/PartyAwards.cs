@@ -53,7 +53,7 @@ public static class PartyAwards
                 int Held(IEnumerable<Item> pack) => pack.Where(i => from!.ItemId.Length > 0 ? i.Id == from.ItemId : i.Name == from.Name).Sum(i => i.Quantity);
                 int gained = Held(inventory) - Held(before);
                 if (from!.Permission != "allowed") throw Invalid("这里的东西还没得到许可，不能拿。");
-                if (gained > from.Remaining) throw Invalid($"{from.Source.Detail}：只剩 {from.Remaining} {from.Unit}。照实写没有那么多。");
+                if (gained > from.Remaining) throw Invalid($"{from.Source.Detail}：只剩 {from.Left}。照实写没有那么多。");
                 StorySupplies.Claim(c, from, gained);
             }
             PartyEngine.SetCharacter(c, group.Key, character with { Inventory = inventory });
@@ -119,7 +119,7 @@ public static class PartyAwards
         foreach (var (item, store) in down)
         {
             string id = item.Id.StartsWith("story-item:", StringComparison.Ordinal) ? "" : item.Id;
-            if (store is null) StorySupplies.SetDown(c, id, item.Name, item.Quantity, look: item.Look ?? ""); else StorySupplies.PutIn(c, store, new(id, item.Name, item.Quantity, Look: item.Look ?? ""));
+            if (store is null) StorySupplies.SetDown(c, id, item.Name, item.Quantity, look: item.Look ?? ""); else StorySupplies.PutIn(c, store, new(id, item.Name, item.Quantity, "", item.Look ?? ""));
         }
         foreach (var (to, item) in handed) Receive(c, to, item);
         foreach (var (to, cp) in money) PartyEngine.SetCharacter(c, to, Purse.Receive(PartyEngine.CharacterFor(c, to), cp));

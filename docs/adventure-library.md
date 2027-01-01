@@ -36,7 +36,7 @@ dotnet run --project tests/DiceRealm.Tests -c Release -- --walkthrough local-adv
 - `adventure.json`：现有`AdventureDocument`，经过同一个`ContentValidator`，不是另一种剧情引擎。
 - `prompt.md`：UTF-8原样提示词，经过同一个`HarnessProfiles`校验。
 
-`name/version`须与剧本一致。ID为小写字母数字和短横线；地图文件仅允许包内简单PNG文件名，不接受路径或URL下载。地图项为`{file,sha256,specification,sceneIds}`，规格必须带`importSource`；尺寸与PNG实测一致，场景ID属于该剧本。`maps:[]`为合法无原图包，未来仍可按需生成。
+`name/version`须与剧本一致。ID为小写字母数字和短横线；地图文件仅允许包内简单PNG文件名，不接受路径或URL下载。地图项为`{file,sha256,specification,sceneIds,places?}`，可选的`places:[{sceneId,x,y}]`写每个地点在图上的位置（0–1，左上角为原点，照主持版地图量），启用时装成地点标记，队伍的棋子和前往都靠它（《凡达林失落矿坑》1.9.8 起七张图都有）；规格必须带`importSource`；尺寸与PNG实测一致，场景ID属于该剧本。`maps:[]`为合法无原图包，未来仍可按需生成。
 
 库指纹绑定manifest、剧本和提示词原字节；manifest再绑定每张PNG的SHA-256。激活前校验全部PNG、大小、结构和引用，缺失/坏文件拒绝，不把有问题的包当作空白故事。玩家原图在启用时公开，主持原图始终私有。公开的是整张玩家图，没有探索迷雾，来源和视觉描述应可公开；未核比例尺保持`uncalibrated`。
 

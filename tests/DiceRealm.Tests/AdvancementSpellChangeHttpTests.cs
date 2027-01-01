@@ -28,7 +28,7 @@ internal static class AdvancementSpellChangeHttpTests
         string key = "spell-change:" + old.Source;
         var draft = AdvancementSpellChangeTests.Set(AdvancementSpellChangeTests.Set(AdvancementTests.Complete(s.Character.Required(), "fighter"), key, old.Id), key + ":replacement", "shield");
         string before = JsonSerializer.Serialize(s.Character);
-        var preview = await host.Http.PostAsJsonAsync(path + "/character/advancement/preview", new PreviewAdvancementRequest(s.Version, draft));
+        var preview = await host.Http.PostAsJsonAsync(path + "/character/advancement/preview", new PreviewAdvancementRequest(draft));
         Check.Equal(HttpStatusCode.OK, preview.StatusCode); Check.True((await preview.Content.ReadFromJsonAsync<AdvancementView>())!.Preview!.CanApply);
         Check.Equal(before, JsonSerializer.Serialize((await host.Get(s.Id))!.Character)); Check.Equal(0, dice.Count);
         var apply = new ApplyAdvancementRequest(Guid.NewGuid().ToString(), s.Version, draft);

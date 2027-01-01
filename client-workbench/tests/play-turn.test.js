@@ -49,8 +49,9 @@ test('the page continues on its own only after an exact saved result, once per r
   const rolled=snap({events:[{sequence:9,resolution:{rollId:'r1',check:{total:14}}}]});
   assert.equal(turn.canAutoContinue(session,rolled),true);
   // The story waits for the teammates at the table to roll the same check; one who is away is not waited for.
-  const table=online=>({...rolled,party:{selfActorId:'me',members:[{id:'me'},{id:'mate',online}]}}),mate=[{actorId:'mate',state:'roll'}];
+  const table=online=>({...rolled,party:{selfActorId:'me',members:[{id:'me'},{id:'mate',online}]}}),mate=[{actorId:'me',state:'roll',done:true},{actorId:'mate',state:'roll'}];
   assert.equal(turn.teamStillRolls(session,table(true),mate),true);
+  assert.equal(turn.teamStillRolls(session,table(true),mate.slice(1)),false,'a check of the mate\'s own is not waited for');
   assert.equal(turn.teamStillRolls(session,table(false),mate),false);
   assert.equal(turn.teamStillRolls(session,table(true),[]),false);
   assert.equal(turn.autoContinueKey(session,rolled),S1+'/roll/r1');
@@ -113,7 +114,7 @@ test('the notice bar asks for the most urgent thing first',()=>{
   assert.equal(noticeModel(fight('me',false)).label,'马上轮到你');
   assert.equal(noticeModel(fight('g')),null);
   const saving=fight('g');saving.snapshot.combat={...saving.snapshot.combat,units:[...saving.snapshot.combat.units,{id:'mate',name:'岚音'}],standard:{wait:{actorId:'mate',description:'专注豁免'}}};
-  assert.equal(noticeModel(saving).text,'岚音 正在回应');
+  assert.equal(noticeModel(saving),null,'whom the fight waits on is said by the status line');
   assert.equal(noticeModel(ready()),null);
 });
 
@@ -127,8 +128,8 @@ test('party, goal, chapter numerals and the current map follow the snapshot',()=
   assert.deepEqual(terms('9 天内到幸运神殿，100 金币'),[['复活','9 天内到幸运神殿，100 金币']]);assert.deepEqual(terms(undefined),[]);
   // Down at 0 outside a fight: the death saves so far, then stable.
   const down=dying=>partyModel(snap({party:{selfActorId:'me',members:[{id:'me',character:{name:'米洛',hitPoints:0,maxHitPoints:12,conditions:['Unconscious'],dying}}]}}))[0].tags;
-  assert.deepEqual(down({successes:1,failures:2,stable:false}),['死亡豁免 成功1 · 失败2','昏迷']);
-  assert.deepEqual(down({successes:0,failures:0,stable:true}),['已稳定','昏迷']);
+  assert.deepEqual(down({successes:1,failures:2,stable:false}),['昏迷','死亡豁免 成功1 · 失败2']);
+  assert.deepEqual(down({successes:0,failures:0,stable:true}),['昏迷','已稳定']);
   assert.deepEqual(goalsModel(snap()),[]);
   const took=(name,updatedSequence,extra={})=>({kind:'quest',name,summary:name+'的事',status:'active',updatedSequence,...extra});
   assert.deepEqual(goalsModel(snap({world:{quests:[{status:'active',title:'送货',objectives:[]}]},worldMemory:[took('旧约',3),took('取头',9),took('暗事',12,{visibility:'host'}),took('了结',10,{status:'resolved'})]})),
@@ -208,7 +209,8 @@ test('report: dice highlights and per-character totals come from the recorded re
   const s={name:'雨桥',elapsedSeconds:5400,visitedScenes:['a','b'],fights:[{id:'f',status:'victory'}],
     world:{quests:[{title:'找到失踪的人',status:'completed'},{title:'回到村子',status:'active'}]},
     party:{members:[{id:'p1',character:{name:'沈川',className:'Fighter',level:1}}]}};
-  const attack=(sequence,a)=>({sequence,actorId:'p1',initialResult:{combatLog:[{sequence,actorId:'p1',presentation:{combatId:'f'},attack:a}]}});
+  const attack=(sequence,a)=>({sequence,actorId:'p1',initialResult:{combatLog:[{sequence,kind:'attack',actorId:'p1',presentation:{combatId:'f',units:[]},attack:a},
+    ...(a.damage?[{sequence:sequence+.5,kind:'damage',actorId:'foe',presentation:{combatId:'f',units:[{id:'foe',change:-a.damage}]}}]:[])]}});
   const entries=[attack(2,{rolls:[20],selected:20,hit:true,critical:true,damage:14}),attack(3,{rolls:[1],selected:1,hit:false,damage:0}),
     {sequence:4,actorId:'p1',initialResult:{check:{skill:'Perception',rolls:[12],selected:12,modifier:3,total:15,hasDc:true,dc:15,success:true}}}];
   const m=reportModel(s,entries);
@@ -234,4 +236,14 @@ test('chapter: the hour, daypart, weather and ambience come from the scene view'
   assert.deepEqual(chapterModel({scene:{id:'waystation',title:'雨桥驿站',minute:1050,daypart:'黄昏',weather:'rain',ambience:'inn'}}),
     {place:'雨桥驿站',fight:false,round:0,sceneId:'waystation',minute:1050,day:null,daypart:'黄昏',weather:'rain',ambience:'inn',music:'',mood:'',rest:''});
   assert.equal(chapterModel({scene:{id:'a',title:'甲'}}).minute,null);
+});
+
+test('a roll made together shows each seat its own die',()=>{
+  const check=(skill,total)=>({skill,total,testKind:'ability'});
+  const started={check:check('Initiative',15),combatLog:[{actorId:'b',check:check('Stealth',19)},{actorId:'a',check:check('Initiative',15)},{actorId:'b',check:check('Initiative',5)},
+    {actorId:'foe',attack:{total:18,hit:true}}]};
+  assert.equal(turn.thrownCheck(started,'a').total,15);assert.equal(turn.thrownCheck(started,'b').total,5);
+  assert.equal(turn.thrownCheck({check:check('Perception',12)},'b').total,12);
+  assert.equal(turn.thrownCheck({combatLog:[{actorId:'foe',check:{testKind:'save',total:9}}]},'b').against,true);
+  assert.equal(turn.thrownCheck({combatLog:[{actorId:'b',attack:{total:17,hit:true,armorClass:15}}]},'b').dc,15);
 });

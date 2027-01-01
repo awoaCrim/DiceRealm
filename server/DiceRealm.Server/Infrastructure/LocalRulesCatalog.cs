@@ -127,14 +127,14 @@ public sealed class LocalRulesCatalog(IConfiguration configuration)
         return entry?.Mechanics is { } stats ? (entry.Name, stats) : null;
     }
     // An adventure enemy that names a package monster ("monster:xmm:bandit") gets its stat block and numbers;
-    // the author's id, name, place, tactic, person, surrender and Hit Points, where the adventure gives its own, stay. Unknown ids are left for validation to refuse.
+    // the author's id, name, kind, looks, place, tactic, person, surrender, flight, chain and Hit Points, where the adventure gives its own, stay. Unknown ids are left for validation to refuse.
     public AdventureDocument WithMonsters(AdventureDocument adventure)
     {
         bool Reference(ContentEnemy? e) => e is { Stats: null, RulesId: not null };
         if (adventure.Scenes?.Any(s => s?.Encounter?.Enemies?.Any(Reference) == true) != true || CaptureVersion() is not { } version) return adventure;
         var stats = Read(version).Entries.Where(e => e.Mechanics is not null).ToDictionary(e => e.Id, e => e.Mechanics!);
         ContentEnemy Resolve(ContentEnemy e) => Reference(e) && stats.TryGetValue(e.RulesId!, out var s)
-            ? StandardMonsters.FromStats(e.Id, e.Name, e.X, e.Y, e.RulesId!, e.HitPoints > 0 ? s with { HitPoints = e.HitPoints } : s, e.Tactic) with { NpcId = e.NpcId, Yield = e.Yield } : e;
+            ? StandardMonsters.FromStats(e.Id, e.Name, e.X, e.Y, e.RulesId!, e.HitPoints > 0 ? s with { HitPoints = e.HitPoints } : s, e.Tactic) with { NpcId = e.NpcId, Yield = e.Yield, Flee = e.Flee, Tether = e.Tether, Kind = e.Kind, NameStyle = e.NameStyle, Appearance = e.Appearance } : e;
         return adventure with { Scenes = adventure.Scenes.Select(s => s?.Encounter is not { Enemies: not null } e ? s!
             : s with { Encounter = e with { Enemies = e.Enemies.Select(x => x is null ? x! : Resolve(x)).ToArray() } }).ToArray() };
     }

@@ -3,11 +3,13 @@ using System.Text.Json.Serialization;
 
 namespace DiceRealm.Server.Infrastructure;
 
-public sealed record TableSignalRequest(string Kind, string? MapId = null, double X = 0, double Y = 0, string? Word = null);
-// Kind: "ping" (a place on MapId, as shares of the picture; Word look or danger) or "word" (one of Words).
+public sealed record TableSignalRequest(string Kind, string? MapId = null, double X = 0, double Y = 0, string? Word = null, string[]? To = null);
+// Kind: "ping" (a place on MapId, as shares of the picture; Word look or danger), "word" (one of Words) or "call" (the
+// table waits on the seats in To: their pages ring).
 public sealed record TableSignal(string Id, string ActorId, string Kind,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MapId, double X, double Y,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Word, DateTimeOffset At);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Word, DateTimeOffset At,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? To = null);
 
 // What players show each other without a word to the host. In memory only: a sign lives for a few seconds and a seat has one
 // of each kind at a time.

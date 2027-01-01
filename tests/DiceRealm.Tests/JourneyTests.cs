@@ -72,6 +72,10 @@ internal static class JourneyTests
         var south = MapExits.Anchor(3);
         Check.True(MapExits.Arrival(south, 0, 1).Y < south.Y);
         Check.Equal(new BoardPoint(0.5, 0.5), MapExits.Arrival(null, 0, 1));
+        // A way the adventure puts in the north leaves at the top, a second one beside it; ways without a side take what is left.
+        var spots = MapExits.Assign([null, "north", "west", "north", "northwest"]);
+        Check.Equal(5, spots.Distinct().Count());
+        Check.Equal("右边缘中部,上边缘中部,左边缘中部,上边缘偏左,左边缘偏上", string.Join(",", spots.Select(MapExits.Words)));
         return Task.CompletedTask;
     }
 

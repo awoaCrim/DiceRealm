@@ -205,6 +205,39 @@ internal static class AdventureLibraryTests
         public string CacheIdentity => "library-map-provenance-test";
         public Task<byte[]> Generate(MapGenerationJob job, CancellationToken ct) => Task.FromResult(AssetTests.Png);
     }
+    // A package writes where its places lie on a picture; they are marked on it once the room opens.
+    public static async Task PlacesAreMarkedOnTheMap()
+    {
+        string libraryRoot = Path.Combine(Path.GetTempPath(), "dicerealm-map-places-" + Id()), folder = Path.Combine(libraryRoot, "placed");
+        Directory.CreateDirectory(folder);
+        var adventure = TestContent.Document with { Id = "placed", Name = "有标记的地图", Version = "1.0.0" };
+        JsonFiles.Write(Path.Combine(folder, "adventure.json"), adventure);
+        File.WriteAllText(Path.Combine(folder, "prompt.md"), "隔离测试原样提示词，不调用供应商。");
+        File.WriteAllBytes(Path.Combine(folder, "player.png"), AssetTests.Png);
+        void Package(params AdventureLibraryPlace[] places) => JsonFiles.Write(Path.Combine(folder, "package.json"), new AdventureLibraryManifest(1, "placed", adventure.Name, adventure.Version, "地图标记", "1级", "回归", "测试原创资料", "隔离测试专用",
+            [new("player.png", JsonFiles.Hash(AssetTests.Png), ImportedMapTests.Spec(), ["harbor", "causeway"], places)]));
+        var model = new Model((_, _) => throw new Exception("No model calls"));
+        await using var h = await Host.Start(images: new Images(), configure: Configure(model, extra: b => b.Configuration["AdventureLibrary:Directory"] = libraryRoot));
+        var library = h.App.Services.GetRequiredService<AdventureLibrary>();
+        foreach (var wrong in new AdventureLibraryPlace[][] { [new("nowhere", .5, .5)], [new("harbor", 1.2, .5)], [new("harbor", .2, .3), new("harbor", .4, .3)] })
+        {
+            Package(wrong);
+            try { library.Load("placed"); throw new Exception("A wrong place was taken"); } catch (GameException ex) { Check.Equal("library_invalid", ex.Code); }
+        }
+        Package(new AdventureLibraryPlace("harbor", .2, .3));
+        var game = h.App.Services.GetRequiredService<GameService>();
+        var room = game.CreateRoom(new("有标记的地图"));
+        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", room.AccessToken);
+        var entry = library.List().Single();
+        var activated = (await Post<ActionResponse>(h, room.Snapshot.Id, "content/library/activate", new ActivateLibraryRequest(Id(), room.Snapshot.Version, entry.Id, entry.Hash))).Snapshot;
+        var guest = await HarnessBoundaryTests.Guest(h, room with { Snapshot = activated });
+        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", guest.AccessToken);
+        string maps = $"/api/v1/campaigns/{room.Snapshot.Id}/maps";
+        var map = (await h.Http.GetFromJsonAsync<MapLibraryView>(maps))!.Maps.Single();
+        Check.True(map.Published && map.Markers.Single() is { Kind: "scene", TargetId: "harbor", X: .2, Y: .3 });
+        Check.Equal(0, model.Calls);
+    }
+
     public static async Task MapPackageValidationAndRecovery()
     {
         string libraryRoot = Path.Combine(Path.GetTempPath(), "dicerealm-map-package-" + Id());

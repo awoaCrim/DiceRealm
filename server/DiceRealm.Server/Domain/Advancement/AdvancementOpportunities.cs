@@ -4,7 +4,7 @@ namespace DiceRealm.Server.Domain;
 public sealed record AdvancementAward(string ActorId, string Kind, int Value, string Rationale, int Sequence,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Source = null);
 public sealed record AwardAdvancementRequest(string RequestId, int ExpectedVersion, string ActorId, string Kind, int Value, string Rationale);
-public sealed record PreviewAdvancementRequest(int ExpectedVersion, AdvancementDraft Draft);
+public sealed record PreviewAdvancementRequest(AdvancementDraft Draft);
 public sealed record ApplyAdvancementRequest(string RequestId, int ExpectedVersion, AdvancementDraft Draft);
 public sealed record AdvancementClassOption(string Id, string Name, int Level, bool Eligible, string Reason);
 // LevelExperience / NextLevelExperience: the XP table's threshold of the current level and of the next (0 at level 20).

@@ -38,7 +38,7 @@ public sealed partial class GameService
         if (c.Harness is null) ValidatePrompts(c.Prompts);
         c.ContentActivated = true; c.SceneId = AdventureOpenings.SelectScene(c.Adventure); c.VisitedScenes.Add(c.SceneId);
         if (c.Harness is not null) c.PlaceNames = [];
-        if (c.Adventure.Opening is not null && c.Harness is not null) c.Opening = new() { SceneId = c.SceneId };
+        if (c.Adventure.Opening is not null && c.Harness is not null) { c.Opening = new() { SceneId = c.SceneId }; Revealed.Learn(c, c.Adventure.Opening.About ?? []); }
         // Prepared opening knowledge is imported as non-mechanical world memory, never as
         // rewards, facts, routes or combat parameters.
         WorldMemories.Seed(c, c.Version);

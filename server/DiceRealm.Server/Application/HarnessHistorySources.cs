@@ -70,7 +70,7 @@ public static class HarnessHistorySources
     // prose in content.activate (and offline content.trial) remains a story source.
     private static bool StoryEvent(GameEvent e) => !Administrative(e.Kind) && !Administrative(e.Resolution?.Kind);
     private static bool Administrative(string? kind) => kind is "content.draft" or "content.adventure" or "content.prompts" or
-        "content.initial-adventure" or "party.invite" or "party.join" or "party.revoke" or "party.revoke_invite" or
+        "content.initial-adventure" or "content.library" or "party.invite" or "party.join" or "party.revoke" or "party.revoke_invite" or
         "party.room" or "character.review" or "character.resubmit";
 
     private static Resolution PublicHistoryResult(Resolution result)
@@ -141,7 +141,8 @@ public static class HarnessHistorySources
                 members.GetValueOrDefault(actor, ""), bodyKind, text, version, origin?.Id ?? kind + ":" + id,
                 scene, round,
                 session is null || session.Return is not null || c.Combat is { } battle && battle.Id == session.BattleId && round is not null && round < battle.Round,
-                c.Adventure?.Scenes.FirstOrDefault(s => s.Id == scene)?.Title));
+                // By the name the table knows it by, as everything else the host reads says it.
+                c.PlaceNames?.GetValueOrDefault(scene) ?? c.Adventure?.Scenes.FirstOrDefault(s => s.Id == scene)?.Title));
         }
         foreach (var intent in c.PendingIntents.Where(i => i.Id != currentIntentId && Include(i) && InScope(i)))
         {
@@ -185,7 +186,9 @@ public static class HarnessHistorySources
                 string summary = visible?.Summary ?? CombatVisibility.ProjectGeneratedText(c, e.Text, e.Resolution, publicOnly: true);
                 string narrative = e.Resolution?.CombatLog is not null && e.Narrative == e.Resolution.Summary
                     ? visible!.Summary : CombatVisibility.ProjectGeneratedText(c, e.Narrative, e.Resolution, publicOnly: true);
-                Add("event", e.Id, e.Sequence, "result", "public", e.ActorId, e.Resolution is null ? "published_text" : "settled_result",
+                // The opening is the story's first passage, and nobody's doing.
+                bool opens = e.Resolution?.Kind == "story.opening";
+                Add("event", e.Id, e.Sequence, "result", "public", opens ? "" : e.ActorId, opens ? "narration" : e.Resolution is null ? "published_text" : "settled_result",
                     visible is not null ? ResultText(visible) : summary, e.Sequence);
                 if (narrative != summary)
                     Add("event", e.Id, e.Sequence, "narrative", "public", e.ActorId, "narration", narrative, e.Sequence);

@@ -81,6 +81,17 @@ internal static class NpcPortraitTests
         await Record("LATER_MARKER 已经离开", "他走了。");
         Check.Equal(face, (await host.Get(s.Id))!.World!.Faces!.Single(f => f.Name == "加鲁").Portrait);
         Check.True(images.Portraits.Count(x => x.Contains("_MARKER 粗嗓子") || x.Contains("LATER_MARKER")) == 1);
+        // Foes the host has shown the party have their names and faces on the page without a piece on any map; those lying in wait do not.
+        ContentEncounter shown = null!; string name = "";
+        await GameSaveTests.Mutate(host, created, c =>
+        {
+            shown = c.Adventure!.Scenes.Select(x => x.Encounter).OfType<ContentEncounter>().First(e => e.Enemies.Any(foe => foe.NpcId is null));
+            NpcNames.Settle(c); var foe = shown.Enemies.First(foe => foe.NpcId is null); name = NpcNames.InstanceName(c, shown, foe);
+            if (c.GivenNames?.Any(g => g.EncounterId == shown.Id) != true) (c.GivenNames ??= []).Add(new(shown.Id, foe.Id, name));
+            Check.True(!Revealed.Shown(c, shown)); Revealed.Learn(c, [shown.Id]);
+            Check.True(Revealed.Shown(c, shown with { Hidden = false }) && !Revealed.Shown(c, shown with { Hidden = true }));
+        });
+        if (!shown.Hidden) await AssetTests.Until(async () => (await host.Get(s.Id))!.World!.Faces?.Any(f => f.Name == name) == true);
         host.Http.DefaultRequestHeaders.Authorization = null;
         Check.Equal(HttpStatusCode.Unauthorized, (await host.Http.GetAsync(route)).StatusCode);
     }

@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import {installDom} from './dom-shim.mjs';
 
 installDom();
-const {combatView,respondModel,reviewEntries,createCombatBar,unusedTurn,spellCard,groupPick,selfPick,oddsText,aimedCard}=await import('../src/play/combat.js');
-const {battleMap,gridFrame}=await import('../src/play/map.js');
+const {combatView,respondModel,reviewEntries,createCombatBar,unusedTurn,spellCard,groupPick,selfPick,onlySelf,oddsText,aimedCard,sitsOut}=await import('../src/play/combat.js');
+const {battleMap,gridFrame,waysToLeave}=await import('../src/play/map.js');
 const {HOVER_MS}=await import('../src/play/pop.js');
 const {partyModel}=await import('../src/play/model.js');
 const {prepare}=await import('../src/api.js');
@@ -42,6 +42,8 @@ test('combat choices come from the whitelist and keep the server reason when clo
   const stale=combatView(snapshot({availableActions:[option('combat.end_turn','','结束回合')]}));
   assert.deepEqual([stale.groups.find(g=>g.kind==='combat.dodge').available,stale.moves.get('2,3').reason],[false,'当前不可用']);
   assert.equal(combatView({combat:{status:'victory'}}),null);
+  const aid=combatView(snapshot({availableActions:[option('combat.dodge','','Dodge / 闪避'),option('combat.stabilize','u2','急救稳定 / 明灯'),option('combat.end_turn','','结束回合')],actionOptions:[]}));
+  assert.equal(aid.groups[0].kind,'combat.stabilize','a dying teammate comes before the rest');
 });
 
 test('a ranged attack without ammunition stays targetable and closed, and a weapon change is a plain group', ()=>{
@@ -63,7 +65,7 @@ test('the bar shows the turn budget and sends only open choices', async()=>{
   const picked=[],bar=createCombatBar({onGroup:g=>picked.push(g.kind)});
   bar.update(combatView(snapshot()));
   assert.equal(bar.element.hidden,false);
-  assert.equal(bar.element.querySelector('.pl-budget').textContent,'9/12动作已用附赠移动20/30反应');
+  assert.equal(bar.element.querySelector('.pl-budget').textContent,'9/12动作已用附赠移动20反应');
   assert.deepEqual([...bar.element.querySelectorAll('.pl-slot')].map(n=>n.getAttribute('aria-label')),['攻击','闪避','施法','疾走','其他行动'],'what is seldom used waits behind one slot');
   // Slots run in the turn's economy: what costs the action, then the rest; attacking is always 「攻击」 (the weapon is its picture).
   assert.deepEqual([...bar.element.querySelectorAll('.pl-hot')].map(n=>n.dataset.economy),['action']);
@@ -112,6 +114,10 @@ test('the grid sits on the frozen map image, or stands alone', ()=>{
   const layout=snapshot().combat.boardLayout;
   assert.deepEqual(gridFrame(layout,true),{left:10+2*64,top:-6+64,cell:64});
   assert.deepEqual(gridFrame(layout,false),{left:0,top:0,cell:64});
+  // A cave with rock all round is left at its ways out, not over its edge.
+  const ring=[];for(let y=0;y<4;y++)for(let x=0;x<5;x++)if(!x||!y||x===4||y===3)ring.push({x,y,terrain:'blocked'});
+  assert.deepEqual(waysToLeave({width:5,height:4,cells:ring,standard:{leave:[[1,1]]}}),{open:false,steps:[[1,1]]});
+  assert.deepEqual(waysToLeave({width:5,height:4,cells:ring.slice(1)}),{open:true,steps:[]});
   const ready={id:'m1',contentHash:'h1',published:true,edition:'player',status:'ready'};
   assert.equal(battleMap({maps:[ready]},layout),ready);
   // A redrawn image under the same id is not the battle's map.
@@ -172,7 +178,7 @@ test('a missile allocation is answered from one card; a downed caster shows its 
   const me=down.combat.units[0];
   Object.assign(me,{hitPoints:0,standard:{zeroHitPointUnconscious:true,deathSuccesses:1,deathFailures:2,conditions:['Unconscious','Prone']}});
   const row=partyModel(down)[0];
-  assert.deepEqual([row.health,row.tags],['倒地',['死亡豁免 成功1 · 失败2','昏迷']]);
+  assert.deepEqual([row.health,row.tags],['倒地',['昏迷','死亡豁免 成功1 · 失败2']]);
   me.standard={...me.standard,stable:true};
   assert.deepEqual(partyModel(down)[0].tags,['昏迷','已稳定']);
 });
@@ -187,6 +193,17 @@ test('a spell aimed at one of several creatures is listed once and the creature 
   assert.deepEqual(entries.map(e=>[e.label,!!e.pick]),[['火焰箭',true],['法师护甲',true]]);
   assert.deepEqual(entries[0].options.map(o=>o.aim),['g1','g2']);
   assert.deepEqual([entries[0].details.targetLabel,entries[0].details.note],['在地图上选择目标（2 个可选）','远程法术攻击']);
+});
+
+test('a spell keeps its place under its own cost when the action is spent', ()=>{
+  const cast=(id,name,economy)=>({...option('combat.cast','spell/'+id,name+' / 陈七',{targetLabel:'陈七'}),name,subject:{kind:'spell',id},aim:'g1',economy});
+  const bless=cast('bless','Bless','action'),shield=cast('shield-of-faith','Shield of Faith','bonus');
+  const bar=createCombatBar({onGroup(){},onAid(){}}),shown=()=>[...bar.element.querySelectorAll('.pl-hot')].map(run=>[run.dataset.economy??run.getAttribute('data-economy'),
+    [...run.querySelectorAll('.pl-slot')].map(n=>n.getAttribute('aria-label')).filter(n=>/祝福|护盾/.test(n))]);
+  const tell=(offered,unit)=>{const view=combatView(snapshot({availableActions:offered,actionOptions:offered}));bar.update({...view,mine:true,unit:{...view.unit,...unit}});return shown();};
+  const first=tell([bless,shield],{});
+  assert.deepEqual(first.map(([id,names])=>[id,names.length]).filter(([,n])=>n),[['action',1],['bonus',1]]);
+  assert.deepEqual(tell([shield],{actionAvailable:false}),first);
 });
 
 test('a shove at several foes is picked on the map; the card then holds that foe\'s two ways', ()=>{
@@ -205,8 +222,11 @@ test('a shove at several foes is picked on the map; the card then holds that foe
 test('what one does by oneself is taken up first and done by a press on one\'s own piece; ending the turn and a death save are not',()=>{
   const offered=[option('combat.dodge','','Dodge / 闪避',{cost:'1 个动作'}),option('combat.end_turn','','结束回合',{}),option('combat.death_save','','死亡豁免',{})];
   const {groups}=combatView(snapshot({availableActions:offered,actionOptions:offered})),pick=kind=>selfPick(groups.find(g=>g.kind===kind),'player');
-  assert.deepEqual([pick('combat.dodge').own,pick('combat.dodge').options.map(o=>[o.kind,o.aim])],[true,[['combat.dodge','player']]]);
+  assert.deepEqual([onlySelf(pick('combat.dodge'),'player'),pick('combat.dodge').options.map(o=>[o.kind,o.aim])],[true,[['combat.dodge','player']]]);
   assert.deepEqual([pick('combat.end_turn'),pick('combat.death_save'),selfPick(undefined,'player')],[null,null,null]);
+  // Laying hands with nobody beside is for oneself too, whatever the amounts; with a teammate in reach it is aimed.
+  const hands=(...aims)=>groupPick({kind:'combat.lay_on_hands',name:'圣疗',options:aims.map(aim=>({available:true,aim,aims:[aim]}))});
+  assert.deepEqual([onlySelf(hands('player','player'),'player'),onlySelf(hands('player','ally'),'player'),onlySelf(null,'player')],[true,false,false]);
   // Beside a target stands its chance to hit, from the least to the most where the ways differ.
   assert.deepEqual([oddsText([{available:true,hitChance:45}]),oddsText([{available:true,hitChance:60},{available:true,hitChance:45},{available:false,hitChance:5}]),oddsText([{available:true}])],['45%','45–60%','']);
 });
@@ -246,6 +266,9 @@ test('a rail entry hovers a character card: own hit points, a wound word for eve
   // In a fight the battle unit holds the hit points; an enemy has no character to describe.
   assert.deepEqual(me.card,{sub:'人类 · 法师 1 级 · 士兵',rows:[['生命','9 / 12'],['护甲等级','16'],['先攻','23']],hint:'按 C 查看完整角色'});
   assert.deepEqual(guard.card,{sub:'敌人',rows:[['伤势','浴血'],['先攻','2']],hint:''});
+  // Shield of Faith stands on the battle unit: the row and its card say the same armour class.
+  const warded=structuredClone(s),own=warded.combat.units.find(u=>u.id===me.id);own.armorClass=16;own.standard={...own.standard,holds:[{mods:{ac:2}}]};
+  const under=partyModel(warded)[0];assert.equal(under.ac,18);assert.deepEqual(under.card.rows[1],['护甲等级','18']);
   const bram={...s.character,name:'Bram',className:'Fighter',hitPoints:3,armorClass:18,concentration:{spellId:'blade-ward'}};
   const party=partyModel({character:s.character,party:{selfActorId:'player',members:[{id:'player',character:s.character},{id:'b',character:bram}]}});
   assert.deepEqual(party[1].card,{sub:'人类 · 战士 1 级 · 士兵',rows:[['生命','重伤'],['护甲等级','18'],['专注','剑刃防护']],hint:''});
@@ -290,6 +313,14 @@ test('a critical hit waiting for a smite is titled so; its choices stay on the c
   assert.equal(bar.element.querySelectorAll('.pl-act').length,0);
 });
 
+test('between one\'s turns the bar still says how hurt one is and whether the reaction is left',()=>{
+  const bar=createCombatBar({onGroup(){}}),mine=combatView(snapshot()),read=kind=>bar.element.querySelector('[data-kind='+kind+']');
+  bar.update(mine);
+  bar.update({...mine,mine:false,unit:{...mine.unit,hitPoints:1,reactionAvailable:false}});
+  assert.ok(bar.element.classList.contains('is-resting'));
+  assert.match(read('life').textContent,new RegExp('^1/'+mine.unit.maxHitPoints));assert.ok(read('reaction').classList.contains('is-spent'));
+});
+
 test('combat bar slots keep their places as targets come and go', async () => {
   const {keep}=await import('../src/play/combat.js');
   const g=(kind,spell)=>({kind,spell,options:[{}],available:true,reason:''});
@@ -309,4 +340,28 @@ test('a new slot follows the closed places kept after the one before it', async 
   assert.deepEqual(first.map(s=>[s.kind,s.available]),[['combat.attack',true],['combat.shove',false],['combat.help',false],['combat.dodge',true]]);
   const near=keep(seen,[g('combat.attack'),g('combat.shove'),g('combat.help'),g('combat.dodge')],'x');
   assert.deepEqual(near.map(s=>s.kind),['combat.attack','combat.shove','combat.help','combat.dodge']);
+});
+
+test('what does nothing says why: still settling, closed by the rules, not one\'s turn, or passed over',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const unit=(standard={})=>({id:'a',team:'party',hitPoints:9,maxHitPoints:9,movementRemaining:30,speed:30,actionAvailable:true,bonusActionAvailable:true,reactionAvailable:true,standard});
+  const option=(kind,available=true)=>({kind,target:'',label:kind,available,reason:available?'':'没有掩护',details:null,economy:'action',risks:[]});
+  const group=(kind,name,available=true)=>({kind,name,available,reason:available?'':'没有掩护',options:[option(kind,available)]});
+  const did=[],bar=createCombatBar({onGroup:g=>{did.push(g.kind);return did.length===1;},onAid(){}});
+  const view=(mine,standard)=>({combat:{id:'c'},self:'a',mine,unit:unit(standard),groups:mine?[group('combat.dodge','闪避'),group('combat.hide','躲藏')]:[],focus:''});
+  const word=()=>bar.word.hidden?'':bar.word.textContent,slot=name=>bar.element.querySelectorAll('.pl-slot').find(n=>n.getAttribute('aria-label')===name);
+  bar.update(view(true),{busy:true});
+  assert.equal(slot('闪避').getAttribute('aria-disabled'),null,'waiting is not forbidden');assert.equal(bar.element.getAttribute('aria-busy'),'true');
+  assert.equal(slot('推搡擒抱'),undefined);slot('闪避').dispatchEvent('click');assert.deepEqual([did.length,word()],[0,'还在结算上一步']);
+  // 躲藏 stands behind 其他: its first press takes it up and leaves the menu open, the same row again does it.
+  bar.update(view(true));globalThis.innerWidth=1000;globalThis.innerHeight=800;bar.element.querySelector('.pl-others').dispatchEvent('click');
+  const row=()=>bar.element.querySelectorAll('.pl-other').find(n=>n.getAttribute('aria-label')==='躲藏');let kept=0;
+  const press=()=>row().dispatchEvent({type:'click',preventDefault(){kept++;}});
+  press();assert.deepEqual([did,kept],[['combat.hide'],1]);const same=row();
+  bar.update(view(true),{picking:{kind:'combat.hide',label:'躲藏',own:true}});assert.equal(row(),same);assert.match(row().textContent,/再点一次/);
+  press();assert.deepEqual([did.length,kept],[2,1]);
+  bar.update(view(false,{conditions:['Paralyzed']}));t.mock.timers.tick(2500);assert.equal(word(),'麻痹：轮到你时自动跳过');
+  assert.equal(sitsOut(unit({conditions:['Stunned']}),true).endsWith('这回合只能结束'),true);
+  assert.equal(sitsOut(unit({zeroHitPointUnconscious:true,conditions:['Unconscious']})),'','a death save has its own card');
+  assert.match(sitsOut(unit({zeroHitPointUnconscious:true,stable:true})),/已稳定/);assert.equal(sitsOut(unit()),'');
 });

@@ -33,7 +33,7 @@
 | 端点 | 请求 | 权限与结果 |
 |---|---|---|
 | `GET character/advancement` | 无正文 | 本人只读机会、职业选择；`preview` 可为 null |
-| `POST character/advancement/preview` | `expectedVersion, draft` | 本人席位；返回只读选择组、问题与可能的角色预览 |
+| `POST character/advancement/preview` | `draft` | 本人席位；按当前状态返回只读选择组、问题与可能的角色预览。不带版本：多人局里队友一说话版本就变，页面按新状态重核同一份选择，不清空（2026-12-31） |
 | `POST character/advancement/apply` | `requestId, expectedVersion, draft` | 本人逐级提交；返回 `ActionResponse`，resolution.kind 为 `growth.apply` |
 | `POST characters/advancement/award` | `requestId, expectedVersion, actorId, kind, value, rationale` | 仅主持，且接收者须为已接纳角色；授予资格，不直接升级 |
 

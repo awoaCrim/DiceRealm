@@ -23,16 +23,34 @@ public sealed partial class GameService
             ContextualRolls.RequireNoPending(c);
             if (PartyEngine.TravelBlock(c) is { Length: > 0 } block) throw new GameException("travel_unavailable", block, 409);
             return MoveParty(c, request.Target);
-        }, ct);
+        }, ct, before: ClearToLeave);
 
-    // The host moves the table on past a player who does not answer: whatever it waits on them for is settled the plain way
+    // How long the table waits before the others may agree to go on without somebody; the host need not wait.
+    public static readonly TimeSpan SkipAfter = TimeSpan.FromMinutes(2);
+    // What stands between a seat's wish to go on and going on: whether it is the host's, what the one waited for owes, and who else is at the table.
+    internal sealed record SkipCall(bool Host, string Voter, AdventureSeat? Wait, string[] Table, ActionResponse? Settled, CampaignSnapshot Now);
+    internal Task<SkipCall> ReadSkip(string id, string token, PartySkipRequest request, CancellationToken ct)
+    {
+        RequestId(request.RequestId);
+        return store.Access(id, token, false, c =>
+        {
+            RequireActive(c);
+            if (!PartyEngine.IsHost(c) && !PartyEngine.HasCharacter(c)) throw new GameException("player_character_required", "入座后才能表态。", 403);
+            var settled = store.FindReceipt(c, request.RequestId) is { } receipt ? new ActionResponse(Snapshot(c), receipt.Resolution, true) : null;
+            return Task.FromResult(new SkipCall(PartyEngine.IsHost(c), c.ActingActorId, Waits(c).Seats.FirstOrDefault(s => s.ActorId == request.ActorId),
+                [.. PartyEngine.Characters(c).Select(p => p.Id).Where(p => p != request.ActorId && (p == c.ActingActorId || SeatPresence.Online(c.Id, p)))], settled, Snapshot(c)));
+        }, ct);
+    }
+
+    // The table moves on past a player who does not answer: whatever it waits on them for is settled the plain way
     // (the fight's safe course, the roll thrown, the party's proposal agreed to, their own open choice dropped).
-    public Task<ActionResponse> SkipPlayer(string id, string token, PartySkipRequest request, bool asked, CancellationToken ct)
+    // agreed: the others have voted for it (HarnessRunService.SkipPlayer); without that it is the host's to say.
+    public Task<ActionResponse> SkipPlayer(string id, string token, PartySkipRequest request, bool asked, bool agreed, CancellationToken ct)
     {
         RequestId(request.RequestId);
         return store.Access(id, token, true, async c =>
         {
-            PartyEngine.RequireHost(c);
+            if (!agreed) PartyEngine.RequireHost(c);
             string fingerprint = JsonFiles.Hash("party.skip:" + JsonSerializer.Serialize(request, JsonFiles.Options));
             if (store.FindReceipt(c, request.RequestId) is { } receipt)
             {
@@ -44,7 +62,7 @@ public sealed partial class GameService
             string host = c.ActingActorId; Resolution result;
             try
             {
-                c.ActingActorId = request.ActorId; c.Skipping = true;
+                c.ActingActorId = request.ActorId; c.SkippedBy = agreed ? "同伴" : "主持";
                 if (StandardCombatEngine.Choices(c).FirstOrDefault(a => a.Kind == "combat.cover" && a.Target == request.ActorId) is not null)
                     result = await ExecuteAction(c, new(request.RequestId, c.Version, "combat.cover", request.ActorId), new("combat.cover", request.ActorId), true, []);
                 else if (c.PendingRolls.LastOrDefault(r => r.ActorId == request.ActorId && r.Status == "pending" && !r.Confirmed) is { } roll)
@@ -55,7 +73,7 @@ public sealed partial class GameService
                 else if (asked) result = new("recorded", "party.skip", "不等" + PartyEngine.CharacterFor(c, request.ActorId).Name + "回答了。", null, []);
                 else throw new GameException("nothing_to_skip", "现在没有在等这名队员。", 409);
             }
-            finally { c.ActingActorId = host; c.Skipping = false; }
+            finally { c.ActingActorId = host; c.SkippedBy = null; }
             c.Receipts.Add(new(request.RequestId, fingerprint, result, c.ActingActorId));
             return new ActionResponse(Snapshot(c), result, false);
         }, ct);
@@ -76,7 +94,7 @@ public sealed partial class GameService
 
     // A captive party goes where its captors take it; nobody asks it, and the way they went is no road it knows afterwards.
     // Captors march nobody armed, leave the dead lying, and those who come along (the encounter waiting here) are there with it.
-    private Resolution TakeParty(Campaign c, HarnessPartyTakenArgs args)
+    private async Task<Resolution> TakeParty(Campaign c, HarnessPartyTakenArgs args)
     {
         if (CombatEngine.InCombat(c)) throw Untaken("请先结束战斗。");
         if (string.IsNullOrWhiteSpace(args.Reason) || args.Reason.Length > 300) throw Untaken("写明谁押着他们、为什么走。");
@@ -86,6 +104,7 @@ public sealed partial class GameService
         if (args.Seconds is < 1 or > 604800) throw Untaken("seconds 写一路走多久，1 到 604800 秒。");
         var escort = args.Escorted ? ContentRuntime.AvailableEncounter(c) : null;
         if (args.Escorted && (escort is null || ContentRuntime.WrittenHere(c).All(e => e.Id != escort.Id))) throw Untaken("这里没有剧本写定的敌人可以跟去：escorted 填 false。");
+        await ClearToLeave(c);
         string from = c.SceneId;
         var seized = PartyEngine.Characters(c).Where(p => !GameLifecycle.Dead(c, p.Id)).Select(p => PartyGear.Take(c, p.Id, "押送的人")).Where(line => line.Length > 0).ToArray();
         if (escort is not null) EncounterMove.Set(c, escort.Id, args.SceneId);

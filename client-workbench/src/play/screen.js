@@ -17,6 +17,7 @@ import {skyLight,WEATHER} from './sky.js';
 import {createWindows} from './windows.js';
 import {createDetail} from './detail.js';
 import {createLobby} from './lobby.js';
+import {createSkip} from './skip.js';
 import {hostVoice} from '../story-dialogue.js';
 import {createPop,pressAway} from './pop.js';
 import {armBadge} from './faces.js';
@@ -35,12 +36,13 @@ const tagNode=(text,mark)=>mark?.saves?deathSaves(mark.saves)
   :(sign=>h('span.pl-tag'+(sign?'.is-sign':''),sign?{tabindex:'0',role:'img','aria-label':text}:{},sign||text))(plainSign(text,mark?.sign));
 // A host turn can take from half a minute to several (provider speed varies). Past ten seconds the
 // waiting line says how long it has been, so a slow answer does not look like a stuck page.
+const lasted=s=>s<60?s+' 秒':Math.floor(s/60)+' 分 '+String(s%60).padStart(2,'0')+' 秒';
 function waitClock(line){
   const clock=h('small.pl-wait');line.append(clock);
   let since=0,timer=0;
   const tick=()=>{
     const s=Math.floor((Date.now()-since)/1000);
-    clock.textContent=s<10?'':'已等 '+(s<60?s+' 秒':Math.floor(s/60)+' 分 '+String(s%60).padStart(2,'0')+' 秒');
+    clock.textContent=s<10?'':'已等 '+lasted(s);
   };
   return shown=>{
     if(shown&&!since){since=Date.now();tick();timer=setInterval(tick,1000);}
@@ -48,7 +50,7 @@ function waitClock(line){
   };
 }
 
-export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},onNotice=()=>{},onGiveUp=()=>{},onCharacter=null,onJournal,onMap,onQuick=()=>{},onDisconnect,onWord=null,onHost=null,onHelp=null,onDrop=null,onUnit=()=>{},onHands=null,face=()=>null,
+export function createScreen({feed,events,combat,combatWord=null,onSend=()=>{},onDraft=()=>{},onNotice=()=>{},onGiveUp=()=>{},onCharacter=null,onJournal,onMap,onQuick=()=>{},onDisconnect,onWord=null,onCall=null,onSkip=()=>{},self=()=>'',onHost=null,onHelp=null,onDrop=null,onMapShown=()=>{},onUnit=()=>{},onHands=null,face=()=>null,
   onMember=null,onBegin=()=>{},onReady=()=>{},onDraw=()=>{},onReport=()=>{},portrait=()=>null,rulebook=null,details=[],host=null}){
   // A party member opens their sheet: the host's window with its commands, a player's read-only.
   const openMember=host?.onMember||onMember;
@@ -124,24 +126,28 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
       entry.classList.toggle('has-unread',windows.state(id).unread||!!at.rail&&at.fresh.has(id));
     }
     element.classList.toggle('is-railed',!!at.rail);mapEntry.hidden=!!at.rail;
+    // Who the table waits on is said on the map while that is in sight, and here when it is not.
+    if(!!at.map!==mapped){mapped=!!at.map;onMapShown();}
     placeBar();}});
-  let place0={map:null,room:0,spread:false,tabs:[]};
+  let mapped=false,place0={map:null,room:0,spread:false,tabs:[]};
   const detail=createDetail();
   // In a fight a decision card (a spell's targets, a roll) opens just above the actions, where the player is looking.
   // The turn order stands in the toolbar's row, over the board; where that row has no room for it, over the top of the board.
   let turnStrip=null;
-  const cardDock=h('div.pl-card-dock'),dock=h('div.pl-dock',{},cardDock,combat);
+  const cardDock=h('div.pl-card-dock'),dock=h('div.pl-dock',{},cardDock,combatWord,combat);
   // Many combatants, or a narrow map window, take the small faces: everybody and the round stay in sight.
   let turnRoom=0,framed='';
-  function fitTurns(){const many=turnStrip.querySelectorAll('.pl-turn').length;turnStrip.classList.toggle('is-many',many>8||turnRoom>0&&72+many*60>turnRoom);}
+  function fitTurns(){const many=turnStrip.querySelectorAll('.pl-turn').length;turnStrip.classList.toggle('is-many',many>8||turnRoom>0&&72+many*60>turnRoom);
+    // Longer than its room it scrolls, and the round, which stays, needs a ground of its own.
+    turnStrip.classList.toggle('is-long',turnStrip.scrollWidth>turnStrip.clientWidth+1);}
   function placeBar(){
     if(!dock.style?.setProperty)return;
-    const {map:r,room:wide,spread,rail=false}=place0;
+    const {map:r,story,room:wide,spread,rail=false}=place0,over=r||story;
     // The turn order and the actions belong to the map: with it out of sight only what must be decided stays.
     element.classList.toggle('is-boardless',!r);
     // Beside an open sheet the bar gives up the room's name before anything that changes.
     hud.classList.toggle('is-tight',wide<1020);hud.classList.toggle('is-slim',wide<720);
-    element.style.setProperty('--room',wide+'px');
+    element.style.setProperty('--room',wide+'px');element.style.setProperty('--news-x',over?Math.round(over.x+over.w/2)+'px':'50%');
     dock.style.setProperty('--bar-x',r?Math.round(r.x+r.w/2)+'px':'50%');
     const room=r?Math.max(320,Math.round(r.w-32)):(globalThis.innerWidth||1440)-48;
     if(turnStrip){
@@ -171,6 +177,11 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   }
   // Who the host is answering and who the table waits on (model.js seatsModel, whoModel): beside the toolbar, there even when it is folded.
   const who=h('ul.pl-who',{hidden:true,role:'status','aria-label':'桌面状态'});let whoKey='',waiting=[];
+  // A teammate who takes long says so by the minute: how long the table has stood on the same thing.
+  // By then a teammate may also be reminded: their page rings.
+  const stood=new Map(),stand=()=>{for(const [key,{since,clock,call,past}] of stood){past.tick();const s=Math.floor((Date.now()-since)/1000),slow=s>=20&&!key.startsWith('acting');clock.textContent=slow?lasted(s):'';call.hidden=!slow||!call.ids?.length;}};
+  const caller=()=>{const call=h('button.pl-who-call',{type:'button',hidden:true,onclick:()=>{onCall?.(call.ids);call.disabled=true;setTimeout(()=>{call.disabled=false;},20000);}},icon('bell'));return call;};
+  const standing=setInterval(stand,1000);cleanups.push(()=>clearInterval(standing));
   // The game table: the background under every window (spec/frontend/visual-game.md).
   const table=h('div.pl-table',{'aria-hidden':'true'});
   // The map, the character, a closed window and 更多 (sound, leaving) always stand on the bar. The rest rests folded
@@ -243,7 +254,8 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   input.addEventListener('blur',()=>composer.classList.remove('is-focus'));
   // The place's name heads the story window; its description and the fight are told by the story and the turn order.
   let fighting=false;
-  windows.add('story',{title:place,label:'剧情',body:[h('div.pl-feed-wrap',{},lobby.element,feed,skeleton,thinking,asked,ask,writing,tryBox),cardSlot,status,composer]});
+  const feedWrap=h('div.pl-feed-wrap',{},lobby.element,feed,skeleton,thinking,asked,ask,writing,tryBox);
+  windows.add('story',{title:place,label:'剧情',body:[feedWrap,cardSlot,status,composer]});
   windows.add('events',{title:'事件',body:[events],fit:!host});
   // The host sees everyone's hit points, a line more per member.
   // Sharing out money and handing things over start from the party's own window.
@@ -324,11 +336,10 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
           (m.signs||[]).length+m.tags.length?h('p.pl-tags',{},...[...m.signs||[],...m.tags].map(t=>tagged(m,t))):null,
           m.status?.length?h('p.pl-m-status',{},...m.status.map(s=>chip(s,h('span.pl-chip-s'+(s.maximum>0&&s.current<=0?'.is-spent':''),{'data-kind':s.kind,role:'img','aria-label':[s.text,s.facts].filter(Boolean).join('，')},
             chipFace(s),s.kind==='focus'?null:h('span.pl-chip-tag',{},s.tag),s.maximum>0?h('b',{},s.current+'/'+s.maximum):null)))):null),
-        m.draw?h('button.pl-m-draw',{type:'button','data-hint':m.self?'生成我的角色像':'生成'+m.name+'的角色像','aria-label':m.self?'生成我的角色像':'生成'+m.name+'的角色像',onclick:event=>{event.stopPropagation();event.currentTarget.disabled=true;onDraw(m.draw);}},icon('sparkles')):null,
+        m.draw?h('button.pl-m-draw',{type:'button','data-hint':m.self?'生成我的角色像':'生成'+m.name+'的角色像','aria-label':m.self?'生成我的角色像':'生成'+m.name+'的角色像',onclick:event=>{event.stopPropagation();event.currentTarget.disabled=true;onDraw(m.draw);}},icon('sparkles')):m.drawing?h('span.pl-m-draw.is-drawing',{role:'img','data-hint':'角色像绘制中','aria-label':'角色像绘制中'},icon('sparkles')):null,
         // Standing by a teammate for their next ability check.
         m.helped!=null&&onHelp?h('button.pl-m-help',{type:'button','aria-pressed':String(m.helped),'data-hint':m.helped?'不再协助':'协助：下次检定用你熟练的技能时有优势','aria-label':(m.helped?'不再协助':'协助')+m.name,
-          onclick:event=>{event.stopPropagation();onHelp(m.id,!m.helped);}},icon('hand')):null,
-        m.said?h('span.pl-m-said',{role:'status'},m.said):null);
+          onclick:event=>{event.stopPropagation();onHelp(m.id,!m.helped);}},icon('hand')):null);
       if(!m.self&&onDrop)dropOn(entry,id=>onDrop(id,m.id,entry,pop));
       pop.hover(entry,()=>memberLines(m),{slim:true,tap:'also'});
       return entry;
@@ -350,7 +361,7 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
     turns.replaceChildren(...(round?[h('li.pl-turn-round',{'aria-label':'第 '+round+' 轮',},h('b',{},String(round)),h('span',{},'轮'))]:[]),...members.map((m,i)=>{
       const share=hpShare(m);
       const bar=share==null?null:h('i');if(bar){bar.style.width=Math.round(share*100)+'%';if(!m.foe)bar.dataset.level=danger(share);}
-      const entry=h('li.pl-turn'+(m.self?'.is-me':'')+(m.foe?'.is-foe':'')+(m.current?'.is-current':'')+'',
+      const entry=h('li.pl-turn'+(m.self?'.is-me':'')+(m.foe?'.is-foe':'')+(m.current?'.is-current':'')+(m.gone?'.is-gone':''),
         {tabindex:'0','data-unit':m.id,'data-wound':m.wound||null,'aria-label':m.name+(m.current?'，正在行动':'')+' · '+(m.self?lifeText(m):m.health),
           onclick:()=>find(m.id),onkeydown:event=>{if(event.key==='Enter')find(m.id);}},
         h('span.pl-turn-face',{'aria-hidden':'true'},pictures[i]||faceArt(m.speciesId,m.classId)||icon('user')),
@@ -424,7 +435,10 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
       asked.replaceChildren(...questions.map(q=>hostVoice(q.question,q.name)));}
     const waits=m.who||[];waiting=waits;
     if(JSON.stringify(waits)!==whoKey){whoKey=JSON.stringify(waits);who.hidden=!waits.length;
-      who.replaceChildren(...waits.map(w=>h('li.pl-who-item',{'data-state':w.state},h('b',{},w.name),h('span',{},w.label),w.text&&waits.length===1?h('q',{},w.text):null)));}
+      const keyOf=w=>w.state+':'+w.name,keys=new Set(waits.map(keyOf));for(const key of [...stood.keys()])if(!keys.has(key))stood.delete(key);
+      for(const w of waits){if(!stood.has(keyOf(w)))stood.set(keyOf(w),{since:Date.now(),clock:h('small'),call:caller(),past:createSkip(onSkip)});
+        const at=stood.get(keyOf(w)),hint='提醒'+w.name;if(w.since)at.since=Date.parse(w.since);at.call.ids=onCall?w.ids:[];if(at.call.dataset.hint!==hint){at.call.dataset.hint=hint;at.call.setAttribute('aria-label',hint);}at.past.update(w.skip,self());}
+      who.replaceChildren(...waits.map(w=>h('li.pl-who-item',{'data-state':w.state},h('b',{},w.name),h('span',{},w.label),stood.get(keyOf(w)).clock,stood.get(keyOf(w)).call,stood.get(keyOf(w)).past.button,w.text&&waits.length===1?h('q',{},w.text):null)));stand();}
     skeleton.hidden=!(m.thinking||m.loading)||!!feed.querySelector('.msg');
     const examples=m.examples||[];tryBox.hidden=!examples.length;
     if(JSON.stringify(examples)!==tryKey){tryKey=JSON.stringify(examples);tryRow.replaceChildren(...examples.map(text=>h('button.pl-try-act',{type:'button',
@@ -438,7 +452,9 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
       noticeButton.classList.toggle('is-quiet',!!n.quiet);
     }
     // While the table gathers there is nothing to say to the host; once the opening is being written the first words can be.
-    lobby.update(m.lobby||null,{busy:m.busy,writing:m.thinking,open:m.begins});
+    // While the opening is written, how far it is stands where the button was: with the lobby up nothing else on the page moves.
+    lobby.update(m.lobby||null,{busy:m.busy,writing:m.thinking?thinking:null,open:m.begins});
+    if(!m.lobby&&thinking.parentNode!==feedWrap)skeleton.after(thinking);
     if(!host)composer.hidden=!!m.lobby&&!m.composer.closed&&!m.thinking;
     const c=m.composer,offers=c.closed?[]:c.quick||[],key=JSON.stringify([offers,!!m.busy]);
     if(key!==quickKey){
@@ -473,5 +489,9 @@ export function createScreen({feed,events,combat,onSend=()=>{},onDraft=()=>{},on
   element.addEventListener('dispose',()=>{detail.dispose();windows.dispose();for(const off of cleanups)off();},{once:true});
   // The local pictures were listed after the table was first drawn: the next update draws every face again.
   const redraw=()=>{partyKey='';turnsKey='';};
-  return {element,units,drama,map,mapSlot,get railed(){return element.classList.contains('is-railed');},barRow:()=>parseFloat(globalThis.getComputedStyle?.(element).getPropertyValue('--bar-h'))||0,zoomSlot,cardSlot,cardDock,placesSlot,table,input,update,redraw,openMap,mapless,pictured,windows,detail,get isMapless(){return element.classList.contains('is-mapless');},get mapOpen(){return element.classList.contains('is-map-open');}};
+  // Somebody's portrait in the party's list, or else in the turn order: where a bubble of theirs comes from.
+  const shownFace=(list,id,face)=>{const node=list.querySelector('[data-unit="'+CSS.escape(id)+'"] '+face),at=node?.getBoundingClientRect(),box=list.getBoundingClientRect();
+    return at?.width&&at.top+at.height/2>=box.top&&at.top+at.height/2<=box.bottom?node:null;};
+  const faceOf=id=>{const listed=shownFace(party,id,'.pl-seal'),turning=!listed&&shownFace(turns,id,'.pl-turn-face');return listed?{node:listed,side:'beside',list:party}:turning?{node:turning,side:'under'}:null;};
+  return {element,units,drama,map,mapSlot,faceOf,get railed(){return element.classList.contains('is-railed');},barRow:()=>parseFloat(globalThis.getComputedStyle?.(element).getPropertyValue('--bar-h'))||0,zoomSlot,cardSlot,cardDock,placesSlot,table,input,update,redraw,openMap,mapless,pictured,windows,detail,get isMapless(){return element.classList.contains('is-mapless');},get mapOpen(){return element.classList.contains('is-map-open');}};
 }

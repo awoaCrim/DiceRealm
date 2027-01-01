@@ -9,7 +9,9 @@ public sealed record ActivityEntry(int Sequence, int Version, string ActorId, Da
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] HarnessActionStep[]? Steps = null, string PrivateText = "", string ActionId = "",
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int ContinuationOf = 0,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] PrivateStoryPart[]? PrivateParts = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] TableVoice[]? Voices = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] TableVoice[]? Voices = null,
+    // Where in the record its story was written, when that is later than its words: what others did in between was told before it.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int ToldAt = 0);
 public sealed record HarnessActionStep(int Sequence, Resolution Result, ActionOrigin? Origin);
 public sealed record ActivityPage(string CampaignId, int Version, int Through, int After, int NextAfter, bool HasMore, ActivityEntry[] Entries);
 public sealed record StoryFact(string Key, bool Present);
@@ -40,13 +42,17 @@ public static class ActivityRecords
             Add("level", "", "等级", original.Level, current.Level);
             foreach (var key in original.Resources.Select(x => x.Name).Union(current.Resources.Select(x => x.Name)))
                 Add("resource", key, key, original.Resources.FirstOrDefault(x => x.Name == key)?.Current ?? 0, current.Resources.FirstOrDefault(x => x.Name == key)?.Current ?? 0);
-            foreach (var key in original.Inventory.Select(x => x.Id).Union(current.Inventory.Select(x => x.Id)))
+            // A pack opened to take something out of it: what it held turned up in the bag, and only what left the bag changed hands.
+            var unpacked = EquipmentPacks.Opened(original, current);
+            foreach (var key in original.Inventory.Concat(unpacked.Inventory).Concat(current.Inventory).Select(x => x.Id).Distinct())
             {
-                var a = original.Inventory.FirstOrDefault(x => x.Id == key); var b = current.Inventory.FirstOrDefault(x => x.Id == key);
+                var a = original.Inventory.FirstOrDefault(x => x.Id == key); var open = unpacked.Inventory.FirstOrDefault(x => x.Id == key); var b = current.Inventory.FirstOrDefault(x => x.Id == key);
                 int Held(Character ch, string id) => ch.Inventory.FirstOrDefault(x => x.Id == id)?.Quantity ?? 0;
                 bool opened = StandardCombatEngine.AmmunitionBundle(key) is { } bundle && Held(current, bundle) < Held(original, bundle);
-                Add(opened ? "ammunition-opened" : "inventory", key, b?.Name ?? a!.Name, a?.Quantity ?? 0, b?.Quantity ?? 0);
-                Add("equipped", key, (b?.Name ?? a!.Name) + " 装备", a?.Equipped == true ? "是" : "否", b?.Equipped == true ? "是" : "否");
+                string name = (b ?? open ?? a)!.Name;
+                Add("unpacked", key, name, a?.Quantity ?? 0, open?.Quantity ?? 0);
+                Add(opened ? "ammunition-opened" : "inventory", key, name, open?.Quantity ?? 0, b?.Quantity ?? 0);
+                Add("equipped", key, name + " 装备", a?.Equipped == true ? "是" : "否", b?.Equipped == true ? "是" : "否");
             }
             foreach (string itemId in WearableEquipment.Attunements(original).Select(a => a.ItemId).Union(WearableEquipment.Attunements(current).Select(a => a.ItemId)))
                 Add("attunement", itemId, "同调", WearableEquipment.Attunements(original).Any(a => a.ItemId == itemId) ? "已同调" : "未同调",

@@ -3,7 +3,15 @@ namespace DiceRealm.Server.Domain;
 public sealed record IntentResponseRequest(string RequestId, int ExpectedVersion, string IntentId,
     string Decision, string OptionId = "", string Text = "");
 public sealed record IntentClarification(string Question, string Answer);
-public sealed record IntentOptionView(string Id, string Label, string Category, ActionDetails Details);
+public sealed record IntentOptionView(string Id, string Label, string Category, ActionDetails Details)
+{
+    // One thing done in several forms (Guidance and its skill): each form by name, with the id that chooses it; Id is empty then.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? Choices { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyCollection<string> Ids => Choices is null ? [Id] : Choices.Values;
+}
+// Which form of which thing a candidate is: the label and the note as they read before the pick.
+public sealed record CandidateForm(string Of, string Pick, string Note);
 public sealed record PendingIntentView(string Id, string Text, string Question, IntentOptionView[] Options,
     IntentClarification[] Clarifications, int Version, bool Available, string Reason, string Source,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] PartyConsent[]? Consent = null);
@@ -20,6 +28,7 @@ public sealed record ActionCandidate(string Id, string Label, string Category, A
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] VerifiedStoryPlan? Consequence = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] BoardCommandRequest? BoardCommand = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore] public CandidateForm? Form { get; init; }
     public IntentOptionView View() => new(Id, Label, Category, Details);
     public bool SameCommand(ActionCandidate other) => Action == other.Action && Character == other.Character && Consequence == other.Consequence && BoardCommand == other.BoardCommand;
 }
@@ -257,7 +266,7 @@ public static class ActionUnderstanding
         if (includeNatural)
         {
             foreach (var choice in NaturalActions.Choices(c, sheet))
-                Add(choice.Label, "effect", NaturalActions.Details(choice), character: new("execute", choice.Key));
+                Offer(new("", choice.Label, "effect", NaturalActions.Details(choice), Character: new("execute", choice.Key)) { Form = choice.Form });
             foreach (var choice in VerifiedStoryConsequences.Choices(c, rootId))
                 Offer(new("", choice.Label, "story", choice.Details, Consequence: choice.Plan));
         }

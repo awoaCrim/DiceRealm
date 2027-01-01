@@ -6,6 +6,7 @@ using DiceRealm.Server.Infrastructure;
 namespace DiceRealm.Server.Application;
 
 // What the players have just read, waiting to be checked against the packs: one passage, or several nobody got round to.
+// Since: where the story stood when the first of its runs began.
 public sealed record ToldPassage(string CampaignId, string Token, string TimelineId, string[] RunIds, int Since, string Text);
 
 // One desk a room. The packs change under nobody's hands: a passage is read only while the host writes nothing there, and the next
@@ -110,10 +111,15 @@ public sealed class ToldPassages
         : then with { RunIds = [.. first.RunIds, .. then.RunIds], Since = Math.Min(first.Since, then.Since), Text = first.Text + "\n\n" + then.Text };
 }
 // Got: into a member's hands to keep. Down: set down or put back. Gone: used up, lost, given away. Gave: into a teammate's hands.
-public sealed record LedgerMove(string Who, string Kind, string Id, string Name, int Quantity, string To, string Look, string Quote);
+// Anew: for one just like it on record a little earlier, the words that say it is given once more.
+public sealed record LedgerMove(string Who, string Kind, string Id, string Name, int Quantity, string To, string Look, string Quote, string Anew = "");
 public sealed record LedgerPack(string ActorId, string Name, LedgerThing[] Items);
 public sealed record LedgerThing(string Id, string Name, int Quantity);
-public sealed record LedgerPage(LedgerPack[] Party, string[] Booked, StorySupply[] Supplies, int Version = 0, LedgerThing[]? Stores = null);
+public sealed record LedgerPage(LedgerPack[] Party, string[] Booked, StorySupply[] Supplies, int Version = 0, LedgerThing[]? Stores = null,
+    // What the players said they do, and the deals just carried out: a passage that only says 「钱袋」 had its sum agreed there.
+    string[]? Terms = null,
+    // Booked shortly before this passage was begun, told by another: rounds run side by side, and the second mentions the same pay again.
+    string[]? Earlier = null);
 // What became of one of them: the event it is on record as, or why it was not booked.
 public sealed record LedgerEntry(LedgerMove Move, int Sequence, string Refused = "");
 // One line of the clerk's own journal (harness/<room>/ledger.jsonl).
@@ -127,18 +133,19 @@ public sealed record LedgerNote(DateTimeOffset At, string Result, int Millisecon
 public sealed class LedgerClerk(ToldPassages passages, GameService game, IHarnessModel model, LedgerJournal journal, ILogger<LedgerClerk> logger) : BackgroundService
 {
     private const string Task = """
-        核对账目：passage 是刚写给全桌看的正文，party 是每位队员此刻身上的东西，booked 是从写这段起已经记好的账，supplies 是这里可以拿的东西和剩下的数量。
+        核对账目：passage 是刚写给全桌看的正文，party 是每位队员此刻身上的东西，booked 是从写这段起已经记好的账，earlier 是写这段之前不久记好的账，supplies 是这里可以拿的东西和剩下的数量，terms 是玩家自己说的话和刚了结的约定。
         找出正文里明明白白已经发生、账上却还没记的东西易手：
         - got：队员把东西拿到手并且带着（捡起、抽出、收下、买下、搜到）。
         - down：队员把自己身上的东西放在这里、搁下或放回原处；放进 stores 里的货车、箱子，to 写它的 id。
         - gone：队员身上的东西用完、吃掉、毁掉、丢了、送人或卖掉。
         - gave：队员把自己身上的东西交给另一位队员，to 写他的 actorId。
-        钱也算：付出、送出、交罚金是 gone，收到、捡到是 got，交给队友是 gave，id 写 party 里钱币的 id（金币 gold-piece，银币 silver-piece，铜币 copper-piece），quantity 写正文里说明的枚数；正文没写明几枚就不记。
-        不算的：booked 里已经有的（用几种钱币凑出、找开的，按总数对）；打算、邀请、谈价、还没答应的；只是看见、摸到、指着、用了一下还在身上的；拿着自己本来就有的东西；NPC 之间的事。
+        钱也算：付出、送出、交罚金是 gone，收到、捡到是 got，交给队友是 gave，id 写 party 里钱币的 id（金币 gold-piece，银币 silver-piece，铜币 copper-piece），quantity 写正文里说明的枚数；正文只说「钱袋」「那笔钱」的，照 terms 里说定的数；都没写明就不记。一个人身上的钱不够付，几位队员按各人有的（银币、铜币折成金币算）分几条凑足。
+        不算的：booked 里已经有的（用几种钱币凑出、找开的，按总数对）；earlier 里那一笔又被正文提到（工钱先前已经付过，这里还在说把他那份推过来、收好）；打算、邀请、谈价、还没答应的；只是看见、摸到、指着、用了一下还在身上的；拿着自己本来就有的东西；NPC 之间的事。
         战斗里射出去的箭、喝掉的药水、施法的材料、掉落又捡起的兵器，服务器已经算过，不记；从敌人手里夺来、打完搜走并带着的照记。
         who 写队员的 actorId。东西在 party 或 supplies 里有，id 照抄那里的 id；没有就留空，name 写它的名字，look 从 looks 里挑样子最接近的。quote 从 passage 里一字不差地抄出说明这件事的那半句。
         quantity 写正文里这个人这样东西一共易手了几件；其中一部分 booked 里已经记过的也照总数写，服务器会减掉。同一件事只写一次：交给队友的只写 gave，不再替收下的人写 got。
-        没有漏记就给空数组。只输出 JSON：{"moves":[{"who":"","kind":"got","id":"","name":"","quantity":1,"to":"","look":"","quote":""}]}
+        anew 平时留空。earlier 里已经有同一个人、同样东西、同样数目的一笔，而正文写明这是另外又一次（「又数出十枚」「再喝一瓶」），才从 passage 里一字不差地抄出说明「又一次」的那半句；没有这样的话，服务器就当是先前那一笔，不再记。
+        没有漏记就给空数组。只输出 JSON：{"moves":[{"who":"","kind":"got","id":"","name":"","quantity":1,"to":"","look":"","quote":"","anew":""}]}
         """;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -184,7 +191,7 @@ public sealed class LedgerClerk(ToldPassages passages, GameService game, IHarnes
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop); timeout.CancelAfter(TimeSpan.FromMinutes(3));
                 ModelRequestScope.Current = new(told.CampaignId, told.RunIds[^1], "核对背包");
                 var reply = await asked.Complete(new("你替桌面角色扮演游戏管账，只按要求输出 JSON。",
-                    [new("user", Task + "\n" + HarnessProviderJson.Serialize(new { passage = told.Text, booked = page.Booked, party = page.Party, supplies = page.Supplies, stores = page.Stores, looks = ItemLooks.All }))], [], 4000) { Thinking = "low" },
+                    [new("user", Task + "\n" + HarnessProviderJson.Serialize(new { passage = told.Text, terms = page.Terms, booked = page.Booked, earlier = page.Earlier, party = page.Party, supplies = page.Supplies.Select(HarnessProviderContext.Good), stores = page.Stores, looks = ItemLooks.All }))], [], 4000) { Thinking = "low" },
                     told.CampaignId, timeout.Token);
                 var moves = Read(reply.Text, told.Text, page);
                 if (moves.Length == 0) { Note("clean"); return 0; }
@@ -199,16 +206,19 @@ public sealed class LedgerClerk(ToldPassages passages, GameService game, IHarnes
         catch (OperationCanceledException) { Note("overtaken"); throw; }
     }
 
+    // An answer that cannot be read says nothing of the packs: it is no clean bill, and the passage is read again.
     public static LedgerMove[] Read(string reply, string passage, LedgerPage page)
     {
-        int from = reply.IndexOf('{'), to = reply.LastIndexOf('}');
-        if (from < 0 || to < from) return [];
-        LedgerMove[] moves;
-        try { moves = JsonSerializer.Deserialize<Reply>(reply[from..(to + 1)], JsonFiles.Options)?.Moves ?? []; }
-        catch (JsonException) { return []; }
+        int from = reply.IndexOf('{'), to = reply.LastIndexOf('}'); LedgerMove[]? moves = null;
+        if (from >= 0 && to > from)
+            try { moves = JsonSerializer.Deserialize<Reply>(reply[from..(to + 1)], JsonFiles.Options)?.Moves; }
+            catch (JsonException) { }
+        if (moves is null) throw new GameException("ledger_reply_unreadable", "记账的回答读不出来。");
         string words = Bare(passage);
         return [.. moves.Where(m => m is { Kind: "got" or "down" or "gone" or "gave", Quantity: >= 1 } && m.Quantity <= (Purse.IsCoin(m.Id ?? "") ? 9999 : 99) && Bare(m.Quote ?? "") is { Length: >= 4 } quote && words.Contains(quote, StringComparison.Ordinal) &&
-            page.Party.Any(p => p.ActorId == m.Who) && (m.Kind != "gave" || m.To != m.Who && page.Party.Any(p => p.ActorId == m.To)) && (m.Kind != "down" || !Purse.IsCoin(m.Id ?? "") && (m.To is not { Length: > 0 } || page.Stores?.Any(s => s.Id == m.To) == true)) && (m.Id is { Length: > 0 } || m.Name is { Length: > 0 and <= 60 })).Take(8)];
+            page.Party.Any(p => p.ActorId == m.Who) && (m.Kind != "gave" || m.To != m.Who && page.Party.Any(p => p.ActorId == m.To)) && (m.Kind != "down" || !Purse.IsCoin(m.Id ?? "") && (m.To is not { Length: > 0 } || page.Stores?.Any(s => s.Id == m.To) == true)) && (m.Id is { Length: > 0 } || m.Name is { Length: > 0 and <= 60 }))
+            // Words that are not in the passage, or only the booking's own quote over again, say nothing of a second time.
+            .Select(m => Bare(m.Anew ?? "") is { Length: >= 2 } anew && words.Contains(anew, StringComparison.Ordinal) && anew != Bare(m.Quote) ? m : m with { Anew = "" }).Take(8)];
     }
     private static string Bare(string text) => string.Concat(text.Where(ch => !char.IsWhiteSpace(ch)));
     private sealed record Reply(LedgerMove[]? Moves);

@@ -95,7 +95,10 @@ internal static class PartyHandTests
         Check.Equal(HttpStatusCode.OK, (await Send(new("ping", "map-1", .25, .5, "danger"))).StatusCode);
         Check.Equal(HttpStatusCode.BadRequest, (await Send(new("ping", "map-1", 2, .5, "danger"))).StatusCode);
         Check.Equal(HttpStatusCode.BadRequest, (await Send(new("word", Word: "随便说句话"))).StatusCode);
-        var signals = TableSignals.Read(id); Check.Equal(2, signals.Length); Check.Equal("agree", signals[0].Word);
+        Check.Equal(HttpStatusCode.OK, (await Send(new("call", To: ["player"]))).StatusCode);
+        Check.Equal(HttpStatusCode.BadRequest, (await Send(new("call", To: []))).StatusCode);
+        Check.Equal("player", TableSignals.Read(id).Single(s => s.Kind == "call").To!.Single());
+        var signals = TableSignals.Read(id).Where(s => s.Kind != "call").ToArray(); Check.Equal(2, signals.Length); Check.Equal("agree", signals[0].Word);
         Check.Equal(version, (await h.Get(id))!.Version);
         await h.App.StopAsync();
     }

@@ -14,6 +14,12 @@ internal static class CombatFlow
     internal static HarnessModelReply? Narration(HarnessModelRequest request)
     {
         if (!HarnessExecutionProtocolTests.Frame(request).GetProperty("agent").TryGetProperty("narration", out var narration)) return null;
+        if (narration.GetProperty("pending").GetBoolean())
+        {
+            // What a passage has to tell is asked for once (tell.deeds): neither the raw records nor the battle's log go along with it.
+            Check.True(!narration.TryGetProperty("records", out _), "the records again");
+            Check.True(request.Messages.Where(m => m.Role == "user").All(m => !m.Content.Contains("\"combatLog\"", StringComparison.Ordinal)), "the log again");
+        }
         return narration.GetProperty("pending").GetBoolean() ? Tool("world_record", new NarrativeHarnessArgs("战斗结束，继续探索。")) : null;
     }
 

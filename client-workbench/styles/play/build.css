@@ -173,8 +173,9 @@ textarea.input{height:auto;min-height:112px;padding:var(--s-3) var(--s-4);line-h
 .bd-side-head{display:flex;align-items:center;gap:var(--s-4)}
 .bd-side-head>.art{flex:none;width:88px;height:104px;border:1px solid var(--bronze-lit);border-radius:var(--cut-3);box-shadow:0 0 0 2px var(--ink),0 0 0 3px var(--bronze)}
 .bd-side-head>.art.is-empty{border-style:dashed}
-.bd-side h2{font-family:var(--story);font-size:var(--fs-xl);font-weight:600;letter-spacing:var(--track-2);color:var(--title)}
+.bd-side h2{text-wrap:balance;font-family:var(--story);font-size:var(--fs-xl);font-weight:600;letter-spacing:var(--track-2);color:var(--title)}
 .bd-side h2+p{margin-top:var(--s-1);font-size:var(--fs-sm);line-height:var(--lh-ui);color:var(--text-2)}
+.bd-side h2+p span{white-space:nowrap}
 .bd-side-picks{display:grid;gap:var(--s-3);margin:0;padding-top:var(--s-6);border-top:1px solid var(--line)}
 .bd-side-picks div{display:grid;grid-template-columns:40px minmax(0,1fr);gap:var(--s-3);font-size:var(--fs-sm);line-height:var(--lh-ui)}
 .bd-side-picks dt{color:var(--text-3)}

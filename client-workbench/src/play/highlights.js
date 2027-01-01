@@ -13,7 +13,7 @@ const DOING=/^(attack|opportunity_attack|turn|monster_action|combat\.)/;
 // members: actor id → name. The records in order; hit points lost by a foe are credited to whoever was acting.
 export function highlights(entries,members,{fight=null}={}){
   const people=new Map([...members].map(([id,name])=>[id,{id,name,damage:0,best:0,kills:0,ones:0,twenties:0}]));
-  const points=new Map();let doer='',last=null,odd=null,rolled=0;
+  let doer='',last=null,odd=null,rolled=0;
   const unlikely=(p,chance,won,text)=>{const strange=won?1-chance:chance;if(strange>=.7&&(!odd||strange>odd.strange))odd={who:p.name,id:p.id,strange,won,chance,text};};
   for(const entry of [...entries].sort((a,b)=>a.sequence-b.sequence))for(const item of activityResultItems(entry)){
     const log=item.type==='combat'?item.entry:null,battle=log?.presentation?.combatId||'';
@@ -29,16 +29,15 @@ export function highlights(entries,members,{fight=null}={}){
     const a=log.attack;
     if(p&&a?.rolls?.length){
       rolled++;if(a.selected===1)p.ones++;else if(a.selected===20)p.twenties++;
-      unlikely(p,odds(a.armorClass-a.modifier,a.mode,{critical:true}),!!a.hit,'攻击');
+      // A foe's Armor Class is not the players' to read: without it nobody can say how likely the blow was.
+      if(a.armorClass>0)unlikely(p,odds(a.armorClass-a.modifier,a.mode,{critical:true}),!!a.hit,'攻击');
     }
-    const units=log.presentation?.units;
-    if(!units?.length){if(p&&a?.damage>0){p.damage+=a.damage;p.best=Math.max(p.best,a.damage);}continue;}
-    for(const u of units){
-      const key=battle+':'+u.id,was=points.get(key);points.set(key,u.hitPoints);
-      const lost=(was??u.hitPoints)-u.hitPoints,by=people.get(doer);
+    // Each record says what it took from a foe (change); what is left is the host's to know.
+    for(const u of log.presentation?.units||[]){
+      const lost=-(u.change||0),by=people.get(doer);
       if(lost<=0||!by||members.has(u.id))continue;
       by.damage+=lost;by.best=Math.max(by.best,lost);
-      if(u.hitPoints<=0){by.kills++;last={who:by.name,id:by.id,damage:lost,round:log.round,foe:u.name||''};}
+      if(u.dead||u.wound==='down'){by.kills++;last={who:by.name,id:by.id,damage:lost,round:log.round,foe:u.name||''};}
     }
   }
   const top=(key,list=[...people.values()])=>list.reduce((a,b)=>b[key]>(a?.[key]||0)?b:a,null);

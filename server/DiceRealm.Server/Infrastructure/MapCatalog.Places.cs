@@ -31,14 +31,15 @@ public sealed partial class MapCatalog
         if (kept.All(p => p.ContentHash != map.ContentHash) && ValidImage(map.ContentHash))
             JsonFiles.Write(path, (PlacePicture[])[.. kept, new(map.ContentHash, map.CreatedAt, map.Specification.GenerationBasis!.Exits)]);
     }
-    // The picture this room may use: one that shows no way out the room has not learned of, the fullest first, then the newest.
+    // The picture this room may use: one that shows no way out the room has not learned of, nor one on another side than the
+    // adventure has it, the fullest first, then the newest.
     // Its ways out come with it, for that is where they are drawn.
     private SavedMap? Reused(SavedMap map)
     {
         if (CachedHash(map) is { } same) return Ready(map, same);
         if (PlacePath(map) is not { } path) return null;
-        var known = map.Specification.GenerationBasis!.Exits.Select(e => e.SceneId).ToHashSet(StringComparer.Ordinal);
-        return Pictures(path).Where(p => p.Exits.All(e => known.Contains(e.SceneId)) && ValidImage(p.ContentHash))
+        var known = map.Specification.GenerationBasis!.Exits.ToDictionary(e => e.SceneId, e => e.Side, StringComparer.Ordinal);
+        return Pictures(path).Where(p => p.Exits.All(e => known.TryGetValue(e.SceneId, out string? side) && (side is null || side == e.Side)) && ValidImage(p.ContentHash))
             .OrderByDescending(p => p.Exits.Length).ThenByDescending(p => p.AskedAt).FirstOrDefault() is { } picture
             ? Ready(map with { Specification = map.Specification with { GenerationBasis = map.Specification.GenerationBasis with { Exits = picture.Exits } } }, picture.ContentHash)
             : null;

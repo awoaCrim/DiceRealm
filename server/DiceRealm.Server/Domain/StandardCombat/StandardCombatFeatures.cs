@@ -210,7 +210,7 @@ public sealed partial class StandardCombatEngine
                 if (Array.IndexOf(SizeOrder, Size(c, z)) > Array.IndexOf(SizeOrder, Size(c, p)) + 1) continue;
                 bool Immune(string condition) => StandardMonsters.ConditionImmune(BoardCombat.EnemyProfile(c, z), condition);
                 if (!Body(z).Conditions.Contains("Prone") && !Immune("Prone")) Offer("shove", "prone/" + z.Id, "推倒 / " + z.Name, z.Name, attackCost, dc + "则倒地；不造成伤害。", aim: z.Id);
-                var (push, end) = PushedInto(c, p, z) switch { "fire" => ("推进火里", $"则跌进火里，受1d{HazardDie}火焰伤害。"), "gap" => ("推下边缘", $"则摔下去，受{FallDice}d6钝击伤害并倒地。"), _ => ("推开", "则被推离5尺；不造成伤害。") };
+                var (push, end) = PushedInto(c, p, z) switch { "fire" => ("推进火里", "则跌进火里，受" + Harm(Hazard(c, "fire")) + "。"), "gap" => ("推下边缘", "则摔下去，受" + Harm(Hazard(c, "gap")) + "并倒地。"), _ => ("推开", "则被推离5尺；不造成伤害。") };
                 Offer("shove", "push/" + z.Id, push + " / " + z.Name, z.Name, attackCost, dc + end, aim: z.Id);
                 if (EquipmentLoadout.Held(ch).Length < 2 && !Immune("Grappled") && Grappling(b, p) is null)
                     Offer("shove", "grapple/" + z.Id, "擒抱 / " + z.Name, z.Name, attackCost, dc + $"则受擒：速度0，攻击你以外的目标劣势，可用动作挣脱（DC{ShoveDc(ch)}）。你可以拖着它走，移动花费加倍。", aim: z.Id);
@@ -290,7 +290,7 @@ public sealed partial class StandardCombatEngine
         if (bonus && Level(ch, "bard") > 0 && CharacterEngine.Value(ch, "Bardic Inspiration") > 0)
             foreach (var z in b.Units.Where(u => u.Id != p.Id && !Npc(u) && Able(u) && CombatGeometry.Distance(p, u) <= 60 &&
                 RollAids.HeldDie(c, PartyEngine.CharacterFor(c, u.Id)) is null))
-                Offer("inspire", z.Id, "诗人激励 / " + z.Name, z.Name, "1附赠动作 + Bardic Inspiration ×1",
+                Offer("inspire", z.Id, "吟游激励 / " + z.Name, z.Name, "1附赠动作 + Bardic Inspiration ×1",
                     $"给{z.Name}一颗 d{RollAids.BardicDie(ch)}，一小时内一次 D20 检定失败时可加上它。", aim: z.Id);
         result.AddRange(ChannelChoices(c, p, ch));
         result.AddRange(EscapeChoices(c, p));
@@ -404,7 +404,7 @@ public sealed partial class StandardCombatEngine
                 var friend = PartyEngine.CharacterFor(c, target); int die = RollAids.BardicDie(c.ActingCharacter);
                 PartyEngine.SetCharacter(c, target, friend with
                     { Effects = [.. friend.Effects ?? [], new(RollAids.BardicEffect + die, "Bardic Inspiration", c.ElapsedSeconds + 3600)] });
-                Log($"诗人激励：{friend.Name}获得一颗 d{die}，一小时内一次 D20 检定失败时可加上它。", $"{p.Name}激励{friend.Name}。", target); break;
+                Log($"吟游激励：{friend.Name}获得一颗 d{die}，一小时内一次 D20 检定失败时可加上它。", $"{p.Name}激励{friend.Name}。", target); break;
             case "combat.innate_sorcery":
                 p.BonusActionAvailable = false; Spend(c, p, "Innate Sorcery", 1); ch = c.ActingCharacter;
                 PartyEngine.SetCharacter(c, p.Id, ch with { Effects = [.. (ch.Effects ?? []).Where(e => e.Id != "innate-sorcery"), new("innate-sorcery", "Innate Sorcery", c.ElapsedSeconds + 60)] });

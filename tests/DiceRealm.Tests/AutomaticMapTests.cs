@@ -59,6 +59,10 @@ internal static class AutomaticMapTests
         // The engine assigns where each route leaves the image; the prompt asks the painter to draw it there.
         Check.True(spec.GenerationBasis.Exits.Select((e, i) => e.Anchor == MapExits.Anchor(i) && e.Position == MapExits.Words(i) && spec.Prompt.Contains(e.Position)).All(x => x));
         Check.True(spec.Grid.Uncalibrated && spec.Grid.Type == "none");
+        // Where the summary tells of whoever is there, a drawing is asked for by what the adventure has for it instead.
+        var peopled = c.Adventure!;
+        c.Adventure = peopled with { Scenes = [.. peopled.Scenes.Select(s => s.Id == c.SceneId ? s with { Summary = "三头狼拴在这里", Ground = "空着的铁链" } : s)] };
+        Check.Equal("空着的铁链", ((MapSpecification)specificationMethod.Invoke(null, [c, args])!).GenerationBasis!.Summary); c.Adventure = peopled;
         var saved = HarnessJson.Serialize(spec); c.Version++; c.WorldMemory.Clear();
         Check.Equal(saved, HarnessJson.Serialize(spec));
         var dynamicId = "world-" + Guid.NewGuid().ToString("N");

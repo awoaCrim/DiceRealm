@@ -42,8 +42,10 @@ public static class ContentRuntime
             rules.AbilityCheck(c.ActingCharacter, spec.Ability, spec.Skill, spec.Dc, advantage: use.Contains(RollAids.Luck)), use, rules) : null;
         var result = ApplyOutcome(c, action, check);
         if (check is { Success: false } && action.Check!.Fall is { } fall && action.Check.Dc - check.Total >= fall.Margin)
-            result = result with { Summary = result.Summary + $" 坠落{fall.Feet}尺：" + ExplorationHarm.Apply(c, c.ActingActorId,
-                new(new(Math.Min(20, fall.Feet / 10), 6, 0, "Bludgeoning"), false, ["Prone"], 0, 0), check, rules) };
+        {
+            string fell = $"坠落{fall.Feet}尺：" + ExplorationHarm.Apply(c, c.ActingActorId, new(new(Math.Min(20, fall.Feet / 10), 6, 0, "Bludgeoning"), false, ["Prone"], 0, 0), check, rules);
+            result = result with { Summary = result.Summary + " " + fell, Outcome = PartyEngine.CharacterFor(c, c.ActingActorId).Name + fell };
+        }
         return result;
     }
     internal static Resolution ApplyOutcome(Campaign c, ContentAction action, DiceCheck? check)

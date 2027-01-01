@@ -21,7 +21,9 @@ public static class MapMarkers
             nodes.TryGetValue(scene.Id, out var node);
             result.Add(new("scene", scene.Id, Titled(scene.Id, node?.Title ?? scene.Title),
                 node is null ? "" : scene.Id == c.SceneId ? Adventure.Current(c).Summary : node.Hint,
-                node?.State ?? "hidden", node is not null));
+                node?.State ?? "hidden",
+                // A way on to nobody knows where says nothing on a map but where the next room lies.
+                node is not null && (PartyEngine.IsHost(c) || scene.Id == c.SceneId || c.VisitedScenes.Contains(scene.Id) || Revealed.PublicPlace(c, scene.Id) != Revealed.Unfamiliar)));
         }
         foreach (var npc in c.Adventure.Npcs)
         {

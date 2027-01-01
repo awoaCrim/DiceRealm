@@ -247,7 +247,7 @@ export function openBuilder(host,{catalog,saved,evaluate,write,rulebook,onSave,o
       if(!item||!draft.wearable(item))return pointable(h('p.bd-owned'+(item?'.has-art':''),{},item?art('equipment',id,name):null,h('b',{},name),h('small',{},'在背包')),focus);
       const on=build.equipped.includes(id);
       return pointable(h('button.bd-option.has-art'+(on?'.is-on':''),{type:'button','aria-pressed':String(on),
-        onclick:()=>editKey('$equipped',b=>{b.equipped=on?b.equipped.filter(v=>v!==id):[...b.equipped,id];})},art('equipment',id,name),h('b',{},name),h('span',{},on?'已准备':'在背包')),focus);
+        onclick:()=>editKey('$equipped',b=>{b.equipped=on?b.equipped.filter(v=>v!==id):draft.donned(b,item,catalog);})},art('equipment',id,name),h('b',{},name),h('span',{},on?'已准备':'在背包')),focus);
     });
     return [section('职业起始装备'),
       cls?h('div.bd-cards.bd-plans',{},...cls.equipment.map(p=>plan('class',p,build.classEquipment))):h('p.bd-empty',{},'先选择职业。'),
@@ -351,7 +351,7 @@ export function openBuilder(host,{catalog,saved,evaluate,write,rulebook,onSave,o
     const stepIssues=evaluation?.issues.filter(i=>i.step===draft.STEPS[step])||[];
     issues.replaceChildren(...(step===7||!left.has(step)?[]:stepIssues.map(i=>h('p',{},ruleText(i.message)))));
     status.textContent=failed?'检查未完成，没有沿用旧结果；输入已保留。'+failed
-      :evaluating||!evaluation?'正在检查…':notice||(evaluation.canCreate?(step===7?'检查通过，可以采用。':'检查通过，可以在复核页采用。'):'还有 '+evaluation.issues.length+' 项待完成。');
+      :evaluating||!evaluation?'正在检查…':notice||(evaluation.canCreate?(step===7?'检查通过，可以采用。':'检查通过，可以在复核页采用。'):step===7?'还有 '+evaluation.issues.length+' 项待完成。':stepIssues.length?'这一步还有 '+stepIssues.length+' 项。':'这一步已完成。');
     retry.hidden=!failed;
     back.disabled=neighbour(-1)==null;
     forward.textContent=step===7?'加入房间':'下一步';
@@ -365,7 +365,7 @@ export function openBuilder(host,{catalog,saved,evaluate,write,rulebook,onSave,o
     const picks=m?[list('技能',m.skills.filter(s=>s.proficient).map(s=>ruleName(s.name))),list('专长',m.feats.map(id=>buildName('feat',id))),
       list('法术',(c.spellcasting?.spells||[]).filter(s=>!s.level||s.prepared).map(s=>buildName('spell',s.id,s.name)))].filter(Boolean):[];
     side.replaceChildren(...[h('header.bd-side-head',{},art('class',b.classId),
-        h('div',{},h('h2',{},b.identity.name.trim()||'未命名角色'),names.length?h('p',{},names.join(' · ')):null)),
+        h('div',{},h('h2',{},b.identity.name.trim()||'未命名角色'),names.length?h('p',{},...names.flatMap((name,i)=>[i?' · ':null,h('span',{},name)]).filter(Boolean)):null)),
       b.baseScores.length===6?h('dl.qb-abilities',{},...catalog.abilities.map((id,i)=>{
         const score=b.baseScores[i]+(b.backgroundBonuses[i]||0);
         return h('div',{},h('dt',{},abilityName(id)),h('dd',{},signed(modifier(score)),h('small',{},String(score))));
@@ -376,5 +376,5 @@ export function openBuilder(host,{catalog,saved,evaluate,write,rulebook,onSave,o
   }
 
   renderMain();renderChrome();void evaluateNow();
-  return {close};
+  return {close,element};
 }

@@ -11,7 +11,7 @@ public static class AdventureDirecting
 {
     public static AdventureContext Build(Campaign c, IntentContext intent) => new(intent,
         WorldMemories.Read(c).Entries,
-        Adventure.Map(c, Adventure.Choices(c)).Nodes.OrderByDescending(n => n.Id == c.SceneId).ThenByDescending(n => n.CanTravel).Take(64).Select(n => new KnownSceneReference(n.Id, IntentContexts.Bounded(n.Title, 100))).ToArray(),
+        Adventure.Map(c, Adventure.Choices(c)).Nodes.OrderByDescending(n => n.Id == c.SceneId).ThenByDescending(n => n.CanTravel).Take(64).Select(n => new KnownSceneReference(n.Id, IntentContexts.Bounded(Revealed.Way(c, n.Id), 100))).ToArray(),
         !CombatEngine.Restricted(c));
 
     public static AdventureDecision Validate(AdventureDecision value, AdventureContext context)

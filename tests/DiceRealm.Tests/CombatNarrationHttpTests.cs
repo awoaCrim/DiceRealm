@@ -173,6 +173,52 @@ internal static class CombatNarrationHttpTests
         }
     }
 
+    // A foe who gives up to the words ends the fight, and what is left of them ends with it: the end is told once, by its own telling.
+    public static async Task YieldThatEndsTheFightIsToldOnce()
+    {
+        var document = StandardCombatTests.Close();
+        string start = document.Scenes.Single(s => s.Id == "causeway").Encounter!.StartLabel;
+        bool talking = false, yielded = false, again = false; int stories = 0;
+        var model = new Model((_, request) =>
+        {
+            var frame = HarnessExecutionProtocolTests.Frame(request); var agent = frame.GetProperty("agent");
+            if (agent.GetProperty("role").GetString() == "exploration")
+                return agent.TryGetProperty("encounterId", out var encounter) && encounter.GetString() is { } waiting && !yielded
+                    ? Tool("combat_delegate", new CombatDelegateArgs(waiting, "迎战。", [])) : Tool("world_record", new NarrativeHarnessArgs("堤道上静了下来。"));
+            if (agent.TryGetProperty("narration", out var narration) && narration.GetProperty("pending").GetBoolean())
+            { if (!yielded) return Tool("world_record", new NarrativeHarnessArgs("两边拔了刀。")); stories++; return Tool("world_record", new NarrativeHarnessArgs("他把刀一扔，跪了下来。")); }
+            if (talking)
+            {
+                if (yielded) { again = true; return Tool("world_record", new NarrativeHarnessArgs("他把刀一扔，跪了下来，又讲了一遍。")); }
+                yielded = true;
+                string foe = frame.GetProperty("combat").GetProperty("units").EnumerateArray().Single(u => u.GetProperty("team").GetString() == "enemy").GetProperty("id").GetString()!;
+                return Tool("combat_yield", new { unitId = foe, reason = "他不想死。", more = true });
+            }
+            return Tool("actions_propose", new { candidateId = frame.GetProperty("context").GetProperty("intent").GetProperty("candidates").EnumerateArray()
+                .Single(c => c.GetProperty("label").GetString()!.Contains(RuleNames.Text(start), StringComparison.Ordinal)).GetProperty("id").GetString()! });
+        });
+        await using var h = await Host.Start(dice: new SequenceDice([20, 1, .. Enumerable.Repeat(1, 20)]), configure: Configure(model));
+        var response = await h.Seed(Fixture.Harness, new CreateHarnessCampaignRequest("投降收场隔离", "Arden", document,
+            Preset with { CombatSystemPrompt = "独立战斗提示" }, Build: FullCreationTests.Named("Arden", CharacterEngine.Fighter)));
+        Check.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!; string id = owner.Snapshot.Id;
+        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
+        await Settled(h, id, (await Start(h, owner.Snapshot)).Id, 3000);
+        var store = h.App.Services.GetRequiredService<CampaignStore>();
+        var session = await store.Access(id, owner.AccessToken, false, c => Task.FromResult(CombatAgentSessions.Current(c)!));
+        var run = await Settled(h, id, session.Inputs[0].RunId, 3000);
+        var s = (await h.Get(id))!;
+        var initiative = await Post<ActionResponse>(h, id, "rolls/respond", new RollResponseRequest(Id(), s.Version, s.PendingRoll!.Id, "roll"));
+        await Post<HarnessRunView>(h, id, $"harness/runs/{run.Id}/resume", new HarnessResumeRequest(Id(), initiative.Snapshot.Version));
+        Check.Equal("completed", (await Settled(h, id, run.Id, 3000)).Status);
+        talking = true;
+        run = await Settled(h, id, (await Start(h, (await h.Get(id))!, "把刀扔了，不杀你！")).Id, 3000);
+        Check.True(run.Status == "completed" && yielded, run.Status + "/" + run.Error);
+        for (int i = 0; i < 200 && await store.Access(id, owner.AccessToken, false, c => Task.FromResult(StandardCombatEngine.NarrationPending(c))); i++) await Task.Delay(25);
+        Check.True(!again, "The words were carried out; the end of the fight is not theirs to tell"); Check.Equal(1, stories);
+        Check.Equal(1, (await h.Get(id))!.Events.Count(e => e.Narrative.Contains("跪了下来")));
+    }
+
     // The foes are quicker and put the speaker down before the first turn: the opening is still told, beside the death save.
     public static async Task StruckDownBeforeTheFirstTurn()
     {

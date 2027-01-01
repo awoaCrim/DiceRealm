@@ -29,14 +29,12 @@ public static class CombatVisibility
         : unitId.Length > 0 && unitId != PartyEngine.HostId && c.PartyMembers.All(m => m.Id != unitId);
 
     public static CombatEntry[] ProjectLog(Campaign c, IEnumerable<CombatEntry> entries, bool publicOnly = false) =>
-        ProjectLog(c, entries, publicOnly, null);
-    private static CombatEntry[] ProjectLog(Campaign c, IEnumerable<CombatEntry> entries, bool publicOnly, Dictionary<(int, string), int>? changes) =>
         entries.Where(e => CanRead(c, e, publicOnly) && (publicOnly || HostView(c, publicOnly) || !Lurking(c, e)))
-            .Select(e => Copy(PlayersView(c, publicOnly) ? Told(c, e, changes) : e, HostView(c, publicOnly))).ToArray();
+            .Select(e => Copy(PlayersView(c, publicOnly) ? Told(c, e) : e, HostView(c, publicOnly))).ToArray();
 
     // A record as the players read it: the words written for the table (the full text carries a foe's Hit Points and Armor
     // Class), and of a foe how it looks instead of its numbers.
-    private static CombatEntry Told(Campaign c, CombatEntry e, Dictionary<(int, string), int>? changes)
+    private static CombatEntry Told(Campaign c, CombatEntry e)
     {
         if (FoeInitiative(c, e)) e = e with { Text = "", Check = null };
         // Written without words for the table: of what it says in full nothing is known to be theirs to read.
@@ -51,29 +49,17 @@ public static class CombatVisibility
                 Units = shown.Units.Select(u => !Foe(c, u.Id) ? u : u with
                 {
                     HitPoints = 0, TemporaryHitPoints = 0,
-                    Wound = u.Dead || u.HitPoints <= 0 ? Wounds.Down : live.FirstOrDefault(x => x.Id == u.Id) is { } unit ? Wounds.Of(u.HitPoints, unit.MaxHitPoints) : null,
-                    Change = changes?.TryGetValue((e.Sequence, u.Id), out int change) == true ? change : null
+                    Wound = u.Dead || u.HitPoints <= 0 ? Wounds.Down : live.FirstOrDefault(x => x.Id == u.Id) is { } unit ? Wounds.Of(u.HitPoints, unit.MaxHitPoints) : null
                 }).ToArray()
             }
         };
-    }
-    // What each record did to each foe's Hit Points: the damage a blow dealt is said aloud at the table, what is left is not.
-    private static Dictionary<(int, string), int> Changes(Campaign c, CombatState b)
-    {
-        var changes = new Dictionary<(int, string), int>(); var last = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var e in b.Log)
-            foreach (var u in (e.Presentation?.Units ?? []).Where(u => Foe(c, u.Id)))
-            {
-                if (last.TryGetValue(u.Id, out int before) && before != u.HitPoints) changes[(e.Sequence, u.Id)] = u.HitPoints - before;
-                last[u.Id] = u.HitPoints;
-            }
-        return changes;
     }
     // Where a foe stands in the order is on show; the die it rolled for it is not the players' to read.
     private static bool FoeInitiative(Campaign c, CombatEntry e) => e.Kind == "initiative" && Foe(c, e.ActorId);
 
     public static Resolution ForViewer(Campaign c, Resolution result, bool publicOnly = false)
     {
+        if (publicOnly) result = result with { Outcome = null };
         if (HostView(c, publicOnly) || result.CombatLog is null) return result;
         var entries = ProjectLog(c, result.CombatLog, publicOnly);
         return result with
@@ -126,7 +112,7 @@ public static class CombatVisibility
             TurnOrder = b.TurnOrder.Where(id => !hidden.Contains(id)).ToArray(),
             Cells = b.Cells.Select(cell => cell with { }).ToArray(),
             Units = b.Units.Where(u => !hidden.Contains(u.Id)).Select(u => Marked(c, u, u.Team != "party" ? Armed(c, u.Team == "enemy" && PlayersView(c, publicOnly) ? Seen(Copy(u, hidden)) : Copy(u, hidden)) : Reaching(c, Copy(u, hidden)), hidden)).ToArray(),
-            Log = ProjectLog(c, b.Log, publicOnly, PlayersView(c, publicOnly) ? Changes(c, b) : null).ToList(),
+            Log = ProjectLog(c, b.Log, publicOnly).ToList(),
             LogSequence = b.LogSequence,
             RecoveryRestRequired = b.RecoveryRestRequired,
             DroppedWeaponId = b.DroppedWeaponId,
@@ -137,7 +123,10 @@ public static class CombatVisibility
                 TurnSerial = standard.TurnSerial,
                 Wait = ProjectWait(standard.Wait, hidden),
                 // Ground anyone can see: Entangle's vines.
-                Zones = standard.Zones.Select(z => z with { Cells = z.Cells.Select(xy => xy.ToArray()).ToArray() }).ToArray()
+                Zones = standard.Zones.Select(z => z with { Cells = z.Cells.Select(xy => xy.ToArray()).ToArray() }).ToArray(),
+                // Where the foes would run is the host's to know; what the ground does is anybody's.
+                Ground = StandardCombatEngine.GroundTold(c),
+                Leave = StandardCombatEngine.Doorsteps(b) is { Length: > 0 } steps ? steps.Select(s => new[] { s.X, s.Y }).ToArray() : null
             } : null
         };
     }
@@ -225,6 +214,7 @@ public static class CombatVisibility
             DeathFailures = standard.DeathFailures,
             Stable = standard.Stable,
             Dead = standard.Dead,
+            Tether = standard.Tether, // the chain is there for all to see
             Yielded = standard.Yielded, // everyone at the table sees who has laid down arms
             ZeroHitPointUnconscious = standard.ZeroHitPointUnconscious,
             TemporaryHitPoints = standard.TemporaryHitPoints,

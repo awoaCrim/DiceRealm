@@ -53,7 +53,17 @@ public sealed record AdventureQuestion(string ActorId, string Question,
 public sealed record AdventureSeat(string ActorId, string State,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] string? What = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Save = false,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Done = false);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Done = false,
+    // Owes a teammate's proposal a yes or no as well, once the roll or the choice before it is made.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Nod = false,
+    // Since when the table has waited for it: the roll or question was put to them, or the last thing done in the fight.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? Since = null)
+{
+    // The others at the table may agree to go on without them: from SkipAt on, when SkipNeed of them do. SkipVotes: who has.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public DateTimeOffset? SkipAt { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] public int SkipNeed { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string[]? SkipVotes { get; init; }
+}
 public sealed record AdventureWritingRequest(bool Writing);
 public sealed record AdventureBoard(AdventureSessionView[] Sessions)
 {
@@ -182,7 +192,6 @@ public static class AdventureSessions
     {
         "harness_transport_limit" => "主持暂时无法回应：这次的资料太大，没能发给模型。已发生的事都保存着，请联系管理员。",
         "harness_context_budget_unknown" => "主持暂时无法回应：模型配置有问题。已发生的事都保存着，请联系管理员。",
-        "harness_context_preparation_failed" => "主持暂时无法回应：冒险记录正在整理。已发生的事都保存着，稍后再试。",
         "harness_model_refused" => "主持暂时无法回应：模型服务拒绝了请求，多半是余额用完或密钥失效。已发生的事都保存着，请联系管理员。",
         "harness_model_quota_exceeded" => "主持暂时无法回应：模型调用次数已用完。已发生的事都保存着，请联系管理员。",
         "harness_context_limit" => "主持暂时无法回应：资料超出了模型能读的长度。已发生的事都保存着，请联系管理员。",

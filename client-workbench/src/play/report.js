@@ -5,7 +5,7 @@
 import {h} from '../dom.js';
 import {faceArt} from './art.js';
 import {activityResultItems,recordedCheckParts} from '../combat-log.js';
-import {ruleName} from '../rule-labels.js';
+import {classLine} from '../rule-labels.js';
 import {highlights,highlightElement} from './highlights.js';
 
 // Every entry of the story, page by page (the activity endpoint, as the feed reads it).
@@ -48,7 +48,7 @@ const time=seconds=>{const m=Math.floor((seconds||0)/60),d=Math.floor(m/1440),hr
 
 export function reportModel(s,entries){
   const members=new Map((s.party?.members||[]).filter(m=>m.character).map(m=>[m.id,m.character]));
-  const people=new Map([...members].map(([id,c])=>[id,{name:c.name||'',detail:[ruleName(c.className||''),c.level?c.level+' 级':''].filter(Boolean).join(' '),
+  const people=new Map([...members].map(([id,c])=>[id,{name:c.name||'',detail:classLine(c),
     attacks:0,hits:0,crits:0,fumbles:0,damage:0,best:0,checks:0,passed:0}]));
   const moments=[];
   for(const entry of [...entries].sort((a,b)=>a.sequence-b.sequence))for(const item of activityResultItems(entry)){
@@ -65,14 +65,17 @@ export function reportModel(s,entries){
     p.attacks++;if(a.hit||a.critical)p.hits++;
     const damage=Number.isFinite(a.damage)?a.damage:0;
     if(a.critical){p.crits++;moments.push({who:p.name,kind:'crit',title:'重击',text:'造成 '+damage+' 点伤害',order:entry.sequence});}
-    else if(a.selected===1){p.fumbles++;moments.push({who:p.name,kind:'fumble',title:'天然 1',text:'攻击落空',order:entry.sequence});}
+    else if(a.selected===1){moments.push({who:p.name,kind:'fumble',title:'天然 1',text:'攻击落空',order:entry.sequence});}
   }
   // Spells and what the ground did count too: hit points a foe lost go to whoever was acting.
-  for(const dealt of highlights(entries,new Map([...people].map(([id,p])=>[id,p.name]))).people)Object.assign(people.get(dealt.id),{damage:dealt.damage,best:dealt.best});
+  // Natural 1s are those of every d20, checks and death saves too, as the card above the table counts them.
+  for(const dealt of highlights(entries,new Map([...people].map(([id,p])=>[id,p.name]))).people)Object.assign(people.get(dealt.id),{damage:dealt.damage,best:dealt.best,fumbles:dealt.ones});
   // The heaviest single blow of the adventure is a moment of its own.
   const top=[...people.values()].reduce((a,b)=>b.best>(a?.best||0)?b:a,null);
   if(top?.best>0)moments.push({who:top.name,kind:'blow',title:'最重的一击',text:top.best+' 点伤害',order:Infinity});
-  const fights=s.fights||[],quests=(s.world?.quests||[]).filter(q=>q?.title);
+  const fights=s.fights||[],quests=[...(s.world?.quests||[]).filter(q=>q?.title),
+    // What the party took on along the way, as the quest card shows it (questCards).
+    ...(s.worldMemory||[]).filter(m=>m?.kind==='quest'&&m.name&&!m.hidden&&m.visibility!=='host'&&(m.status==='active'||m.status==='resolved')).map(m=>({title:m.name,status:m.status==='resolved'?'completed':'active'}))];
   return {title:s.name||'冒险',
     stats:[['冒险时间',time(s.elapsedSeconds)],['走过的地点',String((s.visitedScenes||[]).length)],
       ['战斗',fights.length?fights.filter(f=>f.status==='victory').length+' 胜 / '+fights.length+' 场':'0'],

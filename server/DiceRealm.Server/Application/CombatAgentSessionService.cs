@@ -30,7 +30,7 @@ public sealed partial class GameService
 
     // Whether the foes here had shown themselves before the passage that starts the fight: nobody lies in ambush for those they have talked with.
     private static bool FacedAlready(Campaign c) => ContentRuntime.AvailableEncounter(c) is { } fight &&
-        fight.Enemies.Any(e => !NpcNames.Fallen(c, fight, e) && NpcNames.Piece(c, fight, e) is { } piece && SharedBoard.CanView(c, piece, true));
+        fight.Enemies.Any(e => !NpcNames.Gone(c, fight, e) && NpcNames.Piece(c, fight, e) is { } piece && SharedBoard.CanView(c, piece, true));
 
     private (HarnessToolOutcome Outcome, Resolution Resolution) DelegateCombat(Campaign c, string token, string parentRunId,
         string intentId, string input, CombatDelegateArgs args, bool met, string? rulesCatalogVersion, CombatRunAuthority? authority, string[]? playerAnswers)
@@ -166,7 +166,8 @@ public sealed partial class GameService
                 u.Standard?.TemporaryHitPoints ?? 0,
                 u.Standard?.Conditions ?? [], u.Withdrawn, u.X, u.Y, u.BoardEntityId, u.BoardPosition,
                 u.BoardEntityId is { } entityId &&
-                    c.Board?.Entities.FirstOrDefault(e => e.Id == entityId)?.Appearance.Visibility == "gm" ? "actor" : "public", u.Kind)).ToArray();
+                    c.Board?.Entities.FirstOrDefault(e => e.Id == entityId)?.Appearance.Visibility == "gm" ? "actor" : "public", u.Kind,
+                StandardCombatEngine.FledTo(c, u.Id))).ToArray();
             var result = new CombatAgentReturn(Guid.NewGuid().ToString(), battle.Id, battle.Status, c.Version, c.SceneId, c.ElapsedSeconds,
                 new(c.ActingActorId, actor.HitPoints, actor.TemporaryHitPoints, actor.Conditions, actor.Resources, actor.Effects, actor.Concentration),
                 battle.Log.Where(e => e.Audience is null || e.Audience.Contains(c.ActingActorId)).Select(e =>

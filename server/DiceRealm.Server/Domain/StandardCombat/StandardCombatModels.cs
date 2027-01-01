@@ -8,7 +8,21 @@ public sealed class StandardCombatState
     public StandardCombatWait? Wait { get; set; }
     // Ground a spell makes Difficult Terrain while its caster concentrates (a card's Terrain: Entangle).
     public StandardZone[] Zones { get; set; } = [];
+    // The ways out of this place, where the map has them: whoever runs makes for one. Null: any edge will do.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StandardWay[]? Ways { get; set; }
+    // On a player's page: squares inside the map to leave it from (StandardCombatEngine.Doorsteps).
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int[][]? Leave { get; set; }
+    // On a player's page: what this place's ground does, where the adventure gives its own numbers.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? Ground { get; set; }
 }
+// Unfound: the party has yet to find it.
+public sealed record StandardWay(string SceneId, int X, int Y,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Unfound = false);
+// The round a creature was last burnt in, and by which of a fire's two harms.
+public sealed record StandardScorch(int Round, bool Stood, bool Lay);
 // A spell's ground or area that lasts (Grease, Moonbeam, Spirit Guardians): its cells, save DC, slot, and who it already struck
 // on entering during turn StruckTurn (a creature is struck that way once a turn). RoundsLeft: the caster's turn ends it has left
 // after the turn it began (Since), 0 while it lasts with concentration. Type: the damage type the caster chose. X, Y: where it was
@@ -20,6 +34,8 @@ public sealed record StandardZone(string SpellId, string CasterId, int[][] Cells
 // Roll: how the attack came out that a "strike" wait stands on: hit, critical or miss.
 public sealed record StandardCombatWait(string Kind, string ActorId, string TargetId, string Description,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Roll = null);
+// X, Y: the square it is held to. Dcs: the checks still to pass. Tried: the round it was last strained at.
+public sealed record StandardTether(string Anchor, string By, int X, int Y, int Feet, int[] Dcs, int Tried = 0);
 public sealed record StandardHalf(string Size, string? From = null);
 // Form: the shape chosen at casting (SpellSummon's Forms); Profile: its stat block at the slot it was cast with.
 public sealed record StandardSummon(string CasterId, string SpellId, string Form, int Slot, ContentEnemy Profile);
@@ -33,6 +49,14 @@ public sealed class StandardCombatUnit
     // The party may still strike them; that is their choice, not the engine's.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool Yielded { get; set; }
+    // Held on a chain or a rope (StandardCombatTether.cs). Null: free to go where it likes.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StandardTether? Tether { get; set; }
+    // On the run: the scene it makes for, "" for the nearest way out. With Withdrawn, it got away.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Fleeing { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StandardScorch? Scorch { get; set; }
     public bool ZeroHitPointUnconscious { get; set; }
     // A Tiny creature's space hinders nobody.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]

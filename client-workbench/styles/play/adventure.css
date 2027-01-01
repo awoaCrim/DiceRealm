@@ -19,7 +19,7 @@ body.play{overflow:hidden}
 /* 工具条：书名一块，入口一排图标；三个窗口的按钮按下表示开着，关着时有新内容亮一个点。 */
 .pl-hud{position:absolute;left:24px;top:24px;z-index:10;display:flex;align-items:center;gap:var(--s-4);height:68px;max-width:var(--room,calc(100% - 48px));padding:0 var(--s-2) 0 var(--s-2)}
 /* 工具条可收进左侧的印章：点印章收起 / 固定展开；收起时鼠标移上去（或键盘聚焦）自动展开，离开片刻后收回。 */
-.pl-hud-body{flex:0 1 auto;display:grid;grid-template-columns:1fr;min-width:0;transition:grid-template-columns .32s var(--ease),opacity .24s var(--ease)}
+.pl-hud-body{flex:0 1 auto;display:grid;grid-template-columns:1fr;min-width:0;transition:grid-template-columns .32s var(--ease),opacity .24s var(--ease),visibility .24s}
 .pl-hud-inner{display:flex;align-items:center;gap:var(--s-4);min-width:0}
 .pl-hud.is-tight .pl-brand-text{display:none}
 .pl-hud.is-tight,.pl-hud.is-tight .pl-hud-inner{gap:var(--s-2)}
@@ -37,7 +37,7 @@ body.play{overflow:hidden}
 .pl-hud.is-slim .pl-who{flex:0 1 auto}
 .pl-hud.is-folding .pl-hud-inner,.pl-hud.is-folded .pl-hud-inner{overflow:hidden}
 .pl-hud.is-folded:is(.is-shut,:not(:hover):not(:has(:focus-visible))){gap:0;padding-right:var(--s-3);transition-delay:.3s}
-.pl-hud.is-folded:is(.is-shut,:not(:hover):not(:has(:focus-visible))) .pl-hud-body{grid-template-columns:0fr;opacity:0;transition-delay:.3s}
+.pl-hud.is-folded:is(.is-shut,:not(:hover):not(:has(:focus-visible))) .pl-hud-body{grid-template-columns:0fr;opacity:0;visibility:hidden;transition-delay:.3s}
 /* 点骰子收起时立刻收，鼠标还停在上面也不撑开，离开后再回来才展开。 */
 .pl-hud.is-shut,.pl-hud.is-shut .pl-hud-body{transition-delay:0s!important}
 .pl-brand-text{max-width:200px}
@@ -179,14 +179,15 @@ dialog.pl-detail:focus{outline:none}
 .pl-tag.is-sign .glyph{width:16px;height:16px}
 .pl-tag.is-sign:is(:hover,:focus-visible){outline:none;background:var(--line-strong)}
 .pl-tag.is-sign:is(:hover,:focus-visible) .glyph{color:var(--accent)}
-/* 伤势画在脸上，不写字：浴血一道口子、边上见红，重伤三道；倒下、死去褪成灰。没受伤什么都不加。
+/* 伤势画在脸上，不写字：浴血一道口子（两头收在脸里，不贯穿成禁止符号）、边上见红，重伤三道；倒下、死去褪成灰。没受伤什么都不加。
    红只从图里往外渗，圈和描边留给「轮到谁」「指着谁」「选中谁」。 */
 .pl-stage{--cut-dark:color-mix(in srgb,var(--foe-fill) 35%,var(--ink));--cut-wet:color-mix(in srgb,var(--foe-fill) 85%,var(--danger));--bleed:color-mix(in srgb,var(--foe-fill) 62%,transparent)}
 :is(.pl-seal,.pl-turn-face){position:relative}
 [data-wound] :is(.pl-seal,.pl-turn-face)::after,.pl-token[data-wound] i::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none}
 [data-wound=hurt] :is(.pl-seal,.pl-turn-face)::after,.pl-token[data-wound=hurt] i::after{background:
   linear-gradient(118deg,transparent 57%,var(--cut-dark) 58%,var(--cut-wet) 60%,var(--cut-dark) 62%,transparent 63%),
-  radial-gradient(110% 80% at 100% 100%,var(--bleed),transparent 60%)}
+  radial-gradient(110% 80% at 100% 100%,var(--bleed),transparent 60%);
+  mask:radial-gradient(circle at 62% 42%,var(--ink) 20%,transparent 40%),radial-gradient(110% 80% at 100% 100%,var(--ink),transparent 60%)}
 [data-wound=grave] :is(.pl-seal,.pl-turn-face)::after,.pl-token[data-wound=grave] i::after{background:
   linear-gradient(118deg,transparent 37%,var(--cut-dark) 38%,var(--cut-wet) 40%,var(--cut-dark) 42%,transparent 43%,transparent 52%,var(--cut-dark) 53%,var(--cut-wet) 55%,var(--cut-dark) 57%,transparent 58%,transparent 67%,var(--cut-dark) 68%,var(--cut-wet) 70%,var(--cut-dark) 72%,transparent 73%),
   radial-gradient(130% 110% at 100% 100%,var(--bleed),transparent 78%)}
@@ -262,6 +263,10 @@ dialog.pl-detail:focus{outline:none}
 .pl-lobby-seats li{display:inline-flex;align-items:center;gap:var(--s-1);color:var(--text-2);font-size:var(--fs-md)}
 .pl-lobby-seats li[data-state=ready]{color:var(--title)}
 .pl-lobby-seats li[data-state=ready] svg{color:var(--accent)}
+.pl-lobby-seats li .glyph{width:18px;height:18px}
+/* 正在写开场：占着刚才那颗按钮的位置。 */
+.pl-win[data-win=story] .pl-lobby-foot .pl-thinking{flex:none;width:auto;margin:0;height:48px;white-space:nowrap;padding:0 var(--s-5);border:1px solid var(--bronze);border-radius:var(--cut-2);corner-shape:bevel;font-size:var(--fs-md)}
+.pl-lobby-foot .pl-thinking i{width:6px;height:6px}
 .pl-lobby-seats li[data-state=away]{opacity:.45}
 .pl-lobby-foot{display:flex;align-items:center;justify-content:flex-end;gap:var(--s-4);padding-bottom:var(--s-2);color:var(--text-2);font-size:var(--fs-sm)}
 .pl-lobby-act{flex:none;height:48px;padding:0 var(--s-8);border:1px solid var(--bronze);border-radius:var(--cut-2);corner-shape:bevel;background:none;color:var(--text);font-size:var(--fs-md);font-weight:600}
@@ -294,7 +299,7 @@ dialog.pl-detail:focus{outline:none}
 .pl-ask-stop:is(:hover,:focus-visible){color:var(--text)}
 .pl-asked{display:grid;gap:var(--s-2)}
 .pl-asked[hidden]{display:none}
-.pl-status{flex:none;padding-bottom:var(--s-3);color:var(--text-2);font-size:var(--fs-sm);white-space:pre-line}
+.pl-status{flex:none;padding-bottom:var(--s-3);color:var(--accent);font-size:var(--fs-md);white-space:pre-line}
 .pl-status:empty{display:none}
 
 /* 输入区：一个面。待处理提示、战斗行动、输入框依次排开。 */
@@ -341,19 +346,31 @@ dialog.pl-detail:focus{outline:none}
 .is-thin .pl-combat{display:flex;align-items:center;justify-content:center;gap:var(--s-4);padding:0 var(--s-4)}
 .is-thin .pl-dock:not(.is-seated) .pl-combat{box-sizing:border-box;height:88px;padding:0 var(--s-5)}
 .is-railed .pl-combat{border:1px solid var(--edge-quiet);border-image:none;border-radius:var(--cut-3);background:var(--hud-glass);box-shadow:none}
-.is-thin .pl-budget{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;gap:0 var(--s-4);flex:none}
-.is-thin .pl-budget:has(.pl-aid,.pl-budget-who){display:flex;max-width:300px}
+.is-thin .pl-budget{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;gap:0 var(--s-3);flex:none}
 .is-thin .pl-hot-line{flex:0 1 auto}
 .pl-chip[data-kind=life]>.glyph{width:16px;height:16px;color:var(--hp-fill)}
 .pl-chip[data-kind=life] b[data-level=hurt]{color:var(--hurt-fill)}
 .pl-chip[data-kind=life] b[data-level=grave]{color:var(--danger)}
 .pl-spare{color:var(--ok)}
 .pl-dock.is-seated .pl-card-dock{margin-right:var(--s-4)}
-.pl-combat.is-resting{opacity:.4}
+/* 别人的回合：底板照旧，内容淡下去，不和地图搅在一起。 */
+/* Between one's turns one's own wounds and reaction still matter; the rest of the bar steps back. */
+.pl-combat.is-resting>:not(.pl-budget),.is-resting .pl-chip:not([data-kind=life],[data-kind=reaction]){opacity:.4}
+/* A turn already over cannot be ended: its key leaves its place empty. */
+.pl-combat.is-resting>.pl-end-slot{visibility:hidden}
+/* 还在结算：整条略暗、转圈的指针；规则不许的那几格另有自己的灰，两样分得开。 */
+.pl-combat[aria-busy=true] :is(.pl-slot-face,.pl-slot-name){opacity:.72}
+.pl-combat[aria-busy=true] :is(.pl-slot,.pl-act){cursor:progress}
+/* 行动栏上方的一句话：为什么没反应、为什么轮不到、还在回放。 */
+.pl-bar-word{position:absolute;bottom:calc(100% + var(--s-2));z-index:1;display:flex;align-items:center;gap:var(--s-3);margin:0;color:var(--text);font-size:var(--fs-lg);font-weight:600;line-height:32px;white-space:nowrap}
+.pl-bar-word[hidden]{display:none}
+.pl-dock:has(>.pl-card-dock>:not([hidden]))>.pl-bar-word{display:none}
+.pl-bar-skip{height:32px;padding:0 var(--s-2);border:0;background:none;color:var(--accent-hover);font-size:inherit;font-weight:600;cursor:pointer}
+.pl-bar-skip:is(:hover,:focus-visible){color:var(--accent-hover);outline:none;text-decoration:underline}
+@media (hover:none){.pl-bar-word{line-height:44px}.pl-bar-skip{height:44px;min-width:44px}}
 .pl-end-slot{grid-column:2;grid-row:1/3;display:grid}
 .pl-combat:not(:has(.pl-budget:not(:empty),.pl-acts:not(:empty))){display:none}
 .pl-budget{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:var(--s-1) var(--s-5);color:var(--text-3);font-size:var(--fs-sm)}
-.pl-budget-who{margin-right:var(--s-1);color:var(--text-2)}
 .pl-chip{display:inline-flex;align-items:center;gap:var(--s-2);color:var(--text);line-height:24px;font-variant-numeric:tabular-nums}
 button.pl-chip{padding:0;border:0;background:none;font:inherit;line-height:24px}
 button.pl-chip:is(:hover,:focus){color:var(--accent);outline:none}
@@ -364,7 +381,11 @@ button.pl-chip:is(:hover,:focus){color:var(--accent);outline:none}
 [data-kind=bonus]>.pl-gem{clip-path:polygon(50% 4%,100% 96%,0 96%)}
 [data-kind=reaction]>.pl-gem{clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}
 [data-kind=move]>.pl-gem{width:16px;clip-path:polygon(0 20%,70% 20%,100% 50%,70% 80%,0 80%,20% 50%)}
-.pl-chip.is-spent>.pl-gem{background:var(--surface-3)}
+.pl-chip.is-spent>.pl-gem,.is-resting .pl-chip:not([data-kind=life],[data-kind=reaction])>.pl-gem{background:var(--surface-3)}
+/* 花在下一次掷骰上的：勾上才用。 */
+.pl-tick{flex:none;width:12px;height:12px;border:1px solid currentColor;border-radius:var(--cut-1)}
+.pl-chip-aid[aria-pressed=true]{color:var(--accent)}
+.pl-chip-aid[aria-pressed=true]>.pl-tick{background:linear-gradient(currentColor,currentColor) center/8px 8px no-repeat}
 .pl-act-cost{color:var(--text-3);font-size:var(--fs-sm)}
 .pl-act-list{display:flex;flex-wrap:wrap;gap:var(--s-2)}
 /* 战斗回放：伤害数字从棋子头顶升起淡出；重击更大更亮；未命中是灰字。 */
@@ -412,7 +433,7 @@ button.pl-chip:is(:hover,:focus){color:var(--accent);outline:none}
 .is-fighting:not(.is-map-open) .pl-zoom{flex-direction:column;gap:var(--s-2)}
 .is-fighting:not(.is-map-open) .pl-zoom button{width:36px;height:36px;border:1px solid var(--edge-quiet);background:var(--hud-glass);color:var(--text)}
 .is-railed .pl-zoom button:is(:hover,:focus-visible){border-color:var(--accent);background:var(--panel-raised);color:var(--accent)}
-.is-railed .pl-legend{right:60px;top:16px}
+.is-railed .pl-legend{right:60px;top:104px}
 .is-fighting .pl-plate::after{box-shadow:none}
 .pl-stage{--hud-glass:rgba(18,16,13,.86)}
 .is-railed .pl-hud{left:0;top:0;bottom:0;flex-direction:column;justify-content:center;gap:var(--s-4);width:64px;height:auto;max-width:none;padding:var(--s-4) 0!important;border:0;border-right:1px solid var(--edge-quiet);border-radius:0}
@@ -425,9 +446,11 @@ button.pl-chip:is(:hover,:focus){color:var(--accent);outline:none}
 .is-railed .pl-hud .pl-entry{width:100%;min-width:0;height:60px;border-radius:0}
 .is-railed .pl-win-entry[aria-pressed=true]::after{left:0;top:8px;bottom:8px;width:3px;height:auto;margin:0}
 .is-railed .pl-more-panel{left:72px!important;top:auto;bottom:24px}
-/* 在等谁：棋盘左上角一枚小签。 */
-.is-railed .pl-who{position:absolute;left:80px;top:16px;max-width:240px;flex-wrap:wrap;column-gap:var(--s-3);padding:0 var(--s-3);border-radius:var(--cut-2);corner-shape:bevel;background:var(--hud-glass)}
+/* 在等谁：棋盘左上角一枚小签，让在先攻条下面（人一多，先攻条就占满顶上这一行）。 */
+.is-railed .pl-who{position:absolute;left:80px;top:108px;max-width:240px;flex-wrap:wrap;column-gap:var(--s-3);font-size:var(--fs-lg)}
 .is-railed .pl-who[hidden]{display:none}
+.is-railed .pl-who-item{font-size:inherit}
+.is-railed .pl-who-item :is(span,small){color:var(--text)}
 .is-fighting .pl-turns{align-items:safe center;gap:var(--s-2);box-sizing:border-box;padding:var(--s-3) var(--s-4);background:var(--hud-glass)}
 .is-fighting .pl-turn{gap:var(--s-1);width:48px}
 .is-fighting .pl-turn-face{width:48px;height:48px}
@@ -471,12 +494,12 @@ button.pl-chip:is(:hover,:focus){color:var(--accent);outline:none}
 /* 动作、附赠、其他之间：两格的空隙里一道细竖线。 */
 .pl-hot+.pl-hot>.pl-slot:first-child{position:relative}
 .pl-hot+.pl-hot>.pl-slot:first-child::before{content:'';position:absolute;left:-2.5px;top:4px;bottom:4px;width:1px;background:var(--bronze-lit)}
-.pl-hot-page{flex:none;display:grid;place-items:center;width:24px;height:48px;margin:0;padding:0;border:0;border-radius:var(--cut-2);corner-shape:bevel;background:none;color:var(--text-2);cursor:pointer}
+.pl-hot-page{flex:none;display:grid;place-items:center;width:20px;height:48px;margin:0;padding:0;border:0;border-radius:var(--cut-2);corner-shape:bevel;background:none;color:var(--text-2);cursor:pointer}
 .pl-hot-page:hover:not(:disabled){background:var(--surface-3);color:var(--text)}
 .pl-hot-page:disabled{color:var(--text-3);opacity:.4;cursor:default}
-.pl-slot{position:relative;display:grid;justify-items:center;gap:var(--s-1);width:64px;margin:0;padding:0;border:0;background:none;cursor:pointer}
+.pl-slot{position:relative;display:grid;justify-items:center;gap:var(--s-1);width:60px;margin:0;padding:0;border:0;background:none;cursor:pointer}
 .pl-slot-face{position:relative}
-.pl-slot-name{max-width:64px;overflow:hidden;color:var(--text);font-size:var(--fs-sm);line-height:20px;white-space:nowrap;text-overflow:ellipsis}
+.pl-slot-name{max-width:60px;overflow:hidden;color:var(--text);font-size:var(--fs-sm);line-height:20px;white-space:nowrap;text-overflow:ellipsis}
 .pl-slot[aria-disabled=true] .pl-slot-name{color:var(--text-3)}
 .pl-slot-key{order:-1;color:var(--text-2);font:500 var(--fs-xs)/14px var(--ui)}
 .pl-slot-edge{color:var(--danger);font:500 var(--fs-xs)/14px var(--ui)}
@@ -485,12 +508,22 @@ button.pl-chip:is(:hover,:focus){color:var(--accent);outline:none}
 .pl-slot-foot{position:absolute;left:4px;top:-4px;display:inline-flex;gap:var(--s-1);min-height:16px;padding:0 var(--s-1);border:1px solid var(--bronze);border-radius:var(--cut-1);corner-shape:bevel;background:var(--ink)}
 .pl-slot-foot:empty{visibility:hidden}
 .pl-turn-round{display:grid;place-items:center;align-content:center;min-width:40px;color:var(--text-3);font-size:var(--fs-sm);list-style:none}
+/* 人多要滚动时，轮数留在左端。 */
+.pl-turn-round{position:sticky;left:calc(-1*var(--s-3));z-index:2}
+.is-long .pl-turn-round{align-self:stretch;background:linear-gradient(90deg,var(--ink) 72%,transparent)}
+.is-fighting .pl-turn-round{left:calc(-1*var(--s-4))}
+/* 死了、走了的收成一小枚，位置还在。 */
+.pl-turn.is-gone{opacity:.55}
+.pl-stage .pl-turns .pl-turn.is-gone,.pl-stage .pl-turns .pl-turn.is-gone .pl-turn-face{width:24px}
+.pl-stage .pl-turns .pl-turn.is-gone .pl-turn-face{height:28px}
+.pl-turn.is-gone :is(.pl-turn-hp,.pl-arm){display:none}
 .pl-turn-round b{color:var(--text);font:600 var(--fs-xl)/1 var(--ui);font-variant-numeric:tabular-nums}
 /* 尺寸按地图缩放反算（--inv），在屏幕上始终是 2px 的虚线和 14px 的字。 */
 .pl-retreat-edge{position:absolute;inset:0;border:calc(2px * var(--inv,1)) dashed var(--accent-edge);pointer-events:none}
 /* 指着一格时那格自己写耗费，这句先让开。 */
 :has(>.pl-cell.is-move:is(:hover,:focus-visible,[data-told=true]))>.pl-retreat-edge span{visibility:hidden}
-.pl-retreat-edge span{position:absolute;left:50%;bottom:calc(4px * var(--inv,1));transform:translateX(-50%) scale(var(--inv,1));transform-origin:bottom center;padding:2px var(--s-2);border-radius:var(--cut-1);corner-shape:bevel;background:var(--scrim);color:var(--accent);font-size:var(--fs-sm);white-space:nowrap}
+.pl-cell.pl-leave{box-sizing:border-box;border:calc(3px * var(--inv,1)) dashed var(--accent-hover);box-shadow:0 0 0 1px var(--shade-2),inset 0 0 0 1px var(--shade-2);pointer-events:none}
+.pl-retreat-edge span{position:absolute;left:50%;bottom:calc(4px * var(--inv,1));transform:translateX(-50%) scale(var(--inv,1));transform-origin:bottom center;color:var(--accent-hover);font-size:var(--fs-md);font-weight:600;white-space:nowrap}
 .pop-card .pl-pin-title,.pop-card .pl-hc-name{color:var(--text);font-family:var(--story);font-size:var(--fs-lg);font-weight:600}
 /* 队友的简洁面板：一张脸，几行看得见的情况。 */
 /* 队友只有几行，弹窗跟着收小。 */
@@ -523,7 +556,8 @@ dialog.pl-detail:has(.pl-seen){width:min(640px,calc(100vw - 48px));height:fit-co
 .pl-other-text small[data-edge=disadvantage]{color:var(--danger)}
 .pop-menu .pl-other[aria-disabled=true]{color:var(--text-3);background:none;cursor:default}
 .pl-other[aria-disabled=true] .pl-other-face{opacity:.35}
-.is-thin .pl-act.is-end{width:auto;height:48px;padding:0 var(--s-5);white-space:nowrap}
+/* 两字一行，和旁边的格子一样宽：省下的地方多放一格行动。 */
+.is-thin .pl-act.is-end{width:64px;height:56px;padding:0 var(--s-2)}
 .is-thin .pl-act.is-end .icon{display:none}
 .pl-act.is-end{flex-direction:column;justify-content:center;gap:var(--s-1);width:64px;height:100%;padding:0 var(--s-3);border-color:var(--bronze);border-radius:var(--cut-2);background:var(--ink);color:var(--text);font-size:var(--fs-md);font-weight:500;line-height:20px;text-align:center}
 .pl-act.is-end .icon{color:var(--sign)}
@@ -548,7 +582,7 @@ dialog.pl-detail:has(.pl-seen){width:min(640px,calc(100vw - 48px));height:fit-co
 .pl-map-behind[hidden]{display:none}
 .pl-map-img{position:absolute;left:0;top:0;max-width:none;user-select:none}
 .pl-map-wash{position:absolute;inset:0;box-shadow:inset 0 0 120px var(--map-wash);pointer-events:none}
-.pl-map-note,.pl-map-hint{position:absolute;z-index:6;top:24px;margin:0;padding:0 var(--s-3);border-radius:var(--cut-2);corner-shape:bevel;background:var(--scrim);color:var(--text-2);font-size:var(--fs-sm);line-height:32px;white-space:nowrap}
+.pl-map-note,.pl-map-hint{position:absolute;z-index:6;top:24px;margin:0;color:var(--text);font-size:var(--fs-md);line-height:32px;white-space:nowrap}
 .pl-map-note{top:auto;bottom:24px;right:88px}
 /* 缩放：放大、缩小、复位，在地图窗的标题栏里，不盖住地图；地图铺满时收在右上角。 */
 .pl-zoom{display:flex;gap:var(--s-1)}
@@ -569,7 +603,12 @@ dialog.pl-detail:has(.pl-seen){width:min(640px,calc(100vw - 48px));height:fit-co
 .pl-legend i[data-mark=blocked]{background:repeating-linear-gradient(45deg,var(--text-3) 0 2px,transparent 2px 7px)}
 .pl-legend i[data-mark=retreat]{border:2px dashed var(--accent-edge)}
 .pl-legend .glyph{width:16px;height:16px;color:var(--bronze-lit)}
-.pl-map-hint{left:calc(var(--free-left) + (100% - var(--free-left))/2);transform:translateX(-50%);color:var(--accent)}
+.pl-map-hint{left:calc(var(--free-left) + (100% - var(--free-left))/2);transform:translateX(-50%);color:var(--accent-hover);font-family:var(--story);font-size:var(--fs-xl);font-weight:600}
+.pl-map-hint{text-align:center}
+.pl-map-cancel{margin-left:var(--s-3);padding:0;border:0;background:none;color:var(--text);font:inherit;font-size:var(--fs-lg);text-decoration:underline;text-underline-offset:4px;cursor:pointer}
+.pl-map-cancel:is(:hover,:focus-visible){color:var(--accent-hover);outline:none}
+@media (hover:none){.pl-map-cancel{min-height:44px;padding:0 var(--s-2)}}
+@media (max-width:640px){.pl-map-hint{width:calc(100% - 128px);font-size:var(--fs-lg);white-space:normal}.pl-map-cancel{white-space:nowrap}}
 .pl-map-empty{position:absolute;inset:0 48px 0 calc(var(--free-left) + 48px);display:grid;place-items:center;margin:0;color:var(--text-3);text-align:center;pointer-events:none}
 /* 战斗格位。格宽由 JS 写入 --cell。 */
 .pl-grid{position:absolute;border:1px solid var(--line-hover);background-size:var(--cell) var(--cell);
@@ -674,11 +713,13 @@ dialog.pl-detail:has(.pl-seen){width:min(640px,calc(100vw - 48px));height:fit-co
 .pl-token[data-current=true] i{animation:pl-breathe 2.4s ease-in-out infinite}
 @keyframes pl-breathe{0%,100%{box-shadow:0 0 0 2px var(--shade-3),0 0 0 4px var(--accent)}50%{box-shadow:0 0 0 2px var(--shade-3),0 0 0 4px var(--accent-edge)}}
 @media (prefers-reduced-motion:reduce){.pl-token[data-current=true] i{animation:none;box-shadow:0 0 0 2px var(--shade-3),0 0 0 4px var(--accent)}}
-.pl-token[data-down=true] i{transform:rotate(-90deg);filter:brightness(.6) saturate(.6)}
+.pl-token:is([data-down=true],[data-dead=true]) i{transform:rotate(-90deg);filter:brightness(.6) saturate(.6)}
 .pl-token[data-aim=open]{cursor:var(--cursor-spark)}
 .is-striking .pl-token[data-aim=open]{cursor:var(--cursor-sword)}
 .pl-token[data-aim=open] i,.pl-token[data-hit=true] i{box-shadow:0 0 0 4px var(--danger)}
 /* 不能选的压暗，不做成半透明：透出地面像是坏了。 */
+/* 红圈是要伤的人；照顾自己人的，圈是队伍的绿。 */
+.pl-token[data-team=party][data-aim=open] i{box-shadow:0 0 0 4px var(--ok)}
 .pl-token[data-aim=closed]{cursor:not-allowed}
 .pl-token[data-aim=closed] i{filter:brightness(.5) saturate(.6)}
 .pl-token[data-strike=open]{cursor:var(--cursor-sword)}
@@ -711,6 +752,8 @@ dialog.pl-detail:has(.pl-seen){width:min(640px,calc(100vw - 48px));height:fit-co
 .pl-pin i{width:14px;height:14px;border:2px solid var(--text);border-radius:50%;background:var(--bg);box-shadow:var(--shadow-chip)}
 .pl-pin[data-kind=scene] i{border-radius:var(--cut-1);transform:rotate(45deg) scale(.86)}
 .pl-pin[data-state=current] i{border-color:var(--accent);background:var(--accent)}
+/* 队伍就站在当前地点的标记上：名字让到棋子下面。 */
+.pl-pin[data-state=current] span{margin-top:var(--s-4)}
 .pl-pin[data-state=visited] i{background:var(--text-2)}
 .pl-pin span{padding:0 var(--s-2);border-radius:var(--cut-2);background:var(--scrim);color:var(--text);font-size:var(--fs-sm);line-height:24px;white-space:nowrap}
 .pl-pin[data-go=true]:hover i,.pl-pin:focus-visible i{box-shadow:0 0 0 4px var(--accent-edge)}
@@ -722,7 +765,7 @@ dialog.pl-detail:has(.pl-seen){width:min(640px,calc(100vw - 48px));height:fit-co
 .pl-pin-more b{margin-right:var(--s-2);color:var(--text-3);font-weight:400}
 .pl-pin-go{color:var(--accent);font-size:var(--fs-sm)}
 .pl-edges{position:absolute;inset:0 0 0 var(--free-left);pointer-events:none}
-.pl-edge{position:absolute;display:flex;align-items:center;gap:var(--s-2);padding:0 var(--s-3);border:0;border-radius:var(--cut-2);corner-shape:bevel;background:var(--scrim);color:var(--text);font-size:var(--fs-sm);line-height:28px;white-space:nowrap;transform:translate(-50%,-50%);pointer-events:auto;cursor:pointer}
+.pl-edge{position:absolute;display:flex;align-items:center;gap:var(--s-2);padding:0 var(--s-1);border:0;background:none;color:var(--text);font-size:var(--fs-md);font-weight:600;line-height:32px;white-space:nowrap;transform:translate(-50%,-50%);pointer-events:auto;cursor:pointer}
 .pl-edge i{width:0;height:0;border-left:8px solid var(--accent);border-top:5px solid transparent;border-bottom:5px solid transparent}
 /* 已知地点：工具条上的按钮，点开在它下面列出。 */
 .pl-places-toggle[aria-expanded=true]{color:var(--accent)}
@@ -881,8 +924,9 @@ dialog.pl-detail:has(.pl-seen){width:min(640px,calc(100vw - 48px));height:fit-co
 .pl-win .event-feed .msg-brief.msg-loot{color:var(--ok)}
 .pl-win .event-feed .msg-brief[tabindex]{cursor:help}
 .pl-win .event-feed .msg-brief[tabindex]:hover,.pl-win .event-feed .msg-brief[tabindex]:focus-visible{color:var(--text);outline:none}
-.pl-win .event-feed .roll-line{display:flex;gap:0 var(--s-2);min-height:32px;padding:var(--s-1) var(--s-2);white-space:nowrap}
-.pl-win .event-feed .roll-line .roll-total{margin-left:auto}
+.pl-win .event-feed .roll-line{display:flex;gap:0 var(--s-1);min-height:32px;padding:var(--s-1) var(--s-1) var(--s-1) var(--s-2);white-space:nowrap}
+.pl-win .event-feed .roll-line .roll-label{gap:var(--s-1)}
+.pl-win .event-feed .roll-line .roll-end{margin-left:auto}
 /* The narrow feed wraps a roll line; the gap separates its parts, and a dot would hang at a line's end. */
 /* 地点按钮在工具条末尾，列表在它下面；不随地图窗。 */
 .pl-places-dock{position:relative;flex:none}
@@ -933,8 +977,30 @@ dialog.pl-detail:has(.pl-seen){width:min(640px,calc(100vw - 48px));height:fit-co
 .pl-who-item:not(:has(q)),.pl-who-item :is(b,span){flex:none}
 .pl-who-item b{font-weight:500;color:var(--text)}
 .pl-who-item span{color:var(--text-2)}
+.pl-who-item small{flex:none;color:var(--text);font-size:inherit;font-variant-numeric:tabular-nums}
+.pl-who-item small:empty{display:none}
+.pl-who-call{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border:0;background:none;color:var(--accent);cursor:pointer}
+.pl-who-call[hidden]{display:none}
+.pl-who-item .pl-who-call .icon{color:inherit}
+@media (hover:none){.pl-who-call{width:44px;height:44px;margin:-6px}}
+.pl-who-call:hover{color:var(--accent-hover)}
+.pl-who-call:disabled{color:var(--text-3);cursor:default}
+.pl-skip{flex:none;height:32px;padding:0 var(--s-2);border:0;background:none;color:var(--accent);font:inherit;font-variant-numeric:tabular-nums;text-decoration:underline;text-underline-offset:4px;white-space:nowrap;cursor:pointer}
+.pl-skip[hidden]{display:none}
+.pl-skip:hover{color:var(--accent-hover)}
+.pl-skip:disabled{color:var(--text-3);text-decoration:none;cursor:default}
+@media (hover:none){.pl-skip{height:44px;margin:-6px 0}}
 .pl-who-item[data-state=acting] span{color:var(--accent)}
 .pl-who-item[data-state=offline]{opacity:.6}
+/* 手机上工具条写不下等人的话：它写在剧情窗标题那一行的右边，翻到别的窗时不显示。 */
+@media (max-width:640px){
+.pl-stage>.pl-news{top:208px}
+.pl-stage:not(.is-railed) .pl-who{position:absolute;left:0;top:128px;justify-content:flex-end;box-sizing:border-box;width:calc(100vw - 48px);max-width:none;height:44px;padding:0 var(--s-3) 0 40%;pointer-events:none}
+.pl-stage:not(.is-railed) .pl-who[hidden],.pl-stage:not(:has(.pl-win[data-win=story]:not([hidden]))) .pl-who,.pl-who-item q{display:none}
+.pl-who-item small{display:none}
+:is(.pl-who-call,.pl-skip){pointer-events:auto}
+.pl-stage:has(.pl-who:not([hidden])) .pl-win[data-win=story]>.pl-win-head{padding-right:60%}
+}
 
 /* 队伍窗：专注、增益、剩余资源，一行小牌。 */
 .pl-m-status{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-2);margin-top:var(--s-2)}
@@ -956,6 +1022,9 @@ dialog.pl-detail:has(.pl-seen){width:min(640px,calc(100vw - 48px));height:fit-co
 .pl-m-draw .icon,.pl-m-draw svg{width:16px;height:16px}
 .pl-seal img{width:100%;height:100%;object-fit:cover}
 .pl-m-draw:disabled{color:var(--text-3)}
+.pl-m-draw.is-drawing .icon,.pl-m-draw.is-drawing svg{animation:pl-drawing 1.6s ease-in-out infinite}
+@keyframes pl-drawing{50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){.pl-m-draw.is-drawing :is(.icon,svg){animation:none}}
 
 /* 声音面板：音效、环境音两个开关和一个总音量。 */
 .pl-more-panel{position:absolute;top:calc(100% + 8px);z-index:20;display:grid;gap:var(--s-1);width:240px;padding:var(--s-2);border:1px solid var(--panel-edge);border-radius:var(--cut-3);corner-shape:bevel;background:var(--panel-raised);box-shadow:var(--panel-shadow)}
@@ -999,18 +1068,26 @@ body:has(dialog[open]) .pl-tip{visibility:hidden}
 .pl-stage.is-setpiece :is(.pl-hud,.pl-win:is([data-win=goal],[data-win=party],[data-win=events])){opacity:.12}
 @media (prefers-reduced-motion:reduce){.pl-weather,.pl-arrive.is-on{animation:none}.pl-arrive.is-on{opacity:1}}
 
+/* 直接写在地图和画面上的字：一圈清晰的暗边，不垫底框。符号同样。 */
+:is(.pl-news-plate,.is-railed .pl-who,.pl-map-note,.pl-map-hint,.pl-mate-word,.pl-mate-cursor span,.pl-ping span,.pl-bar-word,.pl-edge,.pl-retreat-edge span,.pl-fate span){-webkit-text-stroke:3px var(--ink);paint-order:stroke fill;text-shadow:0 2px 8px var(--ink)}
+.pl-news-open b{-webkit-text-stroke-width:5px}
+:is(.pl-news-plate,.pl-who,.pl-mate-word) svg{filter:drop-shadow(0 0 1px var(--ink)) drop-shadow(0 0 1px var(--ink)) drop-shadow(0 1px 2px var(--ink))}
 /* 不能漏看的事：地图上方几块牌子，几秒后自己收起，点开看详情。 */
 /* 通知不压标题：平时在窗口标题栏下面，战斗时在先攻条下面。 */
 .is-fighting>.pl-news,.is-fighting .pl-news{top:240px}
-.is-railed>.pl-news,.is-railed .pl-news{top:108px;left:calc(64px + var(--room,calc(100% - 64px))/2)}
-.pl-news{position:absolute;top:160px;left:calc(24px + var(--room,calc(100% - 48px))/2);z-index:11;display:grid;justify-items:center;gap:var(--s-2);transform:translateX(-50%);pointer-events:none}
-.pl-news-plate{display:flex;align-items:center;max-width:480px;border:1px solid var(--bronze);border-radius:var(--cut-3);corner-shape:bevel;background:var(--panel-raised);box-shadow:var(--panel-shadow);pointer-events:auto;animation:pl-news-in .32s var(--ease)}
-.pl-news-open{display:flex;align-items:center;gap:var(--s-3);min-width:0;min-height:48px;padding:var(--s-2) var(--s-2) var(--s-2) var(--s-4);border:0;background:none;color:var(--text-2);font-size:var(--fs-sm);text-align:left;cursor:pointer}
-.pl-news-open b{flex:none;color:var(--text);font-family:var(--story);font-size:var(--fs-lg);font-weight:600}
-.pl-news-open .glyph{flex:none;color:var(--accent)}
+.is-railed>.pl-news,.is-railed .pl-news{top:148px}
+.pl-news{position:absolute;top:160px;left:var(--news-x,50%);z-index:11;display:grid;justify-items:center;gap:var(--s-5);width:max-content;max-width:min(640px,calc(100vw - 32px));transform:translateX(-50%);pointer-events:none}
+/* 没有框也没有底：大字直接浮在画面上，靠描边看清。只有盖在剧情文字上时，背后压暗一片，窗口本来就是深色，看不出边。 */
+.pl-news-plate{position:relative;display:flex;align-items:center;max-width:640px;padding:var(--s-2) var(--s-4);pointer-events:auto;animation:pl-news-in .4s var(--ease)}
+.pl-stage:not(.is-railed) .pl-news:not(:empty)::before{content:"";position:absolute;inset:-40px -120px;z-index:-1;background:radial-gradient(closest-side,var(--shade-3) 45%,transparent);pointer-events:none}
+.pl-news-open{display:grid;grid-template-columns:auto minmax(0,auto);align-items:center;column-gap:var(--s-4);min-width:0;min-height:48px;padding:0;border:0;background:none;color:var(--text);font-size:var(--fs-lg);text-align:left;cursor:pointer}
+.pl-news-open b{color:var(--accent-hover);font-family:var(--story);font-size:var(--fs-2xl);font-weight:600;letter-spacing:var(--track-1);line-height:var(--lh-tight)}
+.pl-news-open span:not(.glyph){grid-column:2;margin-top:var(--s-1)}
+.pl-news-open .glyph{grid-row:1/span 2;width:48px;height:48px;color:var(--accent-hover)}
 .pl-news-plate[data-tone=bad] :is(.glyph,b){color:var(--danger)}
-.pl-news-plate[data-tone=good] .glyph{color:var(--ok)}
-.pl-news-close{display:grid;place-items:center;flex:none;width:40px;height:40px;border:0;background:none;color:var(--text-3);cursor:pointer}
+.pl-news-close{display:grid;place-items:center;flex:none;width:32px;height:32px;margin-left:var(--s-2);border:0;background:none;color:var(--text-2);cursor:pointer;opacity:0;transition:opacity .16s var(--ease)}
+.pl-news-plate:is(:hover,:focus-within) .pl-news-close{opacity:1}
+@media (hover:none){.pl-news-close{opacity:1}}
 .pl-news-close:hover{color:var(--text)}
 @keyframes pl-news-in{from{opacity:0;transform:translateY(-12px)}}
 @media (prefers-reduced-motion:reduce){.pl-news-plate{animation:none}}
@@ -1037,21 +1114,79 @@ body:has(dialog[open]) .pl-tip{visibility:hidden}
 .pop-coins{display:grid;gap:0}
 .pop-menu select{width:calc(100% - 24px);height:40px;margin:0 var(--s-3) var(--s-1);padding:0 var(--s-2);border:1px solid var(--line-strong);border-radius:var(--cut-1);background:var(--bg);color:var(--text);font:inherit;font-size:var(--fs-sm)}
 .pop-amount[hidden]{display:none}
+.pop-menu .btn.pop-settle{justify-content:center;width:calc(100% - 24px);height:36px;margin:var(--s-1) var(--s-3) var(--s-2);border:1px solid var(--bronze-lit);background:var(--surface-2);font-weight:600}
+.pop-menu .btn.pop-settle:is(:hover,:focus-visible){background:var(--accent-soft);border-color:var(--accent)}
 .pl-gesture{display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:0;border-radius:var(--cut-2);corner-shape:bevel;background:none;color:var(--text-3);cursor:pointer}
 .pl-gesture:hover,.pl-gesture:focus-visible{color:var(--accent);background:var(--accent-soft);outline:none}
 .pl-m-help{position:absolute;right:8px;top:4px;display:grid;place-items:center;width:28px;height:28px;padding:0;border:1px solid var(--line-strong);border-radius:var(--cut-1);corner-shape:bevel;background:var(--panel);color:var(--text-2);cursor:pointer;opacity:0;transition:opacity .16s var(--ease)}
 .pl-member:is(:hover,:focus-within) .pl-m-help,.pl-m-help[aria-pressed=true]{opacity:1}
 .pl-m-help:hover,.pl-m-help[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
-:is(.pl-m-said,.pl-said){padding:var(--s-1) var(--s-3);border:1px solid var(--accent);border-radius:12px 12px 12px 4px;background:var(--panel-raised);color:var(--text);font-size:var(--fs-sm);font-weight:600;line-height:20px;white-space:nowrap;pointer-events:none;animation:pl-news-in .24s var(--ease)}
-.pl-m-said{position:absolute;right:8px;top:4px;z-index:2}
 .pl-signs{position:absolute;inset:0;z-index:6;pointer-events:none}
 .pl-signs>*{position:absolute}
-.pl-said{transform:translate(-50%,calc(-100% - 8px)) scale(var(--inv,1));transform-origin:50% 100%;animation:none}
+/* 队友的气泡从他的头像冒出来（play/bubbles.js），和剧情栏里的行动长条是两回事：羊皮纸色是他说的话；金色带符号、
+   会晃一下的是冲你来的（递东西、催你）；深色带三个点的是大家正等着他。尾巴都指着头像。 */
+.pl-bubble{--tail:50%;--reach:8px;--fill:var(--title);position:fixed;z-index:14;box-sizing:border-box;display:flex;align-items:center;gap:var(--s-3);width:max-content;max-width:320px;padding:var(--s-2) var(--s-4);border-radius:16px;background:var(--fill);color:var(--ink);font-size:var(--fs-md);font-weight:600;line-height:24px;filter:drop-shadow(0 2px 6px var(--shade-3));transform-origin:var(--tail) 100%;pointer-events:none;animation:pl-bubble .28s var(--ease)}
+.pl-bubble[hidden]{display:none}
+/* 气泡只是看的，点它就是点它底下的格子；只有里面的按钮接手指。 */
+.pl-bubble button{pointer-events:auto}
+/* 尾巴一直伸到头像：旁边站满了人，气泡退远一些，尾巴就长一些。 */
+.pl-bubble::before{content:"";position:absolute;left:calc(var(--tail) - 8px);top:calc(100% - 1px);width:16px;height:calc(var(--reach) + 1px);background:var(--fill);clip-path:polygon(0 0,100% 0,50% 100%)}
+.pl-bubble[data-side=under]{transform-origin:var(--tail) 0}
+.pl-bubble[data-side=under]::before{top:auto;bottom:calc(100% - 1px);clip-path:polygon(50% 0,100% 100%,0 100%)}
+.pl-bubble:is([data-side=beside],[data-side=before])::before{top:calc(var(--tail) - 8px);width:calc(var(--reach) + 1px);height:16px}
+.pl-bubble[data-side=beside]{transform-origin:0 var(--tail)}
+.pl-bubble[data-side=beside]::before{left:auto;right:calc(100% - 1px);clip-path:polygon(0 50%,100% 0,100% 100%)}
+.pl-bubble[data-side=before]{transform-origin:100% var(--tail)}
+.pl-bubble[data-side=before]::before{left:calc(100% - 1px);clip-path:polygon(0 0,100% 50%,0 100%)}
+/* 人在画面外：气泡停在地图边上朝他指，带一张小脸认人，点脸把镜头移过去。 */
+.pl-bubble .pl-bubble-who{display:none;flex:none;width:32px;height:32px;overflow:hidden;border-radius:50%;place-items:center}
+.pl-bubble.is-away .pl-bubble-who{display:grid}
+.pl-bubble.is-away>span:not(.glyph){-webkit-line-clamp:2}
+.pl-bubble-who>*{width:100%;height:100%;object-fit:cover}
+/* 自己正挑目标、挑格子时，气泡让出底下的地图。 */
+.pl-stage:has(.pl-plate-in.is-aiming) .pl-bubble{opacity:.5}
+.pl-bubble button{flex:none;height:32px;padding:0;border:0;background:none;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:4px;cursor:pointer}
+.pl-bubble>span:not(.glyph){display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:4}
+.pl-bubble>span:empty{display:none}
+.pl-bubble[data-kind=nudge]{--fill:var(--accent-hover);font-size:var(--fs-lg);animation:pl-bubble .28s var(--ease),pl-nudge .5s .28s var(--ease) 2}
+/* 队伍栏里的气泡不出那一栏，不压到剧情上。 */
+.pl-bubble[data-side=beside]:not(.is-away){gap:var(--s-2);padding-inline:var(--s-3);font-size:var(--fs-md)}
+.pl-bubble[data-kind=told]{--fill:var(--ink);color:var(--text);font-size:var(--fs-sm);font-weight:500}
+.pl-bubble[data-kind=wait]{--fill:var(--ink);gap:var(--s-1);padding:var(--s-1) var(--s-3);color:var(--text);font-size:var(--fs-sm);font-weight:500}
+.pl-bubble[data-kind=wait]>i{width:6px;height:6px;border-radius:50%;background:var(--accent);animation:pl-dot 1.2s ease-in-out infinite}
+.pl-bubble[data-kind=wait]>i:nth-of-type(2){animation-delay:.2s}
+.pl-bubble[data-kind=wait]>i:nth-of-type(3){animation-delay:.4s}
+.pl-bubble[data-kind=wait]>:is(span,small):not(:empty){margin-left:var(--s-1)}
+.pl-bubble small{font-size:inherit;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pl-bubble small:empty{display:none}
+.pl-bubble[data-kind=wait]>button:not(.pl-bubble-who,.pl-skip){display:grid;place-items:center;width:28px;height:28px;color:var(--accent)}
+.pl-bubble[data-kind=wait]>button[hidden]{display:none}
+@media (hover:none){.pl-bubble button{min-height:40px}.pl-bubble .pl-bubble-who{width:40px;height:40px}.pl-bubble[data-kind=wait]>button:not(.pl-bubble-who,.pl-skip){width:40px;height:40px;margin:-6px -8px -6px 0}}
+.pl-bubble[data-kind=wait]>.pl-skip{height:28px;color:var(--accent)}
+.pl-bubble[data-kind=wait]>button:disabled{color:var(--text-3)}
+@keyframes pl-nudge{25%{rotate:-3deg}75%{rotate:3deg}}
+@keyframes pl-bubble{from{opacity:0;transform:scale(.6)}60%{transform:scale(1.06)}}
+@media (prefers-reduced-motion:reduce){.pl-bubble,.pl-bubble[data-kind=nudge],.pl-bubble[data-kind=wait]>i{animation:none}}
+/* 按住不放：指头底下一圈慢慢合上。 */
+.pl-holding{position:fixed;inset:auto;margin:0;padding:0;border:0;background:none;overflow:visible;pointer-events:none}
+.pl-holding svg{display:block;transform:rotate(-90deg);fill:none;stroke:var(--accent);stroke-width:4;stroke-linecap:round;filter:drop-shadow(0 0 4px var(--shade-3))}
+.pl-holding circle{stroke-dasharray:1;stroke-dashoffset:1;animation:pl-holding .32s linear forwards}
+@keyframes pl-holding{to{stroke-dashoffset:0}}
 /* 队友的手：光标停两秒就淡掉；轮到的人在比划什么，用很淡的象牙色虚线画，和自己的金色路线分得开。 */
 .pl-hands{position:absolute;inset:0;z-index:5;pointer-events:none}
 .pl-mate-cursor{position:absolute;z-index:1;transform:scale(var(--inv,1));transform-origin:0 0;transition:left .12s linear,top .12s linear,opacity .4s var(--ease)}
-.pl-mate-cursor svg{display:block;margin:-3px 0 0 -4px;fill:var(--title);stroke:var(--ink);stroke-width:1.5;stroke-linejoin:round}
-.pl-mate-cursor span{position:absolute;left:16px;top:18px;padding:0 var(--s-2);border-radius:var(--cut-1);background:var(--scrim);color:var(--title);font-size:var(--fs-sm);line-height:20px;white-space:nowrap}
+.pl-mate-cursor svg{display:block;margin:-3px 0 0 -4px;fill:var(--mate);stroke:var(--ink);stroke-width:1.5;stroke-linejoin:round}
+.pl-mate-cursor span{position:absolute;left:16px;top:18px;color:var(--mate);font-size:var(--fs-md);font-weight:600;line-height:20px;white-space:nowrap}
+/* 每人一色，名字各占一角：几只手凑在一处也读得出是谁。 */
+.pl-mate-cursor{--mate:var(--mate-0)}
+.pl-mate-cursor[data-seat="1"]{--mate:var(--mate-1)}
+.pl-mate-cursor[data-seat="2"]{--mate:var(--mate-2)}
+.pl-mate-cursor[data-seat="3"]{--mate:var(--mate-3)}
+.pl-mate-cursor[data-seat="4"]{--mate:var(--mate-4)}
+.pl-mate-cursor[data-seat="5"]{--mate:var(--mate-5)}
+.pl-mate-cursor:is([data-seat="1"],[data-seat="3"],[data-seat="5"]) span{left:auto;right:4px}
+.pl-mate-cursor:is([data-seat="2"],[data-seat="3"]) span{top:-24px}
+.pl-mate-cursor:is([data-seat="4"],[data-seat="5"]) span{top:40px}
 .pl-mate-cursor.is-acting span{display:none}
 .pl-mate-cursor.is-still,.is-cursorless .pl-mate-cursor{opacity:0}
 .pl-mate-plan,.pl-mate-area{position:absolute}
@@ -1059,7 +1194,7 @@ body:has(dialog[open]) .pl-tip{visibility:hidden}
 .pl-trail.is-mate{stroke:var(--title);opacity:.75}
 .pl-trail.is-mate polygon{fill:var(--title)}
 .pl-trail.is-mate circle{fill:none}
-.pl-mate-word{position:absolute;display:flex;align-items:center;gap:var(--s-1);padding:0 var(--s-2);border:1px solid var(--bronze-lit);border-radius:var(--cut-1);background:var(--ink);color:var(--title);font-size:var(--fs-sm);font-weight:500;line-height:24px;white-space:nowrap;transform:translate(-50%,calc(-100% - 6px*var(--inv,1))) scale(var(--inv,1));transform-origin:50% 100%}
+.pl-mate-word{position:absolute;display:flex;align-items:center;gap:var(--s-1);color:var(--title);font-size:var(--fs-md);font-weight:600;line-height:24px;white-space:nowrap;transform:translate(-50%,calc(-100% - 6px*var(--inv,1))) scale(var(--inv,1));transform-origin:50% 100%}
 .pl-mate-word.is-under{transform:translate(-50%,calc(4px*var(--inv,1))) scale(var(--inv,1));transform-origin:50% 0}
 .pl-mate-word .glyph{width:16px;height:16px}
 .pl-ping{width:0;height:0;color:var(--accent);transform:scale(var(--inv,1))}
@@ -1067,10 +1202,11 @@ body:has(dialog[open]) .pl-tip{visibility:hidden}
 .pl-ping i{position:absolute;left:-36px;top:-36px;width:72px;height:72px;border:4px solid currentColor;border-radius:50%;animation:pl-ping 1.25s ease-out 4 both}
 .pl-ping i+i{animation-delay:.4s}
 .pl-ping::before{content:"";position:absolute;left:-10px;top:-10px;width:20px;height:20px;border:4px solid currentColor;border-radius:50%;background:var(--scrim)}
-.pl-ping span{position:absolute;left:0;top:-68px;padding:var(--s-1) var(--s-3);border-radius:var(--cut-2);background:var(--scrim);color:var(--text);font-size:var(--fs-sm);font-weight:600;white-space:nowrap;transform:translateX(-50%)}
+/* 头上是行动和名牌的位置，标记的话挂在圈下面。 */
+.pl-ping span{position:absolute;left:0;top:40px;color:var(--text);font-size:var(--fs-md);font-weight:600;white-space:nowrap;transform:translateX(-50%)}
 @keyframes pl-ping{from{transform:scale(.15);opacity:1}to{transform:scale(1);opacity:0}}
-.pl-news-act{flex:none;height:32px;padding:0 var(--s-3);border:1px solid var(--line-strong);border-radius:var(--cut-1);corner-shape:bevel;background:none;color:var(--text-2);font-size:var(--fs-sm);cursor:pointer}
-.pl-news-act:hover{border-color:var(--accent);color:var(--accent)}
+.pl-news-act{flex:none;height:32px;margin-left:var(--s-4);padding:0;border:0;background:none;color:var(--text);font-size:var(--fs-md);text-decoration:underline;text-underline-offset:4px;cursor:pointer}
+.pl-news-act:hover{color:var(--accent-hover)}
 @media (prefers-reduced-motion:reduce){.pl-mate-cursor{transition:none}.pl-ping i{animation:none;transform:scale(.6)}.pl-ping i+i{transform:scale(1)}}
 .msg-tell{display:inline-flex;align-items:center;gap:var(--s-1);height:28px;padding:0 var(--s-2) 0 var(--s-1);border:0;border-radius:var(--cut-2);background:none;color:var(--text-3);font-size:var(--fs-sm);cursor:pointer;opacity:0;transition:opacity .16s var(--ease)}
 .msg:is(:hover,:focus-within) .msg-tell{opacity:1}
@@ -1082,7 +1218,7 @@ body:has(dialog[open]) .pl-tip{visibility:hidden}
 .pl-fate[data-tone=bad]{color:var(--danger)}
 .pl-fate::before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 30%,color-mix(in srgb,currentColor 46%,transparent))}
 .pl-fate strong{position:relative;font-family:var(--story);font-size:var(--fs-display);font-weight:600;line-height:var(--lh-tight);letter-spacing:var(--track-2);text-shadow:0 4px 0 var(--ink)}
-.pl-fate span{position:relative;padding:var(--s-1) var(--s-5);background:var(--scrim);color:var(--text);font-size:var(--fs-lg);font-weight:600}
+.pl-fate span{position:relative;color:var(--text);font-size:var(--fs-xl);font-weight:600}
 .pl-fate.is-on{animation:pl-fate 2.2s var(--ease) both}
 .pl-fate.is-on strong{animation:pl-fate-face .5s var(--ease) both}
 @keyframes pl-fate{0%{opacity:0}8%{opacity:1}70%{opacity:1}100%{opacity:0}}

@@ -23,7 +23,9 @@ public static class HarnessCombatContext
             {
                 u.Id, u.Name, u.Kind, u.Team, u.X, u.Y, u.HitPoints, u.MaxHitPoints, u.ArmorClass,
                 u.MovementRemaining, u.ActionAvailable, u.BonusActionAvailable, u.ReactionAvailable, u.Withdrawn,
-                u.Standard!.Conditions, u.Standard.TemporaryHitPoints, u.Standard.Dead, u.Standard.Stable,
+                u.Standard!.Conditions, u.Standard.TemporaryHitPoints, u.Standard.Dead, u.Standard.Stable, u.Standard.Yielded,
+                tether = u.Standard.Tether is { } t ? $"被{t.By}拴着，离开({t.X},{t.Y})最多 {t.Feet} 尺" : null,
+                fleeing = StandardCombatEngine.RunsTo(c, u.Id), fledTo = StandardCombatEngine.FledTo(c, u.Id),
                 u.Standard.DeathSuccesses, u.Standard.DeathFailures,
                 effects = u.Standard.Holds.Select(h => h.Label).ToArray(),
                 concentration = u.Team == "party" ? ConcentrationEffects.Current(c, PartyEngine.CharacterFor(c, u.Id)) : null

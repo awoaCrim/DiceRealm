@@ -1,3 +1,4 @@
+using DiceRealm.Server.Application;
 using DiceRealm.Server.Domain;
 using static DiceRealm.Tests.StandardCombatTests;
 
@@ -37,6 +38,23 @@ internal static class GroundTests
         Check.True(Offered(c, "combat.move", "1,3")!.Details!.Note.Contains("火", StringComparison.Ordinal)); Check.True(!StandardCombatEngine.SafeMove(c, "1,3"));
         Check.True(StandardCombatEngine.FarMoves(c).Where(m => m.Target != "1,3").All(m => m.Path!.All(s => (s[0], s[1]) != (1, 3))));
         int hp = P(c).HitPoints; engine.Resolve(c, "combat.move", "1,3"); Check.Equal(hp - 4, P(c).HitPoints); StandardCombatEngine.ValidateState(c);
+        return Task.CompletedTask;
+    }
+    // The adventure's own fire: a point for stepping in, more for lying in it, each once a round.
+    public static Task WrittenFire()
+    {
+        var c = Fight("fire", 3, 2, out var engine, 1, 4);
+        c.Adventure = c.Adventure! with { Scenes = [.. c.Adventure.Scenes.Select(s => s.Id != "causeway" ? s : s with { Hazards = [new("fire", new(0, 0, 1, "Fire"), new(1, 6, 0, "Fire"))] })] };
+        ContentValidator.Validate(c.Adventure);
+        Check.True(Offered(c, "combat.shove", "push/guardian")!.Details!.Note.Contains("1点火焰伤害", StringComparison.Ordinal), Offered(c, "combat.shove", "push/guardian")!.Details!.Note);
+        Check.True(CombatVisibility.Project(c)!.Standard!.Ground!["fire"].Contains("1d6火焰伤害", StringComparison.Ordinal));
+        E(c).Standard!.Conditions = ["Prone"];
+        engine.Resolve(c, "combat.shove", "push/guardian"); Check.Equal(3, E(c).X); Check.Equal(45, E(c).HitPoints);
+        E(c).Standard!.Holds = [new("player", "test", "压住", ["Prone", "Restrained"], "", 0)]; E(c).Standard!.Conditions = ["Prone", "Restrained"];
+        engine.Resolve(c, "combat.end_turn", ""); Check.True(E(c).HitPoints == 45, string.Join("\n", c.Combat!.Log.Select(e => e.Text))); // still the same round
+        Check.True(HarnessAdventureBook.Page(c.Adventure with { Chapters = [new("coast", "海岸", ["causeway"], "概览\n### 堤道（causeway）\n正文")] }, "causeway").Contains("倒在火里再受 1d6火焰伤害"));
+        foreach (var bad in new ContentHazard[] { new("lava", new(1, 6, 0, "Fire")), new("fire", new(1, 0, 0, "Fire")), new("gap", new(1, 6, 0, "Bludgeoning"), new(1, 6, 0, "Fire")) })
+            Check.Throws<GameException>(() => ContentValidator.Validate(c.Adventure with { Scenes = [.. c.Adventure.Scenes.Select(s => s.Id != "causeway" ? s : s with { Hazards = [bad] })] }));
         return Task.CompletedTask;
     }
     // Cut off from everyone, a foe with a bow shoots and one without comes as near as it can; neither stands idle.

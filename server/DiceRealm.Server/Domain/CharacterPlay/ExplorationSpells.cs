@@ -67,6 +67,8 @@ public static class ExplorationSpells
     }
     public static string Label(Campaign c, Plan p) => p.Source.Name + " / " + string.Join("、", p.Targets.Select(id => Name(c, id))) +
         (p.Choice == "" ? "" : " · " + p.Choice) + "（" + p.Source.Source + "）";
+    // A spell whose caster picks a skill, a damage type or an ability: the same casting, told without the pick.
+    public static CandidateForm? Form(Campaign c, Plan p) => p.Choice == "" || p.Card.CureOne ? null : new(Label(c, p with { Choice = "" }), p.Choice, Note(c, p with { Choice = "" }));
     private static string Name(Campaign c, string id) => PartyEngine.CharacterFor(c, id).Name;
     private static bool Wounded(Campaign c, string id) { var ch = PartyEngine.CharacterFor(c, id); return ch.HitPoints < ch.MaxHitPoints; }
     public static string Targets(Campaign c, Plan p) => string.Join("、", p.Targets.Select(id => Name(c, id)));

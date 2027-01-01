@@ -31,7 +31,8 @@ public static class Revealed
     public static string Fight(Campaign c, ContentEncounter encounter, bool ahead = false, string[]? units = null) => encounter.Enemies.Where(e =>
             NpcNames.Piece(c, encounter, e) is var piece && (ahead ? !NpcNames.Fallen(c, encounter, e) : units is not { Length: > 0 } || units.Contains(e.Id) || units.Contains(piece?.Id)) &&
             (piece is null || SharedBoard.CanView(c, piece, true))).GroupBy(e => NpcNames.Kind(c, e), StringComparer.Ordinal)
-        .Select(alike => alike.Count() > 1 ? alike.Key + "×" + alike.Count() : alike.Key).ToArray() switch
+        // One alone goes by the name on its piece; several alike by what they are.
+        .Select(alike => alike.Count() > 1 ? alike.Key + "×" + alike.Count() : NpcNames.InstanceName(c, encounter, alike.First())).ToArray() switch
     {
         [] => Unseen,
         { Length: <= 2 } names => string.Join("、", names),
@@ -60,6 +61,8 @@ public static class Revealed
                 if (c.Heard?.Contains(new(id, reader)) != true) (c.Heard ??= []).Add(new(id, reader));
     }
     private static bool Heard(Campaign c, string id) => c.Heard?.Any(h => h.Id == id && (h.ReaderId.Length == 0 || h.ReaderId == c.ActingActorId || PartyEngine.IsHost(c))) == true;
+    // Foes the host has shown this reader, wherever that was: a town's map has no pieces of them. Not those still lying in wait.
+    public static bool Shown(Campaign c, ContentEncounter fight) => Heard(c, fight.Id) && !Awaited(c, fight);
     // Which of them the host means: an id, or the whole name as the adventure or the table has it. Null for what the adventure does not know.
     public static string? Meant(Campaign c, string said)
     {

@@ -8,8 +8,10 @@ public sealed record CombatUnitMoment(string Id, int X, int Y, int HitPoints, in
     string[] Conditions, bool Dead, bool Stable, bool Withdrawn,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] CombatMark[]? Marks = null,
-    // A player's own projection only, for a foe: how it looks, and what this record took from it or gave back (told in the record's own words).
+    // How a foe looks, in a player's own projection only.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Wound = null,
+    // What this record took from a foe's Hit Points or gave back: said aloud at the table, and kept with the record, so that a fight
+    // long over still tells who dealt what.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? Change = null);
 
 // What anyone at the table sees of a creature's Hit Points: Bloodied is the rules' own mark (half or less), the rest is its looks.
@@ -58,7 +60,8 @@ internal static class CombatPresentation
             return new CombatUnitMoment(u.Id, u.X, u.Y, u.HitPoints,
                 u.Standard?.TemporaryHitPoints ?? character?.TemporaryHitPoints ?? 0,
                 conditions, u.Standard?.Dead ?? conditions.Contains("Dead"), u.Standard?.Stable ?? false, u.Withdrawn, u.Name,
-                StandardCombatEngine.Marks(c, u, id => !involved.Contains(id) && (Lurks(c, id) || Entity(c, id)?.Appearance.Visibility == "gm")));
+                StandardCombatEngine.Marks(c, u, id => !involved.Contains(id) && (Lurks(c, id) || Entity(c, id)?.Appearance.Visibility == "gm")),
+                Change: u.Team == "enemy" && b.Log.SelectMany(e => e.Presentation?.Units ?? []).LastOrDefault(m => m.Id == u.Id) is { } before && before.HitPoints != u.HitPoints ? u.HitPoints - before.HitPoints : null);
         }).ToArray();
         return new(b.Id, text, showActive ? active!.Id : "", units, cue);
     }

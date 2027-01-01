@@ -9,10 +9,10 @@ internal sealed record CombatCommandContext(CombatAgentSession Session, string A
 
 internal static class HarnessCombatCommands
 {
-    internal const string Instruction = "这是一个回合过去以后的叙事，不是新的玩家输入；战斗没有停下来等你，玩家可能已经在做下一件事。先看敌人会不会就此停手（combat_truce），再用一次 world_record 写完 tell.deeds：每一次攻击、伤害、倒下、投降都按先后写到；deeds 之后发生的事（战场状态和历史里可能已经看得到）由下一段写。骰点、消耗和结果都已保存，不替任何人行动或决定。";
+    internal const string Instruction = "这是一个回合过去以后的叙事，不是新的玩家输入；战斗没有停下来等你，玩家可能已经在做下一件事。先看敌人会不会就此停手（combat_truce），有没有谁照剧本就此投降或逃跑（combat_yield），再用一次 world_record 写完 tell.deeds：每一次攻击、伤害、倒下、投降、逃走都按先后写到；deeds 之后发生的事（战场状态和历史里可能已经看得到）由下一段写。骰点、消耗和结果都已保存，不替任何人行动或决定。";
 
     internal static bool Allows(string tool) => tool is "context_read" or "actions_list" or "checks_result" or "world_record" or
-        "narrative_commit" or "combat_truce" or "combat_history_read" or "ctx_search" or "ctx_expand" or "story_shared_read" or
+        "narrative_commit" or "combat_truce" or "combat_yield" or "combat_history_read" or "ctx_search" or "ctx_expand" or "story_shared_read" or
         "rules_search" or "rules_read" or HarnessToolShelf.Open or "token_read" or "encounter_read";
 
     // The calls that carry out what a player said in a fight. The words end with them, unless the host says more of them is left.
@@ -76,7 +76,7 @@ public sealed partial class GameService
             bool open = intent is null ? original.ActorId == c.ActingActorId : intent.ActorId == c.ActingActorId || intent is { Published: true, PrivateRoot: false };
             var origin = open ? CombatVisibility.ProjectOrigin(c, original.Origin, result, publicOnly: true) : null;
             return Task.FromResult<CombatCommandContext?>(new(session, c.ActingActorId, c.TimelineId, source, fingerprint,
-                origin?.Label is { Length: > 0 } label ? label : result.Kind, result, origin));
+                origin?.Label is { Length: > 0 } label ? label : "这一回合", result, origin));
         }, ct);
 
     internal Task<CombatAgentSession> AcceptTelling(string id, string token, CombatCommandContext telling, CancellationToken ct) =>

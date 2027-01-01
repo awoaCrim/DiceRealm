@@ -54,6 +54,7 @@ internal static class ExplorationHarmTests
         Check.True(pending.Description.Contains("失败：2d4 Piercing伤害") && pending.Description.Contains("Poisoned 10 分钟"), pending.Description);
         var result = await room.Roll(waiting);
         Check.True(!result.Resolution.Check!.Success && result.Resolution.Summary.Contains("= 5 Piercing伤害"), result.Resolution.Summary);
+        Check.True(result.Resolution.Outcome!.Contains("= 5 Piercing伤害") && !result.Resolution.Outcome.Contains("后续叙事"), result.Resolution.Outcome); // what the table reads under the roll
         var hurt = result.Snapshot.Character.Required();
         Check.Equal(Math.Max(0, before.HitPoints - 5), hurt.HitPoints); Check.True(hurt.Conditions.Contains("Poisoned"));
         // Ten minutes on, the poison is gone; the wound stays.

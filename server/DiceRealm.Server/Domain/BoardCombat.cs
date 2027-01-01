@@ -163,6 +163,16 @@ public static class BoardCombat
             throw Refuse("bounds_unsupported", "底图完整方格范围超过原小型战斗引擎可处理范围（每边最多32格）；不会缩放或搬到7×5。");
         return new(map.Id, map.Version, map.ContentHash, map.Width, map.Height, g, (int)firstX, (int)firstY, (int)width, (int)height);
     }
+    // Where the ways out of this place are on its squares: those its map was drawn with, and those the party has yet to find,
+    // on the side the adventure gives them. Whoever lives here knows them all.
+    public static StandardWay[]? Ways(Campaign c, MapAssetView? map, BoardCombatLayout layout)
+    {
+        var drawn = map?.Specification?.GenerationBasis?.Exits.Where(e => e.Anchor is not null).Select(e => (e.SceneId, At: e.Anchor!, Unfound: false)).ToArray() ?? [];
+        var unfound = (ContentRuntime.Scene(c)?.Exits ?? []).Where(e => e.Side is not null && drawn.All(d => d.SceneId != e.Target))
+            .Select(e => (SceneId: e.Target, At: MapExits.Anchor(MapExits.Sides[e.Side!].Spot), Unfound: true));
+        return drawn.Concat(unfound).Select(e => (e.SceneId, Cell: NearestGrid(layout, e.At), e.Unfound))
+            .Select(e => new StandardWay(e.SceneId, e.Cell.X, e.Cell.Y, e.Unfound)).ToArray() is { Length: > 0 } ways ? ways : null;
+    }
     private static (int X, int Y, bool Outside) NearestGrid(BoardCombatLayout layout, BoardPoint point)
     {
         if (point is null || !double.IsFinite(point.X) || !double.IsFinite(point.Y) || point.X is < 0 or > 1 || point.Y is < 0 or > 1)

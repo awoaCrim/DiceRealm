@@ -31,6 +31,7 @@ public sealed partial class GameService
                 agent = agent with
                 {
                     Narration = tells ? CombatNarration(c, source is not null) : null,
+                    Done = tells ? null : DoneThisTurn(c),
                     Command = source is not null ? new(source, HarnessCombatCommands.Instruction) : null
                 };
             agent = agent with { CombatPromptReady = combatAgent || HarnessCombatPrompts.Resolve(workspaces.Get(c).Active.Preset) is not null };
@@ -46,7 +47,7 @@ public sealed partial class GameService
                 {
                     Before = CaptureHistorySources(c, intentId, null).Where(f => f.Audience == "public" && f.Kind is "player_input" or "narration" && f.Version <= c.Version)
                         .OrderBy(f => f.Version).ThenBy(f => f.Kind == "narration").Select(f => (f.ActorName, f.Kind, f.Text))
-                        .Concat(LedIn(c, session)).TakeLast(6).Select(f => new HarnessBefore(f.ActorName, f.Kind, IntentContexts.Bounded(f.Text, 900))).ToArray(),
+                        .Concat(LedIn(c, session)).Distinct().TakeLast(6).Select(f => new HarnessBefore(f.ActorName, f.Kind, IntentContexts.Bounded(f.Text, 900))).ToArray(),
                     Foes = CombatEngine.InCombat(c) ? null : HarnessFoe.Capture(c, CombatAgentSessions.DelegatableEncounter(c))
                 };
             var combat = session is not null && HarnessCombatContext.Current(c, session, agent.Narration?.Through) is { } battlefield
@@ -79,16 +80,20 @@ public sealed partial class GameService
             if (opening) frame = frame with { Opening = HarnessOpenings.Capture(c), AvailableTools = ["opening_commit"] };
             else frame = frame with { Party = HarnessPartyMember.Capture(c), Fallen = HarnessFallen.Capture(c), Brief = combatAgent ? null : c.Adventure?.Opening?.Brief };
             frame = frame with { Book = HarnessAdventureBook.Capture(c, placeOnly: combatAgent),
+                Pressed = c.Pressure is { } pressed && pressed.SceneId == c.SceneId && !CombatEngine.InCombat(c),
                 PlaceName = c.PlaceNames is not null && Revealed.PublicPlace(c, c.SceneId) is var known && known != Adventure.PlaceName(c, c.SceneId) ? known : null,
                 Fight = ActionUnderstanding.Candidates(c, true, intentId).Any(x => x.Action?.Kind == "combat.start" && context.Intent.Candidates.Any(o => o.Id == x.Id))
                     ? ContentRuntime.AvailableEncounter(c) is { Hidden: true } ? "ambush" : "open" : null,
+                Walkers = opening ? null : Walkers(c),
+                Standing = opening ? null : Standing(c),
                 Names = combatAgent ? null : HarnessNames.Capture(c, opening),
                 Stores = combatAgent || opening ? null : HarnessStore.Capture(c),
                 Deeds = combatAgent || opening ? null : WorldMemories.Deeds(c),
                 NamelessWays = combatAgent || opening || c.PlaceNames is null ? null : ActionUnderstanding.Candidates(c, true, intentId)
                     .Where(x => x.Action is { Kind: "travel" } way && Revealed.Nameless(c, way.Target) && context.Intent.Candidates.Any(o => o.Id == x.Id)).Select(x => x.Id).ToArray() is { Length: > 0 } nameless ? nameless : null,
-                Next = !combatAgent && c.PendingIntents.FirstOrDefault(i => i.Id == intentId)?.HarnessSteps?.LastOrDefault()?.Result.Check is not null
-                    && c.Events.LastOrDefault(e => e.Narrative.Length > 0 && e.Resolution?.IntentId == intentId)?.Narrative is { } before ? HarnessRuleBook.Rolled(before) : null };
+                // After a fight what stands is how it ended, not the die that led into it.
+                Next = !combatAgent && agent.AfterCombat is null && c.PendingIntents.FirstOrDefault(i => i.Id == intentId)?.HarnessSteps?.LastOrDefault()?.Result.Check is not null
+                    && c.Events.LastOrDefault(e => e.Narrative.Length > 0 && e.Resolution?.IntentId == intentId) is { } before ? HarnessRuleBook.Rolled(before.Narrative, Since(c, before)) : null };
             if (!combatAgent && !opening)
             {
                 frame = HarnessReadPreloads.Capture(frame, EncounterRead(c),
@@ -99,6 +104,12 @@ public sealed partial class GameService
         ct.ThrowIfCancellationRequested();
         return captured.Frame.Board is { } board ? captured.Frame with { Board = RenderHarnessBoard(board, captured.Png) } : captured.Frame;
     }
+
+    // What the others at the table have said and been answered since this passage, in their order: a line each.
+    private static string[] Since(Campaign c, GameEvent told) => c.Events
+        .Where(e => e.Sequence > told.Sequence && e.Narrative.Length > 0 && e.Origin?.Input is { Length: > 0 } && e.Resolution?.IntentId != told.Resolution?.IntentId && ActionUnderstanding.VisibleTo(c, e))
+        .DistinctBy(e => e.Resolution?.IntentId is { Length: > 0 } intent ? intent : e.Id).TakeLast(12)
+        .Select(e => PartyEngine.CharacterFor(c, e.ActorId).Name + "「" + IntentContexts.Bounded(e.Origin!.Input, 90) + "」").ToArray();
 
     // The encounter's next steps for its actual state, then the rules this round needs.
     private string Situation(Campaign c, HarnessBoardContext board, string intentId)
@@ -125,7 +136,9 @@ public sealed partial class GameService
             HarnessPartyMember.Capture(c).Length > 0 ? HarnessRuleBook.PartyRule : "",
             FittedHere(c) ? HarnessRuleBook.StrengthRule : "",
             Elsewhere(c),
+            RanOff(c),
             HarnessFallen.Capture(c) is not null ? HarnessRuleBook.FallenRule : "",
+            Beaten(c) ? HarnessRuleBook.BeatenRule : "",
             RuleNames.Text(PartyGear.Told(c)),
             PartyEngine.Characters(c).Any(p => !GameLifecycle.Dead(c, p.Id) && PartyConditions.Bound(p.Character)) ? HarnessRuleBook.BoundRule : "",
             board.State is null ? HarnessRuleBook.NoMapRule : "",
@@ -152,9 +165,18 @@ public sealed partial class GameService
         return open.Length == 0 ? "" : "别处还标着进行中的线索：" + string.Join("；", open.Select(e => e.Name + "（" + e.Id + "）：" + e.Summary.TrimEnd('。'))) + "。逐条看：这段叙事的 world_record 里，只是当时的情形（谁被惊动、谁守在哪、正要动手）而队伍已经离开那里的，就是过去了，把 id 写进 settled；还等着人去做的才留着。";
     }
 
+    // Lost, and nobody left awake: what becomes of them is the victors' to say, and theirs the host's.
+    private static bool Beaten(Campaign c) => c.Combat is { Status: "defeated" } && c.CombatAgentSessions?.LastOrDefault()?.SceneId == c.SceneId &&
+        PartyEngine.Characters(c).Where(p => !GameLifecycle.Dead(c, p.Id)).ToArray() is { Length: > 0 } living && living.All(p => p.Character.HitPoints <= 0);
+
     // The table meets these foes stronger or weaker than the book has them.
     private static bool FittedHere(Campaign c) => ContentRuntime.AvailableEncounter(c) is { } fitted && ContentRuntime.Written(c, fitted.Id) is { } written &&
         !fitted.Enemies.Select(e => e.HitPoints).SequenceEqual(written.Enemies.Select(e => e.HitPoints));
+    // Who ran from a fight and may turn up around here: alive, with what wounds, and where they went.
+    private static string RanOff(Campaign c) => EscapedFoes.Near(c) is { Length: > 0 } away ? "打输时逃掉、还活着的人：" + string.Join("；", away.Select(e =>
+        e.Name + (e.Kind.Length > 0 && e.Kind != e.Name ? "（" + e.Kind + "）" : "") + "剩 " + e.HitPoints + "/" + e.MaxHitPoints + " 点生命，从" + Place(c, e.From) + (e.To.Length > 0 && e.To != e.From ? "逃往" + Place(c, e.To) : "逃走，去向不明"))) +
+        "。他们记得队伍，会照剧本和自己的性子躲、报信或带人回来；不当他们死了，也不当他们还站在原处。" : "";
+    private static string Place(Campaign c, string scene) => scene == c.SceneId ? "这里" : Adventure.PlaceName(c, scene) + "（" + scene + "）";
     // The book still says who lives here; those who marched off, and those who came, it does not know.
     private static string Elsewhere(Campaign c) => string.Concat((c.EncounterMoves ?? []).Select(move =>
         ContentRuntime.Written(c, move.EncounterId) is not { } encounter || !ContentRuntime.Open(c, encounter) ? "" :

@@ -177,6 +177,8 @@ public static class ContentValidator
 
         ValidateInitialKnowledge(document.InitialKnowledge, sceneIds);
         _ = AdventureOpenings.SelectScene(document);
+        if (document.Opening?.About?.FirstOrDefault(id => !sceneIds.Contains(id) && document.Npcs.All(n => n.Id != id)) is { } unheard)
+            Invalid("opening.about", "names nobody and no place in this adventure: " + unheard);
     }
 
     // Optional, non-mechanical opening knowledge added by preparation. Null is the legacy shape
@@ -224,6 +226,7 @@ public static class ContentValidator
         ValidateRequiredOneLine(scene.Title, 160, path + ".title");
         ValidateText(scene.Summary, MaxLongText, path + ".summary");
         ValidateText(scene.Arrival, MaxLongText, path + ".arrival");
+        if (scene.Ground is not null) { ValidateText(scene.Ground, 1000, path + ".ground"); if (string.IsNullOrWhiteSpace(scene.Ground)) Invalid(path + ".ground", "must say what the map shows, or be absent"); }
         ValidateText(scene.ImagePrompt, MaxPrompt, path + ".imagePrompt");
         if (scene.Weather is not null && !WorldClock.Weathers.ContainsKey(scene.Weather)) Invalid(path + ".weather", "must be clear, rain or fog");
         if (scene.Ambience is not null && scene.Ambience != "inn") Invalid(path + ".ambience", "must be inn");
@@ -231,6 +234,16 @@ public static class ContentValidator
         if (!float.IsFinite(scene.X) || scene.X is < 0 or > 1) Invalid(path + ".x", "must be finite and between 0 and 1");
         if (!float.IsFinite(scene.Y) || scene.Y is < 0 or > 1) Invalid(path + ".y", "must be finite and between 0 and 1");
 
+        if (scene.Hazards is { } hazards)
+        {
+            if (hazards.Length is < 1 or > 3 || hazards.Select(h => h?.Terrain).Distinct().Count() != hazards.Length) Invalid(path + ".hazards", "must hold one entry for each kind of ground");
+            for (int i = 0; i < hazards.Length; i++)
+            {
+                if (hazards[i]?.Terrain is not ("fire" or "gap" or "topple")) Invalid($"{path}.hazards[{i}].terrain", "must be fire, gap or topple");
+                if (!Rules.Dice(hazards[i].Damage) || hazards[i].Damage is not { Choices: null }) Invalid($"{path}.hazards[{i}].damage", "must be dice (count, die), a bonus and a damage type");
+                if (hazards[i].Prone is { } lying && (hazards[i].Terrain != "fire" || !Rules.Dice(lying) || lying.Choices is not null)) Invalid($"{path}.hazards[{i}].prone", "only a fire hurts otherwise whoever lies in it");
+            }
+        }
         var exits = RequireArray(scene.Exits, path + ".exits");
         if (exits.Length > 32) Invalid(path + ".exits", "must contain at most 32 entries");
         var exitTargets = new HashSet<string>(StringComparer.Ordinal);
@@ -242,6 +255,7 @@ public static class ContentValidator
             if (!sceneIds.Contains(exit.Target)) Invalid(exitPath + ".target", "must reference a scene");
             if (!exitTargets.Add(exit.Target)) Invalid(exitPath + ".target", "must be unique in the scene");
             if (exit.Seconds is < 0 or > 86_400) Invalid(exitPath + ".seconds", "must be between 0 and 86400");
+            if (exit.Side is not null && !MapExits.Sides.ContainsKey(exit.Side)) Invalid(exitPath + ".side", "must be a compass direction such as north or southwest");
             ValidateCondition(exit.When, exitPath + ".when", sceneIds);
         }
 
@@ -478,6 +492,22 @@ public static class ContentValidator
                 if (yield.HitPoints is < 0 or > 10_000) Invalid(enemyPath + ".yield.hitPoints", "must be between 0 and 10000");
                 ValidateEffects(yield.Effects, enemyPath + ".yield.effects", itemIds);
             }
+            if (enemy.Flee is { } flee)
+            {
+                if (flee.To is not null && !sceneIds.Contains(flee.To)) Invalid(enemyPath + ".flee.to", "must reference a scene");
+                if (flee.Left is < 0 or > 16) Invalid(enemyPath + ".flee.left", "must be between 0 and 16");
+                if (flee.Fallen is { } fallen && (fallen.Length is < 1 or > 16 || fallen.Contains(enemy.Id) || fallen.Any(id => enemies.All(e => e?.Id != id))))
+                    Invalid(enemyPath + ".flee.fallen", "must name other enemies of this encounter");
+                ValidateEffects(flee.Effects ?? [], enemyPath + ".flee.effects", itemIds);
+            }
+            if (enemy.Tether is { } tether)
+            {
+                ValidateId(tether.Anchor, enemyPath + ".tether.anchor"); ValidateRequiredOneLine(tether.By, 20, enemyPath + ".tether.by");
+                if (tether.Feet is < 0 or > 60 || tether.Feet % 5 != 0) Invalid(enemyPath + ".tether.feet", "must be a multiple of 5 between 0 and 60");
+                if (tether.Dcs is not { Length: <= 5 } dcs || dcs.Any(dc => dc is < 1 or > 30)) Invalid(enemyPath + ".tether.dcs", "must hold at most 5 DCs between 1 and 30");
+                if (enemies.Any(e => e?.Tether is { } other && other.Anchor == tether.Anchor && (other.By != tether.By || other.Dcs is null || !other.Dcs.SequenceEqual(tether.Dcs))))
+                    Invalid(enemyPath + ".tether", "those of one anchor share its by and dcs");
+            }
             if (enemy.Tactic is not null && (enemy.Tactic is not ("engage" or "withdraw") && !(enemy.Tactic == "ranged" && StandardMonsters.CanShoot(enemy))))
                 Invalid(enemyPath + ".tactic", "standard-2024 supports engage/withdraw; ranged requires a ranged attack");
             if ((enemy.RulesId is not null || enemy.Stats is not null) && !StandardMonsters.Matches(enemy))
@@ -485,7 +515,9 @@ public static class ContentValidator
             if (enemy.SavingThrows is { } saves && (saves.Count != 6 ||
                 !new[] { "strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma" }.All(saves.ContainsKey) || saves.Values.Any(n => n is < -5 or > 20)))
                 Invalid(enemyPath + ".savingThrows", "requires all six explicit ability saving throw modifiers in standard mode");
-            ValidateGridPosition(enemy.X, enemy.Y, enemyPath);
+            // Foes laid on a map or on open ground stand as far off as the story has them; a fight with cells of its own has 7×5 of them.
+            if (encounter.Cells.Length > 0) ValidateGridPosition(enemy.X, enemy.Y, enemyPath);
+            else ValidateGridPosition(enemy.X, enemy.Y, enemyPath, BoardCombat.OpenWidth - 1, BoardCombat.OpenHeight - 1);
             if (enemy.X == 1 && enemy.Y is >= 1 and <= 4)
                 Invalid(enemyPath, "must not use a party spawn position");
             if (!positions.Add((enemy.X, enemy.Y))) Invalid(enemyPath, "position must be unique");
@@ -527,10 +559,10 @@ public static class ContentValidator
         ValidateOutcome(encounter.Victory, path + ".victory", sceneIds, itemIds);
     }
 
-    private static void ValidateGridPosition(int x, int y, string path)
+    private static void ValidateGridPosition(int x, int y, string path, int right = 6, int bottom = 4)
     {
-        if (x is < 0 or > 6) Invalid(path + ".x", "must be between 0 and 6");
-        if (y is < 0 or > 4) Invalid(path + ".y", "must be between 0 and 4");
+        if (x < 0 || x > right) Invalid(path + ".x", "must be between 0 and " + right);
+        if (y < 0 || y > bottom) Invalid(path + ".y", "must be between 0 and " + bottom);
     }
 
     private static T[] RequireArray<T>(T[]? array, string path) where T : class

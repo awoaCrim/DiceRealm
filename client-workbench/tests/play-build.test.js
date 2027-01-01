@@ -109,6 +109,7 @@ test('option and label names read in Chinese, keeping unknown text',()=>{
   assert.equal(ruleText('Human · 额外技能熟练'),'人类 · 额外技能熟练');
   assert.equal(ruleText('Humanoid · x'),'Humanoid · x','only whole names');
   assert.equal(ruleText('来源class:cleric，消耗Spell Slots (2nd) ×1'),'来源牧师，消耗2 环法术位 ×1');
+  assert.equal(ruleText('来源class:ranger，消耗Free: hunter-s-mark [class:ranger] ×1。'),'来源游侠，消耗免费施放：猎人印记 ×1。');
 });
 
 const origin='http://127.0.0.1:5180',T='a'.repeat(64),C='44444444-4444-4444-8444-444444444444';
@@ -205,4 +206,9 @@ test('known places: here first, then where a route leads, each with the server n
   assert.equal(rows[1].note,'','an open route needs no note');
   assert.equal(rows[0].go,null,'no travel to where you are');
   assert.deepEqual(placeRows(null,new Map()),[]);
+});
+
+test('one suit of armor and one shield are worn at a time',()=>{
+  const worn={equipment:[{id:'leather',kind:'LA'},{id:'plate',kind:'HA'},{id:'shield',kind:'S'},{id:'dagger',kind:'M'}]},put=(on,id)=>draft.donned({equipped:on},worn.equipment.find(e=>e.id===id),worn);
+  assert.deepEqual(put(['leather','shield','dagger'],'plate'),['shield','dagger','plate']);assert.deepEqual(put(['plate'],'shield'),['plate','shield']);
 });

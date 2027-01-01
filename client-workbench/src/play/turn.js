@@ -101,8 +101,10 @@ export function canAutoContinue(session,snapshot){
   return continuationEvidence(session,snapshot)!=null;
 }
 // One's own roll is in, and teammates at the table still hold theirs for it: the story is told once, when all have fallen.
-export const teamStillRolls=(session,snapshot,seats=[])=>session?.confirmation?.kind==='roll'&&(snapshot.party?.members||[])
-  .some(m=>m.id!==snapshot.party.selfActorId&&m.online!==false&&seats.some(x=>x.actorId===m.id&&x.state==='roll'));
+// The server shows a seat as done only while others owe the same check: a teammate rolling for something of their own is not waited for.
+export const teamStillRolls=(session,snapshot,seats=[])=>session?.confirmation?.kind==='roll'
+  &&seats.some(x=>x.actorId===snapshot.party?.selfActorId&&x.state==='roll'&&x.done)&&(snapshot.party?.members||[])
+  .some(m=>m.id!==snapshot.party.selfActorId&&m.online!==false&&seats.some(x=>x.actorId===m.id&&x.state==='roll'&&!x.done));
 // One automatic attempt per exact saved completion, not per snapshot change.
 export function autoContinueKey(session,snapshot){
   if(!session)return '';
@@ -136,4 +138,18 @@ export function composerRequest(turn,text){
   return session?.phase==='needsAnswer'
     ?{endpoint:'adventure-continue',payload:{sessionId:session.sessionId,text:normalized}}
     :{endpoint:'adventure-act',payload:{text:normalized}};
+}
+
+// The die this seat threw. A roll the table makes together (initiative) answers with the starter's check: this seat's own
+// stands in the log under the same skill. Else its own check (a death or concentration save), else the save its spell forced
+// (the target's die, the verdict read from the caster's side), else its own first attack.
+export function thrownCheck(resolution,me){
+  const log=resolution?.combatLog||[],told=resolution?.check;
+  const own=log.find(e=>e.check&&e.actorId===me&&(!told||e.check.skill===told.skill))?.check;
+  if(own||told)return own||told;
+  const hit=log.find(e=>e.attack&&e.actorId===me)?.attack;
+  if(hit)return {ability:'',skill:'Attack',testKind:'attack',rolls:hit.rolls,selected:hit.selected,modifier:hit.modifier,total:hit.total,dc:hit.armorClass,
+    hasDc:true,success:hit.hit,mode:hit.mode,damage:hit.damage,graze:hit.graze};
+  const save=log.find(e=>e.check?.testKind==='save'&&e.actorId!==me)?.check;
+  return save&&{...save,against:true};
 }

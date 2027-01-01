@@ -108,7 +108,7 @@ test('known internal kernel errors are neutralized without changing code, status
 });
 
 test('context errors explain the cause without suggesting resending the action',async()=>{
-  for(const [code,reason] of [['harness_transport_limit','资料太大'],['harness_context_budget_unknown','模型配置'],['harness_context_preparation_failed','正在整理'],['harness_context_limit','能读的长度']]){
+  for(const [code,reason] of [['harness_transport_limit','资料太大'],['harness_context_budget_unknown','模型配置'],['harness_context_limit','能读的长度']]){
     const api=createApi({fetchImpl:async()=>new Response(JSON.stringify({code,message:'PRIVATE'}),{status:409,headers:{'content-type':'application/json'}})});
     await assert.rejects(api.request('adventure-act',session,{requestId:'r1',expectedVersion:1,text:'继续'}),error=>{
       assert.equal(error.code,code);assert.equal(error.unconfirmed,false);

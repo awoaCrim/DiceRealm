@@ -290,7 +290,7 @@ public sealed partial class StandardCombatEngine
             PartyEngine.SetCharacter(c, u.Id, WearableEquipment.EndOnDeath(PartyEngine.CharacterFor(c, u.Id)) with { DiedAtSeconds = c.ElapsedSeconds });
             CharacterEngine.Sync(c);
         }
-        Add(c, "death", u.Id, u.Name + "死亡；治疗与休息不会自动复活。", displayText: u.Name + "死亡。");
+        Add(c, "death", u.Id, u.Name + "死亡。", displayText: u.Name + "死亡。");
     }
     private static void Fall(Campaign c, CombatUnit u, bool told = true)
     {

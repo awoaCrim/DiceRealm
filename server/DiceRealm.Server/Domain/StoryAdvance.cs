@@ -30,7 +30,11 @@ public static class StoryAdvance
         var finished = Finished(c);
         ContentRuntime.Apply(c, changed.Select(f => new ContentEffect(f.Present ? "fact" : "removeFact", f.Key)).ToArray());
         foreach (var action in again) c.CompletedContentActions.Remove(action.Id);
-        if (foes.Length > 0) c.ReopenedEncounters = [.. (c.ReopenedEncounters ?? []).Union(foes.Select(e => e.Id))];
+        if (foes.Length > 0)
+        {
+            c.ReopenedEncounters = [.. (c.ReopenedEncounters ?? []).Union(foes.Select(e => e.Id))];
+            EscapedFoes.Return(c, foes.Select(e => e.Id));
+        }
         // The party reads this line; what was settled may still be a secret, so it names only what they see change.
         var lines = Finished(c).Except(finished).Select(title => "任务完成：" + title + "。")
             .Concat(again.Select(a => "可以再试一次：" + a.Label + "。")).ToArray();

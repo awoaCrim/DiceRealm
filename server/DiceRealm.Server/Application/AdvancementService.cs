@@ -12,7 +12,6 @@ public sealed partial class GameService
     public Task<AdvancementView> PreviewAdvancement(string id, string token, PreviewAdvancementRequest request, CancellationToken ct) =>
         store.Access(id, token, false, c =>
         {
-            if (c.Version != request.ExpectedVersion) throw new GameException("stale_version", "状态已更新，请重新预览成长选择。", 409);
             CharacterReviews.RequireApproved(c);
             GameLifecycle.RequireAction(c);
             if (request.Draft is null) throw new GameException("invalid_advancement", "缺少成长草稿。");

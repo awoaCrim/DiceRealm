@@ -57,6 +57,89 @@ internal static class SharedBoardCombatTests
 
     // The engine lays out an authored encounter: on the place's tactical map the party stays put and the
     // enemies take the encounter's layout turned toward the party; with no map the encounter's own grid.
+    // A picture that came with the adventure shows many places: the party stands on the mark of the one it is at, and nowhere when
+    // nobody has marked it. A band that is seen before the fight stands where the fight will have it.
+    public static async Task PiecesStandWhereTheyAreWritten()
+    {
+        await using var h = await Host.Start();
+        var response = await h.Seed(Fixture.Campaign, new CreateCampaignRequest("写好的位置", "Arden", Adventure: StandardCombatTests.Document(),
+            Prompts: TestContent.Prompts, StartImmediately: true, Build: FullCreationTests.Named("Arden")));
+        var owner = (await response.Content.ReadFromJsonAsync<CreatedCampaign>())!; string id = owner.Snapshot.Id;
+        h.Http.DefaultRequestHeaders.Authorization = new("Bearer", owner.AccessToken);
+        var maps = h.App.Services.GetRequiredService<MapCatalog>(); var store = h.App.Services.GetRequiredService<CampaignStore>();
+        var game = h.App.Services.GetRequiredService<GameService>();
+        string first = owner.Snapshot.Scene.Id, other = first == "harbor" ? "causeway" : "harbor";
+        var targets = await store.Access(id, owner.AccessToken, false, c => Task.FromResult(MapMarkers.Targets(c)));
+        var map = maps.Create(id, new(Id(), ImportedMapTests.Spec())); map = maps.Import(id, map.Id, new(Id(), map.Version), SharedBoardTests.MapPng(768, 512));
+        map = maps.ConfigureScenes(id, map.Id, new(Id(), map.Version, [first, other]), [first, other]);
+        map = maps.ConfigureMarkers(id, map.Id, new(Id(), map.Version, [new(Id(), "scene", first, .2, .3, "player")]), targets);
+        map = maps.Publish(id, map.Id, new(Id(), map.Version, true, true));
+        async Task<(double X, double Y)?> Party() => (await Board(h, id, map.Id))?.Tokens.SingleOrDefault(t => t.ActorId.Length > 0 && t.OnMap) is { } t ? (t.X, t.Y) : null;
+        void Private(string method, params object[] args) => typeof(GameService).GetMethod(method, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(game, args);
+        Task Arrive(string scene) => store.Access(id, owner.AccessToken, true, c => { string from = c.SceneId; c.SceneId = scene; Private("PlaceArrivingParty", c, from); return Task.FromResult(true); });
+        // Drawn after they got here: they are on it all the same, as the same piece in every read.
+        Check.Equal((.2, .3), (await Party())!.Value); Check.Equal((await Board(h, id, map.Id))!.Tokens.Single().Id, (await Board(h, id, map.Id))!.Tokens.Single().Id);
+        await Arrive(other); Check.True(await Party() is null, "an unmarked place");
+        await Arrive(first); Check.Equal((.2, .3), (await Party())!.Value);
+        await Arrive(other); Check.True(await Party() is null, "gone from the mark");
+        await Arrive("causeway");
+
+        map = maps.ConfigureScenes(id, map.Id, new(Id(), map.Version, []), [first, other]);
+        map = maps.Create(id, new(Id(), ImportedMapTests.Spec())); map = maps.Import(id, map.Id, new(Id(), map.Version), SharedBoardTests.MapPng(768, 512));
+        map = maps.ConfigureScenes(id, map.Id, new(Id(), map.Version, ["causeway"]), ["causeway"]);
+        map = maps.ConfigureGrid(id, map.Id, new(Id(), map.Version, new() { Type = "square", CellPixels = 64, OffsetX = 16, OffsetY = 0, Distance = 5, Units = "feet", Uncalibrated = false }, "tactical"));
+        map = maps.Publish(id, map.Id, new(Id(), map.Version, true, true));
+        var at = Point(9, 3);
+        await Post<BoardCommandResponse>(h, id, "board/commands", new BoardCommandRequest(Id(), (await h.Get(id))!.Version, map.Id, "spawn", Spawns:
+            [new("", "creature", new("player", "player"), new("self"), at.X, at.Y, "player")]));
+        var enemy = await store.Access(id, owner.AccessToken, true, c =>
+        {
+            c.Adventure = c.Adventure! with { Scenes = c.Adventure.Scenes.Select(s => s.Encounter is null ? s : s with { Encounter = s.Encounter with { Enemies = s.Encounter.Enemies.Select((e, i) => i == 0 ? e with { X = 5, Y = 3 } : e).ToArray() } }).ToArray() };
+            var fight = c.Adventure.Scenes.Single(s => s.Id == c.SceneId).Encounter!;
+            Private("ShowPeople", c, new[] { fight.Id });
+            return Task.FromResult(c.Board!.Entities.Single(e => e.Source.Kind == "enemy" && e.Source.Id == fight.Enemies[0].Id));
+        });
+        var stands = SharedBoard.PlacementOn(enemy, map.Id)!; Check.True(Math.Abs(stands.X - Point(5, 2).X) < 1e-9 && Math.Abs(stands.Y - Point(5, 2).Y) < 1e-9, stands.X + "," + stands.Y);
+        // Told to walk up to somebody, a piece stands beside them; drawing back it is out of reach again; a name nobody bears moves nothing.
+        var (near, back, still) = await store.Access(id, owner.AccessToken, true, c =>
+        {
+            BoardPlacement Spot(string piece) => SharedBoard.PlacementOn(c.Board!.Entities.Single(e => e.Id == piece), map.Id)!;
+            int Squares() { var (a, b) = (Spot(enemy.Id), Spot(c.Board!.Entities.Single(e => e.ActorId == "player").Id)); return (int)Math.Round(Math.Max(Math.Abs(a.X - b.X) * 768, Math.Abs(a.Y - b.Y) * 512) / 64); }
+            void Walk(string who, string to) => Private("Walk", c, (object)new[] { new HarnessMoved([who], to) });
+            string hero = c.Board!.Entities.Single(e => e.ActorId == "player").Appearance.Name;
+            HarnessStanding Stands() => ((HarnessStanding[])typeof(GameService).GetMethod("Standing", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, [typeof(Campaign)])!.Invoke(game, [c])!).Single(s => s.Who == enemy.Appearance.Name);
+            Walk(enemy.Appearance.Name, hero); int beside = Squares();
+            Check.True(Stands() is { Feet: 5 } close && close.Near.Contains(hero), "stands beside " + hero);
+            Walk(enemy.Appearance.Name, "away"); int away = Squares();
+            Walk(enemy.Appearance.Name, "post"); Check.True(Squares() is 4 or 5, "post " + Squares());
+            // One who guards the others stands between them and the foe, one who shelters stands past them.
+            var self = c.Board!.Entities.Single(e => e.ActorId == "player"); var home = self.Placement; var third = Point(7, 5);
+            c.Board.Entities.Add(self with { Id = "ally", ActorId = "", Source = new("custom", "ally"), Appearance = new("同伴"), Placement = home! with { X = third.X, Y = third.Y } });
+            double Far(string piece) { var (a, b) = (Spot(piece), Spot(enemy.Id)); return Math.Pow((a.X - b.X) * 768, 2) + Math.Pow((a.Y - b.Y) * 512, 2); }
+            Walk(hero, "front"); Check.True(Far(self.Id) < Far("ally"), "guards"); Walk(hero, "back"); Check.True(Far(self.Id) > Far("ally"), "shelters");
+            c.Board.Entities.RemoveAll(e => e.Id == "ally"); int mine = c.Board.Entities.FindIndex(e => e.Id == self.Id); c.Board.Entities[mine] = self;
+            var before = Spot(enemy.Id); Walk("无此人", hero); Walk(enemy.Appearance.Name, "无此人"); Walk(enemy.Appearance.Name, "fire");
+            return Task.FromResult((beside, away, Spot(enemy.Id) == before));
+        });
+        Check.Equal(1, near); Check.True(back >= 3, "backed off " + back); Check.True(still);
+        // Whoever arrives does not land on a piece that is there already.
+        bool apart = await store.Access(id, owner.AccessToken, true, c =>
+        {
+            BoardPlacement Spot(BoardEntity e) => SharedBoard.PlacementOn(e, map.Id)!;
+            BoardEntity Hero() => c.Board!.Entities.Single(e => e.ActorId == "player");
+            Private("PlaceArrivingParty", c, c.SceneId); var door = Spot(Hero());
+            int foe = c.Board!.Entities.FindIndex(e => e.Id == enemy.Id); var there = c.Board.Entities[foe];
+            c.Board.Entities[foe] = there with { Placement = Spot(there) with { X = door.X, Y = door.Y } };
+            Private("PlaceArrivingParty", c, c.SceneId);
+            var (a, b) = (Spot(Hero()), Spot(c.Board.Entities.Single(e => e.Id == enemy.Id)));
+            return Task.FromResult(Math.Abs(a.X - b.X) > 1e-9 || Math.Abs(a.Y - b.Y) > 1e-9);
+        });
+        Check.True(apart, "arrived on top of a piece");
+        // One name by itself reads as a list of one.
+        Check.Equal("甲", HarnessJson.Read<HarnessMoved>(System.Text.Json.JsonDocument.Parse("""{"who":"甲","to":"fire"}""").RootElement).Who.Single());
+        Check.Equal(2, HarnessJson.Read<HarnessMoved>(System.Text.Json.JsonDocument.Parse("""{"who":["甲","乙"],"to":"fire"}""").RootElement).Who.Length);
+    }
+
     public static async Task EngineLaysOutAuthoredEncounter()
     {
         var dice = new Dice(); Host h = await Host.Start(dice: dice);
@@ -116,7 +199,7 @@ internal static class SharedBoardCombatTests
             s = await Confirm(h, (await h.Act((await h.Get(id))!, "combat.start")).Snapshot);
             var solid = s.Combat!.Cells.Where(cell => MapTerrain.Solid(cell.Terrain)).Select(cell => (cell.X, cell.Y)).ToHashSet();
             Check.True(solid.Contains((10, 3)) && solid.Contains((7, 4)) && s.Combat.Cells.Count(cell => cell.Terrain == "difficult") == 2 && s.Combat.Units.All(u => !solid.Contains((u.X, u.Y))));
-            Check.Equal((9, 2), (s.Combat.Units.Single(u => u.Id == "player").X, s.Combat.Units.Single(u => u.Id == "player").Y));
+            Check.Equal((9, 3), (s.Combat.Units.Single(u => u.Id == "player").X, s.Combat.Units.Single(u => u.Id == "player").Y));
 
             // A picture read only after the fight began: its walls stand from then on, and whoever is in one has a way out.
             var late = new Campaign { Id = Id(), Name = "late", TokenHash = "x", Character = CharacterEngine.Create("Late", CharacterEngine.Fighter) }; string shelf = Path.Combine(Path.GetTempPath(), "dr-terrain-" + Guid.NewGuid().ToString("N"));
@@ -135,11 +218,11 @@ internal static class SharedBoardCombatTests
             var opened = MapTerrain.Around(shutIn, 6, 5, [Stand("player", "party", 1, 2), Stand("foe", "enemy", 4, 2)]);
             Check.Equal((0, 2), shutIn.Except(opened).Select(cell => (cell.X, cell.Y)).Single());
 
-            // Dry floor before water, water before nothing; a wall never.
+            // Dry floor before water, water before nothing; a wall never; straight across before a corner.
             var footing = new MapFooting(layout, ground.Cells());
-            Check.Equal((2, 3), footing.Take((3, 4))); Check.Equal((3, 3), footing.Take((3, 4)));
+            Check.Equal((3, 3), footing.Take((3, 4))); Check.Equal((2, 4), footing.Take((3, 4)));
             var flooded = new MapFooting(layout, Enumerable.Range(0, layout.Height).SelectMany(y => Enumerable.Range(0, layout.Width).Select(x => new BattleCell(x, y, x == 0 ? "blocked" : "difficult"))));
-            Check.Equal((4, 4), flooded.Take((4, 4))); Check.Equal((1, 3), flooded.Take((0, 4)));
+            Check.Equal((4, 4), flooded.Take((4, 4))); Check.Equal((1, 4), flooded.Take((0, 4)));
 
             // No tactical map: open ground as large as one, nothing waits for an image.
             (owner, id) = await Seed("格位开战");

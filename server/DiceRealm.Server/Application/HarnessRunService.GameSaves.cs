@@ -28,5 +28,5 @@ public sealed partial class HarnessRunService
     public Task<GameSaveResponse> RestartGame(string campaign, string token, RestartGameRequest request, CancellationToken ct) =>
         GameSaveGate(campaign, async (id, busy) => { var begun = await game.RestartGame(id, token, request, busy, runs, ct); Forget(id); return begun; }, ct);
     // What was being said belongs to the story that was left.
-    private void Forget(string campaign) { told.Forget(campaign); table.Remove(campaign); writing.Remove(campaign); lastStory.Remove(campaign); tellers.Remove(campaign); crowded.Remove(campaign); }
+    private void Forget(string campaign) { told.Forget(campaign); table.Remove(campaign); Keep(campaign); writing.Remove(campaign); lastStory.Remove(campaign); tellers.Remove(campaign); crowded.Remove(campaign); }
 }

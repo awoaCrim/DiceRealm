@@ -44,7 +44,7 @@ public sealed partial class GameService
     private PendingRollView? RollView(Campaign c) => ContextualRolls.View(c) is not { } view ? null
         : view.Available && FateOpen(c) ? view with { Available = false, Reason = FateWait, Held = true } : view;
 
-    private async Task<Resolution> RespondToRollCore(Campaign c, RollResponseRequest request)
+    private async Task<Resolution> RespondToRollCore(Campaign c, RollResponseRequest request, string? brokenOff = null)
     {
         if (c.Version != request.ExpectedVersion) throw new GameException("stale_version", "状态已更新，请同步后查看待投掷请求。", 409);
         var roll = c.PendingRolls.FirstOrDefault(r => r.Id == request.RollId && r.ActorId == c.ActingActorId && r.Status == "pending")
@@ -55,6 +55,9 @@ public sealed partial class GameService
         if (request.Decision == "cancel" && roll.GroupId != "" && ContextualRolls.InContext(c, roll) &&
             CombatAgentSessions.Current(c)?.Inputs.Any(i => i.IntentId == linkedIntentId) == true)
             throw new GameException("initiative_required", "战斗已经打响，先攻不能放弃。", 409);
+        // What comes at somebody is not called off by them: a save is rolled. One the story has left behind can still be put away.
+        if (request.Decision == "cancel" && roll.SceneCheck?.CheckType == "save" && ContextualRolls.InContext(c, roll))
+            throw new GameException("save_required", "豁免不能放弃，请投掷。", 409);
         if (request.Decision == "cancel")
         {
             foreach (var member in c.PendingRolls.Where(r => r.Id == roll.Id || roll.GroupId != "" && r.GroupId == roll.GroupId))
@@ -64,7 +67,9 @@ public sealed partial class GameService
                 int index = c.PendingRulings.FindIndex(r => r.Id == cancelled.RulingId && r.Status == "awaiting_roll");
                 if (index >= 0) c.PendingRulings[index] = c.PendingRulings[index] with { Status = "pending", Outcome = "", ResolvedBy = "", ResolvedAt = null, PrivateText = "" };
             }
-            result = new("cancelled", "roll.cancel", "已放弃本次投掷。未产生骰点、消耗或成功/失败结果。", null, [], roll.Ruling?.RulingId ?? "", RollId: roll.GroupId == "" ? roll.Id : roll.GroupId, IntentId: linkedIntentId);
+            result = new("cancelled", "roll.cancel", "已放弃本次投掷。未产生骰点、消耗或成功/失败结果。", null, [], roll.Ruling?.RulingId ?? "", RollId: roll.GroupId == "" ? roll.Id : roll.GroupId, IntentId: linkedIntentId,
+                // What the table reads: who let which roll go, or what broke it off.
+                Outcome: c.ActingCharacter.Name + (brokenOff is null ? "放弃了" + Asked(roll) : "的" + Asked(roll) + "没掷：" + brokenOff) + "。");
             foreach (var member in c.PendingRolls.Where(r => r.Id == roll.Id || roll.GroupId != "" && r.GroupId == roll.GroupId)) member.Result = result with { RollId = member.Id };
             c.Version++;
             AddRollEvent(c, result);
@@ -166,15 +171,18 @@ public sealed partial class GameService
             roll.Status = "cancelled";
             roll.Result = new("cancelled", "roll.cancel", "打起来了，这次死亡豁免到自己的回合再掷。", null, [], RollId: roll.Id, IntentId: roll.IntentId);
         }
-        return SettleOthers(c, roll => roll.GroupId == "");
+        return SettleOthers(c, roll => roll.GroupId == "", "打起来了");
     }
-    private async Task SettleOthers(Campaign c, Func<PendingRoll, bool> which)
+    // The party leaves together: whatever somebody was about to try where they stood is broken off, a share of a check is rolled there.
+    private Task ClearToLeave(Campaign c) => SettleOthers(c, roll => roll.GroupId == "" && roll.Intent?.Kind != "character.death_save", "队伍动身了");
+    private static string Asked(PendingRoll roll) => roll.SceneCheck is { } check && RuleNames.Name(check.Skill is { Length: > 0 } skill ? skill : check.Ability) is var name ? name + (check.CheckType == "save" ? "豁免" : "检定") : "这次投掷";
+    private async Task SettleOthers(Campaign c, Func<PendingRoll, bool> which, string? brokenOff = null)
     {
         string acting = c.ActingActorId;
         foreach (var roll in c.PendingRolls.Where(r => r.Status == "pending" && r.ActorId != acting && which(r)).ToArray())
         {
             int before = c.Version;
-            try { c.ActingActorId = roll.ActorId; await RespondToRollCore(c, new(Guid.NewGuid().ToString(), c.Version, roll.Id, ContextualRolls.Standing(roll) ? "roll" : "cancel")); }
+            try { c.ActingActorId = roll.ActorId; await RespondToRollCore(c, new(Guid.NewGuid().ToString(), c.Version, roll.Id, ContextualRolls.Standing(roll) ? "roll" : "cancel"), brokenOff); }
             finally { c.ActingActorId = acting; }
             foreach (var other in c.PendingRolls.Where(r => r.Status == "pending" && r.Version == before)) other.Version = c.Version;
         }

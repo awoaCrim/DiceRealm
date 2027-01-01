@@ -10,6 +10,10 @@ public sealed record StorySupply(string Id, string SceneId, string ItemId, strin
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] string Look = "")
 {
     public int Remaining => Quantity - Claimed;
+    // A thing of the rule book goes by the book's name.
+    [System.Text.Json.Serialization.JsonIgnore] public string Called => ItemId.Length > 0 ? PlayCatalog.ItemName(ItemId) : Name;
+    // How much is left, as it is said.
+    [System.Text.Json.Serialization.JsonIgnore] public string Left => Unit.Length > 0 ? Remaining + " " + Unit : Remaining.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }
 
 // What can be taken here, and how much of it is left: what lies in a store that is here (Stock, StoryStores), what somebody set
@@ -36,13 +40,18 @@ public static class StorySupplies
     private static bool Written(Campaign c, StorySupply s) => c.Adventure?.Stocks?.FirstOrDefault(x => x.Id == s.Source.Id)?.Items.Any(i => StoredId(s.Source.Id, i.ItemId, i.Name) == s.Id && i.Quantity == s.Quantity) == true;
     // What a thing out of these goods is drawn as, when whoever books it did not say.
     public static string Look(Campaign c, StorySupply supply) => supply.Look;
+    // What a thing is counted in, where a pack, which has no units, gives it back: as it is counted among the goods it came from.
+    // Empty where nobody ever said: a measure word made up here (「一件连枷」) would be read as the book's.
+    private static string Unit(Campaign c, string itemId, string name) =>
+        (c.StorySupplies ?? []).Where(s => s.ItemId == itemId && s.Name == name).Select(s => s.Unit)
+            .Concat((c.Adventure?.Stocks ?? []).SelectMany(x => x.Items).Where(i => i.ItemId == itemId && (itemId.Length > 0 || i.Name == name)).Select(i => i.Unit)).FirstOrDefault(unit => unit.Length > 0) ?? "";
     // Into a store: what came out of it goes back first. whole: the goods a text says are there, written down once.
     public static void PutIn(Campaign c, StorePlace store, StoreItem item, bool whole = false)
     {
         string itemId = item.ItemId ?? "", name = itemId.Length > 0 ? "" : item.Name?.Trim() ?? ""; ValidateIdentity(itemId, name);
         string id = StoredId(store.Id, itemId, name); var all = Ledger(c); int at = all.FindIndex(s => s.Id == id);
         if (whole && at >= 0) throw Invalid("「" + (name.Length > 0 ? name : itemId) + "」已经记在" + store.Name + "里了，还剩多少看 supplies。");
-        if (at < 0) all.Add(new(id, c.SceneId, itemId, name, item.Quantity, 0, item.Unit, "allowed", new(Stock, store.Id, store.Name), ItemLooks.Of(item.Look) ?? ""));
+        if (at < 0) all.Add(new(id, c.SceneId, itemId, name, item.Quantity, 0, item.Unit.Length > 0 ? item.Unit : Unit(c, itemId, name), "allowed", new(Stock, store.Id, store.Name), ItemLooks.Of(item.Look) ?? ""));
         else { int back = Math.Min(all[at].Claimed, item.Quantity); all[at] = all[at] with { Claimed = all[at].Claimed - back, Quantity = all[at].Quantity + item.Quantity - back }; }
         c.StorySupplies = all;
     }
@@ -71,11 +80,12 @@ public static class StorySupplies
         all[at] = all[at] with { Claimed = Math.Max(0, all[at].Claimed + quantity) }; c.StorySupplies = all;
     }
     // In the open here, not in a wagon, a chest or a camp: goods of the place that the adventure keeps in nothing, and what was set down.
-    private static bool Lies(Campaign c, StorySupply s) => s.Source.Kind != Stock || c.Adventure?.Stocks?.Any(x => x.Id == s.Source.Id && x.Kind is null && !x.Follows) == true;
+    private static bool Lies(Campaign c, StorySupply s) => s.Source.Kind != Stock || c.Adventure?.Stocks?.Any(x => x.Id == s.Source.Id && x.Kind is null && !x.Follows) == true && c.Stores?.Any(p => p.Id == s.Source.Id) != true;
     // Set down here, among the goods it came from where those lie here. Into a store it goes only by the store's own name (PutIn): what
     // somebody leaves at their feet is not back on the wagon.
-    public static void SetDown(Campaign c, string itemId, string name, int quantity, string unit = "件", string look = "")
+    public static void SetDown(Campaign c, string itemId, string name, int quantity, string unit = "", string look = "")
     {
+        if (unit.Length == 0) unit = Unit(c, itemId, itemId.Length > 0 ? "" : name.Trim());
         if (Current(c).FirstOrDefault(s => s.ItemId == itemId && (itemId != "" || s.Name == name.Trim()) && s.Claimed >= quantity && Lies(c, s)) is { } known) { Claim(c, known, -quantity); return; }
         string id = Left + ":" + c.SceneId + ":" + (itemId.Length > 0 ? itemId : Key(name.Trim())); var all = Ledger(c); int at = all.FindIndex(s => s.Id == id);
         if (at >= 0) all[at] = all[at] with { Quantity = all[at].Quantity + quantity };

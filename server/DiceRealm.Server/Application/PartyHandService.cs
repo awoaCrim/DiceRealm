@@ -42,8 +42,9 @@ public sealed partial class GameService
     public async Task<TableSignal> SignalTable(string id, string token, TableSignalRequest request, CancellationToken ct)
     {
         bool ping = request.Kind == "ping" && double.IsFinite(request.X) && double.IsFinite(request.Y) && request.X is >= 0 and <= 1 && request.Y is >= 0 and <= 1 && request.MapId is { Length: > 0 and <= 64 } && request.Word is ("look" or "danger");
-        if (!ping && (request.Kind != "word" || !TableSignals.Words.Contains(request.Word))) throw new GameException("invalid_input", "没有这种示意。", 400);
+        bool call = request.Kind == "call" && request.To is { Length: > 0 and <= 8 } && request.To.All(t => t is { Length: > 0 and <= 64 });
+        if (!ping && !call && (request.Kind != "word" || !TableSignals.Words.Contains(request.Word))) throw new GameException("invalid_input", "没有这种示意。", 400);
         (id, string actor) = await SeatOf(id, token, ct);
-        return TableSignals.Add(id, new(Guid.NewGuid().ToString(), actor, request.Kind, ping ? request.MapId : null, request.X, request.Y, request.Word, DateTimeOffset.UtcNow));
+        return TableSignals.Add(id, new(Guid.NewGuid().ToString(), actor, request.Kind, ping ? request.MapId : null, request.X, request.Y, call ? null : request.Word, DateTimeOffset.UtcNow, call ? request.To : null));
     }
 }
